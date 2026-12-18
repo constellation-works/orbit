@@ -91,13 +91,14 @@ fn load_validated_registry_with_context(
     }
 
     let loaded = read_registry_snapshot(path, &context_for)?.load;
+    let migration_required = loaded.migration_required;
     let mut registry = loaded.registry;
     let changed = super::validate_workspaces(&mut registry);
-    if mode == WorkspaceValidationMode::ReadOnly || (!loaded.migration_required && !changed) {
+    if mode == WorkspaceValidationMode::ReadOnly || (!migration_required && !changed) {
         return Ok(registry);
     }
 
-    with_registry_lock(path, || {
+    match with_registry_lock(path, || {
         let mut registry =
             load_registry_from_with_context_and_writer(path, context_for, write_registry)?;
         if super::validate_workspaces(&mut registry) {
@@ -107,7 +108,22 @@ fn load_validated_registry_with_context(
             }
         }
         Ok(registry)
-    })
+    }) {
+        Ok(registry) => Ok(registry),
+        // BestEffort selector resolution must survive a read-only global root:
+        // when only checkout liveness changed (no migration), the in-memory
+        // registry is already valid, so a lock that cannot be created on
+        // EROFS/EACCES falls back to it. Persist and pending migrations stay
+        // fail-closed, and writable registries still take the lock above.
+        Err(error)
+            if mode == WorkspaceValidationMode::BestEffort
+                && !migration_required
+                && error.is_readonly_or_access_failure() =>
+        {
+            Ok(registry)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Return the path to the machine-global workspace registry resolved from `env`.

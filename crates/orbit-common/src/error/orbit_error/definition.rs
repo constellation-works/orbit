@@ -329,6 +329,16 @@ pub enum OrbitError {
         serialize_with = "serialize_footprint_unavailable"
     )]
     FootprintUnavailable(String),
+    /// A source-inspection checkout's bounded full-ancestry fetch timed out
+    /// before the provider started. Retains its typed hold identity across the
+    /// engine/core boundary so run finalization holds the run for later
+    /// admission instead of failing it.
+    #[error("{0}")]
+    #[serde(
+        rename = "Execution",
+        serialize_with = "serialize_footprint_unavailable"
+    )]
+    SourceInspectionFetchTimeout(String),
     /// Executable-generation admission refused an operation. Displays and
     /// serializes exactly as [`Self::Execution`]; callers select clock handling
     /// by the refusal kind, never from its message.

@@ -300,6 +300,12 @@ pub enum DispatchError {
     #[error("policy denied: {0}")]
     GitObjectLinkEscape(String),
 
+    /// `SourceInspection`'s bounded full-ancestry fetch timed out before the
+    /// provider started. Held for a later pilot admission without burning
+    /// retries or leaving the slot dirty.
+    #[error("{0}")]
+    SourceInspectionFetchTimeout(String),
+
     /// A resumed published delivery's deferred footprint was still held by
     /// another task when its wait expired, so the editing agent never
     /// started. Displays exactly as the host's refusal; the variant carries
@@ -506,6 +512,7 @@ impl DispatchError {
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
                 | DispatchError::GitObjectLinkEscape(_)
+                | DispatchError::SourceInspectionFetchTimeout(_)
                 | DispatchError::FootprintUnavailable(_)
                 | DispatchError::WorktreeMetadataUnavailable { .. }
                 | DispatchError::CompletionCoreQuota { .. }
@@ -559,6 +566,9 @@ impl DispatchError {
             DispatchError::ReviewGateRefused { refusal, .. } => refusal.error_code(),
             DispatchError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             DispatchError::FootprintUnavailable(_) => wf::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            DispatchError::SourceInspectionFetchTimeout(_) => {
+                wf::SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE
+            }
             DispatchError::InspectionCrewUnavailable(_) => {
                 wf::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE
             }
@@ -597,6 +607,9 @@ impl DispatchError {
             }
             DispatchError::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
+            }
+            DispatchError::SourceInspectionFetchTimeout(_) => {
+                Some(orbit_types::workflow::StepFailureCode::SourceInspectionFetchTimeout)
             }
             DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
                 Some(orbit_types::workflow::StepFailureCode::ClaimedPrimaryCheckoutMoved)
@@ -669,6 +682,9 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
         // holds the run instead of failing it.
         DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
         DispatchError::GitObjectLinkEscape(message) => OrbitError::GitObjectLinkEscape(message),
+        DispatchError::SourceInspectionFetchTimeout(message) => {
+            OrbitError::SourceInspectionFetchTimeout(message)
+        }
         // The message keeps its job-validation wording; the typed code rides
         // on the step outcome, not on this boundary.
         DispatchError::JobValidation(message)

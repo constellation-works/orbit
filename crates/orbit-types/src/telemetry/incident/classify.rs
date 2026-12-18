@@ -44,6 +44,15 @@ const TASK_PILOT_REFUSAL_CODES: &[&str] = &[
     "task_pilot_no_diff_task",
 ];
 
+/// Wire names of decision-lookup refusals in `orbit-common`, which render a
+/// refusal as the message prefix `{code}: {message}`. Unlike the markers above
+/// these match only at the start of the failure text (past the dispatch and
+/// execution wrappers the job dispatcher adds): a code quoted inside another
+/// failure's text, such as a plugin's stderr, does not make that failure a
+/// documented lookup miss.
+const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] =
+    &["request_not_found", "consensus_request_not_found"];
+
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).
 const DOCTOR_SURFACE: &str = "doctor";
 
@@ -126,6 +135,7 @@ pub fn classify_failure(
         .iter()
         .any(|marker| message.contains(marker))
         || is_task_pilot_refusal(&message)
+        || is_decision_lookup_miss(&message)
     {
         return FailureClass::Expected;
     }
@@ -141,6 +151,28 @@ fn is_task_pilot_refusal(message: &str) -> bool {
             .strip_prefix(code)
             .is_some_and(|rest| rest.starts_with(':'))
     })
+}
+
+/// True when the failure is a documented decision-lookup miss as the primary
+/// error: it begins with a lookup-miss refusal code and the `:` separator the
+/// error renders. The match is anchored at the refusal's start (past the
+/// `execution failed: `, `v2 job dispatch: ` and `deterministic action <name>
+/// failed: ` wrappers the dispatcher adds around an action's error), so a code
+/// quoted inside another failure's text does not match.
+fn is_decision_lookup_miss(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if DECISION_LOOKUP_NOT_FOUND_CODES.iter().any(|code| {
+            rest.strip_prefix(code)
+                .is_some_and(|tail| tail.starts_with(':'))
+        }) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
 }
 
 // Audit rows retain the action and message, but not the typed refusal. Match
@@ -198,7 +230,8 @@ fn is_delivery_outcome(message: &str) -> bool {
         || (reason.starts_with("pr_complete: pull request #")
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
-                || reason.contains("has no workflow run and no run of any required check")))
+                || reason.contains("has no workflow run and no run of any required check")
+                || reason.contains("cannot be merged (the pull request is still a draft)")))
 }
 
 /// True when a deterministic action's refusal is the completion-deadline hold.

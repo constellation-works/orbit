@@ -168,6 +168,7 @@ fn dispatch_v2_activity_inner(
             DispatchError::ReviewEvidenceHold(_)
             | DispatchError::ForgeUnavailableHold(_)
             | DispatchError::GitObjectLinkEscape(_)
+            | DispatchError::SourceInspectionFetchTimeout(_)
             | DispatchError::DeliveryRefused { .. }
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_),

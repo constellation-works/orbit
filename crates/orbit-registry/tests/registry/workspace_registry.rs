@@ -1,7 +1,8 @@
 use chrono::{TimeZone, Utc};
 use orbit_registry::workspace_registry::{
-    assign_checkout_role, find_checkout_by_path, find_workspace, find_workspace_by_id,
-    find_workspace_by_path, load_registry_from, remove_workspace,
+    WorkspaceValidationMode, assign_checkout_role, find_checkout_by_path, find_workspace,
+    find_workspace_by_id, find_workspace_by_path, load_registry_from, load_validated_registry_from,
+    load_validated_registry_from_with_machine, remove_workspace,
 };
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
@@ -506,4 +507,133 @@ fn workspace_rename_forwards_retired_names_and_enforces_uniqueness() {
     assert_eq!(replica.workspaces[0].id, "ws_boson");
     assert_eq!(replica.workspaces[0].name, "limbus");
     assert_eq!(replica.workspaces[0].retired_names, vec!["boson"]);
+}
+
+fn registry_with_missing_owner_checkout(missing: &Path) -> Value {
+    json!({
+        "schema_version": 1,
+        "workspaces": [logical_workspace("ws_orbit", None)],
+        "checkouts": [{
+            "workspace_id": "ws_orbit",
+            "repo_root": missing.display().to_string(),
+            "orbit_dir": missing.join(".orbit").display().to_string(),
+            "role": "owner"
+        }]
+    })
+}
+
+fn persisted_status(path: &Path) -> String {
+    let content = fs::read(path).expect("read persisted registry");
+    let value: Value = serde_json::from_slice(&content).expect("parse persisted registry");
+    value["workspaces"][0]["status"]
+        .as_str()
+        .expect("persisted status")
+        .to_string()
+}
+
+/// BestEffort selector resolution must survive a read-only global root: when
+/// only checkout liveness changed, it returns the in-memory validated
+/// registry instead of failing on `.workspaces.json.lock`.
+#[cfg(unix)]
+#[test]
+fn best_effort_validation_falls_back_to_in_memory_on_read_only_lock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempdir().expect("tempdir");
+    let missing = root.path().join("missing-checkout");
+    assert!(!missing.exists());
+    let path = root.path().join("workspaces.json");
+    let original = write_json(&path, &registry_with_missing_owner_checkout(&missing));
+
+    struct Restore {
+        dir: PathBuf,
+        file: PathBuf,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.file, fs::Permissions::from_mode(0o644));
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o755));
+        }
+    }
+    let restore = Restore {
+        dir: root.path().to_path_buf(),
+        file: path.clone(),
+    };
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
+        .expect("make registry file read-only");
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555))
+        .expect("make registry directory read-only");
+    // A process that bypasses permission bits (e.g. root) cannot exercise the
+    // read-only path; the writable test below still covers its behavior.
+    if fs::write(root.path().join(".writability-probe"), b"probe").is_ok() {
+        let _ = fs::remove_file(root.path().join(".writability-probe"));
+        drop(restore);
+        return;
+    }
+
+    let registry = load_validated_registry_from(&path, WorkspaceValidationMode::BestEffort)
+        .expect("BestEffort survives a read-only lock");
+    assert_eq!(registry.workspaces[0].status, WorkspaceStatus::Invalid);
+    assert_eq!(
+        fs::read(&path).expect("read unchanged registry"),
+        original,
+        "BestEffort fallback must not rewrite a read-only registry"
+    );
+    drop(restore);
+}
+
+/// Persist stays fail-closed when the registry lock cannot be acquired, while
+/// a writable BestEffort run still takes the lock and persists the validation
+/// update.
+#[cfg(unix)]
+#[test]
+fn persist_validation_stays_fail_closed_without_lock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempdir().expect("tempdir");
+    let missing = root.path().join("missing-checkout");
+    let path = root.path().join("workspaces.json");
+    let original = write_json(&path, &registry_with_missing_owner_checkout(&missing));
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
+        .expect("make registry file read-only");
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o555))
+        .expect("make registry directory read-only");
+    let readonly = fs::write(root.path().join(".writability-probe"), b"probe").is_err();
+    let _ = fs::remove_file(root.path().join(".writability-probe"));
+    if readonly {
+        let error = load_validated_registry_from(&path, WorkspaceValidationMode::Persist)
+            .expect_err("Persist must fail closed without the lock");
+        assert!(
+            error.is_readonly_or_access_failure(),
+            "Persist lock failure must keep its read-only classification: {error:?}"
+        );
+        assert_eq!(
+            fs::read(&path).expect("read unchanged registry"),
+            original,
+            "failed Persist must not rewrite a read-only registry"
+        );
+    }
+    // When permission bits are bypassed (e.g. root) the read-only refusal
+    // cannot be exercised; the writable assertions below still run.
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
+    let _ = fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755));
+
+    // Writable BestEffort still acquires the lock and persists the liveness update.
+    let writable = tempdir().expect("tempdir");
+    let missing = writable.path().join("missing-checkout");
+    let path = writable.path().join("workspaces.json");
+    write_json(&path, &registry_with_missing_owner_checkout(&missing));
+    let registry = load_validated_registry_from_with_machine(
+        &path,
+        WorkspaceValidationMode::BestEffort,
+        &orbit_registry::machine_identity::MachineIdentityState::Absent,
+    )
+    .expect("writable BestEffort loads");
+    assert_eq!(registry.workspaces[0].status, WorkspaceStatus::Invalid);
+    assert_eq!(
+        persisted_status(&path),
+        "invalid",
+        "writable BestEffort must persist the validation update"
+    );
 }

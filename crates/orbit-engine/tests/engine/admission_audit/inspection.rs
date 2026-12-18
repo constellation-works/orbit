@@ -19,6 +19,9 @@ const STUB_GIT_DIR_ENV: &str = "ORBIT_TEST_INSPECTION_STUB_GIT_DIR";
 const SLOW_COPY_CHILD: &str =
     "admission_audit::inspection::slow_full_ancestry_copy_outlasts_the_local_deadline";
 
+const FETCH_TIMEOUT_HOLD_CHILD: &str =
+    "admission_audit::inspection::bounded_fetch_timeout_holds_pilot_step_without_retry_or_recovery";
+
 const KILLED_LOOKUP_CHILD: &str =
     "admission_audit::inspection::a_commit_lookup_killed_by_a_signal_stays_retryable";
 
@@ -363,6 +366,210 @@ printf '{"schemaVersion":1,"status":"success","result":{"head":"%s"},"error":nul
         return;
     }
     run_child_with_stub_git(SLOW_COPY_CHILD);
+}
+
+#[test]
+fn bounded_fetch_timeout_holds_pilot_step_without_retry_or_recovery() {
+    if !super::run_isolated(concat!(
+        module_path!(),
+        "::bounded_fetch_timeout_holds_pilot_step_without_retry_or_recovery"
+    )) {
+        return;
+    }
+    if let Some(stub_dir) = std::env::var_os(STUB_GIT_DIR_ENV) {
+        let stub_dir = Path::new(&stub_dir);
+        set_fetch_delay(stub_dir, 10);
+        let temp = tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        let revision = super::orchestrator_env::init_repo(&repo);
+        let calls = temp.path().join("provider-calls");
+        let provider = temp.path().join("grok");
+        write_executable(
+            &provider,
+            &format!(
+                "#!/bin/sh\nprintf x >> '{}'\ncat > /dev/null\nhead=$(git rev-parse HEAD) || exit 1\nprintf '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{\"head\":\"%s\",\"cwd\":\"%s\"}},\"error\":null}}\\n' \"$head\" \"$(pwd)\"\n",
+                calls.display()
+            ),
+        );
+        let asset = load_activity_asset(include_str!(
+            "../../../../orbit-core/assets/activities/task_pilot.yaml"
+        ))
+        .expect("task_pilot asset");
+        let ActivityV2Spec::AgentLoop(mut spec) = asset.spec.spec.clone() else {
+            panic!("task_pilot is an agent loop");
+        };
+        spec.provider = orbit_types::workflow::activity_job::Provider::Grok;
+        spec.model = None;
+        let pilot_target = TargetStep {
+            spec: ActivityV2Spec::AgentLoop(spec),
+            activity_name: Some("task_pilot".to_string()),
+            input_schema_json: Some(asset.spec.input_schema_json.clone()),
+            fs_profile: asset.spec.fs_profile.clone(),
+            default_input: None,
+            timeout_seconds: 0,
+        };
+        let fanout_job = JobV2 {
+            schema_version: 2,
+            state: JobScheduleState::Enabled,
+            owns_task_worktree: false,
+            checkout: None,
+            task_delivery: None,
+            default_input: None,
+            recovery_activity: None,
+            resolved_recovery_activity: None,
+            failure_activity: None,
+            resolved_failure_activity: None,
+            final_recovery_activity: None,
+            resolved_final_recovery_activity: None,
+            steering_gate: None,
+            max_active_runs: 1,
+            kind: JobKind::Workflow,
+            expire_when: None,
+            steps: vec![JobV2Step {
+                id: "pilots".to_string(),
+                stage: None,
+                when: None,
+                retry: None,
+                recovery_activity: None,
+                resolved_recovery_activity: None,
+                wait_until: None,
+                expire_when: None,
+                reuse_when: None,
+                require_result: None,
+                body: JobV2StepBody::FanOut {
+                    fan_out: orbit_types::workflow::activity_job::FanOutBlock {
+                        items: "{{ input.partitions }}".to_string(),
+                        max_workers: 1,
+                        worker: Box::new(JobV2Step {
+                            id: "pilot".to_string(),
+                            stage: None,
+                            when: None,
+                            retry: Some(RetrySpec {
+                                max_attempts: 3,
+                                initial_backoff_ms: 1,
+                                backoff_cap_ms: 1,
+                                backoff_strategy: BackoffStrategy::Linear,
+                            }),
+                            recovery_activity: None,
+                            resolved_recovery_activity: None,
+                            wait_until: None,
+                            expire_when: None,
+                            reuse_when: None,
+                            require_result: None,
+                            body: JobV2StepBody::Target(pilot_target),
+                        }),
+                    },
+                    fan_in: orbit_types::workflow::activity_job::FanInSpec {
+                        collect: Some("pilot_results".to_string()),
+                        errors: None,
+                        join: orbit_types::workflow::activity_job::JoinMode::Any,
+                    },
+                },
+            }],
+        };
+
+        use std::time::Duration;
+
+        let audit = persisted_writer(
+            &temp.path().join("audit-held"),
+            "job-fetch-timeout",
+            "grok:test",
+        );
+        let host = TestHost::with_command(provider.display().to_string());
+        let input = json!({
+            "partitions": [{"partition_index": 0, "task_ids": ["ORB-1"]}],
+            "task_ids": ["ORB-1"],
+            "workspace_path": repo,
+            "base_branch": "agent-main",
+            "inspection_revision": revision,
+            "source_revision": revision,
+            "partition_index": 0,
+        });
+        let error = orbit_engine::test_support::with_source_inspection_fetch_deadline(
+            Duration::from_millis(200),
+            || {
+                execute_job_with_resume(
+                    &fanout_job,
+                    input.clone(),
+                    "job-fetch-timeout",
+                    audit.clone(),
+                    &host,
+                    None,
+                )
+            },
+        )
+        .expect_err("a bounded fetch timeout must hold the pilot job");
+        assert!(
+            matches!(
+                &error,
+                DispatchError::SourceInspectionFetchTimeout(message)
+                    if message.contains("process timed out") && message.contains("fetch")
+            ),
+            "expected SourceInspectionFetchTimeout, got {error:?}"
+        );
+        assert!(error.is_non_retryable());
+        assert!(!error.allows_recovery());
+        assert!(!calls.exists(), "provider must not launch on fetch timeout");
+        let events = audit.events_snapshot().expect("audit events");
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(event.kind, V2AuditEventKind::StepRetry { .. })),
+            "fetch timeout must not burn step retries: {events:?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                &event.kind,
+                V2AuditEventKind::WorkerState { step_id, state, .. }
+                    if step_id == "pilot" && state == "held"
+            )),
+            "expected held worker state in {events:?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                &event.kind,
+                V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                    if step_id == "pilot" && outcome == "held"
+            )),
+            "expected held step finish in {events:?}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                &event.kind,
+                V2AuditEventKind::ActivityFinished { activity_name, outcome }
+                    if activity_name == "pilot" && outcome == "held"
+            )),
+            "expected held activity finish in {events:?}"
+        );
+
+        // Once the stall clears, the same job reuses the slot and creates the
+        // isolated pinned checkout.
+        set_fetch_delay(stub_dir, 0);
+        let ok_audit = persisted_writer(
+            &temp.path().join("audit-ok"),
+            "job-fetch-recovered",
+            "grok:test",
+        );
+        let outcome = execute_job_with_resume(
+            &fanout_job,
+            input,
+            "job-fetch-recovered",
+            ok_audit,
+            &host,
+            None,
+        )
+        .expect("a healthy bounded fetch succeeds after a timeout hold");
+        assert!(outcome.success, "{outcome:?}");
+        let result = &outcome.pipeline["pilots"][0];
+        assert_eq!(result["head"], revision);
+        assert_ne!(
+            Path::new(result["cwd"].as_str().expect("provider cwd")),
+            repo.as_path(),
+            "inspection must keep checkout isolation"
+        );
+        return;
+    }
+    run_child_with_stub_git(FETCH_TIMEOUT_HOLD_CHILD);
 }
 
 fn run_child_with_stub_git(test: &str) {

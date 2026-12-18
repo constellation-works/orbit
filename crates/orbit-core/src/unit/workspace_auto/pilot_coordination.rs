@@ -7,7 +7,9 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{CONTEXT_CREATION_AUTHORIZED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     ChildDispatchPhase, DrainApprovalReport, JobRunState, PipelineState, ProviderFailureClass,
-    TASK_PILOT_PIPELINE_JOB, is_git_object_link_escape_held, is_inspection_crew_unavailable,
+    SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE, TASK_PILOT_PIPELINE_JOB,
+    is_git_object_link_escape_held, is_inspection_crew_unavailable,
+    is_source_inspection_fetch_timeout_held,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +49,8 @@ pub(super) struct PilotChild {
     task_independent_failure: bool,
     /// The provider could not start until the operator repairs the host checkout.
     pub(super) git_object_link_escape: bool,
+    /// A bounded full-ancestry source-inspection fetch timed out before the provider started.
+    pub(super) source_inspection_fetch_timeout: bool,
 }
 
 impl PilotChild {
@@ -134,6 +138,7 @@ pub(super) fn pilot_children(
                 unrecorded: false,
                 task_independent_failure: false,
                 git_object_link_escape: false,
+                source_inspection_fetch_timeout: false,
             });
             continue;
         }
@@ -151,7 +156,9 @@ pub(super) fn pilot_children(
             .map(str::to_string)
             .collect();
         let git_object_link_escape = is_git_object_link_escape_held(&run);
+        let source_inspection_fetch_timeout = is_source_inspection_fetch_timeout_held(&run);
         let task_independent_failure = git_object_link_escape
+            || source_inspection_fetch_timeout
             || run.steps.iter().any(|step| {
                 is_task_independent_pilot_failure(
                     step.error_code.as_deref(),
@@ -166,6 +173,7 @@ pub(super) fn pilot_children(
             unrecorded: child.phase.is_open(),
             task_independent_failure,
             git_object_link_escape,
+            source_inspection_fetch_timeout,
         });
     }
     Ok(pilots)
@@ -215,6 +223,7 @@ fn is_task_independent_pilot_failure(
 ) -> bool {
     ProviderFailureClass::of(error_code, error_message).is_some()
         || is_inspection_crew_unavailable(error_code, error_message)
+        || error_code == Some(SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE)
 }
 
 /// Record, on each proposed task, a finished pilot of this drain that decided

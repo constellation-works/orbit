@@ -25,6 +25,8 @@ use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::activity_job::dispatcher::DispatchError;
@@ -35,6 +37,9 @@ const SLOT_COUNT: usize = 16;
 const POOL_DIR: &str = "source-inspections-v1";
 
 const OWNER: &str = "orbit-source-inspection-v1\n";
+
+#[cfg(feature = "test-support")]
+static TEST_FETCH_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
 
 pub(in crate::activity_job::cli_runner) struct SourceInspection {
     root: PathBuf,
@@ -89,12 +94,13 @@ impl SourceInspection {
             ));
         }
         let source = source.ok_or_else(|| permanent("source inspection requires a workspace"))?;
-        Self::create(process_env, source, revision, GIT_BULK_COPY_TIMEOUT).map(Some)
+        Self::create(process_env, source, revision, bulk_copy_deadline()).map(Some)
     }
 
     /// Lease a slot and materialize `revision` in it. `copy_deadline` bounds
-    /// the full-ancestry fetch; a copy that overruns it fails the lease and
-    /// drops the half-built checkout, leaving the slot free for the next lease.
+    /// the full-ancestry fetch; a copy that overruns it holds the dispatch as a
+    /// fetch-timeout hold and drops the half-built checkout, leaving the slot
+    /// free for the next lease.
     pub(in crate::activity_job::cli_runner) fn create(
         process_env: &dyn VcsEnvironment,
         source: &Path,
@@ -175,7 +181,7 @@ impl SourceInspection {
             // alternates, so sandboxed Git stays independent from the primary
             // object database. The copy is bulk work, so it runs under its
             // own deadline rather than the local one.
-            git_within(
+            fetch_within(
                 process_env,
                 &inspection.root,
                 copy_deadline,
@@ -242,6 +248,30 @@ impl Drop for SourceInspection {
             tracing::warn!(path = %self.root.display(), %error, "inspection cleanup deferred to next lease holder");
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+struct FetchDeadlineGuard(u64);
+
+#[cfg(feature = "test-support")]
+impl Drop for FetchDeadlineGuard {
+    fn drop(&mut self) {
+        TEST_FETCH_DEADLINE_MS.store(self.0, Ordering::SeqCst);
+    }
+}
+
+/// Overrides the source-inspection bulk-copy fetch deadline within the current process.
+#[cfg(feature = "test-support")]
+pub fn with_source_inspection_fetch_deadline<T>(
+    deadline: Duration,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let ms = u64::try_from(deadline.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let previous = TEST_FETCH_DEADLINE_MS.swap(ms, Ordering::SeqCst);
+    let _guard = FetchDeadlineGuard(previous);
+    operation()
 }
 
 /// Whether `checkout` is a slot checkout materialized for the repository whose
@@ -311,6 +341,17 @@ pub fn is_source_inspection_checkout(
         ],
     )
     .is_ok()
+}
+
+fn bulk_copy_deadline() -> Duration {
+    #[cfg(feature = "test-support")]
+    {
+        let override_ms = TEST_FETCH_DEADLINE_MS.load(Ordering::SeqCst);
+        if override_ms > 0 {
+            return Duration::from_millis(override_ms);
+        }
+    }
+    GIT_BULK_COPY_TIMEOUT
 }
 
 /// Create or adopt this repository's inspection pool and return its path.
@@ -398,6 +439,29 @@ fn git_within(
     args: &[&str],
 ) -> Result<String, DispatchError> {
     let output = git_output(process_env, root, deadline, args)?;
+    check_git_output(output, args)
+}
+
+/// Run the bounded full-ancestry fetch under `deadline`. A process timeout is
+/// classified as a typed hold so pilot admission retries later without losing
+/// the slot or spending step retries; other failures stay retryable.
+fn fetch_within(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    deadline: Duration,
+    args: &[&str],
+) -> Result<String, DispatchError> {
+    let output =
+        raw_git_output(process_env, root, deadline, args).map_err(|error| match error {
+            orbit_common::OrbitError::ProcessTimeout { .. } => {
+                DispatchError::SourceInspectionFetchTimeout(format!("source inspection: {error}"))
+            }
+            other => retryable(other),
+        })?;
+    check_git_output(output, args)
+}
+
+fn check_git_output(output: GitCommandOutput, args: &[&str]) -> Result<String, DispatchError> {
     if !output.success {
         return Err(retryable(format!(
             "git {}: {}",
@@ -465,12 +529,12 @@ fn missing_commit(output: &GitCommandOutput) -> bool {
     stderr.contains("expected commit type") || stderr.contains("not a valid object name")
 }
 
-fn git_output(
+fn raw_git_output(
     process_env: &dyn VcsEnvironment,
     root: &Path,
     deadline: Duration,
     args: &[&str],
-) -> Result<GitCommandOutput, DispatchError> {
+) -> Result<GitCommandOutput, orbit_common::OrbitError> {
     let mut argv = vec![
         "-c",
         "core.hooksPath=/dev/null",
@@ -480,9 +544,16 @@ fn git_output(
         "gc.auto=0",
     ];
     argv.extend_from_slice(args);
-    process_env
-        .native_git_within(root, &argv, deadline)
-        .map_err(|error| retryable(error.to_string()))
+    process_env.native_git_within(root, &argv, deadline)
+}
+
+fn git_output(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    deadline: Duration,
+    args: &[&str],
+) -> Result<GitCommandOutput, DispatchError> {
+    raw_git_output(process_env, root, deadline, args).map_err(|error| retryable(error.to_string()))
 }
 
 fn permanent(message: impl std::fmt::Display) -> DispatchError {

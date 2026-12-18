@@ -369,6 +369,11 @@ pub(crate) fn validate_family_action_value(
                  and take the hit whose `id` equals the friction ID (a query matches as a substring of \
                  several fields, and `all` includes triaged and resolved records), or omit `query` to list"
             }
+            ("orbit.auto_task", "show") => {
+                "; to read auto-task definitions, use `orbit.auto_task` with `action: \"list\"` \
+                 (full definitions are returned by default when `view` is omitted) \
+                 or `orbit auto-task show <name>` on the CLI"
+            }
             _ => "",
         };
         OrbitError::InvalidInput(format!(

@@ -19,6 +19,8 @@ mod corpus_mapping;
 mod creation;
 mod crew_selection;
 mod description_constraint;
+#[cfg(unix)]
+mod fetch_timeout;
 mod finding_invalid;
 mod freshness;
 mod frozen_review;

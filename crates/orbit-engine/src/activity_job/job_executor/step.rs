@@ -82,6 +82,7 @@ pub(super) fn run_admitted_step(
         Err(
             error @ (DispatchError::ForgeUnavailableHold(_)
             | DispatchError::GitObjectLinkEscape(_)
+            | DispatchError::SourceInspectionFetchTimeout(_)
             | DispatchError::DeliveryRefused { .. }
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_)),
