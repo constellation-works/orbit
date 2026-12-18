@@ -4,7 +4,7 @@ type: design
 title: "Task Artifacts — Design"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-12-03
+updated_date: 2026-12-17
 last_validated: 2026-11-29
 status: Draft
 feature: task-artifacts
