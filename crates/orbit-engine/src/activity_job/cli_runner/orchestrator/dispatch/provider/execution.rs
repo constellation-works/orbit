@@ -17,7 +17,9 @@ use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::argv::{
     codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
 };
-use crate::activity_job::cli_runner::envelope::{agent_visible_tools, cli_agent_envelope_json};
+use crate::activity_job::cli_runner::envelope::{
+    agent_visible_tools, append_resident_visible_tools, cli_agent_envelope_json,
+};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
@@ -276,7 +278,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     }
     advertise_resident_tools(&mut activity_tools, tool_disallow_list.as_deref());
     let mut visible_tools = agent_visible_tools(&activity_tools.effective_tools);
-    visible_tools.extend(activity_tools.resident_tools.iter().map(String::as_str));
+    append_resident_visible_tools(&mut visible_tools, &activity_tools.resident_tools);
     let envelope_json = cli_agent_envelope_json(
         &envelope_spec,
         run_id,

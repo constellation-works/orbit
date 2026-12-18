@@ -57,6 +57,7 @@ impl RefreshFailure {
 pub(in crate::activity_job::cli_runner) struct TestHost {
     command: String,
     sandbox: Option<ResolvedSandbox>,
+    resident_tools: Vec<String>,
     refresh_failure: Option<RefreshFailure>,
     /// The first this many refreshes fail; `None` fails every refresh.
     refresh_failing_calls: Option<u32>,
@@ -70,6 +71,14 @@ impl TestHost {
             command,
             ..Self::default()
         }
+    }
+
+    pub(in crate::activity_job::cli_runner) fn with_resident_tools(
+        mut self,
+        resident_tools: Vec<String>,
+    ) -> Self {
+        self.resident_tools = resident_tools;
+        self
     }
 
     #[cfg(target_os = "linux")]
@@ -173,6 +182,7 @@ impl_test_host! {
                     disallow_list,
                     TEST_REGISTERED_TOOLS.iter().copied(),
                 ),
+                resident_tools: self.resident_tools.clone(),
                 ..Default::default()
             })
         }

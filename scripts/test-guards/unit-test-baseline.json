@@ -515,6 +515,7 @@
         "activity_job/cli_runner/tests/orchestrator_env.rs::persistence_refresh_lock_busy_that_clears_completes_step",
         "activity_job/cli_runner/tests/orchestrator_env.rs::persistence_refresh_read_only_store_stays_permanent_without_retry",
         "activity_job/cli_runner/tests/orchestrator_env.rs::read_only_dispatch_injects_no_cargo_deny_db_path",
+        "activity_job/cli_runner/tests/orchestrator_env.rs::resident_operations_are_advertised_as_one_callable_family_in_the_provider_envelope",
         "activity_job/cli_runner/tests/orchestrator_env.rs::uncreatable_cargo_deny_db_path_fails_dispatch",
         "activity_job/cli_runner/tests/orchestrator_env.rs::write_granting_dispatch_injects_cargo_deny_db_path_under_scratch",
         "activity_job/cli_runner/tests/spawn_diagnostics.rs::keychain_backed_provider_failures_report_sandbox_access_or_real_logout",

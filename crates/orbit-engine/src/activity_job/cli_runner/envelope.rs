@@ -2,7 +2,8 @@ use orbit_agent::{AgentResponseStatus, ParsedStdout};
 use orbit_common::governance::authorization::governed_tool;
 use orbit_types::telemetry::InvocationTrace;
 use orbit_types::tool::{
-    ExecutionResult, McpCapability, tool_family_action, tool_policy_operations,
+    ExecutionResult, McpCapability, tool_family_action, tool_family_of_operation,
+    tool_policy_operations,
 };
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
@@ -87,6 +88,21 @@ pub(super) fn agent_visible_tools(effective_tools: &[String]) -> Vec<&str> {
         }
     }
     visible
+}
+
+/// Advertise resident operation grants by the callable tool-family name while
+/// retaining their operation names in the activity policy for enforcement.
+pub(super) fn append_resident_visible_tools<'a>(
+    visible: &mut Vec<&'a str>,
+    resident_tools: &'a [String],
+) {
+    for tool in resident_tools {
+        let callable =
+            tool_family_of_operation(tool).map_or(tool.as_str(), |(family, _)| family.name);
+        if !visible.contains(&callable) {
+            visible.push(callable);
+        }
+    }
 }
 
 /// The invocation trace of a finished provider process, or `None` when neither
