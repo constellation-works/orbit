@@ -134,10 +134,20 @@ refuse to open it. Upgrade Orbit in both cases.
 ### Adopt a workspace that recorded no authority
 
 A workspace records the home directory or `--root` its clients run under,
-and layout migrations run only under that authority. A workspace last opened
-by an older Orbit, or a data directory used as its own `--root`, may have
-recorded none. Every pending layout migration then refuses with
+and layout migrations run only under that authority. A previously stamped
+workspace last opened by an older Orbit, or a data directory used as its own
+`--root`, may have recorded none. Every pending layout migration in that case refuses with
 `it has recorded no generation authority`.
+
+On the first write-capable open of a never-stamped workspace, Orbit instead
+tries to record the opening authority and upgrade the layout. It first fences
+other served authorities, including the workspace data directory itself if it
+has served as an authority, even when it has no ledger entry. For example, a
+live client using `--root <workspace>/.orbit` can cause a refusal saying its
+authority `has also used this workspace`. The refusal leaves the authority
+record and layout marker unwritten. Stop the named authority's clients that
+use the workspace and retry; the first open can then record its authority and
+proceed without adoption.
 
 Stop every Orbit process that uses the workspace: MCP sessions, the
 dashboard, drains and the clock. Then name the authority those clients use:

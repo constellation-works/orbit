@@ -130,20 +130,27 @@ A pending layout migration under any other authority is refused before bootstrap
 
 #### No recorded authority
 
-A workspace that recorded nothing refuses every pending layout migration, from
-  every authority including its own, with `it has recorded no generation authority`.
-  This applies, for example, to a workspace last opened by an older binary, or to a data
-  directory used as its own `--root`. Adopt it as described below. An unreadable or
-  malformed record also refuses, and Orbit never rewrites it.
+A previously stamped workspace that recorded nothing refuses every pending layout
+  migration, from every authority including its own, with `it has recorded no generation
+  authority`. This applies, for example, to a workspace last opened by an older binary,
+  or to a data directory used as its own `--root`. Adopt it as described below. An
+  unreadable or malformed record also refuses, and Orbit never rewrites it.
 
 #### Other authorities that used the workspace
 
-Every opening authority is also listed in `.orbit/state/generation-authorities.json`.
-  A pending migration under the recorded authority additionally holds admission on every
-  other listed authority. It is refused, naming that authority, while one of that
+Writing opens also list their authorities in `.orbit/state/generation-authorities.json`.
+  A pending migration under the recorded authority, and the first write-capable open of
+  a never-stamped workspace, hold admission on other served authorities in the ledger.
+  The workspace data directory itself is also fenced if it has served as an authority,
+  even without a ledger entry, such as when a live client uses `--root <workspace>/.orbit`.
+  Admission is refused, naming that authority, while one of that
   authority's long-lived clients is live (`which has also used this workspace, still has
   clients this process's authority cannot protect`). Short-lived commands are waited
-  for. Stop those clients and re-run; this authority cannot wait for them.
+  for. Stop the named authority's clients that use the workspace and re-run; this
+  authority cannot wait for them. On a never-stamped first open, the refusal occurs
+  before the authority record or layout marker is written. Once those clients quiesce,
+  retrying can record the opening authority and upgrade the layout; adoption is not
+  needed for that first open.
 
 #### When the guard applies
 
@@ -158,8 +165,9 @@ authority: the same home directory, `--root` or `ORBIT_ROOT`. Admission there wa
 incompatible clients to quiesce, as described below.
 
 Do not delete the record, the ledger, the layout marker or admission files, and do not point a scratch home at a live
-checkout. Retrying from a fresh home does not help: releasing the other authority's
-clients does not authorize a process that does not protect the workspace.
+checkout. For a workspace with a recorded authority, retrying from a fresh home does not
+help: releasing the other authority's clients does not authorize a process that does not
+protect the workspace.
 
 #### Adopt a workspace that recorded no authority
 
