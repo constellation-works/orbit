@@ -74,6 +74,8 @@ A rerun records only what is still missing. The report says how many tasks remai
 
 A run's crew comes from its `crew_selection`, or from the selection frozen in pipeline state for claimed-leaf work. A settlement uses its recorded crew. Terminal tasks are included.
 
+A newer assignment is kept. The backfill does not copy an older delivery's crew over either of these, both recorded after the delivery ran: a `crew_redrawn` entry that redrew the task's next assignment, while the task still has the crew and source that redraw chose; or a `crew_assigned` entry, while the task's `crew_source` is still `explicit`. Unattributed drift is still repaired.
+
 Each change records `crew_source: backfill:admission` and a `crew_assigned` history entry. The report names the workspace, how many tasks had a selection, and which changed. Run it once on the owner after upgrading to a build that writes admission crews back; a rerun changes nothing.
 
 ### Backfill dispatch effort (`--backfill-dispatch-effort`)
