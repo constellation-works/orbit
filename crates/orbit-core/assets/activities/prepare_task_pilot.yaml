@@ -17,11 +17,21 @@ spec:
     in the commit boundary, so two runs preparing one task at once cannot both
     keep it. A claimed task whose material changed since its claim is set
     aside as superseded while its siblings are prepared. Without
-    task_ids it selects only proposed/backlog tasks whose context_files are
-    empty, excluding tasks tagged `no-pilot` on every unforced run and
-    `no-diff-expected` and its alias `no-diff-needed` only when the
-    `task_pilot` routine triggers the run (a zero-input non-routine run
-    pilots those tags), and every active, review, or terminal status.
+    task_ids it selects only proposed/backlog tasks, excluding tasks tagged
+    `no-pilot` on every unforced run and `no-diff-expected` and its alias
+    `no-diff-needed` only when the `task_pilot` routine triggers the run (a
+    zero-input non-routine run pilots those tags), and every active, review,
+    or terminal status. A task with empty context_files is eligible, and so
+    is one with non-empty context_files while its complexity is unassessed.
+    A task with non-empty context_files and assessed complexity is excluded
+    as `context_files_not_empty`, unless its applied assessment is stale
+    because its requirements changed after it was applied; such a task is
+    selected for a fresh pilot. Stale-assessment eligibility still respects
+    the status and tag rules above and the independent gates: a human crew
+    (`human_crew`), an active preparation (`active_pilot_prepared`) and a PR
+    forge refusal (`pr_forge_remote_missing`). It also needs no live
+    execution claim on the task, and a failed repilot is not retried until
+    the task's requirements change again.
     In a Git workspace this step also fetches the
     landing branch and pins one verified source revision without changing
     the primary HEAD, index, or working files, including dirty and untracked
