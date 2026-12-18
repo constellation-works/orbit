@@ -941,3 +941,125 @@ fn a_local_quota_hold_keeps_its_reason_and_runs_nothing() {
         gh.calls()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn registered_auth_status_uses_only_installation_credentials() {
+    let fixture = TempDir::new().unwrap();
+    let gh = FixtureGh::create(fixture.path(), false).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".to_string(),
+        installation_id: 99,
+        private_key: fixture.path().join("unused-key"),
+        global_dir: fixture.path().join("global"),
+    };
+    std::fs::create_dir_all(&app.global_dir).unwrap();
+    orbit_tools::github_auth::app::seed_installation_cache(&app, "fixture-installation-token")
+        .unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", fixture.path().display()),
+        ),
+        ("HOME".to_string(), fixture.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        (
+            "GITHUB_TOKEN".to_string(),
+            "personal-github-token".to_string(),
+        ),
+        (
+            "GH_ENTERPRISE_TOKEN".to_string(),
+            "enterprise-token".to_string(),
+        ),
+        (
+            "GITHUB_ENTERPRISE_TOKEN".to_string(),
+            "github-enterprise-token".to_string(),
+        ),
+        ("GH_HOST".to_string(), "ghe.example.invalid".to_string()),
+        (
+            "GH_CONFIG_DIR".to_string(),
+            fixture.path().join("personal-gh").display().to_string(),
+        ),
+        (
+            "XDG_CONFIG_HOME".to_string(),
+            fixture.path().join("personal-xdg").display().to_string(),
+        ),
+        (
+            "XDG_RUNTIME_DIR".to_string(),
+            fixture.path().join("personal-run").display().to_string(),
+        ),
+        (
+            "DBUS_SESSION_BUS_ADDRESS".to_string(),
+            "unix:path=/tmp/personal-dbus".to_string(),
+        ),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("OPENAI_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+        (
+            "HTTPS_PROXY".to_string(),
+            "http://proxy.invalid".to_string(),
+        ),
+    ])
+    .with_github(Some(app), Some("test"));
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let context = ToolContext {
+        env,
+        ..ToolContext::default()
+    };
+    let answer = registry
+        .execute("github.auth.status", &context, json!({}))
+        .unwrap();
+    assert_eq!(answer["available"], true, "{answer}");
+    assert_eq!(answer["authenticated"], true, "{answer}");
+    assert_eq!(
+        gh.calls(),
+        vec!["api installation/repositories --silent".to_string()]
+    );
+
+    let assert_isolated = |label: &str| {
+        let captured = std::fs::read_to_string(fixture.path().join("environment")).unwrap();
+        let vars: std::collections::HashMap<_, _> =
+            captured.lines().filter_map(|l| l.split_once('=')).collect();
+        assert_eq!(
+            vars.get("GH_TOKEN"),
+            Some(&"fixture-installation-token"),
+            "{label}: {vars:?}"
+        );
+        assert_eq!(
+            vars.get("GH_HOST"),
+            Some(&"github.com"),
+            "{label}: {vars:?}"
+        );
+        for name in [
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+            "GH_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "ORBIT_TASK_ID",
+            "HTTPS_PROXY",
+        ] {
+            assert!(!vars.contains_key(name), "{label}: unexpected {name}");
+        }
+        assert_eq!(
+            gh.last_environment_outside_gh_allowlist(),
+            Vec::<String>::new(),
+            "{label}"
+        );
+    };
+    assert_isolated("github.auth.status");
+
+    let _ = registry.execute(
+        "github.tag.list",
+        &context,
+        json!({"repo": "acme/orbit", "name": "v1.0.0"}),
+    );
+    assert_eq!(gh.calls().len(), 2, "{:?}", gh.calls());
+    assert_isolated("github.tag.list");
+}

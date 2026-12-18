@@ -141,10 +141,63 @@ function only. Under it:
 - Cost: the mapping is only as current as its substrings. A `gh` wording change silently turns a
   named credential or permission refusal into an unnamed failure.
 
+## Owner exception: hermetic public-boundary App credential tests
+
+**Recorded:** 2026-12 · [ORB-38150], decision `dr-a9cfc2a1378f7d10` ([ORB-37765])
+
+### Context
+
+The repository admits a new test only for an observed, reproduced defect
+([test and QA rules](../../agents/test-and-qa-rules.md#tests)). Successful GitHub App
+mode selection and credential isolation had no reproduced functional defect, yet
+tracked offline tests never exercised `GithubApp` selection through configuration,
+installation-token isolation on registered requests, doctor App grant/reachability
+probes, or network Git refusal with local Git continuing.
+
+### Decision
+
+Daniel answered "Authorize a public-boundary exception" on 2026-12-17 in decision
+`dr-a9cfc2a1378f7d10` ([ORB-38150]). [ORB-37765] may add hermetic public-boundary
+coverage using synthetic installation credentials and isolated local fixtures (private
+helpers may set up fixtures; assertions must exercise behavior reachable through the
+registered tool, CLI or public API entry points) for exactly these four cases, and no
+other new test:
+
+- registered GitHub tool requests in App mode observing only the selected installation
+  `GH_TOKEN` and `GH_HOST=github.com`, with personal, enterprise, config-dir and
+  provider variables stripped
+  (`github_auth_environment::registered_auth_status_uses_only_installation_credentials`
+  in `crates/orbit-tools/tests/tools/github_auth_environment.rs`);
+- CLI configuration selection (`[github] auth = "app"` and `[machine.github.app]`)
+  driving a registered `orbit tool run github.auth.status` request with an isolated
+  installation cache, plus workspace override back to `gh` mode
+  (`github_capability_preflight::configured_app_mode_selects_installation_credentials_for_registered_request`
+  in `crates/orbit-cli/tests/tool/github_capability_preflight.rs`);
+- public `run_doctor_report` and `doctor_report_probes` coverage of App-mode
+  installation grants, missing required grants, repository reachability/unreachability,
+  and non-operator probe silence over a loopback App API and substitute `gh`
+  (`doctor_runtime::github_app_doctor::github_app_doctor_reports_installation_grants_and_repo_reachability`,
+  run inside `doctor_runtime::doctor_runtime_contracts` in
+  `crates/orbit-cli/tests/workspace/doctor_runtime.rs`);
+- public `run_git` coverage of pre-spawn network Git refusal in App mode, continued
+  local Git operation, and default `gh`-mode reachability
+  (`app_mode_refuses_network_git_before_spawn_but_allows_local_git` in
+  `crates/orbit-common/tests/common/git_argv.rs`).
+
+### Consequences
+
+- CI verifies successful App-mode selection, credential isolation, doctor reporting and
+  Git boundaries offline without live credentials or private-function assertions.
+- No live credentials and no other speculative tests are admitted under this exception.
+- Cost: these four fixtures require maintenance as the public authentication, doctor or
+  Git boundary contracts change.
+
 ## Task References
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
 - [ORB-34466] — record the STD-02@14 §R10 deviation for `classify_github_refusal`.
 - [ORB-24744] — preserve usage-limit resets when quota diagnostics overlap.
+- [ORB-38150] — authorize the narrow owner exception (`dr-a9cfc2a1378f7d10`) for hermetic public-boundary App credential tests.
+- [ORB-37765] — add the admitted offline public-boundary coverage for successful GitHub App mode and credential isolation.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
