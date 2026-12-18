@@ -44,11 +44,12 @@ The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
 settled; readiness still applies. An explicit pilot of a task tagged `no-pilot`
 is refused unless forced with `orbit task repilot <id> --force`, or
-`orbit.task.recover` action `repilot` with `force: true`. Tasks tagged
-`no-diff-expected` or its alias `no-diff-needed` are skipped automatically only
-by the `task_pilot` routine; explicit CLI, dashboard, MCP, decision `re_pilot`,
-edit `repilot: true` and `--approve-proposed` drain requests still pilot them
-without `--force`.
+`orbit.task.recover` action `repilot` with `force: true`.
+
+Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are skipped
+automatically only by the `task_pilot` routine; explicit CLI, dashboard, MCP,
+decision `re_pilot`, edit `repilot: true` and `--approve-proposed` drain
+requests still pilot them without `--force`.
 
 The routine queues a later pilot only when a certified description or
 acceptance-criteria edit stales the applied assessment of a proposed or backlog

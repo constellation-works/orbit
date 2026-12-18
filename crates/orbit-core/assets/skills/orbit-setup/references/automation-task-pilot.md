@@ -46,14 +46,17 @@ scheduled pilot off proposals no human has seen. Unknown keys and an empty
 The predicate selects eligible never-assessed tasks for their first automatic
 assessment. It is also part of the material fingerprint checked during
 preparation and apply, but changing it queues no new assessment for a task with
-an applied assessment. The default predicate keeps fingerprints accepted before
-the block existed, and excluding `no-diff-expected` (plus its alias
-`no-diff-needed`) is scoped strictly to the `task_pilot` routine and its
-downstream preparation: explicit manual (`orbit task repilot <id>`, `orbit run
-task-pilot`), dashboard, MCP, decision `re_pilot`, edit (`repilot: true`),
-creation and drain/sweep child requests ignore that exclusion and pilot
-`no-diff-expected` / `no-diff-needed` tasks without `--force` (while `no-pilot`
-still refuses any unforced request).
+an applied assessment.
+
+The default predicate keeps fingerprints accepted before the block existed.
+Excluding `no-diff-expected` (plus its alias `no-diff-needed`) is scoped
+strictly to the `task_pilot` routine and its downstream preparation.
+
+Explicit manual (`orbit task repilot <id>`, `orbit run task-pilot`),
+dashboard, MCP, decision `re_pilot`, edit (`repilot: true`), creation and
+drain/sweep child requests ignore that exclusion and pilot `no-diff-expected`
+/ `no-diff-needed` tasks without `--force` (while `no-pilot` still refuses any
+unforced request).
 
 An active pilot holds its tasks across routines, drains, manual runs and
 targeted CI-sweep pilots, from the reservation its prepare step writes until the

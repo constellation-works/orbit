@@ -23,6 +23,7 @@ use super::freshness::apply_explicit_pilot_assessment;
 use super::*;
 
 const ROUTINE_SKIP_TAGS: [&str; 3] = ["no-diff-expected", "no-diff-needed", "no-pilot"];
+
 const NO_DIFF_TAGS: [&str; 2] = ["no-diff-expected", "no-diff-needed"];
 
 fn tag(workspace: &Workspace, task: &Task, tag: &str) {
@@ -236,7 +237,8 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
         assert_eq!(prepared["excluded"], json!([]), "{prepared}");
         apply_verified_no_diff_result(&workspace, &prepared, &stored_task);
 
-        // Replay of the answered request fails closed with RequestSuperseded and submits no second run.
+        // Replay of the answered request fails closed with RequestSuperseded
+        // and submits no second run.
         let replay = task::answer_decision_request_as_human(
             &human,
             &request.id,
