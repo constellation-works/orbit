@@ -525,3 +525,81 @@ fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
         );
     }
 }
+
+#[test]
+fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented decision-lookup miss renders as `{code}: {message}`.
+    let request_not_found = "request_not_found: no decision request `req-abc` in this \
+                             workspace; see `orbit decision list --all` or `orbit.decision` \
+                             with action `list` and `include_closed: true` for valid \
+                             request IDs";
+    let consensus_not_found =
+        "consensus_request_not_found: no decision request `req-abc` on this host";
+    for surface in ["orbit.decision.show", "orbit.decision"] {
+        for refusal in [request_not_found, consensus_not_found] {
+            assert_eq!(
+                classify_failure(surface, AuditEventStatus::Failure, Some(refusal)),
+                FailureClass::Expected,
+                "a documented decision-lookup miss is expected: {surface} {refusal}"
+            );
+        }
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `decision_show` failed: \
+         execution failed: {request_not_found}"
+    );
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched decision-lookup miss is a documented miss even when its audit row has failure status"
+    );
+
+    // An unrelated failure without a lookup-miss code stays unexpected.
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some("database unavailable"),
+        ),
+        FailureClass::Unexpected,
+        "a decision lookup failure without the refusal code must stay unexpected"
+    );
+
+    // A failure that merely quotes a lookup-miss code inside another
+    // failure's text is not the miss.
+    for quoted in [
+        "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+         request_not_found: refresh worker failed",
+        "plugin tool 'locks.refresh' exited with 1: consensus_request_not_found: refresh worker failed",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.decision.show",
+                AuditEventStatus::Failure,
+                Some(quoted)
+            ),
+            FailureClass::Unexpected,
+            "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
+        );
+    }
+
+    // A lookup-miss code quoted only in a generic CLI stderr tail is not the
+    // miss: classification sees the failure text before the tail.
+    let stderr_tail =
+        format!("cli subprocess exited with code 1\nstderr tail:\n{request_not_found}");
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a lookup-miss code quoted in a CLI stderr tail stays unexpected"
+    );
+}
