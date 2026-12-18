@@ -950,7 +950,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),
@@ -1088,7 +1088,7 @@ fn held_warning_report_records_concise_triage_and_preserves_decision() {
     let task = workspace.task("reported held warning");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),
@@ -1181,7 +1181,7 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
         .unwrap();
 
     let triage = task::record_pilot_warning_triage(
-        workspace.runtime.stored(),
+        workspace.runtime.host(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),

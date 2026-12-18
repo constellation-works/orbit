@@ -90,7 +90,7 @@ pub(super) fn block_triage(
         },
     )?;
     let response = task::record_pilot_warning_triage(
-        runtime.stored(),
+        runtime.host(),
         &PilotWarningTriageRequest {
             task_id: id.clone(),
             decision,

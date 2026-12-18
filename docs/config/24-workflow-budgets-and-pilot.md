@@ -192,6 +192,8 @@ These come from the task's latest durable pilot verification, so they remain vis
 
 Approval, leaving proposed, or a clean pilot verification clears them. An ordinary comment or edit alone does not.
 
+When a triage option says approval accepts an unresolved footprint, a human can approve the proposal and record the admission decision in one step. This applies only to the single finding shown on that assessment. Dependencies and `no-drain` remain in force. A new assessment invalidates that choice. If another admission check blocks approval, resolve it or revise the task and request a new pilot.
+
 #### Where the warnings are exposed
 
 Task list and detail JSON and MCP expose the same `pilot_warnings` array of `{kind, text}` entries. CLI readiness uses that source for warning holds. The dashboard drain payload omits per-finding text.

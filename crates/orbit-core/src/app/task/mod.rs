@@ -69,6 +69,7 @@ mod input;
 mod job_name;
 mod job_port;
 mod json;
+mod warning_approval;
 // compat-until: 2026-11-11 (cbece167592f, ORB-15717)
 mod legacy_decision;
 mod lifecycle;
