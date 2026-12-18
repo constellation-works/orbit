@@ -1095,3 +1095,148 @@ fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
         "result warnings must name public tool and ignored field: {body}"
     );
 }
+
+/// [ORB-38647] `orbit.automation.explain` takes `subject`, not `task_id`.
+/// A `task_id` call stays refused under strict validation but names
+/// `subject`, while the documented `definition`/`subject` spelling succeeds.
+/// Earlier `task_id` synonyms keep priority: tools declaring `id`, `task`,
+/// or `linked_task` still suggest those first.
+#[test]
+fn automation_explain_task_id_suggests_subject() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "automation-explain-hint",
+            "--task-prefix",
+            "AEH",
+        ])
+        .assert()
+        .success();
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "automation-explain-hint"])
+        .assert()
+        .success();
+
+    // One task subject and one task-scope condition to explain.
+    let created = tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": "Automation explain fixture",
+                "description": "Verify task_id suggests subject",
+                "complexity": "low",
+                "model": "codex",
+            })
+            .to_string(),
+        ],
+    );
+    let task_id = created["id"].as_str().expect("created task id").to_string();
+
+    tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.auto_task",
+            "--input",
+            &json!({
+                "action": "add",
+                "name": "explain-hint",
+                "description": "condition fixture",
+                "schedule": {"condition": {"scope": "task", "when": "'explain-hint' in task.tags"}},
+                "template": {
+                    "title": "Follow up {{subject.key}}",
+                    "description": "Filed for {{subject.task.title}}",
+                },
+                "dedupe": "always",
+                "model": "codex",
+            })
+            .to_string(),
+        ],
+    );
+
+    // `task_id` is refused, naming `subject`.
+    let input = json!({"definition": "explain-hint", "task_id": task_id.clone()}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.automation.explain",
+            "--input",
+            &input,
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert_eq!(error["did_you_mean"], json!(["subject"]), "{error}");
+    assert_eq!(
+        error["error"], "invalid input: unknown field 'task_id' (did you mean 'subject'?)",
+        "{error}"
+    );
+
+    // The documented spelling succeeds and explains the task subject.
+    let explained = tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.automation.explain",
+            "--input",
+            &json!({"definition": "explain-hint", "subject": task_id.clone()}).to_string(),
+        ],
+    );
+    assert_eq!(explained["subject"]["key"], task_id, "{explained}");
+
+    // Earlier synonyms keep priority over the appended `subject`.
+    for (tool, input, suggestion) in [
+        (
+            "orbit.notice.show",
+            json!({"task_id": task_id.clone()}),
+            "id",
+        ),
+        (
+            "orbit.agents.ci_failures",
+            json!({"task_id": task_id.clone()}),
+            "task",
+        ),
+        (
+            "orbit.notice.list",
+            json!({"task_id": task_id.clone()}),
+            "linked_task",
+        ),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args(["tool", "run", tool, "--input", &input.to_string(), "--json"])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{tool}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        assert_eq!(
+            error["did_you_mean"],
+            json!([suggestion]),
+            "{tool}: {error}"
+        );
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("'task_id'")
+                && message.contains(&format!("did you mean '{suggestion}'")),
+            "{tool} must keep suggesting '{suggestion}' for `task_id`: {message}"
+        );
+    }
+}
