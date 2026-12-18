@@ -345,7 +345,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
     cli_about: "Explicitly request one new pilot assessment",
     cli_help: CliHelp {
         long_about: Some(
-            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged `no-pilot` is refused unless --force is given; `no-diff-expected` and its alias `no-diff-needed` only skip the `task_pilot` routine.",
+            "Request a new pilot assessment for a proposed or backlog task. Editing the description or acceptance criteria can also trigger a re-pilot. Only `no-pilot` requires --force. The `task_pilot` routine skips `no-diff-expected` and its alias `no-diff-needed`.",
         ),
         ..CliHelp::NONE
     },
