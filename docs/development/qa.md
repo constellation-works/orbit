@@ -94,7 +94,7 @@ Confirm every routing check below before running previews, writes, or `--confirm
 | `qa workspace list --format json` | Only `manual-qa` under `$QA_REPO`; no live workspace identity |
 | `qa host list --format json` | Succeeds without missing `[machine]` identity |
 
-Preview any destructive command first, then confirm it with the same `qa …` wrapper. Stderr warnings such as `"no actor identity resolved"` are expected in a cleared environment.
+Preview any destructive command first, then confirm it with the same `qa …` wrapper. In a cleared environment, the `"no actor identity resolved"` warning is expected and stays out of stderr; it is kept in the JSONL tracing feed (`~/.orbit/state/logs/orbit.jsonl`) and shows on stderr with `RUST_LOG=orbit.core.actor=warn`.
 
 ### Why the setup uses `QA_CWD`, `--root` and `.orbit/tmp`
 
