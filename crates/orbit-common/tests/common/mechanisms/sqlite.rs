@@ -641,7 +641,14 @@ fn inspecting_a_directory_the_identity_cannot_write_creates_no_sidecars() {
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
         .expect("restore directory");
     if privileged {
-        // A privileged identity can write anywhere; nothing to assert.
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"SKIP: the current identity can write the restricted directory\n",
+        );
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must exercise the restricted-directory test"
+        );
         return;
     }
     assert_eq!(result.expect("inspection open"), 7);

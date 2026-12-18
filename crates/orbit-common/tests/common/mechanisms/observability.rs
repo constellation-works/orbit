@@ -12,6 +12,14 @@ use crate::{debug_string_body, json_string_body};
 
 #[test]
 fn tracing_debug_field_redacts_secret_with_backslash_and_quote() {
+    crate::run_isolated_test(
+        "observability::tracing_debug_field_redacts_secret_with_backslash_and_quote_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn tracing_debug_field_redacts_secret_with_backslash_and_quote_child() {
     // [ORB-14120] A tracing `?` field is Debug-escaped before redaction. The
     // trailing BEL makes that body differ from the JSON-string body, so
     // collecting only the JSON form would leave the password in the event.

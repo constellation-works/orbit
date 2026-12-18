@@ -217,24 +217,46 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     );
 }
 
-/// Only root can hand a file to another user, so the foreign-owner refusal is
-/// exercised when the suite runs as root and is otherwise unreachable here.
+/// Test-support simulates a different effective uid; without it the real
+/// foreign-owner fixture needs a privileged identity.
 #[cfg(unix)]
 #[test]
 fn a_secret_file_owned_by_another_user_is_refused() {
-    // SAFETY: `geteuid` has no preconditions and cannot fail.
-    if unsafe { libc::geteuid() } != 0 {
-        return;
-    }
     let dir = tempfile::tempdir().unwrap();
     let path = secret_file(dir.path(), "sk-secret-value\n", 0o600);
-    let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-    // SAFETY: `c_path` is a valid NUL-terminated path for the call's duration.
-    assert_eq!(unsafe { libc::chown(c_path.as_ptr(), 65534, 65534) }, 0);
-    assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err(),
-        SecretFileError::ForeignOwner
-    );
+    let env = orbit_common::Env::default();
+    let read = || read_secret_file(&env, path.to_str().unwrap());
+    assert_eq!(read().unwrap(), "sk-secret-value");
+
+    #[cfg(feature = "test-support")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = std::fs::metadata(&path).unwrap().uid();
+        let result = orbit_common::security::operator_env::with_test_effective_uid(
+            owner.wrapping_add(1),
+            read,
+        );
+        assert_eq!(result.unwrap_err(), SecretFileError::ForeignOwner);
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"SKIP: foreign-owner fixture requires root or test-support\n",
+            );
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "CI must exercise foreign-owner refusal"
+            );
+            return;
+        }
+        let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: c_path is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::chown(c_path.as_ptr(), 65534, 65534) }, 0);
+        assert_eq!(read().unwrap_err(), SecretFileError::ForeignOwner);
+    }
 }
 
 #[cfg(unix)]
@@ -242,9 +264,9 @@ fn a_secret_file_owned_by_another_user_is_refused() {
 fn a_tilde_secret_path_expands_to_the_home_directory() {
     let home = tempfile::tempdir().unwrap();
     secret_file(home.path(), "sk-home-value\n", 0o600);
-    let _env = scoped([("HOME", Some(home.path().to_str().unwrap()))]);
+    let env = orbit_common::Env::from_vars([("HOME", home.path().to_str().unwrap())]);
     assert_eq!(
-        read_secret_file(&orbit_common::Env::capture(), "~/credits-key").unwrap(),
+        read_secret_file(&env, "~/credits-key").unwrap(),
         "sk-home-value"
     );
 }
@@ -341,6 +363,14 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
 /// reply corruption incident without exempting session credentials.
 #[test]
 fn env_redaction_preserves_session_metadata_and_small_counters() {
+    crate::run_isolated_test(
+        "security::env_redaction_preserves_session_metadata_and_small_counters_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn env_redaction_preserves_session_metadata_and_small_counters_child() {
     for name in [
         "XDG_SESSION_ID",
         "XDG_SESSION_TYPE",
@@ -1081,6 +1111,14 @@ fn redact_all_masks_lease_listener_tokens_in_captured_output() {
 
 #[test]
 fn genuine_credential_all_letter_secret_still_redacted_alongside_git_author_name() {
+    crate::run_isolated_test(
+        "security::genuine_credential_all_letter_secret_still_redacted_alongside_git_author_name_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn genuine_credential_all_letter_secret_still_redacted_alongside_git_author_name_child() {
     // [DANI-10514] Pins that the GIT_AUTHOR_NAME / false / null carve-outs
     // don't regress the DANI-10471 fix: an all-letter secret in a
     // genuine credential variable must still be scrubbed.
@@ -1249,6 +1287,15 @@ fn escaped_quotes_in_authorization_and_aws_secret_json_values_redact_completely(
 #[cfg(unix)]
 #[test]
 fn home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_siblings() {
+    crate::run_isolated_test(
+        "security::home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_siblings_child",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_siblings_child() {
     let _env = scoped([("HOME", Some("/home/alice/")), ("USERPROFILE", None)]);
     for (input, expected) in [
         ("/home/alice/foo", "~/foo"),
@@ -1273,6 +1320,13 @@ fn home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_sibl
 #[cfg(unix)]
 #[test]
 fn home_dir_redaction_ignores_a_root_home() {
+    crate::run_isolated_test("security::home_dir_redaction_ignores_a_root_home_child");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn home_dir_redaction_ignores_a_root_home_child() {
     let _env = scoped([("HOME", Some("/")), ("USERPROFILE", None)]);
     assert_eq!(redact_home_dir("/etc/hosts"), "/etc/hosts");
 }

@@ -163,10 +163,33 @@ fn secret_file_permissions(metadata: &std::fs::Metadata) -> Result<(), SecretFil
         return Err(SecretFileError::Shared { mode });
     }
     // SAFETY: `geteuid` has no preconditions and cannot fail.
-    if metadata.uid() != unsafe { libc::geteuid() } {
+    let uid = unsafe { libc::geteuid() };
+    #[cfg(feature = "test-support")]
+    let uid = TEST_EFFECTIVE_UID.with(|value| value.get().unwrap_or(uid));
+    if metadata.uid() != uid {
         return Err(SecretFileError::ForeignOwner);
     }
     Ok(())
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+thread_local! {
+    static TEST_EFFECTIVE_UID: std::cell::Cell<Option<libc::uid_t>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run an ownership check with a simulated effective uid on the current thread.
+#[cfg(all(unix, feature = "test-support"))]
+pub fn with_test_effective_uid<T>(uid: libc::uid_t, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Option<libc::uid_t>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_EFFECTIVE_UID.with(|value| value.set(self.0));
+        }
+    }
+    let previous = TEST_EFFECTIVE_UID.with(|value| value.replace(Some(uid)));
+    let _restore = Restore(previous);
+    operation()
 }
 
 #[cfg(not(unix))]

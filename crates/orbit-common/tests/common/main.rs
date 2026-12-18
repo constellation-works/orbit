@@ -1,9 +1,9 @@
 //! Orbit-common integration coverage in one area binary.
 //!
 //! Filesystem, process, generation and test-environment cases share this
-//! target. None of them installs a signal handler or mutates the process
-//! environment outside `orbit_common::test_env`, so a separate binary is
-//! not warranted. One load-time scrub covers the process.
+//! target. Tests that mutate the process environment run as isolated
+//! re-executed children; the scoped writer lock alone does not isolate readers.
+//! One load-time scrub covers the process.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, missing_docs)]
 
@@ -717,4 +717,13 @@ fn debug_string_body(value: &str) -> String {
         .and_then(|body| body.strip_suffix('"'))
         .expect("debug quotes")
         .to_string()
+}
+
+/// Re-execute exactly one ignored test in a process isolated from sibling tests.
+fn run_isolated_test(test: &str) {
+    let dir = tempfile::tempdir().expect("child output directory");
+    let mut command = Command::new(std::env::current_exe().expect("test executable"));
+    command.args(["--exact", test, "--ignored", "--nocapture"]);
+    let output = run_child_test(&mut command, test, dir.path());
+    assert_child_test_passed(test, output.status, &output.stdout, &output.stderr);
 }

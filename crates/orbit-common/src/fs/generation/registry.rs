@@ -189,6 +189,14 @@ pub struct PendingSwitch {
     pub refresh: bool,
 }
 
+// The integration regression observes the lock at the instant the pending
+// claim starts dropping. The hook is local to the upgrader thread.
+#[cfg(feature = "test-support")]
+thread_local! {
+    static PENDING_DROP_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The waiter's hold on the pending record. Dropping it clears the switch.
 pub(super) struct PendingClaim {
     file: File,
@@ -196,6 +204,10 @@ pub(super) struct PendingClaim {
 
 impl Drop for PendingClaim {
     fn drop(&mut self) {
+        #[cfg(feature = "test-support")]
+        if let Some(hook) = PENDING_DROP_HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
         let _ = self.file.set_len(0);
         let _ = crate::fs::io::sync_file_data(&self.file);
         let _ = FileExt::unlock(&self.file);
@@ -604,4 +616,16 @@ pub(super) fn observe_pending_switch(root: &Path) -> Result<Option<PendingSwitch
     read_record(&mut file).map(Some).ok_or_else(|| {
         "a waiting upgrade holds the pending record but it cannot be read".to_string()
     })
+}
+
+/// Set a one-shot callback on this thread before the pending claim is cleared.
+#[cfg(feature = "test-support")]
+pub fn on_pending_claim_drop(hook: impl FnOnce() + 'static) {
+    PENDING_DROP_HOOK.with(|slot| {
+        assert!(
+            slot.borrow().is_none(),
+            "pending claim hook already installed"
+        );
+        *slot.borrow_mut() = Some(Box::new(hook));
+    });
 }

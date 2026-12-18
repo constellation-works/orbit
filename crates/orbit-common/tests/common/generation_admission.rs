@@ -1352,13 +1352,17 @@ fn clock_hold_json_escaped_refusal_stays_within_1024_bytes_and_round_trips() {
     let on_disk_len = std::fs::metadata(&hold_path)
         .expect("clock hold file exists")
         .len();
-    assert!(on_disk_len <= 1024, "long digest hold took {on_disk_len} bytes");
+    assert!(
+        on_disk_len <= 1024,
+        "long digest hold took {on_disk_len} bytes"
+    );
     let decoded = clock_generation_hold(root)
         .expect("decode long digest hold")
         .expect("hold present");
     assert_eq!(decoded, recorded);
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn quiesce_clears_pending_switch_before_admission_reopens() {
     let root = tempfile::tempdir().expect("authority");
@@ -1373,11 +1377,21 @@ fn quiesce_clears_pending_switch_before_admission_reopens() {
         Access::Write,
     )
     .expect("v10 writer holds the authority");
-
+    let (observed_tx, observed_rx) = std::sync::mpsc::channel();
     let upgrader = std::thread::spawn({
         let root = root.clone();
         let newer = newer.clone();
         move || {
+            let probe_root = root.clone();
+            orbit_common::fs::generation::on_pending_claim_drop(move || {
+                let lock = File::open(probe_root.join(".generation-admission.lock"))
+                    .expect("admission lock");
+                let pending = pending_switch(&probe_root).is_some();
+                let attempt = FileExt::try_lock_shared(&lock);
+                observed_tx
+                    .send((pending, attempt.map_err(|error| error.kind())))
+                    .expect("observer is alive");
+            });
             join_within(
                 &root,
                 &digest(12),
@@ -1397,34 +1411,24 @@ fn quiesce_clears_pending_switch_before_admission_reopens() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-
-    let target_waiter = std::thread::spawn({
-        let root = root.clone();
-        let newer = newer.clone();
-        move || {
-            join_within(
-                &root,
-                &digest(12),
-                &newer,
-                Access::ReadOnly,
-                Duration::from_secs(30),
-                || Ok(10),
-            )
-            .map_err(|error| error.to_string())
-        }
-    });
-
     drop(live);
     let upgraded = upgrader
         .join()
         .expect("upgrader thread")
         .expect("upgrader takes over once live yields");
-    let waited = target_waiter
-        .join()
-        .expect("target waiter thread")
-        .expect("target waiter joins without seeing a stale pending switch");
+    let (pending, admission) = observed_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("claim drop observed");
+    assert!(
+        pending,
+        "the probe must run before the pending claim is cleared"
+    );
+    assert_eq!(
+        admission,
+        Err(std::io::ErrorKind::WouldBlock),
+        "admission must remain locked while the claim exists"
+    );
     assert!(pending_switch(&root).is_none());
-
     let nested_digest = digest(12);
     let nested = GenerationGuard::join(
         &root,
@@ -1440,6 +1444,5 @@ fn quiesce_clears_pending_switch_before_admission_reopens() {
         || Ok(10),
     )
     .expect("in_activity command is admitted immediately after quiesce");
-
-    drop((nested, waited, upgraded));
+    drop((nested, upgraded));
 }
