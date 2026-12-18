@@ -2087,8 +2087,9 @@ fn brief_reconstruction_scenarios() {
         brief["continuity"] == "rebuilt"
             && brief["conversation_ref"].is_null()
             && brief["mandate"]["goal"] == "Deliver the remaining scribe v2 slices"
-            && brief["standing_goals"]["exit_criteria"]
+            && brief["mandate"]["exit_criteria"]
                 == json!(["Every scribe-v2 task is done or rejected"])
+            && brief.get("standing_goals").is_none()
             && brief["authority"]["rights"] == json!(["dispatch", "promote"])
     );
 
