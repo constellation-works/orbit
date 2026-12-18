@@ -3,7 +3,9 @@
 # Scheduled and other zero-input runs leave discovery entirely to
 # `prepare_task_pilot`: automatic mode (task_ids empty) discovers only
 # proposed/backlog tasks in the active workspace with empty context_files or
-# unassessed complexity, excluding no-diff tasks. A task whose description or
+# unassessed complexity, excluding tasks tagged `no-pilot`. Only the
+# `task_pilot` routine additionally excludes `no-diff-expected` and its alias
+# `no-diff-needed`; a zero-input non-routine run pilots those tags. A task whose description or
 # acceptance criteria changed after its applied assessment is discovered
 # again for a fresh pilot, unless a live execution claim holds it or a
 # repilot already failed against unchanged requirements. Apply records failed
