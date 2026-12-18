@@ -66,8 +66,8 @@ Several differ from the built-in defaults listed under
   Muse appends `muse-spark` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
-  and omits a pool left empty, except `final_recovery`, which it writes as
-  `[]` (final recovery off). It does not write `sweep_tasks` or
+  and omits a pool left empty, except `final_recovery`, which it writes as `[]`
+  (final recovery off) when empty. It does not write `sweep_tasks` or
   `pilot_warning_triage`.
 
   | Purpose | Members |
@@ -404,7 +404,7 @@ The rules for these keys are in
 
 | Key | Type, default and purpose |
 |---|---|
-| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER`<br>Environment variables passed to agent subprocesses; your list replaces the default. See [Provider credentials](#provider-credentials). |
+| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER` (plus `__CF_USER_TEXT_ENCODING` on macOS)<br>Environment variables passed to agent subprocesses; your list replaces the default. See [Provider credentials](#provider-credentials). |
 | `execution.env.login_auth` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Providers (`claude`, `codex`) whose agents sign in through the CLI's own login, so their unset credential variables are not reported. |
 | `execution.codex.sandbox` | string · **Default:** `workspace-write`<br>Codex sandbox mode: `read-only`, `workspace-write` or `danger-full-access`. |
 | `execution.codex.approval_policy` | **Advanced.** string · **Default:** Unset<br>Codex approval policy: `untrusted`, `on-request` or `never`. |
