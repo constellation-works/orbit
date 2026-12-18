@@ -131,12 +131,10 @@ Run setup from here on **inside the distribution, as the Linux user that will ru
    sudo apt-get update && sudo apt-get install -y git curl ca-certificates   # Debian/Ubuntu; use your distro's manager otherwise
    ```
 
-2. Install Orbit with one method, just as on Linux (see the [README quick start](../../README.md#quick-start)):
+2. Install Orbit inside the distribution via npm, just as on Linux (see the [README quick start](../../README.md#quick-start); the `constellation-works/tap/orbit` Homebrew formula supports macOS only and refuses Linux):
 
    ```bash
-   npm install -g @orbit-tools/cli     # needs Node 18+ installed inside the distro
-   # or, when Homebrew is the chosen package manager:
-   brew install constellation-works/tap/orbit
+   npm install -g @orbit-tools/cli     # needs Node 18+ on Linux x64 or arm64 inside the distro
    ```
 
 3. Install and sign in to at least one agent CLI **inside the distribution** using its Linux instructions. Run `gh auth login` too if you want pull requests. A provider signed in on Windows is a separate installation with different credentials; Orbit cannot use it.
