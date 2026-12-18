@@ -16,7 +16,7 @@ impl JobAutoTaskPort for JobPort<'_> {
         yaml: &str,
         now: DateTime<Utc>,
     ) -> Result<(), OrbitError> {
-        super::job_step::freeze_auto_task_run(self.0.stored(), run_id, yaml, now)
+        super::step::freeze_auto_task_run(self.0.stored(), run_id, yaml, now)
     }
 
     fn step_bound_start_hold(
@@ -24,6 +24,6 @@ impl JobAutoTaskPort for JobPort<'_> {
         task: &Task,
         history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     ) -> Option<String> {
-        super::job_step::step_bound_admission_hold(self.0, task, history)
+        super::step::step_bound_admission_hold(self.0, task, history)
     }
 }
