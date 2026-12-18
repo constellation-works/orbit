@@ -19,7 +19,7 @@ use orbit_tools::plugin::{
 };
 use orbit_types::plugin::{
     PLUGIN_BUILD_CONSENT_FLAG, PluginBuildConsent, PluginBuildProgram, PluginBuildRecord,
-    git_commit_source, parse_archive_digest,
+    RenderedShellArg, git_commit_source, parse_archive_digest, render_shell_arg,
 };
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -105,15 +105,25 @@ pub(super) fn prepare_build(
         &forbidden,
     )?;
     if !allow_build {
+        let consent_commands = match render_shell_arg(&plan.source) {
+            RenderedShellArg::Quoted(quoted_source) => format!(
+                "To consent to exactly this build, run:\n  orbit plugin add {quoted_source} \
+                 {PLUGIN_BUILD_CONSENT_FLAG}\n(or `orbit plugin upgrade {name} {quoted_source} \
+                 {PLUGIN_BUILD_CONSENT_FLAG}` for an installed plugin)"
+            ),
+            RenderedShellArg::Separated(escaped_source) => format!(
+                "Source contains terminal control characters ({escaped_source}), so it is shown \
+                 separately from the command. To consent to exactly this build, pass the source \
+                 literally to:\n  orbit plugin add <source> {PLUGIN_BUILD_CONSENT_FLAG}\n(or \
+                 `orbit plugin upgrade {name} <source> {PLUGIN_BUILD_CONSENT_FLAG}` for an \
+                 installed plugin)"
+            ),
+        };
         return Err(OrbitError::PluginBuildConsentRequired(format!(
             "plugin '{name}' builds from source at install time, which runs code from this \
              repository on this host. Nothing was built or installed. The build plan:\n{}\n\
-             To consent to exactly this build, run:\n  orbit plugin add {} {PLUGIN_BUILD_CONSENT_FLAG}\n\
-             (or `orbit plugin upgrade {name} {} {PLUGIN_BUILD_CONSENT_FLAG}` for an installed \
-             plugin)",
+             {consent_commands}",
             plan.render(),
-            plan.source,
-            plan.source
         )));
     }
     if let Some(reason) = unattended_reason(&global_root, env) {

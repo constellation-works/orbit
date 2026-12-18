@@ -10,7 +10,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
-use orbit_types::plugin::{InstalledPlugin, PluginBuildRecord, is_valid_namespace};
+use orbit_types::plugin::{
+    InstalledPlugin, PluginBuildRecord, RenderedShellArg, is_valid_namespace, render_shell_arg,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -110,13 +112,19 @@ pub fn verify_build_record(global_root: &Path, installed: &InstalledPlugin) -> R
             ));
         }
     };
-    let remedy = format!(
-        "reinstall it with `orbit plugin upgrade {name} {} --allow-build`",
-        installed
-            .build
-            .as_ref()
-            .map_or(installed.source.as_str(), |build| build.source.as_str())
-    );
+    let raw_source = installed
+        .build
+        .as_ref()
+        .map_or(installed.source.as_str(), |build| build.source.as_str());
+    let remedy = match render_shell_arg(raw_source) {
+        RenderedShellArg::Quoted(quoted_source) => {
+            format!("reinstall it with `orbit plugin upgrade {name} {quoted_source} --allow-build`")
+        }
+        RenderedShellArg::Separated(escaped_source) => format!(
+            "reinstall it with `orbit plugin upgrade {name} <source> --allow-build` (recorded \
+             source contains terminal control characters: {escaped_source})"
+        ),
+    };
     match (&installed.build, witness) {
         (None, None) => Ok(()),
         (Some(record), Some(Some(witnessed))) if *record == witnessed => Ok(()),

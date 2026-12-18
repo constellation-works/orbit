@@ -460,11 +460,258 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
     }
 }
 
+fn extract_backtick_command<'a>(message: &'a str, prefix: &str) -> &'a str {
+    let start = message
+        .find(prefix)
+        .unwrap_or_else(|| panic!("expected `{prefix}` in message: {message}"));
+    let rest = &message[start..];
+    let end = rest
+        .find('`')
+        .unwrap_or_else(|| panic!("expected closing backtick in message: {message}"));
+    &rest[..end]
+}
+
+#[cfg(unix)]
+fn assert_shell_command_passes_literal_args(
+    parent: &Path,
+    command: &str,
+    expected_args: &[&str],
+    forbidden_marker: &Path,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir_in(parent).unwrap();
+    let capture = temp.path().join("argv");
+    let fake_orbit = temp.path().join("orbit");
+    std::fs::write(
+        &fake_orbit,
+        "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > \"$ORBIT_TEST_CAPTURE\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_orbit, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let path_env = format!("{}:/bin:/usr/bin", temp.path().display());
+    let output = std::process::Command::new("sh")
+        .args(["-c", command])
+        .env("PATH", path_env)
+        .env("ORBIT_TEST_CAPTURE", &capture)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "rendered command `{command}` failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !forbidden_marker.exists(),
+        "shell metacharacters executed side effect via `{command}`"
+    );
+    let captured = std::fs::read_to_string(&capture).unwrap();
+    let actual_args: Vec<&str> = captured.lines().collect();
+    assert_eq!(actual_args, expected_args, "command: {command}");
+}
+
+fn archive_digest_drift_doctor_quotes_metacharacters_and_neutralizes_controls() {
+    let fixture = SkillPluginFixture::new();
+    let source = fixture.source("1.0.0", &[]);
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions::default(),
+    )
+    .unwrap();
+    let pins_path = fixture.runtime.base().shared_root().join("plugins.yaml");
+    let expected_digest = "a".repeat(64);
+    let marker = fixture.root.path().join("archive-pwned");
+
+    // 1. Crafted URL with shell metacharacters when install records no archive_digest.
+    let crafted_url = format!(
+        "https://example.com/guide.tar.gz?x=$(touch {});'q'",
+        marker.display()
+    );
+    std::fs::write(
+        &pins_path,
+        format!(
+            "schemaVersion: 1\nplugins:\n  - name: guide\n    source: \"{crafted_url}\"\n    \
+             digest: \"sha256:{expected_digest}\"\n"
+        ),
+    )
+    .unwrap();
+    let rows = plugin_doctor(fixture.runtime.host()).unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row.plugin == "guide" && row.message.contains("reinstall it with"))
+        .unwrap_or_else(|| panic!("expected archive drift row: {rows:?}"));
+    #[cfg(unix)]
+    assert_shell_command_passes_literal_args(
+        fixture.root.path(),
+        extract_backtick_command(&row.message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "guide",
+            &crafted_url,
+            "--digest",
+            &format!("sha256:{expected_digest}"),
+        ],
+        &marker,
+    );
+
+    // 2. Crafted URL when install records a different archive_digest.
+    let actual_digest = "b".repeat(64);
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let mut installed = store
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("guide"))
+        .unwrap()
+        .unwrap();
+    installed.archive_digest = Some(actual_digest);
+    store.write(|tx| tx.plugin().put(&installed)).unwrap();
+
+    let rows = plugin_doctor(fixture.runtime.host()).unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row.plugin == "guide" && row.message.contains("now names sha256:"))
+        .unwrap_or_else(|| panic!("expected archive digest mismatch row: {rows:?}"));
+    #[cfg(unix)]
+    assert_shell_command_passes_literal_args(
+        fixture.root.path(),
+        extract_backtick_command(&row.message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "guide",
+            &crafted_url,
+            "--digest",
+            &format!("sha256:{expected_digest}"),
+        ],
+        &marker,
+    );
+
+    // 3. Ordinary archive URL continues to render a valid runnable command.
+    let ordinary_url = "https://example.com/guide.tar.gz";
+    std::fs::write(
+        &pins_path,
+        format!(
+            "schemaVersion: 1\nplugins:\n  - name: guide\n    source: \"{ordinary_url}\"\n    \
+             digest: \"sha256:{expected_digest}\"\n"
+        ),
+    )
+    .unwrap();
+    let rows = plugin_doctor(fixture.runtime.host()).unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row.plugin == "guide" && row.message.contains("now names sha256:"))
+        .unwrap_or_else(|| panic!("expected ordinary archive drift row: {rows:?}"));
+    #[cfg(unix)]
+    assert_shell_command_passes_literal_args(
+        fixture.root.path(),
+        extract_backtick_command(&row.message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "guide",
+            ordinary_url,
+            "--digest",
+            &format!("sha256:{expected_digest}"),
+        ],
+        &marker,
+    );
+
+    // 4. Control / ESC bytes in pin.source are rejected without emitting raw ESC bytes.
+    std::fs::write(
+        &pins_path,
+        format!(
+            "schemaVersion: 1\nplugins:\n  - name: guide\n    source: \
+             \"https://example.com/guide.tar.gz?x=\\u001b[31mpwn\"\n    digest: \
+             \"sha256:{expected_digest}\"\n"
+        ),
+    )
+    .unwrap();
+    let rows = plugin_doctor(fixture.runtime.host()).unwrap();
+    assert!(
+        rows.iter().any(|row| row.plugin == "pin file"),
+        "expected invalid pin file row: {rows:?}"
+    );
+    for row in &rows {
+        assert!(
+            !row.message.contains('\x1b'),
+            "doctor output must not contain raw ESC bytes: {row:?}"
+        );
+    }
+    let sync_err = sync_plugins(fixture.runtime.host(), false, &[]).unwrap_err();
+    assert!(
+        !sync_err.to_string().contains('\x1b'),
+        "sync error must not contain raw ESC bytes: {sync_err}"
+    );
+}
+
+fn sync_version_drift_and_missing_pin_quote_metacharacters_and_neutralize_controls() {
+    let fixture = SkillPluginFixture::new();
+    let source = fixture.source("1.0.0", &[]);
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions::default(),
+    )
+    .unwrap();
+    let pins_path = fixture.runtime.base().shared_root().join("plugins.yaml");
+    let marker = fixture.root.path().join("sync-pwned");
+    let crafted_source = format!("local-plugin;touch {};$(id);'q'", marker.display());
+    let missing_source = format!(
+        "https://example.com/missing.tar.gz?x=$(touch {});'q'",
+        marker.display()
+    );
+    let missing_digest = "c".repeat(64);
+    std::fs::write(
+        &pins_path,
+        format!(
+            "schemaVersion: 1\nplugins:\n  - name: guide\n    version: \"^2.0.0\"\n    source: \
+             \"{crafted_source}\"\n  - name: missing\n    source: \"{missing_source}\"\n    \
+             digest: \"sha256:{missing_digest}\"\n"
+        ),
+    )
+    .unwrap();
+
+    let outcomes = sync_plugins(fixture.runtime.host(), true, &[]).unwrap();
+    let guide_outcome = outcomes
+        .iter()
+        .find(|outcome| outcome.name == "guide")
+        .unwrap();
+    #[cfg(unix)]
+    assert_shell_command_passes_literal_args(
+        fixture.root.path(),
+        extract_backtick_command(&guide_outcome.message, "orbit plugin add "),
+        &["plugin", "add", &crafted_source],
+        &marker,
+    );
+
+    let reopened = orbit_core::composition::from_roots(
+        &fixture.runtime.base().global_root(),
+        &fixture.runtime.base().shared_root(),
+    )
+    .unwrap();
+    let doctor_rows = plugin_doctor(reopened.host()).unwrap();
+    let missing_row = doctor_rows
+        .iter()
+        .find(|row| row.plugin == "missing")
+        .unwrap_or_else(|| panic!("expected missing pin row: {doctor_rows:?}"));
+    #[cfg(unix)]
+    assert_shell_command_passes_literal_args(
+        fixture.root.path(),
+        extract_backtick_command(&missing_row.message, "orbit plugin add "),
+        &["plugin", "add", &missing_source],
+        &marker,
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins_scenarios,
     linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins,
     linked_worktree_doctor_reports_faulty_routine_in_shared_catalog,
     enabled_upgrade_reconciles_dropped_and_renamed_skills,
-    doctor_reports_dangling_skill_links_across_namespace_versions
+    doctor_reports_dangling_skill_links_across_namespace_versions,
+    archive_digest_drift_doctor_quotes_metacharacters_and_neutralizes_controls,
+    sync_version_drift_and_missing_pin_quote_metacharacters_and_neutralize_controls
 );
