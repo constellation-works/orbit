@@ -1,5 +1,6 @@
 //! Git worktree inventory, including the legacy line-delimited format.
 
+use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -11,8 +12,9 @@ use crate::OrbitError;
 pub struct GitWorktreePorcelainRecord {
     /// Exact filesystem path reported by Git for this worktree.
     pub path: PathBuf,
-    /// Checked-out branch ref (for example `refs/heads/main`), when not detached or bare.
-    pub branch: Option<String>,
+    /// Exact checked-out branch ref bytes (for example `refs/heads/main`). Unix
+    /// refnames may hold non-UTF-8 bytes. `None` when the worktree is detached or bare.
+    pub branch: Option<OsString>,
     /// Whether Git marks this worktree as locked (with or without a reason).
     pub locked: bool,
 }
@@ -193,11 +195,10 @@ pub fn decode_legacy_worktree_porcelain(
         let mut branch = None;
         if let Some(line) = entry.get(i) {
             if let Some(value) = line.strip_prefix(b"branch ") {
-                let value = std::str::from_utf8(value).map_err(|_| invalid())?;
-                if !value.starts_with("refs/heads/") || value.len() == "refs/heads/".len() {
+                if !value.starts_with(b"refs/heads/") || value.len() == "refs/heads/".len() {
                     return Err(invalid());
                 }
-                branch = Some(value.to_string());
+                branch = Some(worktree_branch_from_bytes(value)?);
                 i += 1;
             } else if *line == b"detached" {
                 i += 1;
@@ -231,11 +232,11 @@ pub fn decode_legacy_worktree_porcelain(
 /// Decode Git's NUL-delimited `git worktree list --porcelain -z` output.
 ///
 /// Every field ends in NUL and an empty field closes a record. A `worktree`
-/// field opens a record; `branch` records its branch ref and `locked` or
-/// `locked <reason>` marks it locked (the reason may hold spaces and
-/// newlines). Other attributes are ignored. A listing that cannot be read
-/// exactly (an attribute outside any entry, an empty path, a path that is not
-/// representable, or a missing NUL terminator) fails with
+/// field opens a record; `branch` records its branch ref with its exact bytes
+/// and `locked` or `locked <reason>` marks it locked (the reason may hold spaces
+/// and newlines). Other attributes are ignored. A listing that cannot be read
+/// exactly (an attribute outside any entry, an empty path, a path or branch
+/// that is not representable, or a missing NUL terminator) fails with
 /// [`OrbitError::Execution`].
 pub fn decode_worktree_porcelain(
     bytes: &[u8],
@@ -267,7 +268,7 @@ pub fn decode_worktree_porcelain(
             });
         } else if let Some(record) = &mut current {
             if let Some(branch) = field.strip_prefix(b"branch ") {
-                record.branch = std::str::from_utf8(branch).ok().map(str::to_string);
+                record.branch = Some(worktree_branch_from_bytes(branch)?);
             } else if field == b"locked" || field.starts_with(b"locked ") {
                 record.locked = true;
             }
@@ -295,5 +296,22 @@ fn worktree_path_from_bytes(bytes: &[u8]) -> Result<PathBuf, OrbitError> {
             OrbitError::Execution(format!(
                 "git listed a worktree path that is not Unicode: {error}"
             ))
+        })
+}
+
+/// Keep a checked-out branch ref exactly as Git wrote it. Unix refnames may be
+/// non-UTF-8, so the bytes are kept rather than lossily converted or dropped.
+#[cfg(unix)]
+fn worktree_branch_from_bytes(bytes: &[u8]) -> Result<OsString, OrbitError> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(OsString::from_vec(bytes.to_vec()))
+}
+
+#[cfg(not(unix))]
+fn worktree_branch_from_bytes(bytes: &[u8]) -> Result<OsString, OrbitError> {
+    std::str::from_utf8(bytes)
+        .map(OsString::from)
+        .map_err(|error| {
+            OrbitError::Execution(format!("git listed a branch that is not Unicode: {error}"))
         })
 }

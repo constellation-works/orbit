@@ -20,6 +20,7 @@
 //! renamed aside, because `origin` does not keep its commits.
 
 use orbit_common::OrbitError;
+use std::ffi::OsStr;
 use std::path::Path;
 
 use super::Candidate;
@@ -194,7 +195,7 @@ fn held_by_worktree(
 ) -> Result<bool, OrbitError> {
     Ok(git_worktrees(process_env, workspace_path)?
         .iter()
-        .any(|record| record.branch.as_deref() == Some(local_ref)))
+        .any(|record| record.branch.as_deref() == Some(OsStr::new(local_ref))))
 }
 
 /// Run a branch rename; `Some` is why Git refused it.

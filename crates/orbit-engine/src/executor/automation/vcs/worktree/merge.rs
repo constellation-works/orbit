@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::git::decode_worktree_porcelain;
 use orbit_types::task::{Task, requires_security_state_review};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::resolve_shared_worktree_path;
@@ -328,7 +329,7 @@ pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
     let expected_branch = format!("refs/heads/{base}");
     Ok(decode_worktree_porcelain(&listing)?
         .into_iter()
-        .find(|record| record.branch.as_deref() == Some(expected_branch.as_str()))
+        .find(|record| record.branch.as_deref() == Some(OsStr::new(expected_branch.as_str())))
         .map(|record| record.path))
 }
 

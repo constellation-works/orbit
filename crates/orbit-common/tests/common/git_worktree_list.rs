@@ -5,6 +5,7 @@
 #[test]
 fn worktree_porcelain_decoder_handles_newlines_and_refuses_malformed_input() {
     use orbit_common::fs::git::{GitWorktreePorcelainRecord, decode_worktree_porcelain};
+    use std::ffi::OsString;
 
     let newline_listing = [
         b"worktree /tmp/repo/line\nbreak\0".as_slice(),
@@ -17,7 +18,7 @@ fn worktree_porcelain_decoder_handles_newlines_and_refuses_malformed_input() {
         decode_worktree_porcelain(&newline_listing).expect("valid NUL-delimited listing"),
         vec![GitWorktreePorcelainRecord {
             path: PathBuf::from("/tmp/repo/line\nbreak"),
-            branch: Some("refs/heads/feature/newline".to_string()),
+            branch: Some(OsString::from("refs/heads/feature/newline")),
             locked: true,
         }]
     );
@@ -44,6 +45,7 @@ fn worktree_porcelain_decoder_handles_newlines_and_refuses_malformed_input() {
 #[test]
 fn worktree_inventory_retries_legacy_output_and_refuses_ambiguous_paths() {
     use orbit_common::fs::git::list_worktrees_with;
+    use std::ffi::OsStr;
 
     let common = tempfile::tempdir().unwrap();
     let common_answer = format!("{}\n", common.path().display()).into_bytes();
@@ -66,7 +68,10 @@ fn worktree_inventory_retries_legacy_output_and_refuses_ambiguous_paths() {
     })
     .expect("legacy worktree list");
     assert_eq!(calls, 3);
-    assert_eq!(records[0].branch.as_deref(), Some("refs/heads/main"));
+    assert_eq!(
+        records[0].branch.as_deref(),
+        Some(OsStr::new("refs/heads/main"))
+    );
     assert_eq!(records[1].path, PathBuf::from("/repo/linked"));
 
     let err = list_worktrees_with(|args| {
@@ -195,4 +200,109 @@ fn worktree_inventory_preserves_newline_path_with_modern_git() {
     ]);
     let records = list_worktrees(&orbit_common::Env::capture(), &repo).unwrap();
     assert!(records.iter().any(|record| record.path == linked));
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_porcelain_decoder_keeps_non_utf8_branch_identity() {
+    use orbit_common::fs::git::decode_worktree_porcelain;
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+
+    let listing = [
+        b"worktree /repo\0HEAD 0123456789012345678901234567890123456789\0branch refs/heads/main\0\0"
+            .as_slice(),
+        b"worktree /repo/fixture\0HEAD 0123456789012345678901234567890123456789\0branch refs/heads/fixture-\xff\0locked\0\0",
+        b"worktree /repo/detached\0HEAD 0123456789012345678901234567890123456789\0detached\0\0",
+        b"worktree /repo/bare.git\0bare\0\0",
+    ]
+    .concat();
+    let records = decode_worktree_porcelain(&listing).expect("valid NUL-delimited listing");
+    assert_eq!(records.len(), 4);
+    assert_eq!(
+        records[0].branch.as_deref(),
+        Some(OsStr::new("refs/heads/main"))
+    );
+    assert_eq!(records[1].path, PathBuf::from("/repo/fixture"));
+    assert_eq!(
+        records[1].branch,
+        Some(OsString::from_vec(b"refs/heads/fixture-\xff".to_vec()))
+    );
+    assert!(records[1].locked, "the lock on a non-UTF-8 branch is kept");
+    assert_eq!(records[2].branch, None, "a detached worktree has no branch");
+    assert_eq!(records[3].branch, None, "a bare worktree has no branch");
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_worktree_porcelain_decoder_keeps_non_utf8_branch_identity() {
+    use orbit_common::fs::git::decode_legacy_worktree_porcelain;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let listing =
+        b"worktree /repo/fixture\nHEAD 0123456789012345678901234567890123456789\nbranch refs/heads/fixture-\xff\n\n";
+    let records = decode_legacy_worktree_porcelain(listing).expect("legacy listing");
+    assert_eq!(
+        records[0].branch,
+        Some(OsString::from_vec(b"refs/heads/fixture-\xff".to_vec()))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_inventory_preserves_non_utf8_branch_with_modern_git() {
+    use orbit_common::fs::git::list_worktrees;
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::process::Command;
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&OsStr]| {
+        let output = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"].map(OsStr::new));
+    git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+    ]
+    .map(OsStr::new));
+    // Unix refnames may hold non-UTF-8 bytes; pass the exact name as an argument.
+    let branch = OsStr::from_bytes(b"fixture-\xff");
+    git(&[OsStr::new("branch"), branch]);
+    let linked = temp.path().join("linked");
+    git(&[
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("--quiet"),
+        linked.as_os_str(),
+        branch,
+    ]);
+    let records = list_worktrees(&orbit_common::Env::capture(), &repo).unwrap();
+    let linked_record = records
+        .iter()
+        .find(|record| record.path == linked)
+        .expect("linked worktree is listed");
+    assert_eq!(
+        linked_record.branch,
+        Some(OsString::from_vec(b"refs/heads/fixture-\xff".to_vec()))
+    );
 }
