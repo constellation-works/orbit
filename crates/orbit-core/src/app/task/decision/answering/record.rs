@@ -41,6 +41,7 @@ use crate::runtime::Run;
 /// Who an answer is recorded as: the writer label, the surface or source
 /// it arrived through, and the pre-approved line it settles, if any.
 struct AnswerAuthor {
+    human: bool,
     label: String,
     provenance: Option<String>,
     allowed: Option<ActAllowCitation>,
@@ -83,6 +84,7 @@ impl ActCouncils<'_> {
                 answer_id,
                 None,
                 AnswerAuthor {
+                    human: false,
                     label: ACT_COUNCIL_ACTOR.to_string(),
                     provenance: Some(format!("council {run_id}")),
                     allowed: None,
@@ -171,6 +173,7 @@ impl ActAllows<'_> {
                 answer_id,
                 None,
                 AnswerAuthor {
+                    human: false,
                     label: ACT_ALLOW_ACTOR.to_string(),
                     provenance,
                     allowed: Some(allowed),
@@ -279,6 +282,7 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
             answer_id,
             note,
             AnswerAuthor {
+                human: true,
                 label: actor_label,
                 provenance,
                 allowed: None,
@@ -306,6 +310,7 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
         answer_id,
         note,
         AnswerAuthor {
+            human: false,
             label: actor_label.to_string(),
             provenance: Some(format!("resident {action_key}")),
             allowed: None,
@@ -355,6 +360,7 @@ fn answer_decision_request_admitted(
     ),
 ) -> Result<DecisionRequest, OrbitError> {
     let AnswerAuthor {
+        human,
         label: actor_label,
         provenance,
         allowed,
@@ -470,6 +476,38 @@ fn answer_decision_request_admitted(
                 landing = Some(admit_handoff_landing(
                     rt, &request, answer_id, inputs, review,
                 )?);
+                return Ok(());
+            }
+            if let Some(binding) =
+                task::warning_approval::binding(rt.stored(), &request, answer_id)?
+            {
+                if !human {
+                    return Err(OrbitError::decision_refused(DecisionRefusalCode::CallerNotAllowed,
+                        "Only a human can resolve a pilot warning by approving a proposal."));
+                }
+                let answer = request.answer(answer_id).ok_or_else(not_found)?;
+                let evidence = decision_comment(
+                    &request,
+                    answer_id,
+                    &answer.label,
+                    provenance.as_deref().unwrap_or("operator surface"),
+                    note.as_deref(),
+                    &answer.consequence,
+                );
+                let (comment, resolution) =
+                    binding.resolve(rt.host(), &request, &actor_label, &evidence)?;
+                let (_, effects) = task::transition::approve_with_history(
+                    rt,
+                    &task_id,
+                    note.clone(),
+                    Some(comment),
+                    vec![resolution, compose(&request.id, None, None).1],
+                )?;
+                deferred = Some(effects);
+                answered = local_task_decision_requests(rt, &task_id)?
+                    .requests
+                    .into_iter()
+                    .find(|candidate| candidate.id == request.id);
                 return Ok(());
             }
             // A blocked task's reject option commits its status and this

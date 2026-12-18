@@ -72,9 +72,10 @@ pub fn pilot_warning_candidates_json(rt: &Stored) -> Result<Value, OrbitError> {
 /// the held assessment awaits triage: no marker names it and no operator
 /// has decided it.
 pub fn record_pilot_warning_triage(
-    rt: &Stored,
+    host: &crate::runtime::Host,
     request: &PilotWarningTriageRequest,
 ) -> Result<Value, OrbitError> {
+    let rt = host.stored();
     let (disposition, outcome, summary, answers, recommended, human_action) =
         match &request.decision {
             PilotWarningDecision::Propose {
@@ -146,6 +147,7 @@ pub fn record_pilot_warning_triage(
         } else {
             outcome
         };
+        let mut approval = None;
         let decision = if plugin_request_open {
             None
         } else {
@@ -162,6 +164,7 @@ pub fn record_pilot_warning_triage(
             if let Some(action) = &human_action {
                 decision = decision.with_human_action(action.clone());
             }
+            approval = task::warning_approval::offer(host, &task, &held, &mut decision)?;
             Some(decision)
         };
         let mut comment = format!(
@@ -183,7 +186,7 @@ pub fn record_pilot_warning_triage(
             disposition,
             outcome,
             &comment,
-            decision,
+            (decision, approval),
         )?;
         answer = Some(json!({
             "task_id": id,
@@ -206,7 +209,10 @@ fn write_pilot_warning_triage(
     disposition: &str,
     outcome: &str,
     comment: &str,
-    decision: Option<DecisionRequest>,
+    (decision, approval): (
+        Option<DecisionRequest>,
+        Option<task::warning_approval::Binding>,
+    ),
 ) -> Result<(), OrbitError> {
     let now = Utc::now();
     let marker = TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, PILOT_WARNING_TRIAGED_EVENT)
@@ -214,6 +220,7 @@ fn write_pilot_warning_triage(
             json!({
                 "operation_id": held.operation_id,
                 "pilot_run_id": held.pilot_run_id,
+                "warning_approval": approval,
                 "disposition": disposition,
                 "outcome": outcome,
                 "at": now.to_rfc3339_opts(SecondsFormat::Secs, true),

@@ -265,6 +265,11 @@ per request:
   current field is refused (`answer_not_applicable`) before anything is written, so the task
   stays blocked and the request open. The same card shape serves `proposed_approval` for
   pilot-warning triage, where an option approves or re-pilots the held proposed task.
+  A plain `requeue` option may explicitly accept a single `footprint_unresolved`
+  finding. The system triage marker binds the request and eligible answers to the
+  operation, audit digest and finding. A human answer rechecks the assessment,
+  readiness and remaining holds under the task lock. The admission verdict, comment,
+  approval and answer commit together. A generic approval has no such authority.
   `re_pilot` explicitly submits one pilot even without a field rewrite. While a pilot is
   pending or running, that explicit answer is refused (`answer_not_applicable`) and the
   request stays open until the pilot settles. When another answer rewrites the description

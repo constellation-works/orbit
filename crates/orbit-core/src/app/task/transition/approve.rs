@@ -34,6 +34,7 @@ struct ApprovalRequest {
     comment: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+    history: Vec<orbit_types::task::TaskHistoryEntry>,
     guard_run_ownership: bool,
     guard_open_decision: bool,
 }
@@ -114,6 +115,7 @@ pub fn approve_task_with_identity(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
         },
@@ -139,6 +141,7 @@ pub(crate) fn approve_task_with_decision(
             comment: None,
             agent: None,
             model: None,
+            history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
         },
@@ -167,6 +170,7 @@ pub(crate) fn approve_task_guarding_run_ownership(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: false,
         },
@@ -191,6 +195,7 @@ pub(crate) fn approve_task_for_dashboard(
             comment,
             agent,
             model,
+            history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: true,
         },
@@ -239,6 +244,17 @@ pub(crate) fn approve_task_guarded_deferring_effects(
     note: Option<String>,
     comment: Option<String>,
 ) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
+    approve_with_history(rt, id, note, comment, Vec::new())
+}
+
+/// Append the operator's admission and answer receipts with the proposal transition.
+pub(crate) fn approve_with_history(
+    rt: &Run,
+    id: &str,
+    note: Option<String>,
+    comment: Option<String>,
+    history: Vec<orbit_types::task::TaskHistoryEntry>,
+) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
     approve_task_deferring_effects(
         rt,
         id,
@@ -248,6 +264,7 @@ pub(crate) fn approve_task_guarded_deferring_effects(
             comment,
             agent: None,
             model: None,
+            history,
             guard_run_ownership: true,
             guard_open_decision: false,
         },
@@ -288,6 +305,7 @@ fn approve_task_deferring_effects(
         comment,
         agent,
         model,
+        history,
         guard_run_ownership,
         guard_open_decision,
     } = request;
@@ -345,6 +363,7 @@ fn approve_task_deferring_effects(
                     status_event: Some("proposal_approved".to_string()),
                     status_note: note.clone(),
                     status_decision: decision.clone(),
+                    append_history: history.clone(),
                     append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
                     ..StoreTaskUpdateParams::from(TaskUpdateParams {

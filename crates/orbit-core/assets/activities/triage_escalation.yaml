@@ -178,11 +178,15 @@ spec:
       applies it as the field's whole new value, and a material edit sends
       the task back to the task-pilot.
     - `action.kind` is one of `requeue` (approve the task into the backlog
-      after the rewrite), `re_pilot` (needs a rewrite: the edit is what the
-      pilot reassesses), `change_crew` (with `crew`), `split` (with `title`,
+      with or without a rewrite), `re_pilot` (reassess current or edited
+      requirements), `change_crew` (with `crew`), `split` (with `title`,
       `description` and `acceptance_criteria` of the follow-up task; the
       option's rewrite narrows this task) or `reject` / `archive` (neither
       takes a rewrite). An unknown kind is refused.
+
+    - Plain `requeue` accepts one `footprint_unresolved` finding. Explain
+      that dependencies remain. For other blockers, explain why approval
+      cannot apply and offer `re_pilot` or archive.
 
     ## Procedure
 

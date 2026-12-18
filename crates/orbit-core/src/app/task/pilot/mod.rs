@@ -281,7 +281,7 @@ pub(crate) fn pilot_assessable_status(status: TaskStatus) -> bool {
 /// are not proven unique on historical comments: the store refuses a second
 /// atomic apply of the same event type, and a legacy text receipt can still
 /// share an id with a later typed comment.
-fn pilot_receipts(
+pub(super) fn pilot_receipts(
     comments: &[TaskComment],
 ) -> impl DoubleEndedIterator<Item = (&TaskComment, CommentReceipt<'_>)> + '_ {
     comments.iter().rev().filter_map(|comment| {

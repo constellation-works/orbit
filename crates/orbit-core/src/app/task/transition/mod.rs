@@ -26,7 +26,7 @@ pub(crate) use admission::{
     admit_task_for_workflow_as_system, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, workflow_admissible_statuses,
 };
-pub(crate) use approve::DeferredApprovalEffects;
+pub(crate) use approve::{DeferredApprovalEffects, approve_with_history};
 pub(crate) use approve::{
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
     approve_task_guarding_run_ownership, approve_task_with_decision,
