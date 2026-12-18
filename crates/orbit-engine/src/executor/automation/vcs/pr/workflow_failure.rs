@@ -76,7 +76,12 @@ pub(super) fn repair_failed_workflow<H: RunLifecycle + ReviewGate + ?Sized>(
         Err(OrbitError::Execution(message)) => {
             OrbitError::Execution(format!("{message}\n{diagnosis}"))
         }
-        Err(OrbitError::DeliveryRefused { refusal, message }) => OrbitError::DeliveryRefused {
+        Err(OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        }) => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: format!("{message}\n{diagnosis}"),
         },

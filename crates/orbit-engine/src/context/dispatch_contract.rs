@@ -237,6 +237,8 @@ pub enum DispatchError {
     DeliveryRefused {
         action: String,
         refusal: orbit_types::workflow::DeliveryRefusal,
+        /// Optional detail for the held step.
+        cause: Option<orbit_types::workflow::HeldStepCause>,
         message: String,
     },
 
@@ -684,10 +686,12 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
             OrbitError::TaskCompletionLiveRun { task_id, run_id }
         }
         DispatchError::DeliveryRefused {
+            cause,
             action,
             refusal,
             message,
         } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: format!("deterministic action `{action}` refused: {message}"),
         },

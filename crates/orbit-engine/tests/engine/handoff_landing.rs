@@ -179,7 +179,7 @@ impl_test_host! {
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
             if matches!(update.step, Complete) {
-                return Err(OrbitError::DeliveryRefused {
+                return Err(OrbitError::DeliveryRefused { cause: None,
                     refusal: DeliveryRefusal::EvidenceStale,
                     message: "already_landed_unverified: task scope changed at scope.relations; \
                               revalidate the current requirements, selectors and comments"
@@ -1519,6 +1519,7 @@ fn a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once()
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message,
+                ..
             } if message.contains("stays in review")
                 && message.contains("acquiring task commit boundary")
         ),
@@ -1570,6 +1571,7 @@ fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message,
+                ..
             } if message.contains("stays in review")
         ),
         "held, not failed: {held}"
@@ -1727,7 +1729,15 @@ fn an_already_landed_landing_holds_when_its_evidence_went_stale() {
 
     let err = land(&host).expect_err("stale evidence cannot complete the landing");
     assert!(
-        matches!(&err, OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message } if message.contains("scope.relations") && message.contains("the candidate stays in review")),
+        matches!(
+            &err,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::EvidenceStale,
+                message,
+                ..
+            } if message.contains("scope.relations")
+                && message.contains("the candidate stays in review")
+        ),
         "the landing is held, not a failed run: {err:?}"
     );
     assert_eq!(
@@ -3127,7 +3137,10 @@ fn unreadable_retry_evidence_stops_the_landing_naming_the_read_failure() {
 }
 
 fn assert_candidate_requeue_held(error: &OrbitError, forge: &FakeForge, cand: &str, case: &str) {
-    let OrbitError::DeliveryRefused { refusal, message } = error else {
+    let OrbitError::DeliveryRefused {
+        refusal, message, ..
+    } = error
+    else {
         panic!("{case}: a candidate requeue holds the landing instead of failing: {error}");
     };
     assert_eq!(
@@ -4715,6 +4728,7 @@ fn handoff_merge_in_progress_contracts() {
             OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::MergeInProgress,
                 message,
+                ..
             } => {
                 assert!(message.contains("already in progress"), "{message}");
                 assert!(message.contains("read-only observations"), "{message}");

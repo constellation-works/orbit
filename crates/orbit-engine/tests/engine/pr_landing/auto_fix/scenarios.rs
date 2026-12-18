@@ -6959,6 +6959,7 @@ fn auto_fix_names_every_failed_sibling_partition_and_preserves_rejections() {
                         OrbitError::DeliveryRefused {
                             refusal: DeliveryRefusal::CheckEvidenceInconclusive,
                             message,
+                            ..
                         } if message.contains("names no emitted diagnostic")
                     ),
                     "{case}: expected CheckEvidenceInconclusive, got {err:?}"

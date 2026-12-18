@@ -220,6 +220,7 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
                     &workspace.runtime.base().workspace_id().unwrap(),
                     &run_id,
                     &orbit_types::workflow::JobRunStep {
+                        held_cause: None,
                         step_index: 1,
                         target_type: orbit_types::workflow::JobTargetType::Activity,
                         target_id: "task_pilot".into(),

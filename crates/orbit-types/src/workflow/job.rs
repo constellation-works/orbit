@@ -527,6 +527,9 @@ pub struct JobRunStep {
     /// `is_owner_route_unavailable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<crate::workflow::StepFailureCode>,
+    /// Additional delivery hold detail, absent on older steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_cause: Option<crate::workflow::HeldStepCause>,
     pub error_message: Option<String>,
 }
 

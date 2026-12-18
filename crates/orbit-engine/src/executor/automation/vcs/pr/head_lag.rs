@@ -216,6 +216,7 @@ fn remote_ref_sha(
 fn head_lag_error(code: &str, message: String) -> OrbitError {
     if code == "delivery_evidence_stale" {
         OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::EvidenceStale,
             message,
         }

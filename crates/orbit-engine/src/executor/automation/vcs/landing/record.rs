@@ -81,6 +81,7 @@ pub(super) fn complete_or_hold_stale_evidence<H: ReviewGate + ?Sized>(
         Err(OrbitError::DeliveryRefused {
             refusal: refusal @ DeliveryRefusal::EvidenceStale,
             message,
+            ..
         }) => Err(hold_pr(
             host,
             context,
@@ -147,7 +148,11 @@ pub(super) fn hold_pr<H: ReviewGate + ?Sized>(
         },
     )?;
     Ok(match stopped {
-        OrbitError::Execution(message) => OrbitError::DeliveryRefused { refusal, message },
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: None,
+            refusal,
+            message,
+        },
         other => other,
     })
 }
@@ -179,6 +184,7 @@ pub(super) fn stop_waiting_checks<H: ReviewGate + ?Sized>(
         Some(LandingWaitGate::RequiredChecksPending),
     )?;
     Ok(OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::RequirementsUnsatisfied,
         message: format!("handoff_land: {reason}"),
     })
@@ -229,6 +235,7 @@ fn record_refusal<H: ReviewGate + ?Sized>(
     // fails the run, including the one automatic repair's.
     if requeue {
         Ok(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::LandingRepairRequeue,
             message,
         })

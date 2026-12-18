@@ -215,6 +215,7 @@ fn outcome(fixture: &Fixture, name: &str, at: DateTime<Utc>, state: JobRunState,
                 &workspace,
                 &run.run_id,
                 &JobRunStep {
+                    held_cause: None,
                     step_index: 0,
                     target_type: JobTargetType::Activity,
                     target_id: "implement_one".into(),

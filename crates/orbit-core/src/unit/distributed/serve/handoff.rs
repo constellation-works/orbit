@@ -193,6 +193,7 @@ fn observe_handoff_review(
 fn plain_stale_evidence_refusal(error: OrbitError) -> OrbitError {
     match error {
         OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::EvidenceStale,
             message,
         } => OrbitError::Execution(message),

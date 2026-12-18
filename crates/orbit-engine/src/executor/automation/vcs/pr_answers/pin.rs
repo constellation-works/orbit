@@ -219,6 +219,7 @@ fn ensure_matches(
     };
     let Some(reported) = reported else {
         return Err(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::EvidenceStale,
             message: format!(
                 "delivery_evidence_stale: pull request #{pr_number} did not report {field}, so \
@@ -234,11 +235,13 @@ fn ensure_matches(
         );
         return Err(if field == "headRefOid" {
             OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::HeadChanged,
                 message,
             }
         } else {
             OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::EvidenceStale,
                 message,
             }

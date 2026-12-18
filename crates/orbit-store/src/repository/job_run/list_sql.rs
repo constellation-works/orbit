@@ -437,7 +437,7 @@ pub(super) fn job_run_step_target_sql(
          r.executed_on_json, NULL AS build_json, \
          s.step_index, s.target_type, s.target_id, s.state, s.started_at, \
          s.finished_at, s.duration_ms, s.exit_code, s.error_code, \
-         s.error_message, NULL AS agent_response_json, s.lock_wait_ms \
+         s.error_message, NULL AS agent_response_json, s.lock_wait_ms, s.held_cause \
          FROM job_runs r{indexed_by} \
          JOIN job_run_steps s \
            ON s.workspace_id = r.workspace_id AND s.run_id = r.run_id \

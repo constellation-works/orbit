@@ -39,7 +39,11 @@ impl PrMergeBlock {
 
     pub(in crate::executor::automation::vcs) fn into_error(self, message: String) -> OrbitError {
         match self.refusal {
-            Some(refusal) => OrbitError::DeliveryRefused { refusal, message },
+            Some(refusal) => OrbitError::DeliveryRefused {
+                cause: None,
+                refusal,
+                message,
+            },
             None => OrbitError::Execution(message),
         }
     }

@@ -55,6 +55,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             .is_some_and(|number| number != scope.pr_number)
         {
             return Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::EvidenceStale,
                 message: format!(
                     "the forge did not report the requested pull request #{}",
@@ -73,6 +74,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
                     || !landed_commit.is_some_and(orbit_types::plugin::is_full_commit_id))
             {
                 return Err(OrbitError::DeliveryRefused {
+                    cause: None,
                     refusal: DeliveryRefusal::EvidenceStale,
                     message: format!(
                         "pull request #{} lacks an exact merge for the waiting publication",
@@ -201,6 +203,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
         H: HostEnvironment,
     {
         let hold = |reason| OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::RequirementsUnsatisfied,
             message: format!(
                 "pull request #{} merged without passing check evidence: {reason}; \

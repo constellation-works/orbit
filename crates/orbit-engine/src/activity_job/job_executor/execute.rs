@@ -391,6 +391,7 @@ pub fn execute_job_with_resume(
                 ) = (&verdict, &error)
                 {
                     return Err(DispatchError::DeliveryRefused {
+                        cause: None,
                         action: action.clone(),
                         refusal:
                             orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
@@ -471,6 +472,7 @@ fn completion_quota_refusal(
     {
         Ok(true) => {
             return DispatchError::DeliveryRefused {
+                cause: None,
                 action: "pr_complete".into(),
                 refusal: match hold.fallback {
                     Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent) => {
@@ -498,6 +500,7 @@ fn unadmitted_completion_quota(
 ) -> DispatchError {
     match hold.fallback {
         Some(refusal) => DispatchError::DeliveryRefused {
+            cause: None,
             action: "pr_complete".into(),
             refusal,
             message,

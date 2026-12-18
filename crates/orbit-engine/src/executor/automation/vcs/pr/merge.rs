@@ -167,6 +167,7 @@ pub(in crate::executor::automation) fn git_merge<
 
 pub(in crate::executor::automation::vcs) fn tagged_candidate_requires_pr_review() -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::RequirementsUnsatisfied,
         message: format!(
             "`{SECURITY_STATE_REVIEW_TAG}` requires review before landing; use the reviewed PR delivery route"
@@ -443,6 +444,7 @@ fn confirm_batch_merge<H: HostEnvironment + ?Sized>(
                 return Ok(());
             }
             Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::MergeInProgress,
                 message: format!(
                     "merge_batch_pr: pull request #{pr_number} merge is already in progress \

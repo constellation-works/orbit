@@ -89,6 +89,7 @@ pub(in crate::executor::automation::vcs) fn carry_class(
         }
         (_, OrbitError::Execution(message)) => match cause {
             OrbitError::DeliveryRefused { refusal, .. } => OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: *refusal,
                 message,
             },
@@ -118,7 +119,11 @@ pub(in crate::executor::automation::vcs) fn carry_read_hold(
             read_throttle: Some(throttle),
         }));
     }
-    OrbitError::DeliveryRefused { refusal, message }
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal,
+        message,
+    }
 }
 
 /// The class of one failed private automation VCS process, read from the

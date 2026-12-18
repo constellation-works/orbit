@@ -333,7 +333,12 @@ pub(in crate::executor::automation::vcs) fn append_ci_rerun_diagnostic(
     };
     let suffix = format!("; CI retry diagnostic: {}", json!(diagnostic));
     match error {
-        OrbitError::DeliveryRefused { refusal, message } => OrbitError::DeliveryRefused {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: format!("{message}{suffix}"),
         },

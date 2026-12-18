@@ -76,6 +76,7 @@ pub(super) fn record_unsent_merge<H: RunLifecycle + ?Sized>(
         return error;
     }
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: REFUSAL,
         message,
     }
@@ -145,6 +146,7 @@ pub(super) fn check_merge_quota_resume<H: RunLifecycle + ?Sized>(
 
 fn quota_hold(pr_number: &str, resource: &str, reset: u64) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: REFUSAL,
         message: hold_message(pr_number, resource, reset),
     }

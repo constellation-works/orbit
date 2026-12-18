@@ -71,6 +71,7 @@ pub(super) fn has_completion_recovery_checkpoint(input: &Value) -> bool {
 /// task stays in review, so the run is parked rather than failed.
 pub(super) fn completion_conflict_error(pr_number: &str) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::CompletionConflict,
         message: format!(
             "pr_complete: pull request #{pr_number} cannot be merged (the branch has merge \
@@ -160,6 +161,7 @@ where
         remote_branch_sha(&host.run_settings().execution.delivery, workspace, &head)?;
     if observed_remote_sha.as_deref() != Some(published_head_sha.as_str()) {
         return Err(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::HeadChanged,
             message: format!(
                 "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \

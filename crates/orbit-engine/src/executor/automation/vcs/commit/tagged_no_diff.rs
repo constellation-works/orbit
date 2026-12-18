@@ -49,6 +49,7 @@ pub(super) fn diff_refused(
         format!("{paths} changed path(s) in the worktree")
     };
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::NoDiffExpectedChanged,
         message: format!(
             "no_diff_expected_changed: task '{task_id}' is tagged no-diff-expected and ran as a claim, \

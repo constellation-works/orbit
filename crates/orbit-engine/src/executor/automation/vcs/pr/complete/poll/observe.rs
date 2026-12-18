@@ -122,6 +122,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             != url
         {
             return Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::EvidenceStale,
                 message: format!(
                     "pull request #{pr_number} changed repository while waiting for checks"

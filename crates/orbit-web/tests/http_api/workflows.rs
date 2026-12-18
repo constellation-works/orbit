@@ -921,6 +921,7 @@ wf_test!(failed_pull_protocol_is_visible_after_terminalization, {
     let mut run = fixture.seed_run("jrun-skew", "workspace_pull_pipeline", Failed);
     let now = Utc::now();
     run.steps.push(orbit_types::workflow::JobRunStep {
+        held_cause: None,
         lock_wait_ms: None,
         step_index: 0,
         target_type: orbit_types::workflow::JobTargetType::Job,

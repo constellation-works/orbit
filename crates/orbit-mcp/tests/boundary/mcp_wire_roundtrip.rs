@@ -287,6 +287,7 @@ impl McpHost for DeliveryRefusalHost {
 
     fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
         Err(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
             message: "published head differs from pull request head".into(),
         })

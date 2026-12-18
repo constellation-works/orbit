@@ -270,7 +270,7 @@ impl_test_host! {
             ));
             let call = self.deliveries.fetch_add(1, Ordering::SeqCst);
             if call > 0 && self.retry_refusal {
-                return Err(DispatchError::DeliveryRefused {
+                return Err(DispatchError::DeliveryRefused { cause: None,
                     action: action.to_string(),
                     refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
                     message: "delivery_evidence_stale: pull request reports head other".to_string(),

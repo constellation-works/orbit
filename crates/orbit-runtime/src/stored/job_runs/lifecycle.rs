@@ -106,6 +106,16 @@ impl JobRuns {
         run_id: &str,
         params: &JobRunStepParams,
     ) -> Result<bool, OrbitError> {
+        self.complete_job_run_step_with_cause(run_id, params, None)
+    }
+
+    /// Record a diagnostic step together with its optional delivery hold detail.
+    pub fn complete_job_run_step_with_cause(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
+    ) -> Result<bool, OrbitError> {
         self.store.write(|tx| {
             let runs = tx.job_run();
             if !runs.exists(&self.workspace_id, run_id)? {
@@ -113,6 +123,7 @@ impl JobRuns {
             }
             params.state.validate_step_state()?;
             let step = JobRunStep {
+                held_cause,
                 lock_wait_ms: params.lock_wait_ms,
                 step_index: params.step_index as u32,
                 target_type: params.target_type,

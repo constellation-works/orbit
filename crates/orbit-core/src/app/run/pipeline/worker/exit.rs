@@ -338,6 +338,7 @@ pub(crate) fn note_exit_after_reconciliation(
                 error_code: step.error_code.clone(),
                 error_message: Some(amended),
             },
+            step.held_cause,
         )?;
         return Ok(());
     }

@@ -84,8 +84,13 @@ pub(in crate::executor::automation::vcs::pr) fn hold_auto_fix_stop(
     error: OrbitError,
     refusal: DeliveryRefusal,
 ) -> OrbitError {
+    let held_cause = orbit_types::workflow::HeldStepCause::AutoFixStopped;
     match error {
-        OrbitError::Execution(message) => OrbitError::DeliveryRefused { refusal, message },
+        OrbitError::Execution(message) => OrbitError::DeliveryRefused {
+            cause: Some(held_cause),
+            refusal,
+            message,
+        },
         other => other,
     }
 }
