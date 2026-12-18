@@ -155,15 +155,17 @@ impl FootprintPilots {
 }
 
 /// Whether `path` is the workspace's seeded `task_pilot` routine file
-/// (`.orbit/routines/task_pilot.yaml`, directly under `routines/`).
+/// (`.orbit/routines/task_pilot.yaml`, directly under `routines/`). The
+/// loader also reads `.yml`, but the managed seed is only ever the exact
+/// `.yaml` file, so a `task_pilot.yml` definition is a custom routine.
 pub(crate) fn is_task_pilot_routine_path(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
         .is_some_and(|dir| dir == ROUTINES_DIR)
         && path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| stem == "task_pilot")
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "task_pilot.yaml")
 }
 
 /// Whether `routine` in `base` is the workspace's seeded `task_pilot` routine,

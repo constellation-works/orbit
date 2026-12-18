@@ -742,6 +742,46 @@ fn unrelated_routine_respects_only_its_own_no_diff_filters() {
             json!([custom_task.id]),
             "{exempt}: {prepared}"
         );
+
+        // A distinct custom routine in `task_pilot.yml` is not the seeded
+        // `task_pilot.yaml`, even with the seed installed beside it: only the
+        // seed keeps the implicit no-diff exclusion.
+        let yml_ws = Workspace::new();
+        let seeded = yml_ws.seed_task_pilot_routine();
+        let yml_task = yml_ws.task("custom routine in task_pilot.yml");
+        tag(&yml_ws, &yml_task, exempt);
+        let mut yml_routine = pilot_routine();
+        yml_routine.name = "custom-audit".into();
+        std::fs::write(
+            yml_ws.repo.join(".orbit/routines/task_pilot.yml"),
+            serde_yaml::to_string(&yml_routine).unwrap(),
+        )
+        .unwrap();
+        let observed = evaluate_routine(&yml_ws.runtime, &yml_routine, false, now).unwrap();
+        assert!(
+            observed
+                .state
+                .unwrap()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&yml_task.id),
+            "{exempt}: custom routine in task_pilot.yml must not inherit the seeded exclusion"
+        );
+        let attempt = yml_ws.admitted_batch_for("custom-audit", &[&yml_task], 2);
+        let prepared = super::source_moves::prepare_claim(&yml_ws, &attempt);
+        assert_eq!(
+            prepared["task_ids"],
+            json!([yml_task.id]),
+            "{exempt}: {prepared}"
+        );
+        let seeded_view = evaluate_routine(&yml_ws.runtime, &seeded, false, now).unwrap();
+        let members = seeded_view.state.unwrap().members.unwrap();
+        assert_eq!(
+            members.withheld[&yml_task.id],
+            format!("excluded_tag: {exempt}"),
+            "{exempt}: the seeded routine keeps its exclusion"
+        );
     }
 }
 
