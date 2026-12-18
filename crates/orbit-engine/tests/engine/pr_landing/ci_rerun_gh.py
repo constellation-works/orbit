@@ -218,7 +218,10 @@ if "/actions/runs" in endpoint:
                     if entry is not None:
                         emit({"total_count": len(entry), "jobs": entry})
         reads = next_commit_jobs_read() if (is_commit_jobs and not is_base) else current_commit_jobs_read()
-        emit(jobs(is_base=False, reads=reads if pending_jobs else None))
+        listing = jobs(is_base=False, reads=reads if pending_jobs else None)
+        if config.get("incomplete_proof") and not is_commit_jobs:
+            listing["total_count"] += 1
+        emit(listing)
     if endpoint.endswith("/700"):
         emit(run())
     workflow_runs = [run(is_base)]

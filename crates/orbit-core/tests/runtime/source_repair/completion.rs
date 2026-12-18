@@ -153,7 +153,8 @@ case "$1 $2" in
      *isRequired*) echo '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"{head}","commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":null}}}}]}}}}}}}}}}';;
      *) echo '{{"data":{{"repository":{{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{{"baseRefName":"main","baseRef":{{"branchProtectionRule":null}}}}}}}}}}';;
     esac;;
- 'api repos/'*) touch '{}'; printf '{{"merged":true,"sha":"{}"}}';;
+ 'api repos/'*'/rules/branches/'*) echo '[]';;
+ 'api repos/'*'/pulls/'*'/merge') touch '{}'; printf '{{"merged":true,"sha":"{}"}}';;
  *) exit 99;;
 esac
 "#, calls.display(), once.display(), once.display(), merged.display(), merged.with_extension("json").display(), f.answer.display(), merged.display(), f.head)).unwrap();
@@ -194,6 +195,10 @@ esac
     answer["mergedAt"] = json!("2026-10-15T12:00:00Z");
     std::fs::write(merged.with_extension("json"), answer.to_string()).unwrap();
     calls
+}
+
+fn is_merge_request(line: &str) -> bool {
+    line.starts_with("api repos/") && line.contains("/pulls/17/merge")
 }
 
 fn run_tail(
@@ -678,13 +683,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
     assert!(recovery.repair_commit.is_none());
     assert_eq!(after.completion_deadlines.len(), 1);
     let requests = std::fs::read_to_string(calls).unwrap();
-    assert_eq!(
-        requests
-            .lines()
-            .filter(|l| l.starts_with("api repos/"))
-            .count(),
-        1
-    );
+    assert_eq!(requests.lines().filter(|l| is_merge_request(l)).count(), 1);
     assert_eq!(
         requests
             .lines()
@@ -730,7 +729,7 @@ pub(super) fn moved_base_and_empty_requirements_retry_unchanged_completion() {
         let requests = std::fs::read_to_string(calls).unwrap();
         let merges = requests
             .lines()
-            .filter(|l| l.starts_with("api repos/"))
+            .filter(|l| is_merge_request(l))
             .collect::<Vec<_>>();
         assert_eq!(merges.len(), 1, "{requests}");
         assert!(
@@ -827,7 +826,7 @@ pub(super) fn repeated_observation_failure_holds_after_one_retry() {
     );
     let requests = std::fs::read_to_string(calls).unwrap();
     assert!(
-        !requests.lines().any(|l| l.starts_with("api repos/")),
+        !requests.lines().any(is_merge_request),
         "no merge after the retry budget: {requests}"
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -1288,7 +1287,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
         std::fs::read_to_string(calls)
             .unwrap()
             .lines()
-            .filter(|line| line.starts_with("api repos/"))
+            .filter(|line| is_merge_request(line))
             .count(),
         1,
         "re-observe the accepted mutation before asking again"

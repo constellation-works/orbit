@@ -219,11 +219,23 @@ pub(super) fn evidence(
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
+    let deadline = Deadline::from_input(input)?;
+    super::read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
+        evidence_once(process_env, input, workspace, deadline, pass)
+    })
+}
+
+fn evidence_once(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    workspace: &Path,
+    deadline: Deadline,
+    pass: &super::read_reset::SnapshotWaits,
+) -> Result<Value, OrbitError> {
     let pr = required_string(input, "pr")?;
     let head = required_string(input, "head_sha")?;
     let branch = required_string(input, "head_branch")?;
     let base = required_string(input, "base_branch")?;
-    let deadline = Deadline::from_input(input)?;
     let current = snapshot(
         process_env,
         deadline,
@@ -235,7 +247,7 @@ pub(super) fn evidence(
             base,
         },
         poll_interval_ms(input),
-        &super::read_reset::SnapshotWaits::default(),
+        pass,
     )?;
     let checks = complete_list(&current.checks, "check_runs")?;
     let statuses = complete_list(&current.statuses, "statuses")?;
@@ -520,9 +532,21 @@ pub(super) fn observe(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let proof = &input["evidence"];
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
+    super::read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
+        observe_once(process_env, input, workspace, deadline, pass)
+    })
+}
+
+fn observe_once(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    workspace: &Path,
+    deadline: Deadline,
+    pass: &super::read_reset::SnapshotWaits,
+) -> Result<Value, OrbitError> {
+    let proof = &input["evidence"];
     let current = snapshot(
         process_env,
         deadline,
@@ -534,7 +558,7 @@ pub(super) fn observe(
             base: text(proof, "base_branch", unreadable)?,
         },
         poll_interval_ms(input),
-        &super::read_reset::SnapshotWaits::default(),
+        pass,
     )?;
     same(
         &json!(current.repository),
@@ -670,6 +694,18 @@ pub(super) fn current_gates(
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
+    super::read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
+        current_gates_once(process_env, input, workspace, deadline, pass)
+    })
+}
+
+fn current_gates_once(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    workspace: &Path,
+    deadline: Deadline,
+    pass: &super::read_reset::SnapshotWaits,
+) -> Result<Value, OrbitError> {
     let current = snapshot(
         process_env,
         deadline,
@@ -681,7 +717,7 @@ pub(super) fn current_gates(
             base: required_string(input, "base_branch")?,
         },
         poll_interval_ms(input),
-        &super::read_reset::SnapshotWaits::default(),
+        pass,
     )?;
     let revisions = policy_revisions(process_env, deadline, workspace, &current.policy)?;
     let checks = complete_list(&current.checks, "check_runs")?;

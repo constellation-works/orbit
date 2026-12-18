@@ -373,6 +373,7 @@ case "$*" in
  'api graphql'*autoMergeAllowed*)
     if [ '{mode}' = merge ]; then fault_read || true; fi
     echo '{{"data":{{"repository":{{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{{"baseRefName":"main","baseRef":{{"branchProtectionRule":null}}}}}}}}}}' ;;
+ 'api repos/{{owner}}/{{repo}}/rules/branches/'*) echo '[]' ;;
  'api repos/{{owner}}/{{repo}}/pulls/17/merge'*) touch '{merged}'; printf '{{"merged":true,"sha":"{head}"}}' ;;
  *) echo "unknown gh $*" >&2; exit 99 ;;
 esac

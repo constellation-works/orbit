@@ -14,6 +14,7 @@ use crate::executor::automation::vcs::operations::input::{number, required_strin
 use crate::executor::automation::vcs::operations::prerequisite::{
     self, api, complete_list, unreadable,
 };
+use crate::executor::automation::vcs::operations::read_cache::contents_endpoint;
 use crate::executor::automation::vcs::operations::{DEFAULT_TIMEOUT_MS, recovery_log};
 
 /// A plan is evidence, not authority: the host must reserve it before sending.
@@ -236,7 +237,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
         process_env,
         deadline,
         workspace,
-        &format!("repos/{{owner}}/{{repo}}/contents/{path}?ref={accepted}"),
+        &contents_endpoint(&path, accepted),
     )?;
     same(
         &trusted["type"],

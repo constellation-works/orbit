@@ -103,13 +103,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (selector, _) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    if !valid_pr_selector(selector) {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    }
     let args = vec![
         "pr".to_string(),
         "view".to_string(),
@@ -134,19 +129,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
 }
 
 /// Read the repository merge methods and the target branch's linear-history
-/// rule in one GraphQL snapshot. Completion resolves a method from this live
+/// rules from classic protection and active rulesets. Completion resolves a method from this live
 /// state before asking GitHub to merge; it never mutates repository settings.
 pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (_, pr_number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let pr_number = pr_number_from_selector(selector).ok_or_else(|| {
-        OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        ))
-    })?;
 
     let repository = execute_with_transient_retry(
         process_env,
@@ -206,12 +196,19 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
             "private automation VCS merge capabilities returned invalid JSON: {error}"
         ))
     })?;
-    normalize_merge_capabilities(&response, name_with_owner)
+    normalize_merge_capabilities(
+        &response,
+        name_with_owner,
+        process_env,
+        Path::new(workspace_path),
+    )
 }
 
 fn normalize_merge_capabilities(
     response: &Value,
     name_with_owner: &str,
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
 ) -> Result<Value, OrbitError> {
     let repository = response
         .pointer("/data/repository")
@@ -263,7 +260,7 @@ fn normalize_merge_capabilities(
                 .to_string(),
         )
     })?;
-    let requires_linear_history = if branch_protection_rule.is_null() {
+    let mut requires_linear_history = if branch_protection_rule.is_null() {
         false
     } else {
         branch_protection_rule
@@ -277,6 +274,20 @@ fn normalize_merge_capabilities(
             })?
     };
 
+    if !requires_linear_history {
+        let rules = branch_rules(process_env, workspace, base_branch, None)?;
+        let rules = rules
+            .as_array()
+            .filter(|rows| rows.len() < 100)
+            .ok_or_else(|| OrbitError::Execution("invalid or truncated PR branch rules".into()))?;
+        for rule in rules {
+            let kind = rule["type"]
+                .as_str()
+                .filter(|kind| !kind.is_empty())
+                .ok_or_else(|| OrbitError::Execution("PR branch rule omitted type".into()))?;
+            requires_linear_history |= kind == "required_linear_history";
+        }
+    }
     Ok(json!({
         "repository": {
             "name_with_owner": name_with_owner,
@@ -300,13 +311,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (selector, pr_number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let Some(pr_number) = pr_number_from_selector(selector) else {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    };
     let identity_only = input["identity_only"] == true;
     let (fields, label) = if identity_only {
         (PR_WAIT_VIEW_FIELDS, "PR check-wait identity")
@@ -367,13 +373,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let selector = required_string(input, "pr")?;
+    let (_, number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let Some(number) = pr_number_from_selector(selector) else {
-        return Err(OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
-        )));
-    };
     let include_base = input["include_base"] == true;
     let include_policy = input["include_policy"] == true;
     let base = match (include_base, include_policy) {
@@ -448,21 +449,35 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             .filter(|branch| !branch.is_empty())
         && pr.get("baseRef").is_some_and(Value::is_object)
     {
-        let encoded_base =
-            crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
-        let rules_args = vec![
-            "api".to_string(),
-            format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
-        ];
-        result["effective_rules"] = execute_gh_json(
+        result["effective_rules"] = branch_rules(
             process_env,
             Path::new(workspace_path),
-            &rules_args,
+            base_branch,
             deadline,
-            "PR branch rules",
         )?;
     }
     Ok(result)
+}
+
+fn branch_rules(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+) -> Result<Value, OrbitError> {
+    let encoded_base =
+        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let rules_args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
+    ];
+    execute_gh_json(
+        process_env,
+        workspace,
+        &rules_args,
+        deadline,
+        "PR branch rules",
+    )
 }
 
 fn execute_gh_json(
@@ -530,19 +545,42 @@ fn execute_gh_json(
     }
 }
 
-fn valid_pr_selector(value: &str) -> bool {
-    pr_number_from_selector(value).is_some()
+fn pr_selector(input: &Value) -> Result<(&str, &str), OrbitError> {
+    let selector = input["pr"].as_str().unwrap_or_default();
+    let number = pr_number_from_selector(selector).ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
+        ))
+    })?;
+    Ok((selector, number))
 }
 
 fn pr_number_from_selector(value: &str) -> Option<&str> {
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Some(value);
-    }
-    if !value.contains("github.com/") || !value.contains("/pull/") {
-        return None;
-    }
-    value
-        .rsplit('/')
-        .next()
-        .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+    let number = if let Some(path) = value.strip_prefix("https://github.com/") {
+        let mut parts = path.split('/');
+        let owner = parts.next()?;
+        let repo = parts.next()?;
+        if owner.is_empty()
+            || owner.starts_with('-')
+            || owner.ends_with('-')
+            || !owner
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || matches!(repo, "" | "." | "..")
+            || !repo
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            || parts.next()? != "pull"
+        {
+            return None;
+        }
+        let number = parts.next()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        number
+    } else {
+        value
+    };
+    (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(number)
 }

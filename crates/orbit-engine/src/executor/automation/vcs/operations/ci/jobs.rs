@@ -391,6 +391,13 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
     let listed = runs["workflow_runs"]
         .as_array()
         .ok_or_else(|| OrbitError::Execution("commit runs carried no workflow run list".into()))?;
+    if push_branch.is_none()
+        && runs["total_count"]
+            .as_u64()
+            .is_some_and(|total| total > listed.len() as u64)
+    {
+        return Err(OrbitError::Execution("commit runs were incomplete".into()));
+    }
     let mut selected: Vec<&Value> = listed.iter().collect();
     if let Some(branch) = push_branch {
         if base_push_tip.is_none()
@@ -479,13 +486,19 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
         let listed_jobs = listing["jobs"]
             .as_array()
             .ok_or_else(|| OrbitError::Execution("run jobs carried no job list".into()))?;
-        if push_branch.is_some()
-            && listing["total_count"]
-                .as_u64()
-                .is_none_or(|total| total > listed_jobs.len() as u64)
+        if listing["total_count"]
+            .as_u64()
+            .map_or(push_branch.is_some(), |total| {
+                total > listed_jobs.len() as u64
+            })
         {
             return Err(OrbitError::Execution(
-                "base push jobs were incomplete".into(),
+                if push_branch.is_some() {
+                    "base push jobs were incomplete"
+                } else {
+                    "commit jobs were incomplete"
+                }
+                .into(),
             ));
         }
         for job in listed_jobs {
