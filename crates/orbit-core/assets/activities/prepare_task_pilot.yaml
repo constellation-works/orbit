@@ -24,14 +24,17 @@ spec:
     or terminal status. A task with empty context_files is eligible, and so
     is one with non-empty context_files while its complexity is unassessed.
     A task with non-empty context_files and assessed complexity is excluded
-    as `context_files_not_empty`, unless its applied assessment is stale
-    because its requirements changed after it was applied; such a task is
-    selected for a fresh pilot. Stale-assessment eligibility still respects
-    the status and tag rules above and the independent gates: a human crew
+    as `context_files_not_empty`, unless it qualifies for a fresh pilot:
+    its applied assessment has an outdated or missing feasibility-rule digest,
+    its certified requirements changed, or a recorded selector change refers to
+    its latest assessment and that assessment has a holding warning or
+    admission hold. This exception still respects the status and tag rules
+    above and the independent gates: a human crew
     (`human_crew`), an active preparation (`active_pilot_prepared`) and a PR
     forge refusal (`pr_forge_remote_missing`). It also needs no live
-    execution claim on the task, and a failed repilot is not retried until
-    the task's requirements change again.
+    execution claim on the task. A later requirements edit or recorded selector
+    change can release an unresolved failed-repilot hold, but the task must
+    still qualify for a fresh pilot. Metadata edits alone do not release it.
     In a Git workspace this step pins one verified source revision without
     changing the primary HEAD, index, or working files, including dirty and
     untracked content. A non-empty `source_revision` must be a full commit ID

@@ -7,18 +7,21 @@ orbit run job task_pilot_pipeline
 ```
 
 Zero-input discovery finds proposed/backlog tasks in the selected workspace
-with empty selectors, with unassessed complexity, or with an eligible stale
-assessment: a task whose requirements changed after its assessment was applied,
-so the stored selectors no longer certify it.
+with empty selectors, unassessed complexity, or an eligible assessment needing
+a fresh pilot: an outdated or missing feasibility-rule digest, changed
+certified requirements, or a recorded selector edit naming the latest
+assessment when it has a holding warning or admission hold.
 
 The already-scoped exclusion applies only to tasks that have both selectors
 and an assessed complexity, and the stale-assessment waiver lifts that reason
 alone.
 
-The other exclusions stay independent of it: tasks tagged `no-pilot` and tasks
-an active pilot already prepares are still excluded; it does not exclude
-`no-diff-expected` / `no-diff-needed` tasks — only the `task_pilot` routine
-skips those automatically.
+The other exclusions stay independent of it: status, `no-pilot`, human crew,
+active preparation and PR forge gates still apply. A live execution claim also
+prevents a fresh pilot. Only the `task_pilot` routine automatically skips
+`no-diff-expected` / `no-diff-needed` tasks. A later requirements edit or
+recorded selector change can release an unresolved failed-repilot hold, but the
+task must still qualify for a fresh pilot. Metadata edits alone do not release it.
 
 Normal preparation needs no task IDs. Use
 `orbit run task-pilot <task-id>` only for a deliberate targeted re-audit,
