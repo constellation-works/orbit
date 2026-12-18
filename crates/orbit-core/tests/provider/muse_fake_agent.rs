@@ -1,6 +1,3 @@
-#![allow(missing_docs)]
-#![allow(clippy::expect_used)]
-
 // [ORB-16577] Deterministic end-to-end coverage for the Muse Code executor.
 // The fake `muse` binary exercises Orbit's real runtime, runner, prompt-file
 // transport, JSONL adapter, and shipped executor asset without network access
