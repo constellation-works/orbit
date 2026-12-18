@@ -4210,6 +4210,42 @@ class RelativeImportTests(unittest.TestCase):
             ("plugin/tests/probe.rs", "use crate::ToolRegistry;\n"),
         ], rejected=False, base=tools)
 
+    def test_tools_github_auth_and_budget_leaf_cannot_name_github_quota(self):
+        # [ORB-38723] gh_budget is the leaf below github_auth and github_quota.
+        tools = self.root / "crates/orbit-tools/src"
+        self.check_rows([
+            (f"github_auth/{name}.rs", source + "\n")
+            for name in ("app", "nested/probe")
+            for source in (
+                "fn probe() { crate::github_quota::store::budget_spent(d); }",
+                "use crate::github_quota::gh_request_deadline;",
+                "use crate::{github_quota::store::monotonic_now};",
+                "fn probe() { super::super::github_quota::store::budget_spent(d); }",
+            )
+        ], rejected=True, shared={"gh_budget.rs": "use std::time::Instant;\n"}, base=tools)
+        # The leaf is an exact path, so its rows share one file.
+        self.check_rejected_exact_rows(tools, [
+            ("gh_budget.rs", source + "\n", 1) for source in (
+                "use crate::github_quota::store::budget_spent;",
+                "use crate::github_auth::bind_gh_environment;",
+                "use crate::{github_quota::store};",
+            )
+        ])
+        self.check_rows([
+            ("github_auth/app.rs",
+             "fn probe() { crate::gh_budget::budget_spent(d); }\n"),
+            ("github_auth/mod.rs",
+             "// crate::github_quota::store::budget_spent\n"
+             'const NOTE: &str = "crate::github_quota::store";\n'),
+            ("github_auth/tests/mod.rs", "use crate::github_quota::with_fixed_clock;\n"),
+        ], rejected=False, shared={"gh_budget.rs": "use std::time::Instant;\n"}, base=tools)
+        self.check_files({
+            "gh_budget.rs":
+                "use orbit_exec::ExecRequest;\n"
+                "// use crate::github_quota::store;\n"
+                'const NOTE: &str = "crate::github_auth";\n',
+        }, rejected=False, base=tools)
+
     def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
         # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
         # result mapping, so mcp_result must not reach back into the backend,

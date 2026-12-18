@@ -61,10 +61,11 @@ Design intent: [docs/design/granted-tools/](../../docs/design/granted-tools/) â€
 - `external`: User-defined external executable tool adapter (`ExternalTool`); imports `program_policy`, `timeouts`, `tool`, `context`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
 - `family`: Multi-action `ToolFamily` dispatch wrapper over registered operations; imports `artifact_materialize`, `context`, `tool`, `orbit-common`, and `orbit-types` (never `builtin`).
 - `fs_audit`: Filesystem-call audit events retained for harness plumbing; imports `orbit-common` only (never `builtin`).
+- `gh_budget`: Request-budget clock for `gh` calls (`gh_request_deadline`, the monotonic instant and the budget-spent check) and its test-support fixture clock, shared by `github_auth` and `github_quota`; imports `orbit-exec` and `std` only (never `builtin`).
 - `gh_request`: Shared `gh` CLI execution request and authenticated throttling parser; imports `orbit-common` and `orbit-exec` only (never `builtin`).
 - `github_cli`: Direct GitHub CLI surface re-exported without wrapping `ToolRegistry`; imports `builtin` and `orbit-exec`.
-- `github_auth`: GitHub credential provider seam, the `gh` child environment, the required-permissions table and refusal classification; imports `orbit-common` and `orbit-exec` only (never `builtin`).
-- `github_quota`: Host-shared GitHub REST API quota guard and reserve accounting; imports `gh_request`, `github_auth`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
+- `github_auth`: GitHub credential provider seam, the `gh` child environment, the required-permissions table and refusal classification; imports `gh_budget`, `orbit-common` and `orbit-exec` only (never `builtin`).
+- `github_quota`: Host-shared GitHub REST API quota guard and reserve accounting; imports `gh_budget`, `gh_request`, `github_auth`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
 - `github_run_log_cache`: GitHub run-log cache directory path and legacy unredacted cache cleanup; imports `std` only (never `builtin`).
 - `host`: the `OrbitToolHost`, `OwnerCoordinator` and `DrainOwnerTransport` traits and the `ReservationOwnerContext` they pass: the surface builtins call instead of respawning the CLI; imports `orbit-common`, `orbit-types`, and `serde_json` only (never `builtin`).
 - `mcp`: Canonical MCP annotations, workspace-echo rules, and toolset membership for tools; imports `task_guarded_selectors`, `tool`, `orbit-common`, and `orbit-types` (never `registry` or `builtin`).
