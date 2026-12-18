@@ -230,7 +230,8 @@ fn is_delivery_outcome(message: &str) -> bool {
         || (reason.starts_with("pr_complete: pull request #")
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
-                || reason.contains("has no workflow run and no run of any required check")))
+                || reason.contains("has no workflow run and no run of any required check")
+                || reason.contains("cannot be merged (the pull request is still a draft)")))
 }
 
 /// True when a deterministic action's refusal is the completion-deadline hold.

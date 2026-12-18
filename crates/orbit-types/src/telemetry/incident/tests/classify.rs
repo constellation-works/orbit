@@ -603,3 +603,69 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
         "a lookup-miss code quoted in a CLI stderr tail stays unexpected"
     );
 }
+
+#[test]
+fn draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpected() {
+    // [ORB-38649] A draft-PR hold parks the run (`delivery_pr_draft`); the
+    // audit row keeps the refusal text, not the typed code.
+    let draft_hold = "execution failed: deterministic action `pr_complete` refused: \
+                      pr_complete: pull request #42 cannot be merged (the pull request is \
+                      still a draft); branch protection or required reviews are unsatisfied \
+                      and this run does not bypass them — the task stays in review.";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(draft_hold),
+        ),
+        FailureClass::Expected,
+        "a draft-PR hold is a documented hold even when its audit row has failure status"
+    );
+
+    let unrecognized_hold_shape = "execution failed: deterministic action `pr_complete` refused: \
+                                   pr_complete: pull request #42 cannot be merged (transient \
+                                   forge error); the task stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unrecognized_hold_shape),
+        ),
+        FailureClass::Unexpected,
+        "a pr_complete refusal without a documented hold shape must stay unexpected"
+    );
+
+    // The draft fragment without the hold's `the task stays in review`
+    // marker is not the hold.
+    let draft_without_hold_marker = "execution failed: deterministic action `pr_complete` refused: \
+                                     pr_complete: pull request #42 cannot be merged (the pull \
+                                     request is still a draft); retry landing once ready";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(draft_without_hold_marker),
+        ),
+        FailureClass::Unexpected,
+        "a draft fragment without the stays-in-review marker stays unexpected"
+    );
+
+    // A draft mention quoted outside the `pr_complete` refusal prefix is not
+    // the hold, even when it names the same draft state.
+    for quoted in [
+        "execution failed: plugin tool 'merge.run' exited with 1: pull request #42 cannot \
+         be merged (the pull request is still a draft); retry later",
+        "execution failed: deterministic action `pr_complete` failed: database unavailable \
+         (the pull request is still a draft)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a draft mention outside the pr_complete refusal prefix stays unexpected: {quoted}"
+        );
+    }
+}
