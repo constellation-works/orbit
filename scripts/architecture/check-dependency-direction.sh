@@ -1750,6 +1750,13 @@ if ! super_chains_into "$core_src/adapter" "" 'bootstrap|composition' crate-root
   fail=1
 fi
 
+# Bootstrap sits below composition: it imports app, unit, migrate, runtime and
+# lower workspace crates, never composition.
+if ! super_chains_into "$core_src/bootstrap" "" 'composition' crate-root; then
+  echo "orbit-core bootstrap must not name composition; receive ports such as StoreOpener from composition"
+  fail=1
+fi
+
 # Units and migrations sit below the adapter and the joiners: they name none
 # of them and reach them only through a port the lower module owns.
 for layer in unit migrate; do

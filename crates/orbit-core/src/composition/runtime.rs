@@ -19,7 +19,8 @@ use crate::bootstrap::init;
 use crate::bootstrap::policy::seed_default_policies;
 use crate::bootstrap::task_migration::apply_configured_id_start;
 use crate::bootstrap::workspace_authority::{
-    admit_workspace_layout_authority, verify_workspace_layout_authority,
+    admit_workspace_layout_authority,
+    verify_workspace_layout_authority as verify_bootstrap_workspace_layout_authority,
 };
 #[cfg(target_os = "macos")]
 use crate::runtime::run_input::managed_dispatch_context_from_env;
@@ -41,6 +42,25 @@ pub fn initialize_from_resolved_roots(
     binding: Option<WorkspaceRuntimeBinding>,
 ) -> Result<Run, OrbitError> {
     Opening::initialize(env, roots, binding, None)?.into_run()
+}
+
+/// Refuse a workspace layout upgrade that `global_root`'s generation authority
+/// does not protect, or a layout or store schema migration the installed orbit
+/// could not keep using, without writing anything.
+///
+/// Command surfaces call this before their own incidental writes; runtime
+/// composition repeats it before bootstrap and records the authority.
+pub fn verify_workspace_layout_authority(
+    env: &Env,
+    global_root: &Path,
+    shared_root: &Path,
+) -> Result<(), OrbitError> {
+    verify_bootstrap_workspace_layout_authority(
+        env,
+        global_root,
+        shared_root,
+        super::store_opener(),
+    )
 }
 
 /// Initialize defaults before a write-capable command.
@@ -182,6 +202,7 @@ pub(super) fn prepare(
             env,
             global_root,
             shared_root,
+            super::store_opener(),
         )?)
     };
     let layout_report = observe_or_upgrade_layout(shared_root, write_free)?;
