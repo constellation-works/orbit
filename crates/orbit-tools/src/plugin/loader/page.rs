@@ -159,7 +159,7 @@ pub struct PluginPageBundle {
     pub scripts: Vec<PluginPageFile>,
     /// The listed styles, in manifest order.
     pub styles: Vec<PluginPageFile>,
-    /// SHA-256 over every file above, hex encoded. See [`page_digest`].
+    /// SHA-256 over every file above, hex encoded. See `page_digest`.
     pub digest: String,
 }
 
@@ -259,7 +259,7 @@ pub fn plugin_pages_unchanged(plugin: &LoadedPlugin) -> bool {
 /// each script and each style in manifest order, the part's kind, its name,
 /// its length and its bytes. Renaming, reordering or moving a file between
 /// lists changes the digest, as editing it does.
-pub fn page_digest(bundle_parts: &[(&str, &str, &[u8])]) -> String {
+fn page_digest(bundle_parts: &[(&str, &str, &[u8])]) -> String {
     let mut hasher = Sha256::new();
     for (kind, name, bytes) in bundle_parts {
         for field in [kind.as_bytes(), name.as_bytes()] {

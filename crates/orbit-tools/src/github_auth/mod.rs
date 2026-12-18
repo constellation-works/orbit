@@ -106,10 +106,8 @@ pub fn gh_environment_by_deadline(
 /// App mode replaces even a precomposed environment so a stale login cannot win.
 /// Finite `request.timeout_ms` budgets bound App token acquisition and minting.
 pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecRequest, OrbitError> {
-    let deadline = crate::github_quota::gh_request_deadline(
-        request,
-        crate::github_quota::store::monotonic_now(),
-    );
+    let deadline =
+        crate::gh_budget::gh_request_deadline(request, crate::gh_budget::monotonic_now());
     bind_gh_environment_by_deadline(env, request, deadline)
 }
 

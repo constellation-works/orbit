@@ -50,7 +50,9 @@ assessment. It is also part of the material fingerprint checked during
 preparation and apply, but changing it queues no new assessment for a task with
 an applied assessment.
 
-The default predicate keeps fingerprints accepted before the block existed.
+The default predicate adds nothing to the fingerprint; an explicit non-default
+`eligibility` block — including the seeded routine's three-tag block — is folded
+into it, so it invalidates assessments accepted under a different predicate.
 Excluding `no-diff-expected` (plus its alias `no-diff-needed`) is scoped
 strictly to the `task_pilot` routine and its downstream preparation.
 

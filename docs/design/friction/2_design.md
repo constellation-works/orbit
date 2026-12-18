@@ -2,8 +2,8 @@
 title: Friction — Design
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-03
-last_validated: 2026-12-03
+updated_date: 2026-12-18
+last_validated: 2026-12-18
 status: Draft
 feature: friction
 doc_role: design
@@ -32,7 +32,7 @@ The CLI lists reports, search can span local workspaces, and the dashboard lists
 
 ## 4. Shared report identity
 
-The owner store, as [ORB-31588] implemented it, gives each new or migrated report an immutable ID such as `FR-0001`. One sequence per owner hub starts at 1 and continues across workspaces and months. Four digits are the minimum display width, so the sequence continues from `FR-9999` to `FR-10000`. The proposed shared links use this ID and include the owner context when crossing hubs. [ORB-31589] resolves canonical and workspace-qualified references across clients; [ORB-31590] proposes shared listing, search and rates on this contract.
+The owner store, as [ORB-31588] implemented it, gives each new or migrated report an immutable ID such as `FR-0001`. One sequence per owner hub starts at 1 and continues across workspaces and months. Four digits are the minimum display width, so the sequence continues from `FR-9999` to `FR-10000`. The shared links use this ID and include the owner context when crossing hubs. [ORB-31589] resolved canonical and workspace-qualified references across clients; [ORB-31590] implemented shared listing, search and rates on this contract.
 
 Schema v99 stores each legacy pair of workspace ID and monthly friction ID alongside its canonical ID. A database trigger assigns that mapping in the same write as the report, including imports and writes from connections open during the schema change. Older binaries reopening the upgraded store can read scoped records. The current writer still assigns legacy monthly IDs for scoped clients.
 
@@ -65,8 +65,8 @@ A bare legacy ID can name several reports; outside the caller's own workspace, r
 
 - [ORB-10680] introduced the SQLite friction ledger.
 - [ORB-31588] allocated hub-wide `FR-` identifiers and backfilled permanent workspace aliases.
-- [ORB-31589] resolves canonical and workspace-qualified Friction references across clients (in progress).
-- [ORB-31590] proposes shared Friction listing, search, applicability tags and rates.
+- [ORB-31589] resolved canonical and workspace-qualified Friction references across clients (done).
+- [ORB-31590] implemented shared Friction listing, search, applicability tags and rates (done).
 - [ORB-31619] decided explicit workspace authorization for shared Friction reads.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

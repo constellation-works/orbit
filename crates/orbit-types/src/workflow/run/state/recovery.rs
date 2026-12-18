@@ -21,6 +21,22 @@ pub struct FailureActivityCheckpoint {
     pub output: Value,
 }
 
+impl FailureActivityCheckpoint {
+    /// Whether this failure handoff kept the pipeline's published pull request
+    /// and preserved its candidate.
+    #[must_use]
+    pub fn keeps_pipeline_publication(&self) -> bool {
+        self.activity_name == "pr_failure_handoff"
+            && FailureHandoffDecision::from_output(&self.output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+            && self
+                .output
+                .get("candidate_preserved")
+                .and_then(Value::as_bool)
+                == Some(true)
+    }
+}
+
 /// The `decision` a `pr_failure_handoff` outcome records in its
 /// [`FailureActivityCheckpoint::output`].
 ///

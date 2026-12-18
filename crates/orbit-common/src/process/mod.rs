@@ -1,6 +1,7 @@
 //! Bounded child-process execution, process-group supervision, build-budget admission, and signal helpers; imports `error`, `fs`, `security`, and `text`.
 
 pub mod ancestry;
+pub mod backoff;
 pub mod bounded;
 pub mod build;
 pub mod build_budget;
@@ -17,11 +18,14 @@ pub mod signal;
 pub mod stopped_descendants;
 pub mod supervisor;
 
+pub use backoff::{
+    exponential_backoff_chrono, exponential_backoff_duration, exponential_backoff_u64,
+};
 pub use bounded::{
     BoundedRunError, CapturedOutput, run_bounded, run_bounded_capped,
     run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
-pub use owned_child::OwnedChild;
+pub use owned_child::{OwnedChild, wait_child_exit};
 
 #[cfg(test)]
 mod tests;

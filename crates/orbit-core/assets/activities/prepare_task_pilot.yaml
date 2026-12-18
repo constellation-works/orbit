@@ -17,12 +17,35 @@ spec:
     in the commit boundary, so two runs preparing one task at once cannot both
     keep it. A claimed task whose material changed since its claim is set
     aside as superseded while its siblings are prepared. Without
-    task_ids it selects only proposed/backlog tasks whose context_files are
-    empty, excluding no-diff-needed/no-diff-expected tasks and every active,
-    review, or terminal status. In a Git workspace this step also fetches the
-    landing branch and pins one verified source revision without changing
-    the primary HEAD, index, or working files, including dirty and untracked
-    content. Remote failures stop preparation before any agent call. This action never promotes or dispatches work. In automatic mode,
+    task_ids it selects only proposed/backlog tasks, excluding tasks tagged
+    `no-pilot` on every unforced run and `no-diff-expected` and its alias
+    `no-diff-needed` only on unforced runs the seeded `task_pilot` routine
+    triggers (a zero-input non-routine run pilots those tags), with
+    `force_no_diff` overriding either tag rule at preparation, and every
+    active, review, or terminal status. A task with empty context_files is eligible, and so
+    is one with non-empty context_files while its complexity is unassessed.
+    A task with non-empty context_files and assessed complexity is excluded
+    as `context_files_not_empty`, unless it qualifies for a fresh pilot:
+    its applied assessment has an outdated or missing feasibility-rule digest,
+    its certified requirements changed, or a recorded selector change refers to
+    its latest assessment and that assessment has a holding warning or
+    admission hold. This exception still respects the status and tag rules
+    above and the independent gates: a human crew
+    (`human_crew`), an active preparation (`active_pilot_prepared`) and a PR
+    forge refusal (`pr_forge_remote_missing`). It also needs no live
+    execution claim on the task. A later requirements edit or recorded selector
+    change can release an unresolved failed-repilot hold, but the task must
+    still qualify for a fresh pilot. Metadata edits alone do not release it.
+    In a Git workspace this step pins one verified source revision without
+    changing the primary HEAD, index, or working files, including dirty and
+    untracked content. A non-empty `source_revision` must be a full commit ID
+    that resolves to a commit; it is pinned as given, with no remote contact,
+    as when a state trigger supplies the revision it selected. Without one,
+    and when the workspace has an `origin` remote, preparation fetches the
+    base branch from origin and pins the commit that fetch read; a failure of
+    that fetch stops preparation before any agent call. Without one and
+    without `origin`, preparation pins the local base branch with no fetch.
+    This action never promotes or dispatches work. In automatic mode,
     `excluded` itemizes only a bounded sample of routine exclusions; the full
     breakdown is always available via `excluded_total` and
     `excluded_by_reason`, with `excluded_sample_truncated` and
@@ -40,8 +63,9 @@ spec:
     pilots; `recheck_max_age_hours` bounds a re-checked assessment's age. Selection
     excludes `no-pilot` as `no_diff_task` unless `force_no_diff` is set;
     `no-diff-expected` and its alias `no-diff-needed` are excluded as
-    `no_diff_task` only for `task_pilot` routine runs, not manual, decision,
-    edit or other non-routine triggers.
+    `no_diff_task` only on unforced runs of the seeded `task_pilot` routine,
+    not manual, decision, edit or other non-routine triggers, with
+    `force_no_diff` overriding either no-diff tag at preparation.
     For a selector-free `comment-hygiene` chore, preparation also runs the
     deterministic batch-selection route against the pinned source revision,
     carried attempt ledgers and open-task footprints, attaching

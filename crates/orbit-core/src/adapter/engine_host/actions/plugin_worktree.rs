@@ -12,7 +12,7 @@
 //! (and read-only delivery steps that omit `workspace_path`) keep their
 //! existing primary-checkout routing.
 
-use orbit_common::fs::git::run_git;
+use orbit_common::fs::git::list_worktrees;
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::PluginToolBinding;
@@ -840,12 +840,7 @@ fn verify_registered_linked_worktree(
     canonical_repo_root: &Path,
     canonical_worktree: &Path,
 ) -> Result<(), DispatchError> {
-    let output = run_git(
-        &orbit_common::Env::capture(),
-        repo_root,
-        &["worktree", "list", "--porcelain"],
-    )
-    .map_err(|error| {
+    let records = list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| {
         DispatchError::action_failed(
             action,
             format!(
@@ -854,21 +849,9 @@ fn verify_registered_linked_worktree(
             ),
         )
     })?;
-    if !output.success {
-        return Err(DispatchError::action_failed(
-            action,
-            format!(
-                "git worktree list failed for '{}': {}",
-                repo_root.display(),
-                output.stderr.trim()
-            ),
-        ));
-    }
-    let is_linked = output
-        .stdout
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .filter_map(|recorded| std::fs::canonicalize(recorded).ok())
+    let is_linked = records
+        .iter()
+        .filter_map(|record| std::fs::canonicalize(&record.path).ok())
         .any(|registered| registered == canonical_worktree && registered != canonical_repo_root);
     if !is_linked {
         return Err(DispatchError::action_failed(

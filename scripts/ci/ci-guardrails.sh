@@ -444,24 +444,67 @@ record_finished_guard() {
 # returns 0, returns 1 when every one is alive, or returns 2 when a completion
 # was pending, leaving its launch index in pending_index. Check the fifo after
 # observing death: a member can signal and exit between the caller's timeout
-# and this check. The probe is a short positive timed read that keeps the line
-# it takes: bash 3.2 treats `read -t 0` as an untimed blocking read, which would
-# hang on an empty fifo or consume a completion.
+# and this check. The probe is a short positive timed read of one byte: bash 3.2
+# treats `read -t 0` as an untimed blocking read, which would hang on an empty
+# fifo or consume a completion.
 pending_index=""
+# Completion signals are read one byte at a time. A timed `read -r -t` that
+# times out mid-line consumes its partial input from the fifo: Bash 4.0+ saves
+# that input in the variable and returns >128, but Bash 3.2 returns 1 and
+# discards it, so the next read would see only the remainder. A timed one-byte
+# read consumes nothing when it times out, on either version. Bytes already
+# received stay in completion_prefix until the newline arrives.
+completion_prefix=""
+signal_byte=""
+signal_index=""
+
+# Reads one byte of a completion signal into signal_byte, waiting at most $1
+# seconds. Returns the read's status: 0 for a byte, where an empty byte is the
+# newline that ends the signal, or the timeout status, 1 on Bash 3.2 and >128 on
+# Bash 4.0+.
+read_signal_byte() {
+  signal_byte=""
+  IFS= read -r -n 1 -t "$1" signal_byte <&3
+}
+
+# Reads one completion signal, waiting at most $1 seconds for each byte. Bytes
+# already received stay in completion_prefix across a timeout, so the next call
+# resumes the same signal. Returns 0 with the launch index in signal_index at the
+# newline, or 1 on timeout. The fifo is held open read-write, so status 1 is
+# never EOF here. Any other status means the fifo broke.
+read_completion_signal() {
+  local read_status
+  while true; do
+    read_status=0
+    read_signal_byte "$1" || read_status=$?
+    if [[ "$read_status" -eq 0 ]]; then
+      if [[ -z "$signal_byte" ]]; then
+        signal_index="$completion_prefix"
+        completion_prefix=""
+        return 0
+      fi
+      completion_prefix="${completion_prefix}${signal_byte}"
+    elif [[ "$read_status" -eq 1 || "$read_status" -gt 128 ]]; then
+      return 1
+    else
+      echo "ci-guardrails: guard pool lost a completion signal" >&2
+      exit 1
+    fi
+  done
+}
+
 reap_unsignaled_guard() {
-  local index status read_status
+  local index status
   for ((index = 0; index < launched; index++)); do
     if [[ -n "${finished[$index]}" ]] || kill -0 "${pids[$index]}" 2>/dev/null; then
       continue
     fi
-    read_status=0
-    IFS= read -r -t 1 pending_index <&3 || read_status=$?
-    if [[ "$read_status" -eq 0 ]]; then
+    if read_completion_signal 1; then
+      pending_index="$signal_index"
       return 2
-    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
-      echo "ci-guardrails: guard pool lost a completion signal" >&2
-      exit 1
     fi
+    # Timeout: no completion arrived, so the member is lost. Any partial signal
+    # stays in completion_prefix.
     status=0
     wait "${pids[$index]}" || status=$?
     # A member that exits 0 without signaling is still a lost guard.
@@ -481,25 +524,16 @@ reap_unsignaled_guard() {
 collect_finished_guard() {
   local index="" status=0 read_status
   while true; do
-    read_status=0
-    IFS= read -r -t "$done_wait_seconds" index <&3 || read_status=$?
-    if [[ "$read_status" -eq 0 ]]; then
+    if read_completion_signal "$done_wait_seconds"; then
+      index="$signal_index"
       break
-    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
-      echo "ci-guardrails: guard pool lost a completion signal" >&2
-      exit 1
     fi
-    # Bash 3.2 returns 1 on timeout; newer versions return >128. The fifo is
-    # held open read-write, so status 1 cannot be EOF here.
-    # A member that signaled and exited just now left its index in
-    # the fifo, so take it before judging any dead member lost.
-    read_status=0
-    IFS= read -r -t 1 index <&3 || read_status=$?
-    if [[ "$read_status" -eq 0 ]]; then
+    # Timeout: a partial signal stays in completion_prefix. A member that
+    # signaled and exited just now left its index in the fifo, so take it
+    # before judging any dead member lost.
+    if read_completion_signal 1; then
+      index="$signal_index"
       break
-    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
-      echo "ci-guardrails: guard pool lost a completion signal" >&2
-      exit 1
     fi
     read_status=0
     reap_unsignaled_guard || read_status=$?

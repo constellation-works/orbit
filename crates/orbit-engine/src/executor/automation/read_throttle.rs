@@ -8,6 +8,7 @@
 //! conservative backoff that doubles per attempt.
 
 use orbit_common::ProviderReadThrottle;
+use orbit_common::process::exponential_backoff_u64;
 
 /// The first wait when the provider named no reset, doubled per attempt.
 const UNKNOWN_RESET_BACKOFF_MS: u64 = 60_000;
@@ -52,13 +53,13 @@ pub(in crate::executor::automation) fn read_not_before(
             provider_named: true,
         },
         None => {
-            let doublings = u32::try_from(attempt.saturating_sub(1).min(16)).unwrap_or(16);
+            let doublings = u32::try_from(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
             ReadNotBefore {
-                at_ms: now_ms.saturating_add(
-                    UNKNOWN_RESET_BACKOFF_MS
-                        .saturating_mul(1_u64 << doublings)
-                        .min(MAX_UNKNOWN_RESET_BACKOFF_MS),
-                ),
+                at_ms: now_ms.saturating_add(exponential_backoff_u64(
+                    UNKNOWN_RESET_BACKOFF_MS,
+                    doublings,
+                    MAX_UNKNOWN_RESET_BACKOFF_MS,
+                )),
                 provider_named: false,
             }
         }

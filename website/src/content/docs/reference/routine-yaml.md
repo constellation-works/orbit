@@ -115,7 +115,7 @@ A routine that targets a removed job is also skipped as retired. `orbit workspac
 | Field | Default | Meaning |
 |---|---|---|
 | `eligibility.statuses` | `[proposed, backlog]` | A non-empty subset of those two. |
-| `eligibility.exclude_tags` | `[no-diff-expected, no-diff-needed, no-pilot]` | Tasks with any of these tags are skipped. |
+| `eligibility.exclude_tags` | `[no-pilot]` | Tasks with any of these tags are skipped. The seeded `task_pilot` routine explicitly lists `[no-diff-expected, no-diff-needed, no-pilot]`; a custom preparation routine that omits `exclude_tags` excludes only `no-pilot`, so it still pilots `no-diff-expected` and its alias `no-diff-needed` unless it lists them. |
 | `eligibility.require_tags` | `[]` | Tags a task must carry. A tag cannot be both required and excluded. |
 | `eligibility.task_types` | `[]` | Task types to admit. Empty admits every type. |
 | `freshness.material_fields` | Config value | A non-empty list from `title`, `description`, `criteria`, `plan`, `selectors`, `tags`, `crew`, `tools`, `type`, `complexity`, `relations`, `dependencies` and `instructions`. |

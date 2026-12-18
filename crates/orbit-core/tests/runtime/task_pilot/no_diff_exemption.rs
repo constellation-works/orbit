@@ -362,105 +362,289 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
     assert!(pilot_runs(&disabled_ws).is_empty());
 }
 
-/// The `task_pilot` routine (both state-triggered observation/admission and
-/// downstream preparation with routine trigger provenance) still excludes
-/// `no-diff-expected`, its alias `no-diff-needed`, and `no-pilot` unless forced.
+/// The seeded `task_pilot` routine (`task-pilot-<workspace>`, both with the
+/// shipped template and when its YAML omits the optional `eligibility` block)
+/// excludes `no-diff-expected`, its alias `no-diff-needed`, and `no-pilot` at
+/// observation, admission and downstream preparation unless forced.
 fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    let mut routine = pilot_routine();
-    routine.name = "task_pilot".into();
-    for exempt in ["none", "no-diff-expected", "no-diff-needed", "no-pilot"] {
-        let workspace = Workspace::new();
-        workspace.install_pilot_job();
-        let task = workspace.task("edited requirements");
-        apply_explicit_pilot_assessment(&workspace, &task, false);
-        if exempt != "none" {
+
+    for omit_eligibility in [false, true] {
+        for exempt in ["none", "no-diff-expected", "no-diff-needed", "no-pilot"] {
+            let workspace = Workspace::new();
+            workspace.install_pilot_job();
+            let routine = if omit_eligibility {
+                workspace.seed_task_pilot_routine_without_eligibility()
+            } else {
+                workspace.seed_task_pilot_routine()
+            };
+            let task = workspace.task("edited requirements");
+            apply_explicit_pilot_assessment(&workspace, &task, false);
+            if exempt != "none" {
+                tag(&workspace, &task, exempt);
+            }
+            // Footprint readiness wait uses `FootprintPilots::prepares_until`:
+            // an unassessed/empty-footprint backlog task waits as
+            // `awaiting_footprint` for the control case, while `no-diff-needed`
+            // is excluded by the seeded routine even when `eligibility` is
+            // omitted.
+            if matches!(exempt, "none" | "no-diff-needed") {
+                let backlog_ws = Workspace::new();
+                if omit_eligibility {
+                    backlog_ws.seed_task_pilot_routine_without_eligibility();
+                } else {
+                    backlog_ws.seed_task_pilot_routine();
+                }
+                let backlog_task = task::add_task(
+                    &backlog_ws.runtime,
+                    TaskAddParams {
+                        title: format!("footprint wait {exempt}"),
+                        description: "Check backlog readiness wait.".into(),
+                        complexity: TaskComplexity::Low,
+                        tags: if exempt == "none" {
+                            vec![]
+                        } else {
+                            vec![exempt.into()]
+                        },
+                        status: Some(TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let drain_run = backlog_ws
+                    .jobs
+                    .insert_job_run(
+                        "workspace_auto_pipeline",
+                        1,
+                        Utc::now(),
+                        Some(json!({})),
+                        None,
+                    )
+                    .unwrap();
+                orbit_core::app::run::write_run_state(
+                    backlog_ws.runtime.stored(),
+                    &drain_run.run_id,
+                    &PipelineState::new(drain_run.run_id.clone(), drain_run.job_id, json!({})),
+                )
+                .unwrap();
+                backlog_ws
+                    .jobs
+                    .mark_job_run_running(&drain_run.run_id, Utc::now(), std::process::id())
+                    .unwrap();
+                let listed = orbit_core::test_support::EngineHost::new(&backlog_ws.runtime)
+                    .run_deterministic(
+                        "classify_workspace_auto_tasks",
+                        &json!({}),
+                        &json!({"run_id": drain_run.run_id, "max_active_leaf_runs": 2}),
+                        orbit_tools::ToolContext::default(),
+                    )
+                    .unwrap();
+                let awaiting =
+                    listed["deferred_conflicts"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|entry| {
+                            entry["task_id"] == backlog_task.id
+                                && entry["reason"] == "awaiting_footprint"
+                        });
+                assert_eq!(
+                    awaiting,
+                    exempt == "none",
+                    "{exempt} (omit_eligibility={omit_eligibility}): {listed}"
+                );
+            }
+
+            let now = Utc::now();
+            evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                json!({"id": task.id, "model": "codex", "description": "Changed requirements."}),
+            )
+            .unwrap();
+            evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+            let due = evaluate_routine(
+                &workspace.runtime,
+                &routine,
+                false,
+                now + Duration::minutes(11),
+            )
+            .unwrap();
+            let members = due.state.unwrap().members.unwrap();
+            if let Some(attempt) = &members.active
+                && let Some(run_id) = &attempt.action_id
+            {
+                orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
+            }
+            if exempt == "none" {
+                assert!(
+                    members.active.is_some(),
+                    "the control edit starts a pilot (omit_eligibility={omit_eligibility})"
+                );
+                continue;
+            }
+            assert!(
+                members.active.is_none(),
+                "{exempt} (omit_eligibility={omit_eligibility}): the routine piloted it"
+            );
+            assert!(
+                !members.pending.contains_key(&task.id),
+                "{exempt} (omit_eligibility={omit_eligibility})"
+            );
+            assert!(
+                pilot_runs(&workspace).is_empty(),
+                "{exempt} (omit_eligibility={omit_eligibility})"
+            );
+        }
+
+        // Admission exclusion: a task observed into `pending` before being
+        // tagged `no-diff-expected` / `no-diff-needed` / `no-pilot` is retired
+        // at admission even when `eligibility` is omitted.
+        for exempt in ROUTINE_SKIP_TAGS {
+            let workspace = Workspace::new();
+            workspace.install_pilot_job();
+            let routine = if omit_eligibility {
+                workspace.seed_task_pilot_routine_without_eligibility()
+            } else {
+                workspace.seed_task_pilot_routine()
+            };
+            let task = workspace.task("tagged while pending");
+            let now = Utc::now();
+            let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+            assert!(
+                observed
+                    .state
+                    .unwrap()
+                    .members
+                    .unwrap()
+                    .pending
+                    .contains_key(&task.id)
+            );
             tag(&workspace, &task, exempt);
+            let due = evaluate_routine(
+                &workspace.runtime,
+                &routine,
+                false,
+                now + Duration::minutes(11),
+            )
+            .unwrap();
+            let members = due.state.unwrap().members.unwrap();
+            assert!(
+                members.active.is_none(),
+                "{exempt} (omit_eligibility={omit_eligibility}): admission must retire tagged member"
+            );
+            assert!(
+                !members.pending.contains_key(&task.id),
+                "{exempt} (omit_eligibility={omit_eligibility})"
+            );
+            assert!(pilot_runs(&workspace).is_empty(), "{exempt}");
         }
-        let now = Utc::now();
-        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
-        orbit_core::adapter::tool_execution::run_tool(
-            &workspace.runtime,
-            "orbit.task.update",
-            json!({"id": task.id, "model": "codex", "description": "Changed requirements."}),
-        )
-        .unwrap();
-        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
-        let due = evaluate_routine(
-            &workspace.runtime,
-            &routine,
-            false,
-            now + Duration::minutes(11),
-        )
-        .unwrap();
-        let members = due.state.unwrap().members.unwrap();
-        if let Some(attempt) = &members.active
-            && let Some(run_id) = &attempt.action_id
-        {
-            orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
+
+        // Downstream preparation of the seeded `task_pilot` routine run
+        // (claimed or trigger-provenance) excludes `no-diff-expected` /
+        // `no-diff-needed` / `no-pilot` unless forced.
+        for exempt in ROUTINE_SKIP_TAGS {
+            let workspace = Workspace::new();
+            let routine = if omit_eligibility {
+                workspace.seed_task_pilot_routine_without_eligibility()
+            } else {
+                workspace.seed_task_pilot_routine()
+            };
+            let task = workspace.task("tagged after admission");
+            evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+            let attempt = workspace.admitted_batch_for(&routine.name, &[&task], 2);
+            tag(&workspace, &task, exempt);
+            let claimed = super::source_moves::prepare_claim(&workspace, &attempt);
+            assert_eq!(claimed["task_ids"], json!([]), "{exempt}: {claimed}");
+            assert_eq!(
+                claimed["excluded_by_reason"]["no_diff_task"], 1,
+                "{claimed}"
+            );
+
+            for use_state_trigger in [false, true] {
+                let workspace = Workspace::new();
+                let routine = if omit_eligibility {
+                    workspace.seed_task_pilot_routine_without_eligibility()
+                } else {
+                    workspace.seed_task_pilot_routine()
+                };
+                let task = workspace.task("routine downstream exclusion");
+                tag(&workspace, &task, exempt);
+                let trigger = if use_state_trigger {
+                    let consumer =
+                        consumer_key(workspace.runtime.stored(), "routine", &routine.name).unwrap();
+                    JobRunTrigger::state_routine(&routine.name, &consumer)
+                } else {
+                    JobRunTrigger::routine(&routine.name, "2026-12-01T00:00:00Z")
+                };
+                let run = workspace
+                    .jobs
+                    .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
+                    .unwrap();
+                let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
+                state.trigger = Some(trigger);
+                orbit_core::app::run::write_run_state(
+                    workspace.runtime.stored(),
+                    &run.run_id,
+                    &state,
+                )
+                .unwrap();
+
+                let skipped = prepare_explicit(&workspace, &task, Some(&run.run_id), false);
+                assert_eq!(skipped["task_ids"], json!([]), "{exempt}: {skipped}");
+                assert_eq!(
+                    skipped["excluded"],
+                    json!([{"task_id": task.id, "reason": "no_diff_task"}]),
+                    "{exempt}: {skipped}"
+                );
+
+                let auto_input = json!({
+                    "workspace_path": workspace.repo,
+                    "base_branch": "main",
+                    "run_id": run.run_id,
+                });
+                let skipped_auto = workspace.action("prepare_task_pilot", auto_input);
+                assert_eq!(
+                    skipped_auto["task_ids"],
+                    json!([]),
+                    "{exempt}: {skipped_auto}"
+                );
+                assert_eq!(
+                    skipped_auto["excluded_by_reason"]["no_diff_task"], 1,
+                    "{exempt}: {skipped_auto}"
+                );
+
+                let forced = prepare_explicit(&workspace, &task, Some(&run.run_id), true);
+                assert_eq!(forced["task_ids"], json!([task.id]), "{exempt}: {forced}");
+            }
         }
-        if exempt == "none" {
-            assert!(members.active.is_some(), "the control edit starts a pilot");
-            continue;
-        }
-        assert!(members.active.is_none(), "{exempt}: the routine piloted it");
-        assert!(!members.pending.contains_key(&task.id), "{exempt}");
-        assert!(pilot_runs(&workspace).is_empty(), "{exempt}");
     }
 
-    // Downstream preparation of a `task_pilot` routine run (scheduled or claimed)
-    // still excludes `no-diff-expected` / `no-diff-needed` unless forced.
-    for exempt in ROUTINE_SKIP_TAGS {
-        let workspace = Workspace::new();
-        let task = workspace.task("tagged after admission");
-        evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
-        let attempt = workspace.admitted_batch_for(&routine.name, &[&task], 2);
-        tag(&workspace, &task, exempt);
-        let claimed = super::source_moves::prepare_claim(&workspace, &attempt);
-        assert_eq!(claimed["task_ids"], json!([]), "{exempt}: {claimed}");
-        assert_eq!(
-            claimed["excluded_by_reason"]["no_diff_task"], 1,
-            "{claimed}"
-        );
-
-        let workspace = Workspace::new();
-        let task = workspace.task("routine downstream exclusion");
-        tag(&workspace, &task, exempt);
-
-        let run = workspace
-            .jobs
-            .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
-            .unwrap();
-        let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
-        state.trigger = Some(JobRunTrigger::routine("task_pilot", "2026-12-01T00:00:00Z"));
-        orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state)
-            .unwrap();
-
-        let skipped = prepare_explicit(&workspace, &task, Some(&run.run_id), false);
-        assert_eq!(skipped["task_ids"], json!([]), "{exempt}: {skipped}");
-        assert_eq!(
-            skipped["excluded"],
-            json!([{"task_id": task.id, "reason": "no_diff_task"}]),
-            "{exempt}: {skipped}"
-        );
-
-        let skipped_auto = workspace.action(
-            "prepare_task_pilot",
-            json!({"workspace_path": workspace.repo, "base_branch": "main", "run_id": run.run_id}),
-        );
-        assert_eq!(
-            skipped_auto["task_ids"],
-            json!([]),
-            "{exempt}: {skipped_auto}"
-        );
-        assert_eq!(
-            skipped_auto["excluded_by_reason"]["no_diff_task"], 1,
-            "{exempt}: {skipped_auto}"
-        );
-
-        let forced = prepare_explicit(&workspace, &task, Some(&run.run_id), true);
-        assert_eq!(forced["task_ids"], json!([task.id]), "{exempt}: {forced}");
-    }
+    // Provenance fallback: if `task_pilot.yaml` is removed while an admitted run
+    // is in flight, `.orbit-managed-assets.json` still identifies the seeded name.
+    let workspace = Workspace::new();
+    let routine = workspace.seed_task_pilot_routine();
+    let task = workspace.task("provenance fallback");
+    tag(&workspace, &task, "no-diff-expected");
+    std::fs::remove_file(workspace.repo.join(".orbit/routines/task_pilot.yaml")).unwrap();
+    let run = workspace
+        .jobs
+        .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
+        .unwrap();
+    let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
+    state.trigger = Some(JobRunTrigger::routine(
+        &routine.name,
+        "2026-12-01T00:00:00Z",
+    ));
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state).unwrap();
+    let skipped = prepare_explicit(&workspace, &task, Some(&run.run_id), false);
+    assert_eq!(skipped["task_ids"], json!([]), "{skipped}");
+    assert_eq!(
+        skipped["excluded"],
+        json!([{"task_id": task.id, "reason": "no_diff_task"}]),
+        "{skipped}"
+    );
 }
 
 /// A preparation claim identifies its own routine even without a stored trigger.
@@ -524,6 +708,80 @@ fn unrelated_routine_respects_only_its_own_no_diff_filters() {
                 "{exempt}: {selected}"
             );
         }
+
+        // An unrelated preparation routine in `.orbit/routines/` (even one
+        // whose name shares the `task-pilot-` prefix) still pilots no-diff
+        // tasks when its own eligibility omits `no-diff-expected` / `no-diff-needed`.
+        let custom_ws = Workspace::new();
+        let custom_task = custom_ws.task("custom pilot sharing prefix");
+        tag(&custom_ws, &custom_task, exempt);
+        let mut custom_routine = pilot_routine();
+        custom_routine.name = "task-pilot-copy".into();
+        let routines_dir = custom_ws.repo.join(".orbit/routines");
+        std::fs::create_dir_all(&routines_dir).unwrap();
+        std::fs::write(
+            routines_dir.join("custom_pilot.yaml"),
+            serde_yaml::to_string(&custom_routine).unwrap(),
+        )
+        .unwrap();
+        let observed = evaluate_routine(&custom_ws.runtime, &custom_routine, false, now).unwrap();
+        assert!(
+            observed
+                .state
+                .unwrap()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&custom_task.id),
+            "{exempt}: custom routine must not inherit task_pilot no-diff exclusion"
+        );
+        let attempt = custom_ws.admitted_batch_for("task-pilot-copy", &[&custom_task], 2);
+        let prepared = super::source_moves::prepare_claim(&custom_ws, &attempt);
+        assert_eq!(
+            prepared["task_ids"],
+            json!([custom_task.id]),
+            "{exempt}: {prepared}"
+        );
+
+        // A distinct custom routine in `task_pilot.yml` is not the seeded
+        // `task_pilot.yaml`, even with the seed installed beside it: only the
+        // seed keeps the implicit no-diff exclusion.
+        let yml_ws = Workspace::new();
+        let seeded = yml_ws.seed_task_pilot_routine();
+        let yml_task = yml_ws.task("custom routine in task_pilot.yml");
+        tag(&yml_ws, &yml_task, exempt);
+        let mut yml_routine = pilot_routine();
+        yml_routine.name = "custom-audit".into();
+        std::fs::write(
+            yml_ws.repo.join(".orbit/routines/task_pilot.yml"),
+            serde_yaml::to_string(&yml_routine).unwrap(),
+        )
+        .unwrap();
+        let observed = evaluate_routine(&yml_ws.runtime, &yml_routine, false, now).unwrap();
+        assert!(
+            observed
+                .state
+                .unwrap()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&yml_task.id),
+            "{exempt}: custom routine in task_pilot.yml must not inherit the seeded exclusion"
+        );
+        let attempt = yml_ws.admitted_batch_for("custom-audit", &[&yml_task], 2);
+        let prepared = super::source_moves::prepare_claim(&yml_ws, &attempt);
+        assert_eq!(
+            prepared["task_ids"],
+            json!([yml_task.id]),
+            "{exempt}: {prepared}"
+        );
+        let seeded_view = evaluate_routine(&yml_ws.runtime, &seeded, false, now).unwrap();
+        let members = seeded_view.state.unwrap().members.unwrap();
+        assert_eq!(
+            members.withheld[&yml_task.id],
+            format!("excluded_tag: {exempt}"),
+            "{exempt}: the seeded routine keeps its exclusion"
+        );
     }
 }
 

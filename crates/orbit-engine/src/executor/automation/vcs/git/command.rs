@@ -2,7 +2,8 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_exec::{
-    EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process, run_process_streaming_stdout,
+    EnvironmentMode, ExecRequest, NoSandbox, OUTPUT_CAPTURE_LIMIT_NOTE, ProcessStopCause,
+    StdinMode, run_process, run_process_streaming_stdout, run_process_supervised_bytes,
 };
 use serde_json::Value;
 use std::io::Read;
@@ -190,6 +191,58 @@ pub(crate) fn git_run(
         timed_out: result.timed_out,
         timeout_ms,
         exit_code: result.exit_code,
+    })
+}
+
+/// Read worktree registration with this engine's Git supervision policy,
+/// bounding stdout capture under `ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES`
+/// while preserving exact raw path bytes.
+pub(crate) fn git_worktrees(
+    process_env: &dyn VcsEnvironment,
+    current_dir: &Path,
+) -> Result<Vec<orbit_common::fs::git::GitWorktreePorcelainRecord>, OrbitError> {
+    orbit_common::fs::git::list_worktrees_with(|args| {
+        let timeout_ms = command_timeout(args)?;
+        tracing::trace!(target: "orbit.engine.git", "run bounded-bytes Git command");
+        let output = run_process_supervised_bytes(
+            process_env.command_inputs(),
+            &git_request(process_env, current_dir, args, timeout_ms)?,
+            &NoSandbox,
+        )?;
+        if output.timed_out {
+            return Err(git_timeout_error(
+                current_dir,
+                args,
+                timeout_ms,
+                &output.stderr,
+            ));
+        }
+        if matches!(
+            output.stop_cause,
+            Some(ProcessStopCause::OutputCaptureLimit { .. })
+        ) || output.stderr.contains(OUTPUT_CAPTURE_LIMIT_NOTE)
+        {
+            return Err(OrbitError::Execution(format!(
+                "git {} output exceeded the capture limit in '{}'; worktree inventory is inconclusive: {}",
+                args.join(" "),
+                current_dir.display(),
+                output.stderr.trim()
+            )));
+        }
+        if output.success {
+            Ok(Some(output.stdout))
+        } else if args.last() == Some(&"-z")
+            && orbit_common::fs::git::unsupported_worktree_z(output.stderr.as_bytes())
+        {
+            Ok(None)
+        } else {
+            Err(git_failure_error(
+                current_dir,
+                args,
+                output.exit_code,
+                &output.stderr,
+            ))
+        }
     })
 }
 

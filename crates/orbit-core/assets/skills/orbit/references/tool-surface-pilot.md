@@ -24,9 +24,10 @@ or an explicit repilot request, can retry; provider outages and missing
 inspection crews do not create this task-dependent hold.
 
 A person's or agent session's `context_files` edit on a proposed or backlog task
-whose latest assessment holds a warning or an admission hold also queues a fresh
-automatic pilot through the task-pilot routine, so an operator repilot is not
-needed while the routine picks the task up.
+whose latest assessment holds a warning or an admission hold makes the task due
+for a fresh pilot through an enabled task-pilot routine, subject to its eligibility
+and execution holds. Zero-input preparation also selects it. A selector edit on a
+clean assessment does not queue a pilot.
 
 When automatic reassessment does not run, request one with `orbit.task.recover`
 action `repilot` (from an agent session, raise it as an `orbit` act via

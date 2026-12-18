@@ -46,9 +46,11 @@ impl Host<'_> {
                     }) => return Ok(MemberAdmission::Retire("task_deleted".into())),
                     Err(error) => return Err(error.into()),
                 };
-                if let Some(reason) =
-                    preparation::routine_pilot_exclusion(&task, self.routine, self.eligibility())
-                {
+                if let Some(reason) = preparation::routine_pilot_exclusion(
+                    &task,
+                    self.task_pilot_routine,
+                    self.eligibility(),
+                ) {
                     return Ok(MemberAdmission::Retire(reason));
                 }
                 if let Some(run_ids) = active_preparations.get(id) {
@@ -64,7 +66,7 @@ impl Host<'_> {
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
                 if crate::app::task::pilot::task_pilot_preparation_assessment(
-                    self.runtime.stored(),
+                    self.runtime.host(),
                     id,
                 )?
                 .is_some()

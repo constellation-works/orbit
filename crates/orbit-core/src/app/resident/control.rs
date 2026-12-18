@@ -256,7 +256,7 @@ impl super::seat::ResidentSeats<'_> {
                     // A direct state control appended after this decision's
                     // history entry overtakes it: settle the seat to the newer
                     // mandate state without overwriting the newer status line.
-                    if has_state_control(&history[index + 1..])? {
+                    if has_state_control(history[index + 1..].iter())? {
                         overtaken = Some(from);
                     } else if !resident_mandate_ended(task.status) {
                         entry_for_line = Some(existing);
@@ -267,7 +267,7 @@ impl super::seat::ResidentSeats<'_> {
                 // newer, whatever state it left: appending the older entry
                 // would fold over it, even when the states happen to allow it
                 // (a direct resume then pause leaves the mandate paused again).
-                if newer_state_control_after(&history, recorded.at)? {
+                if has_state_control(history.iter().filter(|entry| entry.at > recorded.at))? {
                     overtaken = Some(from);
                     return Ok(());
                 }
@@ -308,24 +308,7 @@ impl super::seat::ResidentSeats<'_> {
                     decision_id: Some(recorded.decision_id.clone()),
                     stop_cause: None,
                 };
-                let note = serde_json::to_string(&entry).map_err(|error| {
-                    OrbitError::Execution(format!("serialize control: {error}"))
-                })?;
-                rt.stored().stores().task_records().update(
-                    &recorded.task_id,
-                    TaskRecordUpdateParams {
-                        actor: recorded.writer.clone(),
-                        append_history: vec![
-                            TaskHistoryEntry::new(
-                                recorded.at,
-                                recorded.writer.clone(),
-                                RESIDENT_CONTROL_EVENT,
-                            )
-                            .with_note(Some(note)),
-                        ],
-                        ..Default::default()
-                    },
-                )?;
+                append_control(rt, &recorded.task_id, &recorded.writer, recorded.at, &entry)?;
                 entry_for_line = Some(entry);
                 Ok(())
             })?;
@@ -441,21 +424,8 @@ pub fn control_resident(
                     decision_id: None,
                     stop_cause: None,
                 };
-                let note = serde_json::to_string(&entry).map_err(|error| {
-                    OrbitError::Execution(format!("serialize control: {error}"))
-                })?;
                 let at = Utc::now();
-                rt.stored().stores().task_records().update(
-                    &task_id,
-                    TaskRecordUpdateParams {
-                        actor: writer.clone(),
-                        append_history: vec![
-                            TaskHistoryEntry::new(at, writer.clone(), RESIDENT_CONTROL_EVENT)
-                                .with_note(Some(note)),
-                        ],
-                        ..Default::default()
-                    },
-                )?;
+                append_control(rt, &task_id, &writer, at, &entry)?;
                 if entry.action == ResidentControlAction::Stop {
                     super::ConsensusLeader(rt).release(&task_id)?;
                 }
@@ -589,19 +559,7 @@ pub(super) fn record_resident_deadline_stop(
                 decision_id: None,
                 stop_cause: Some(ResidentStopCause::Deadline),
             };
-            let note = serde_json::to_string(&entry)
-                .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
-            rt.stored().stores().task_records().update(
-                task_id,
-                TaskRecordUpdateParams {
-                    actor: "system".into(),
-                    append_history: vec![
-                        TaskHistoryEntry::new(now, "system", RESIDENT_CONTROL_EVENT)
-                            .with_note(Some(note)),
-                    ],
-                    ..Default::default()
-                },
-            )?;
+            append_control(rt, task_id, "system", now, &entry)?;
             super::ConsensusLeader(rt).release(task_id)?;
             wrote = true;
             Ok(())
@@ -861,6 +819,33 @@ pub fn relay_to_resident(
     }))
 }
 
+fn append_control(
+    rt: &Run,
+    task_id: &str,
+    writer: &str,
+    at: DateTime<Utc>,
+    entry: &ResidentControlEntry,
+) -> Result<(), OrbitError> {
+    let note = serde_json::to_string(entry)
+        .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
+    rt.stored().stores().task_records().update(
+        task_id,
+        TaskRecordUpdateParams {
+            actor: writer.to_string(),
+            append_history: vec![
+                TaskHistoryEntry::new(at, writer, RESIDENT_CONTROL_EVENT).with_note(Some(note)),
+            ],
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}
+
+pub(super) fn decode_control(entry: &TaskHistoryEntry) -> Result<ResidentControlEntry, String> {
+    serde_json::from_str(entry.note.as_deref().unwrap_or_default())
+        .map_err(|error| format!("the resident control record is unreadable: {error}"))
+}
+
 fn control_entry_for_decision(
     history: &[TaskHistoryEntry],
     decision_id: &str,
@@ -869,12 +854,7 @@ fn control_entry_for_decision(
         if entry.event != RESIDENT_CONTROL_EVENT {
             continue;
         }
-        let note: ResidentControlEntry =
-            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
-                OrbitError::Execution(format!(
-                    "the resident control record is unreadable: {error}"
-                ))
-            })?;
+        let note = decode_control(entry).map_err(OrbitError::Execution)?;
         if note.decision_id.as_deref() == Some(decision_id) {
             return Ok(Some((index, note)));
         }
@@ -884,40 +864,14 @@ fn control_entry_for_decision(
 
 /// Whether `entries` contains a control that changes mandate state.
 /// A wake only makes an active mandate due, so it never overtakes a decision.
-fn has_state_control(entries: &[TaskHistoryEntry]) -> Result<bool, OrbitError> {
+fn has_state_control<'a>(
+    entries: impl IntoIterator<Item = &'a TaskHistoryEntry>,
+) -> Result<bool, OrbitError> {
     for entry in entries
-        .iter()
+        .into_iter()
         .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
     {
-        let note: ResidentControlEntry =
-            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
-                OrbitError::Execution(format!(
-                    "the resident control record is unreadable: {error}"
-                ))
-            })?;
-        if note.action != ResidentControlAction::Wake {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether a control that changes mandate state was written after `at`.
-/// A wake only makes an active mandate due, so it never overtakes a decision.
-fn newer_state_control_after(
-    history: &[TaskHistoryEntry],
-    at: DateTime<Utc>,
-) -> Result<bool, OrbitError> {
-    for entry in history
-        .iter()
-        .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT && entry.at > at)
-    {
-        let note: ResidentControlEntry =
-            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
-                OrbitError::Execution(format!(
-                    "the resident control record is unreadable: {error}"
-                ))
-            })?;
+        let note = decode_control(entry).map_err(OrbitError::Execution)?;
         if note.action != ResidentControlAction::Wake {
             return Ok(true);
         }
@@ -935,9 +889,7 @@ pub(crate) fn resident_control_from_history(
         .iter()
         .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
     {
-        let note: ResidentControlEntry =
-            serde_json::from_str(entry.note.as_deref().unwrap_or_default())
-                .map_err(|error| format!("the resident control record is unreadable: {error}"))?;
+        let note = decode_control(entry)?;
         control.state = note.state;
         if note.action.wakes() {
             if note.status_request {

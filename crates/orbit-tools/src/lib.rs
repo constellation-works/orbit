@@ -40,6 +40,7 @@ mod data_root;
 pub mod external;
 mod family;
 mod fs_audit;
+mod gh_budget;
 mod gh_request;
 pub mod github_auth;
 pub mod github_cli;

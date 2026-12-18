@@ -117,21 +117,13 @@ fn await_refusal(opener: &mut Child) -> Result<(), OrbitError> {
     const EXIT_WINDOW: Duration = Duration::from_secs(2);
     /// How often that wait checks the opener.
     const POLL: Duration = Duration::from_millis(20);
-    let deadline = std::time::Instant::now() + EXIT_WINDOW;
-    loop {
-        match opener.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => {
-                return Err(OrbitError::Execution(format!(
-                    "browser launcher failed ({status})"
-                )));
-            }
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL),
-            Ok(None) => return Ok(()),
-            Err(error) => {
-                return Err(OrbitError::Execution(format!("browser launcher: {error}")));
-            }
-        }
+    match orbit_common::process::wait_child_exit(opener, EXIT_WINDOW, POLL) {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(Some(status)) => Err(OrbitError::Execution(format!(
+            "browser launcher failed ({status})"
+        ))),
+        Ok(None) => Ok(()),
+        Err(error) => Err(OrbitError::Execution(format!("browser launcher: {error}"))),
     }
 }
 

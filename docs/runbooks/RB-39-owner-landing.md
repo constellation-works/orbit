@@ -480,7 +480,7 @@ The clock tick or owner drain admission pass can also settle a blocked or stalle
 
 - For an eligible non-backlog native delivery, the merged head may be the exact published head, the authenticated final candidate of an accepted complete review, or a verified clean base refresh of either starting point (every added commit is a clean merge of commits already on the target branch, and the merge commit's tree is that head merged onto the target).
 - A preserved backlog owner publication settles only at its exact published head, pull request, and landing branch.
-- A merged head carrying any other commit does not settle.
+- A merged head carrying any other commit does not settle, unless it is an [authenticated replacement](./RB-33-settle-merged-delivery-prs.md#recover-a-changed-publication) with its own passing checks.
 - This works when REST quota is exhausted and the forge can still list merged PRs. Task history records the PR, merge time, and merge commit under `external_merge_settled`; a closed, unmerged PR leaves the task where it was.
 
 A hand-resolved base conflict changes the merge tree and does not qualify as a clean base refresh. Settlement requires an [authenticated replacement and passing checks](./RB-33-settle-merged-delivery-prs.md#recover-a-changed-publication). Without that evidence, the task stays open. Guarded desktop completion also refuses an unverified head. Only accepted foreign handoffs qualify for `reconcile-review`.

@@ -20,11 +20,14 @@
 //! renamed aside, because `origin` does not keep its commits.
 
 use orbit_common::OrbitError;
+use std::ffi::OsStr;
 use std::path::Path;
 
 use super::Candidate;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{git_command_success, git_output, git_run};
+use crate::executor::automation::vcs::git::{
+    git_command_success, git_output, git_run, git_worktrees,
+};
 
 /// Whether this checkout continues on the candidate's branch.
 pub(super) enum Adoption {
@@ -190,14 +193,9 @@ fn held_by_worktree(
     workspace_path: &Path,
     local_ref: &str,
 ) -> Result<bool, OrbitError> {
-    let listed = git_output(
-        process_env,
-        workspace_path,
-        &["worktree", "list", "--porcelain"],
-    )?;
-    Ok(listed
-        .lines()
-        .any(|line| line.strip_prefix("branch ") == Some(local_ref)))
+    Ok(git_worktrees(process_env, workspace_path)?
+        .iter()
+        .any(|record| record.branch.as_deref() == Some(OsStr::new(local_ref))))
 }
 
 /// Run a branch rename; `Some` is why Git refused it.

@@ -13,7 +13,8 @@ pub(crate) use command::{
     git_command_success, git_failure_error, git_output, git_output_bytes,
     git_output_bytes_with_env, git_output_bytes_with_env_and_stdin, git_output_exact_paths,
     git_output_paths, git_output_raw, git_output_raw_with_env, git_output_with_env, git_request,
-    git_run, git_run_bytes, git_success, is_ancestor, slug, verify_direct_remote_target,
+    git_run, git_run_bytes, git_success, git_worktrees, is_ancestor, slug,
+    verify_direct_remote_target,
 };
 pub use fetch::fetch_remote_base;
 #[cfg(test)]

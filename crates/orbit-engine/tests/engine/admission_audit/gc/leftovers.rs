@@ -13,6 +13,92 @@ use tempfile::tempdir;
 use super::support::*;
 
 #[cfg(unix)]
+fn gc_discovers_registered_checkout_with_legacy_git() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::gc_discovers_registered_checkout_with_legacy_git"
+    )) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+    let run = pipeline_run("jrun-legacy", JobRunState::Success, &["ORB-LEGACY"]);
+    let worktree = resolved_task_worktree(&repo, &run);
+    add_worktree(&repo, &worktree, "orbit/legacy");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let shim = bin.join("git");
+    let rejected = temp.path().join("rejected");
+    let malformed = temp.path().join("malformed");
+    let script = format!(
+        concat!(
+            "#!/bin/sh\ncase \"$*\" in ",
+            "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+            "echo \"error: unknown switch \\`z'\" >&2; exit 129;; ",
+            "*'worktree list --porcelain'*) if [ -f '{}' ]; then ",
+            "printf 'worktree /broken\\npath\\n\\n'; exit 0; fi;; esac\n",
+            "exec '{}' \"$@\"\n",
+        ),
+        rejected.display(),
+        malformed.display(),
+        real_git.display()
+    );
+    fs::write(&shim, script).unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let old_path = std::env::var_os("PATH").unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&old_path))).unwrap();
+    // The family executes in an isolated child.
+    unsafe {
+        std::env::set_var("PATH", path);
+    }
+    let host = FakeTaskHost::new(vec![task_fixture("ORB-LEGACY", TaskStatus::Done)]);
+    let result = collect_worktrees(
+        &repo,
+        std::slice::from_ref(&run),
+        &host,
+        &WorktreeGcOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        result
+            .reports
+            .iter()
+            .any(|report| report.path == worktree && report.action == "would_remove"),
+        "{:?}",
+        result.reports
+    );
+    assert!(rejected.exists());
+    fs::write(&malformed, "").unwrap();
+    let error = collect_worktrees(
+        &repo,
+        &[run],
+        &host,
+        &WorktreeGcOptions {
+            delete: true,
+            ..Default::default()
+        },
+    )
+    .expect_err("ambiguous inventory must refuse GC");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot decode legacy git worktree list"),
+        "{error}"
+    );
+    assert!(worktree.exists());
+    unsafe {
+        std::env::set_var("PATH", old_path);
+    }
+}
+
+#[cfg(unix)]
 fn gc_reclaims_the_leftover_of_a_removal_that_failed_partway() {
     if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
@@ -290,12 +376,144 @@ fn reaped_child_pid() -> u32 {
     pid
 }
 
+#[cfg(unix)]
+fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::gc_bounds_worktree_listing_and_keeps_exact_path_bytes"
+    )) {
+        return;
+    }
+
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+
+    struct CaptureLimitGuard(Option<OsString>);
+    impl CaptureLimitGuard {
+        fn set(value: &str) -> Self {
+            let prev = std::env::var_os("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES");
+            // The family executes in an isolated child.
+            unsafe {
+                std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", value);
+            }
+            Self(prev)
+        }
+    }
+    impl Drop for CaptureLimitGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.0 {
+                    Some(prev) => std::env::set_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", prev),
+                    None => std::env::remove_var("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES"),
+                }
+            }
+        }
+    }
+
+    let temp = tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+    let non_utf8_worktree = temp.path().join(OsStr::from_bytes(b"wt-\xff"));
+    let non_utf8_add = crate::git_test_support::command()
+        .arg("worktree")
+        .arg("add")
+        .arg("--detach")
+        .arg(&non_utf8_worktree)
+        .arg("HEAD")
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        non_utf8_add.status.success(),
+        "git worktree add non-UTF-8 failed: {}",
+        String::from_utf8_lossy(&non_utf8_add.stderr)
+    );
+    let run = pipeline_run("jrun-bounded", JobRunState::Success, &["ORB-BOUNDED"]);
+    let worktree = resolved_task_worktree(&repo, &run);
+    add_worktree(&repo, &worktree, "orbit/bounded");
+    let listing = crate::git_test_support::command()
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(
+        listing.stdout.windows(1).any(|b| b == [0xff]),
+        "fixture listing must contain raw non-UTF-8 bytes"
+    );
+    assert!(
+        listing.stdout.len() > 64,
+        "fixture listing unexpectedly small: {}",
+        listing.stdout.len()
+    );
+
+    let host = FakeTaskHost::new(vec![task_fixture("ORB-BOUNDED", TaskStatus::Done)]);
+
+    let over_limit = (listing.stdout.len() - 1).to_string();
+    {
+        let _limit = CaptureLimitGuard::set(&over_limit);
+        let error = collect_worktrees(
+            &repo,
+            std::slice::from_ref(&run),
+            &host,
+            &WorktreeGcOptions {
+                delete: true,
+                ..Default::default()
+            },
+        )
+        .expect_err("over-limit registration listing must abort GC before cleanup");
+        let message = error.to_string();
+        assert!(
+            message.contains("worktree list")
+                && message.contains("capture limit")
+                && message.contains("inconclusive"),
+            "expected explicit inconclusive capture-limit error, got: {message}"
+        );
+        assert!(
+            worktree.exists(),
+            "over-limit listing must not delete any worktree"
+        );
+    }
+
+    let exact_limit = listing.stdout.len().to_string();
+    let _limit = CaptureLimitGuard::set(&exact_limit);
+    let result = collect_worktrees(
+        &repo,
+        &[run],
+        &host,
+        &WorktreeGcOptions {
+            delete: true,
+            ..Default::default()
+        },
+    )
+    .expect("complete listing within small capture limit must preserve exact path bytes");
+    assert!(
+        result
+            .reports
+            .iter()
+            .any(|report| report.path == worktree && report.action == "removed"),
+        "expected registered non-UTF-8 worktree to be recognized and removed: {:?}",
+        result.reports
+    );
+    assert!(!worktree.exists());
+}
+
 #[test]
 fn gc_leftover_lifetime_contracts() {
     crate::admission_audit::run_family(
         concat!(module_path!(), "::gc_leftover_lifetime_contracts"),
         module_path!(),
         &[
+            #[cfg(unix)]
+            (
+                "gc_discovers_registered_checkout_with_legacy_git",
+                gc_discovers_registered_checkout_with_legacy_git,
+            ),
+            #[cfg(unix)]
+            (
+                "gc_bounds_worktree_listing_and_keeps_exact_path_bytes",
+                gc_bounds_worktree_listing_and_keeps_exact_path_bytes,
+            ),
             #[cfg(unix)]
             (
                 "gc_reclaims_the_leftover_of_a_removal_that_failed_partway",

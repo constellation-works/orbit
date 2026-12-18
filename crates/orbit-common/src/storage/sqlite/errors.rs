@@ -30,7 +30,7 @@ pub fn is_readonly_or_access_sqlite_error(error: &rusqlite::Error) -> bool {
 
 /// Whether SQLite gave up on another connection's lock: `SQLITE_BUSY` or
 /// `SQLITE_LOCKED` (and their extended codes).
-pub(super) fn is_lock_busy_sqlite_error(error: &rusqlite::Error) -> bool {
+pub fn is_lock_busy_sqlite_error(error: &rusqlite::Error) -> bool {
     use rusqlite::ErrorCode;
 
     matches!(

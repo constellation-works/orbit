@@ -2579,6 +2579,9 @@ fi
 # [ORB-25492] orbit-web: api and serve sit above state, projections, lease and
 # the leaves, including runtime_memo. Production code in the lower modules
 # names neither api nor serve.
+# [ORB-38722] host_tunnels sits below state (sharing HostApiErrorCode through
+# the host_api_error leaf), so host_tunnels.rs must not name state, and
+# host_api_error.rs names none of api, serve, state or host_tunnels.
 # lease may name api::leases; it must not name serve. A missing scan root fails
 # closed. Tests are skipped inside module_paths_into.
 web_src="$repo_root/crates/orbit-web/src"
@@ -2590,6 +2593,14 @@ for module in \
     fail=1
   fi
 done
+if ! module_paths_into "$web_src" host_tunnels.rs state; then
+  echo "orbit-web host_tunnels.rs must not name state"
+  fail=1
+fi
+if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnels'; then
+  echo "orbit-web host_api_error.rs must not name api, serve, state or host_tunnels"
+  fail=1
+fi
 if ! module_paths_into "$web_src" lease serve; then
   echo "orbit-web lease must not name serve"
   fail=1
@@ -2629,6 +2640,18 @@ for module in mcp plugin; do
     fail=1
   fi
 done
+
+# [ORB-38723] `gh_budget` is the request-budget clock leaf below `github_auth`
+# and `github_quota`. `github_auth` must not name `github_quota` (the quota
+# guard reads its credentials, not the reverse), and the leaf names neither.
+if ! module_paths_into "$tools_src" github_auth github_quota; then
+  echo "orbit-tools github_auth must not name github_quota; shared budget clock items belong in gh_budget.rs"
+  fail=1
+fi
+if ! module_paths_into "$tools_src" gh_budget.rs 'github_quota|github_auth'; then
+  echo "orbit-tools gh_budget.rs must not name github_quota or github_auth; it is the leaf below both"
+  fail=1
+fi
 
 # [ORB-31886] `mcp` imports `mcp_result` (the result mapping and manifest
 # check), and `McpExpectedTool` lives in `mcp_result` because both units need

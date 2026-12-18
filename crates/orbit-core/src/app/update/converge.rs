@@ -13,12 +13,13 @@ use orbit_common::fs::generation::{
 use orbit_common::process::{
     BoundedRunError, run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
+use orbit_common::test_process::retry_executable_busy_when;
 use orbit_common::{Env, OrbitError};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Environment variable bounding each `--version` and `update --contract`
 /// probe of a candidate or installed executable, in seconds.
@@ -26,10 +27,6 @@ pub use orbit_common::env_vars::ORBIT_UPDATE_PROBE_TIMEOUT_SECS as PROBE_TIMEOUT
 
 /// How much of a failing step's stderr to carry into the report.
 const DETAIL_LIMIT: usize = 2000;
-
-/// How long to keep retrying a freshly written executable that reports
-/// [`std::io::ErrorKind::ExecutableFileBusy`].
-const EXEC_BUSY_WINDOW: Duration = Duration::from_secs(2);
 
 /// How long one convergence step (`migrate`, a clock repair, a state
 /// inspection) may run. The replacement binary may be migrating a large
@@ -293,31 +290,30 @@ pub fn probe_version(executable: &Path, timeout: Duration) -> Result<String, Orb
 /// The step is bounded by [`STEP_TIMEOUT`] and killed with its process group
 /// past it; that is reported as [`std::io::ErrorKind::TimedOut`].
 fn run_process(command: &mut Command) -> std::io::Result<Output> {
-    let deadline = Instant::now() + EXEC_BUSY_WINDOW;
-    loop {
-        match run_bounded_capped_typed(command, STEP_TIMEOUT, STEP_OUTPUT_LIMIT) {
-            Err(BoundedRunError::Spawn(error))
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(captured) => {
-                return Ok(Output {
-                    status: captured.status,
-                    stdout: captured.stdout,
-                    stderr: captured.stderr,
-                });
-            }
-            Err(BoundedRunError::Spawn(error)) => return Err(error),
-            Err(BoundedRunError::Run(error)) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    error.to_string(),
-                ));
-            }
-        }
+    match retry_executable_busy_when(
+        || run_bounded_capped_typed(command, STEP_TIMEOUT, STEP_OUTPUT_LIMIT),
+        is_spawn_busy,
+    ) {
+        Ok(captured) => Ok(Output {
+            status: captured.status,
+            stdout: captured.stdout,
+            stderr: captured.stderr,
+        }),
+        Err(BoundedRunError::Spawn(error)) => Err(error),
+        Err(BoundedRunError::Run(error)) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            error.to_string(),
+        )),
     }
+}
+
+/// Whether a bounded run failed only because the OS reported the executable as
+/// busy at spawn: the transient that [`retry_executable_busy_when`] retries.
+fn is_spawn_busy(error: &BoundedRunError) -> bool {
+    matches!(
+        error,
+        BoundedRunError::Spawn(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+    )
 }
 
 /// Run a short probe of `command` and its captured streams to completion
@@ -326,33 +322,21 @@ fn run_process(command: &mut Command) -> std::io::Result<Output> {
 /// in time is torn down with its process group and reported as
 /// [`std::io::ErrorKind::TimedOut`].
 fn run_probe(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
-    let busy_until = Instant::now() + EXEC_BUSY_WINDOW;
-    loop {
-        match run_bounded_capped_complete_typed(command, timeout, PROBE_OUTPUT_LIMIT as usize) {
-            Err(BoundedRunError::Spawn(error))
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < busy_until =>
-            {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(captured) => {
-                return Ok(Output {
-                    status: captured.status,
-                    stdout: captured.stdout,
-                    stderr: captured.stderr,
-                });
-            }
-            Err(BoundedRunError::Spawn(error)) => return Err(error),
-            Err(BoundedRunError::Run(OrbitError::ProcessTimeout { .. })) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!("it did not finish within {}s", timeout.as_secs()),
-                ));
-            }
-            Err(BoundedRunError::Run(error)) => {
-                return Err(std::io::Error::other(error.to_string()));
-            }
-        }
+    match retry_executable_busy_when(
+        || run_bounded_capped_complete_typed(command, timeout, PROBE_OUTPUT_LIMIT as usize),
+        is_spawn_busy,
+    ) {
+        Ok(captured) => Ok(Output {
+            status: captured.status,
+            stdout: captured.stdout,
+            stderr: captured.stderr,
+        }),
+        Err(BoundedRunError::Spawn(error)) => Err(error),
+        Err(BoundedRunError::Run(OrbitError::ProcessTimeout { .. })) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("it did not finish within {}s", timeout.as_secs()),
+        )),
+        Err(BoundedRunError::Run(error)) => Err(std::io::Error::other(error.to_string())),
     }
 }
 

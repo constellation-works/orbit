@@ -64,13 +64,20 @@ the task's history. `detail.code` says why the merged PR did not settle the task
   only after the hold clears and while the task remains eligible (`blocked`, `in-progress`,
   `review` or `backlog`).
 - `unverified_merged_head`: the merged PR head could not be verified against the
-  published head, the reviewed head or a clean base refresh. For a protected stopped
-  follower handoff, run `orbit task reconcile-review inspect <id>` on the owner, then
-  submit the reconciliation with `orbit task reconcile-review submit <id> --request <key>`
-  and check it with `orbit task reconcile-review status <id>`. For an unclaimed task,
-  review the merged PR with `gh pr view`, then approve it or settle it while eligible.
-- `settlement_refused`: another refusal. Resolve it, then retry with
-  `orbit task settle-merged <id>` only while the task remains eligible for settlement.
+  published head, a clean base refresh or an authenticated replacement (a successor the
+  delivery run's publication chain reaches, or an accepted complete review of its final
+  candidate). A replacement also needs passing required checks on that exact head.
+  For a protected stopped follower handoff, run `orbit task reconcile-review inspect <id>`
+  on the owner, then submit the reconciliation with
+  `orbit task reconcile-review submit <id> --request <key>` and check it with
+  `orbit task reconcile-review status <id>`. For an unclaimed task, review the merged PR
+  with `gh pr view`, compare its merged head with the run's publication and review
+  records, and confirm the exact head's required checks pass. Once that proof exists,
+  retry `orbit task settle-merged <id>`. If the identity or the checks cannot be
+  established, keep the task open for operator review.
+- `settlement_refused`: another refusal, including a merged head whose required checks
+  lack passing proof. Resolve it, then retry with `orbit task settle-merged <id>` only
+  while the task remains eligible for settlement.
 
 Use `review_delivery_stalled` for a PR that is still open and not landing. This kind
 means the PR has already merged.

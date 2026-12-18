@@ -181,6 +181,65 @@ mod git_spawns {
         );
     }
 
+    fn unusual_common_dir_falls_back_to_legacy_worktree_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).unwrap();
+        let main = init_main_repo(temp.path());
+        init_orbit_dir(&main.join(".orbit"));
+        let linked = temp.path().join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("git"))
+            .find(|path| path.is_file())
+            .unwrap();
+        let bin = temp.path().join("legacy-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let rejected = temp.path().join("rejected");
+        let shim = bin.join("git");
+        std::os::unix::fs::symlink(main.join(".git"), temp.path().join("unusual-common-dir"))
+            .unwrap();
+        let script = format!(
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in ",
+                "*'rev-parse --path-format=absolute --git-common-dir'*) ",
+                "printf '%s\\n' '{}'; exit 0;; ",
+                "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+                "echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\n",
+                "exec '{}' \"$@\"\n",
+            ),
+            temp.path().join("unusual-common-dir").display(),
+            rejected.display(),
+            real_git.display()
+        );
+        std::fs::write(&shim, script).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        // Isolated child: force Git authority; the child Git strips GIT_DIR.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::set_var("GIT_DIR", "/invalid-test-override");
+        }
+        let roots =
+            crate::resolve_bootstrap_roots(&orbit_common::Env::capture(), &linked, None).unwrap();
+        assert_eq!(
+            roots.shared_root,
+            main.canonicalize().unwrap().join(".orbit")
+        );
+        assert!(rejected.exists());
+    }
+
     #[test]
     fn submodule_gitfile_still_defers_to_git() {
         if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
@@ -272,6 +331,11 @@ mod git_spawns {
             spawn_count(&count) > 0,
             "location override must force git authority"
         );
+        // The next fixture needs real Git for its initial setup.
+        unsafe {
+            std::env::remove_var("GIT_DIR");
+        }
+        unusual_common_dir_falls_back_to_legacy_worktree_listing();
     }
 }
 

@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
-use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskStatus};
+use orbit_types::task::{Task, TaskComment, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -158,34 +158,8 @@ pub(super) fn stale_repilot_candidate(
     let history = task::get_task_history(runtime.stored(), task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
-    let latest_applied = history
-        .iter()
-        .rev()
-        .find(|entry| entry.event == "task_pilot_applied")
-        .map(|entry| entry.at);
-    // Only a later requirements or `context_files` edit releases a failed
-    // repilot. Envelope, plan and execution-summary updates must not restart
-    // automatic retries.
-    let latest_requirements_edit = history
-        .iter()
-        .rev()
-        .find(|entry| {
-            entry.event == crate::app::task::pilot::reuse::PILOT_CONTEXT_FILES_EDITED_EVENT
-                || entry.updated_documents().is_some_and(|documents| {
-                    documents.iter().any(|document| {
-                        matches!(
-                            document,
-                            TaskDocumentKind::Description | TaskDocumentKind::AcceptanceCriteria
-                        )
-                    })
-                })
-        })
-        .map(|entry| entry.at);
-    if history.iter().any(|entry| {
-        entry.event == "task_pilot_unresolved"
-            && latest_applied.is_none_or(|applied| entry.at > applied)
-            && latest_requirements_edit.is_none_or(|edited| entry.at >= edited)
-    }) {
+    // Failed repilots stay held until an applicable edit or a newer apply.
+    if crate::app::task::pilot::reuse::pilot_repilot_unresolved(&history) {
         return Ok(Some(false));
     }
     let Some(comments) = resolved_pilot_comments(runtime.stored(), action, task_id)? else {
@@ -212,26 +186,15 @@ pub(super) fn stale_repilot_candidate(
     {
         return Ok(Some(true));
     }
-    // A `context_files` edit answers a holding warning or admission hold: the
-    // usual fix for a scope or footprint finding. A clean assessment is not
-    // reopened by one.
-    if !crate::app::task::pilot::reuse::pilot_context_files_edited(&history, receipt.operation_id) {
-        return Ok(Some(false));
-    }
-    let dependencies = crate::app::task::pilot::pilot_dependency_closure(runtime.stored(), &task)
-        .map_err(failed)?;
-    let warned = audit.get("assessment").is_some_and(|assessment| {
-        !crate::app::task::pilot::warning_hold_findings(assessment, &dependencies, &|id| {
-            task::warning_prerequisite_is_done(runtime.stored(), id)
-        })
-        .is_empty()
-    });
-    if warned {
-        return Ok(Some(true));
-    }
-    crate::app::task::pilot::pilot_admission_hold(runtime, task_id)
-        .map(|hold| Some(hold.is_some()))
-        .map_err(failed)
+    crate::app::task::pilot::reuse::pilot_held_selector_edit(
+        runtime,
+        &task,
+        &audit,
+        receipt.operation_id,
+        &history,
+    )
+    .map(Some)
+    .map_err(failed)
 }
 
 /// Whether `task_id` already carries an applied assessment; `None` when its

@@ -511,7 +511,7 @@ pub use self::unix::{forward_host_routed_callback, recheck_run_binding_on_host_r
 /// being told. A backend that closes it loses only the host route: its digest
 /// and submit callbacks are then answered by the child itself, which a
 /// confined child cannot do.
-pub const PLUGIN_HOST_ROUTE_FD: i32 = 4;
+pub(crate) const PLUGIN_HOST_ROUTE_FD: i32 = 4;
 
 /// Decision callbacks run on the host, which owns channel and task state.
 const DECISION_CALLBACK_TOOLS: [&str; 3] = [

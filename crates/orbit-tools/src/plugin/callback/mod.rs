@@ -58,11 +58,12 @@ use std::path::{Path, PathBuf};
 
 use crate::upsert_env;
 
+pub(crate) use self::host_route::PLUGIN_HOST_ROUTE_FD;
 pub use self::host_route::{
-    HostRouteOutcome, PLUGIN_HOST_ROUTE_FD, forward_host_routed_callback,
-    is_host_routed_callback_tool, recheck_run_binding_on_host_route,
+    HostRouteOutcome, forward_host_routed_callback, is_host_routed_callback_tool,
+    recheck_run_binding_on_host_route,
 };
-pub use self::recheck::RUN_BINDING_RECHECK_CALLBACK;
 pub use self::resolution::*;
+pub(crate) use self::session::PLUGIN_CALLBACK_FD;
 pub use self::session::*;
 pub use self::storage::*;

@@ -212,7 +212,7 @@ names, the flag turns the pool off. `orbit run ship` has no such flags.
 | When | What happens |
 |---|---|
 | A task is created with no crew | Orbit draws one and stores it on the task as `crew`, with where it came from as `crew_source` |
-| The task's complexity changes before admission | A crew from a complexity or type pool, or the `default` fallback, is drawn again for the new tier. A crew you named, or one from a purpose pool, stays |
+| The task's assessed complexity changes and no run has reserved it | A crew from a complexity or type pool, or the `default` fallback, is drawn again for the new tier, as the task's next assignment. A crew you named, or one from a purpose pool, stays |
 | You clear the crew (`--crew ""`) | Orbit draws again for the current complexity |
 | A drain or ship admits the task | Orbit checks the drawn crew against the pool as it is now, and draws again if it no longer fits |
 | The run uses a different crew than the task recorded | Orbit writes that crew back to the task, with the reason |
@@ -224,8 +224,11 @@ Three points are easy to miss.
 - **Creation** means any way a task is made: `orbit task add`, `orbit.task.add`, an
   import, or an auto-task whose template names no crew.
 - **A redraw on a complexity change** applies only to proposed, backlog or someday work
-  that no run has reserved. The pilot or `task update --complexity` can make the change.
-  A change of status never redraws.
+  that no run has reserved. That includes work whose delivery has ended. The redraw sets
+  the task's next assignment: `task.crew` then shows it, and the finished run keeps the
+  crew it used, in `orbit run show`. A later `orbit migrate --backfill-task-crews` keeps
+  such a redraw while it still stands. The pilot or `task update --complexity` can make
+  the change. A change of status never redraws.
 - **The pilot's `recommended_crew` is advice.** Orbit draws from the pool for the
   complexity the pilot assessed. The crew that does the assessing comes from the
   task-pilot purpose pool, which is separate from the task's own crew.

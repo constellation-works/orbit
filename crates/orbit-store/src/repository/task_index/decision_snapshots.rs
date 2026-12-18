@@ -2,8 +2,8 @@
 //! cache rows cost bundle reads; they never hide corruption in a bundle.
 
 use orbit_common::OrbitError;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
+use orbit_common::storage::sqlite::{is_lock_busy_sqlite_error, sqlite_store_error};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeMap;
 
 use super::partition_id::validate_partition_id;
@@ -81,7 +81,7 @@ impl TaskRegistryStore {
         self.db.cache_write(|conn| {
             let tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
                 Ok(tx) => tx,
-                Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => return Ok(false),
+                Err(error) if is_lock_busy_sqlite_error(&error) => return Ok(false),
                 Err(error) => return Err(sqlite_store_error(error)),
             };
             {

@@ -1,3 +1,5 @@
+mod worktree;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,6 +9,11 @@ use super::io::{try_with_exclusive_file_lock, with_exclusive_file_lock};
 use crate::OrbitError;
 use crate::env_vars;
 use crate::process::run_bounded_capped;
+
+pub use worktree::{
+    GitWorktreePorcelainRecord, decode_legacy_worktree_porcelain, decode_worktree_porcelain,
+    list_worktrees, list_worktrees_with, unsupported_worktree_z,
+};
 
 /// Lock file inside the git common directory that serializes Orbit-owned
 /// updates of remote-tracking refs.

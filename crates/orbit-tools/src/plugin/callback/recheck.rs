@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Host-route callback name for a bound plugin's pre-commit authorization
 /// recheck. Not a registered agent tool and requires no `orbit_tools` grant.
-pub const RUN_BINDING_RECHECK_CALLBACK: &str = "orbit.run_binding.recheck";
+pub(crate) const RUN_BINDING_RECHECK_CALLBACK: &str = "orbit.run_binding.recheck";
 
 /// Maximum accepted length of a presented `invocation_id`.
 const MAX_INVOCATION_ID_BYTES: usize = 256;
@@ -155,7 +155,7 @@ impl BoundInvocationSlot {
 /// host route only while its `tools/call` is in flight, marking it ended as
 /// soon as the call returns or unwinds.
 #[derive(Debug)]
-pub struct BoundInvocationGuard {
+pub(crate) struct BoundInvocationGuard {
     slot: Arc<Mutex<BoundInvocationSlot>>,
     invocation_id: String,
 }

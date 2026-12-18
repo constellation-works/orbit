@@ -2,7 +2,7 @@
 
 use orbit_automation::members::preparation::{self, MaterialEvidence};
 use orbit_automation::routines::loader::{
-    RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
+    ROUTINES_DIR, RoutineDefinitionProblem, declared_routine_names, scan_routine_definitions,
 };
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
@@ -29,6 +29,10 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::managed_asset::{
+    ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
+    load_managed_asset_manifest, resolve_confined_asset_path,
+};
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -50,6 +54,7 @@ pub(super) struct PreparationRoutine {
     pub(super) path: PathBuf,
     pub(super) enabled: bool,
     pub(super) owned_here: bool,
+    is_task_pilot: bool,
     eligibility: PreparationEligibility,
     wait: chrono::Duration,
 }
@@ -88,11 +93,13 @@ impl FootprintPilots {
                     let wait = trigger
                         .max_wait_minutes
                         .saturating_add(trigger.deadline_minutes);
+                    let is_task_pilot = is_task_pilot_routine_path(&path);
                     PreparationRoutine {
                         name: definition.name,
                         path,
                         enabled: definition.enabled,
                         owned_here: identity == Some(trigger.owner_machine.as_str()),
+                        is_task_pilot,
                         eligibility: trigger.eligibility,
                         wait: chrono::Duration::minutes(i64::from(wait)),
                     }
@@ -140,26 +147,58 @@ impl FootprintPilots {
             .iter()
             .filter(|routine| routine.enabled && routine.owned_here)
             .filter(|routine| {
-                routine_pilot_exclusion(task, &routine.name, &routine.eligibility).is_none()
+                routine_pilot_exclusion(task, routine.is_task_pilot, &routine.eligibility).is_none()
             })
             .map(|routine| task.updated_at + routine.wait)
             .max()
     }
 }
 
+/// Whether `path` is the workspace's seeded `task_pilot` routine file
+/// (`.orbit/routines/task_pilot.yaml`, directly under `routines/`). The
+/// loader also reads `.yml`, but the managed seed is only ever the exact
+/// `.yaml` file, so a `task_pilot.yml` definition is a custom routine.
+pub(crate) fn is_task_pilot_routine_path(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == ROUTINES_DIR)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "task_pilot.yaml")
+}
+
+/// Whether `routine` in `base` is the workspace's seeded `task_pilot` routine,
+/// identified by its seeded `.orbit/routines/task_pilot.yaml` file or its
+/// recorded `routineProvenance.task_pilot` manifest entry.
+pub(crate) fn is_task_pilot_routine(base: &Base, routine: &str) -> bool {
+    let shared_root = base.shared_root();
+    if let Some(path) = declared_routine_names(&shared_root).get(routine) {
+        return is_task_pilot_routine_path(path);
+    }
+    let routines_dir = shared_root.join(ROUTINES_DIR);
+    let manifest_path = routines_dir.join(MANAGED_ASSET_MANIFEST_FILE);
+    matches!(
+        resolve_confined_asset_path(&routines_dir, Path::new(MANAGED_ASSET_MANIFEST_FILE)),
+        Ok(ConfinedAssetPath::File(_))
+    ) && load_managed_asset_manifest(&manifest_path, "routine", ManagedAssetLayout::YamlStem)
+        .ok()
+        .flatten()
+        .and_then(|manifest| manifest.routine_provenance.get("task_pilot").cloned())
+        .is_some_and(|provenance| provenance.binding.name == routine)
+}
+
 /// Scheduled preparation must leave approved manual-only work free to start.
 /// This filter sits outside freshness so it does not invalidate pilot evidence.
 pub(crate) fn routine_pilot_exclusion(
     task: &Task,
-    routine: &str,
+    task_pilot_routine: bool,
     eligibility: &PreparationEligibility,
 ) -> Option<String> {
     if task::pilot::skips_pilot(&task.tags) {
         return Some("excluded_tag: no-pilot".into());
     }
-    if routine == "task_pilot"
-        && let Some(tag) = task::pilot::no_diff_tag(&task.tags)
-    {
+    if task_pilot_routine && let Some(tag) = task::pilot::no_diff_tag(&task.tags) {
         return Some(format!("excluded_tag: {tag}"));
     }
     if !preparation::eligible(task, eligibility) {

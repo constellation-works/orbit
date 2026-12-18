@@ -26,8 +26,7 @@
 //! that head must have passed (or the repository must confirm there are no
 //! required checks).
 
-use orbit_types::task::TaskDocumentKind;
-use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureHandoffDecision};
+use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint};
 
 use super::*;
 use crate::app::task;
@@ -69,11 +68,7 @@ impl crate::app::run::TaskPort<'_> {
         let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
             return Ok(false);
         };
-        let output = &receipt.output;
-        Ok(receipt.activity_name == "pr_failure_handoff"
-            && FailureHandoffDecision::from_output(output)
-                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
+        Ok(receipt.keeps_pipeline_publication())
     }
 
     /// Operator guidance when `final_recovery` on `run_id` is raising a decision
@@ -265,18 +260,9 @@ pub(crate) fn escalated_publication_local_gate_with(
             task::get_task(rt.stored(), &task.id)?
         };
         if stored.spec_digest() != task.spec_digest()
-            || entries.iter().any(|entry| {
-                entry.at >= discard_since
-                    && entry.updated_documents().is_some_and(|documents| {
-                        documents.iter().any(|document| {
-                            matches!(
-                                document,
-                                TaskDocumentKind::Description
-                                    | TaskDocumentKind::AcceptanceCriteria
-                            )
-                        })
-                    })
-            })
+            || entries
+                .iter()
+                .any(|entry| entry.at >= discard_since && entry.specification_edited())
         {
             return Err(refuse(format!(
                 "the task specification changed after run `{source_id}` started, so its \
@@ -458,10 +444,7 @@ fn validate_failure_handoff_receipt(
     task: &Task,
 ) -> Result<(), OrbitError> {
     let output = &receipt.output;
-    if receipt.activity_name != "pr_failure_handoff"
-        || !FailureHandoffDecision::from_output(output)
-            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-        || output.get("candidate_preserved").and_then(Value::as_bool) != Some(true)
+    if !receipt.keeps_pipeline_publication()
         || field(output, "failed_step_id")? != receipt.failed_step_id
     {
         return Err(refuse(

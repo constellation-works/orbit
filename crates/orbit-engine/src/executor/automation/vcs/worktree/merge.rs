@@ -1,6 +1,8 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::git::decode_worktree_porcelain;
 use orbit_types::task::{Task, requires_security_state_review};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::resolve_shared_worktree_path;
@@ -325,33 +327,10 @@ pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
         &["worktree", "list", "--porcelain", "-z"],
     )?;
     let expected_branch = format!("refs/heads/{base}");
-    let mut current_path = None;
-    for record in listing.split(|byte| *byte == 0) {
-        if let Some(path) = record.strip_prefix(b"worktree ") {
-            current_path = Some(path);
-        } else if let Some(branch) = record.strip_prefix(b"branch ")
-            && branch == expected_branch.as_bytes()
-        {
-            return current_path.map(worktree_path_from_bytes).transpose();
-        } else if record.is_empty() {
-            current_path = None;
-        }
-    }
-    Ok(None)
-}
-
-#[cfg(unix)]
-fn worktree_path_from_bytes(path: &[u8]) -> Result<PathBuf, OrbitError> {
-    use std::os::unix::ffi::OsStringExt;
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(path.to_vec())))
-}
-
-#[cfg(not(unix))]
-fn worktree_path_from_bytes(path: &[u8]) -> Result<PathBuf, OrbitError> {
-    let path = std::str::from_utf8(path).map_err(|error| {
-        OrbitError::Execution(format!("invalid worktree path from Git: {error}"))
-    })?;
-    Ok(PathBuf::from(path))
+    Ok(decode_worktree_porcelain(&listing)?
+        .into_iter()
+        .find(|record| record.branch.as_deref() == Some(OsStr::new(expected_branch.as_str())))
+        .map(|record| record.path))
 }
 
 fn fast_forward_local_base_to_remote(

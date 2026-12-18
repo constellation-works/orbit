@@ -709,9 +709,22 @@ fn a_resumed_published_candidate_republishes_through_its_open_pull_request() {
         "a_resumed_published_candidate_republishes_through_its_open_pull_request",
         |sandbox| {
             let fx = Fixture::new(sandbox);
+            let shim = sandbox.join("bin/git");
+            let original = fs::read_to_string(&shim).unwrap();
+            let rejected = sandbox.join("legacy-git-rejected");
+            let legacy = format!(
+                concat!(
+                    "#!/bin/sh\ncase \"$*\" in ",
+                    "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+                    "echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\n",
+                ),
+                rejected.display()
+            );
+            fs::write(&shim, original.replacen("#!/bin/sh\n", &legacy, 1)).unwrap();
             let host = Host::new(&fx.repo);
 
             let resumed = action(&host, "candidate_resume", &fx.resume_input()).unwrap();
+            assert!(rejected.exists(), "candidate lookup must try legacy Git");
             assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
             assert_eq!(resumed["repair"]["trigger"], "continuation", "{resumed}");
             assert_eq!(resumed["prior_pull_request"], PRIOR_PR, "{resumed}");
@@ -1098,6 +1111,108 @@ fn isolated(test: &str, body: impl FnOnce(&Path)) {
     test_env::assert_child_test_passed(&qualified, output.status, output.stdout, output.stderr);
 }
 
+/// Over-limit worktree inventory stops published-branch adoption with an
+/// explicit inconclusive error before any branch rename occurs, while a
+/// complete listing within a small capture limit keeps exact path bytes.
+fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
+    isolated(
+        "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
+        |sandbox| {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+
+            let fx = Fixture::new(sandbox);
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.len() > 100,
+                "fixture listing unexpectedly small: {}",
+                listing.stdout.len()
+            );
+
+            let host = Host::new(&fx.repo);
+            let over_limit = (listing.stdout.len() - 1).to_string();
+            {
+                let _limit = test_env::scoped([(
+                    "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                    Some(over_limit.as_str()),
+                )]);
+                let error = action(&host, "candidate_resume", &fx.resume_input())
+                    .expect_err("over-limit worktree listing must abort candidate adoption");
+                let message = error.to_string();
+                assert!(
+                    message.contains("worktree list")
+                        && message.contains("capture limit")
+                        && message.contains("inconclusive"),
+                    "expected explicit inconclusive capture-limit error, got: {message}"
+                );
+                assert_eq!(
+                    git(&fx.claim, &["symbolic-ref", "--short", "HEAD"]),
+                    OURS,
+                    "claim checkout must not rename its branch on over-limit failure"
+                );
+                assert_eq!(
+                    git(&fx.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                    EARLIER,
+                    "held worktree must not rename its branch aside on over-limit failure"
+                );
+            }
+
+            let fx_ok = Fixture::new(sandbox);
+            let non_utf8_earlier = fx_ok._root.path().join(OsStr::from_bytes(b"earlier-\xff"));
+            let move_output = crate::git_test_support::command()
+                .arg("worktree")
+                .arg("move")
+                .arg(&fx_ok.earlier)
+                .arg(&non_utf8_earlier)
+                .current_dir(&fx_ok.repo)
+                .output()
+                .unwrap();
+            assert!(
+                move_output.status.success(),
+                "git worktree move failed: {}",
+                String::from_utf8_lossy(&move_output.stderr)
+            );
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx_ok.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.windows(1).any(|b| b == [0xff]),
+                "fixture listing must contain raw non-UTF-8 bytes"
+            );
+
+            let host_ok = Host::new(&fx_ok.repo);
+            let exact_limit = listing.stdout.len().to_string();
+            let _limit = test_env::scoped([(
+                "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                Some(exact_limit.as_str()),
+            )]);
+            let resumed = action(&host_ok, "candidate_resume", &fx_ok.resume_input())
+                .expect("complete listing within small capture limit must adopt branch");
+            assert_eq!(resumed["reused_branch"], EARLIER, "{resumed}");
+            assert_eq!(
+                git(&fx_ok.claim, &["symbolic-ref", "--short", "HEAD"]),
+                EARLIER
+            );
+            let aside = format!("{EARLIER}-superseded-bbbbbbbb");
+            let head_out = crate::git_test_support::command()
+                .args(["symbolic-ref", "--short", "HEAD"])
+                .current_dir(&non_utf8_earlier)
+                .output()
+                .unwrap();
+            assert!(head_out.status.success());
+            assert_eq!(String::from_utf8_lossy(&head_out.stdout).trim(), aside);
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn published_lease_contracts_1() {
@@ -1118,6 +1233,10 @@ fn published_lease_contracts_1() {
             (
                 "a_deleted_adopted_branch_is_not_recreated",
                 a_deleted_adopted_branch_is_not_recreated,
+            ),
+            (
+                "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
+                an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming,
             ),
         ]);
     });

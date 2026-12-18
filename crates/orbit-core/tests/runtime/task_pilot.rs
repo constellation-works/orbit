@@ -195,6 +195,55 @@ impl Workspace {
         .unwrap();
     }
 
+    /// Seed the workspace's default routines (yielding `.orbit/routines/task_pilot.yaml`
+    /// with name `task-pilot-repo` and recorded provenance) and return the parsed
+    /// `task_pilot` definition.
+    fn seed_task_pilot_routine(&self) -> RoutineDefinition {
+        let identity =
+            orbit_core::app::routine::RoutineSeedIdentity::new("repo", "fixture-machine", "main")
+                .unwrap();
+        orbit_core::app::workspace::seed_absent_workspace_managed_artifacts(
+            &self.runtime.base().global_root(),
+            &self.repo.join(".orbit"),
+            &identity,
+            "main",
+        )
+        .unwrap();
+        let raw =
+            std::fs::read_to_string(self.repo.join(".orbit/routines/task_pilot.yaml")).unwrap();
+        let definition = orbit_common::protocol::yaml::parse_routine_yaml(&raw).unwrap();
+        assert_eq!(definition.name, "task-pilot-repo");
+        definition
+    }
+
+    /// Seed `task_pilot.yaml` and strip its optional `eligibility` block so
+    /// `PreparationEligibility::default()` applies.
+    fn seed_task_pilot_routine_without_eligibility(&self) -> RoutineDefinition {
+        let _ = self.seed_task_pilot_routine();
+        let path = self.repo.join(".orbit/routines/task_pilot.yaml");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut doc: serde_yaml::Value = serde_yaml::from_str(&raw).unwrap();
+        let removed = doc["trigger"]["state"]
+            .as_mapping_mut()
+            .unwrap()
+            .remove(serde_yaml::Value::String("eligibility".into()));
+        assert!(removed.is_some(), "template should declare eligibility");
+        std::fs::write(&path, serde_yaml::to_string(&doc).unwrap()).unwrap();
+        let updated = std::fs::read_to_string(&path).unwrap();
+        let definition = orbit_common::protocol::yaml::parse_routine_yaml(&updated).unwrap();
+        assert_eq!(definition.name, "task-pilot-repo");
+        assert!(
+            definition
+                .trigger
+                .state
+                .as_ref()
+                .unwrap()
+                .eligibility
+                .is_default()
+        );
+        definition
+    }
+
     fn git(&self, args: &[&str]) -> String {
         git_in(&self.repo, args, None)
     }
@@ -948,8 +997,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
         .unwrap();
     }
     let task = workspace.task("newest pending member");
-    let mut routine = pilot_routine();
-    routine.name = "task_pilot".into();
+    let routine = workspace.seed_task_pilot_routine();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();

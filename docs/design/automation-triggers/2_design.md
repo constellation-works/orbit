@@ -342,9 +342,11 @@ Observe proposed/backlog tasks authorized for preparation. No-diff tasks retain
 the current exclusion unless an explicitly supported preparation contract needs
 them. Missing selectors are one reason for a first assessment. Edits to the
 description, acceptance criteria or shipped pilot feasibility rules queue a
-fresh automatic pilot. An `--approve-proposed` drain also repilots when other
-certified material drifted. Both
-require that no live execution claim or unresolved failed pilot holds the task.
+fresh automatic pilot. An ordinary selector edit also queues one when the latest
+receipt holds a warning or admission hold; a clean receipt remains settled.
+Zero-input preparation uses the same held-selector rule. An `--approve-proposed`
+drain also repilots when other certified material drifted. Automatic work
+requires that no live execution claim or unresolved failed pilot holds the task.
 Tasks in progress, review, terminal, withdrawn, or
 human-blocked are not automatic pilot candidates. Preparing proposed work does
 not approve it.

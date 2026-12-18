@@ -1174,6 +1174,24 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
         "refused calls must fail before invoking the plugin backend"
     );
 
+    // Git 2.34 rejects -z. Keep every other Git operation real.
+    let bin = fixture.root_path.join("bin");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .unwrap();
+    let rejected = fixture.root_path.join("rejected-z");
+    let malformed = fixture.root_path.join("malformed-legacy");
+    write_executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *'worktree list --porcelain -z'*) echo rejected >> '{}'; echo \"error: unknown switch \\`z'\" >&2; exit 129;; *'worktree list --porcelain'*) if [ -f '{}' ]; then printf 'worktree /broken\\npath\\n\\n'; exit 0; fi;; esac\nexec '{}' \"$@\"\n",
+            rejected.display(),
+            malformed.display(),
+            real_git.display()
+        ),
+    );
+
     // Now the matching singleton call succeeds and binds grants to wt_1 only.
     let ok = mut_call(
         &run_1,
@@ -1192,6 +1210,27 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
         "{ok}"
     );
     assert_eq!(ok["task_id"], task_1, "{ok}");
+    assert!(
+        rejected.exists(),
+        "fixture must exercise the old-Git fallback"
+    );
+    std::fs::write(&malformed, "").unwrap();
+    let error = mut_call(
+        &run_1,
+        json!({
+            "job_run_id": &run_1,
+            "task_ids": [&task_1],
+            "workspace_path": &wt_1,
+            "input": {"canon_commit": "must-not-run"},
+        }),
+    )
+    .expect_err("ambiguous legacy inventory must refuse authentication");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot decode legacy git worktree list"),
+        "{error}"
+    );
     assert_eq!(ok["primary_write_denied"], true, "{ok}");
     assert_eq!(
         std::fs::read_to_string(wt_1.join("docs/standards/STD-01.md")).unwrap(),
