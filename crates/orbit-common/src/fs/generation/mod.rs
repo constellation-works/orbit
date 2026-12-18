@@ -176,6 +176,9 @@ pub use update::{
     CandidateAdmission, CurrentAdmission, FenceRefusal, GenerationUpdate, InstalledGeneration,
 };
 
+#[cfg(feature = "test-support")]
+pub use registry::on_pending_claim_drop;
+
 /// Admission protocol this binary implements.
 pub const GENERATION_CONTRACT: &str = "compatibility-generation-v2";
 

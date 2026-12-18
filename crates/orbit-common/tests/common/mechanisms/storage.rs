@@ -49,6 +49,14 @@ fn write_redacts_secret_patterns_in_non_utf8_blob() {
 
 #[test]
 fn redact_for_storage_scrubs_json_escaped_multiline_private_key() {
+    crate::run_isolated_test(
+        "storage::redact_for_storage_scrubs_json_escaped_multiline_private_key_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn redact_for_storage_scrubs_json_escaped_multiline_private_key_child() {
     // [ORB-14120] JSON serialization escapes the key's newlines, so a raw
     // substring match leaves every line in the audit blob. The trailing BEL
     // makes the JSON-string body differ from the Rust `Debug` body; dropping

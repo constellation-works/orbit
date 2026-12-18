@@ -74,13 +74,22 @@ fn an_exclusive_waiter_acquires_while_shared_sections_keep_overlapping() {
             }
         }
 
-        fn stop(self) {
+        fn stop(mut self) {
             self.stop.store(true, Ordering::Relaxed);
-            for thread in self.threads {
+            while let Some(thread) = self.threads.pop() {
                 thread
                     .join()
                     .expect("reader thread")
                     .expect("a reader is delayed behind a writer, never timed out");
+            }
+        }
+    }
+
+    impl Drop for OverlappingReaders {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            for thread in self.threads.drain(..) {
+                let _ = thread.join();
             }
         }
     }
