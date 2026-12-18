@@ -2,7 +2,7 @@
 title: GitHub App Auth — Decisions
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-09
+updated_date: 2026-12-18
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -144,6 +144,7 @@ function only. Under it:
 ## Owner exception: hermetic public-boundary App credential tests
 
 **Recorded:** 2026-12 · [ORB-38150], decision `dr-a9cfc2a1378f7d10` ([ORB-37765])
+**Principles:** CP-5 over CP-4: hermetic offline evidence that successful App-mode selection and credential isolation hold outweighs the maintenance cost of the four fixtures.
 
 ### Context
 
@@ -153,10 +154,13 @@ mode selection and credential isolation had no reproduced functional defect, yet
 tracked offline tests never exercised `GithubApp` selection through configuration,
 installation-token isolation on registered requests, doctor App grant/reachability
 probes, or network Git refusal with local Git continuing.
+The rejected alternative was to keep the hold pending a reproduced defect
+(decision option 2 in [ORB-38150]): preserve the finding and stopped evidence,
+and reassess admission only when a functional defect is reproduced.
 
 ### Decision
 
-Daniel answered "Authorize a public-boundary exception" on 2026-12-17 in decision
+The operator answered "Authorize a public-boundary exception" on 2026-12-17 in decision
 `dr-a9cfc2a1378f7d10` ([ORB-38150]). [ORB-37765] may add hermetic public-boundary
 coverage using synthetic installation credentials and isolated local fixtures (private
 helpers may set up fixtures; assertions must exercise behavior reachable through the

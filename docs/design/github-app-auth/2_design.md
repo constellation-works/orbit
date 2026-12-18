@@ -2,7 +2,7 @@
 title: GitHub App Auth — Design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
