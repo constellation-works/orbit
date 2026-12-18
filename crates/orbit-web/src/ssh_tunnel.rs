@@ -477,10 +477,7 @@ fn spawn_ssh_for(
     }
     // A freshly written test stub can still be open for write across a sibling
     // fork; Linux then returns ETXTBSY for a short window (ORB-11340).
-    #[cfg(target_os = "linux")]
     let child = orbit_common::test_process::retry_executable_busy(|| command.spawn());
-    #[cfg(not(target_os = "linux"))]
-    let child = command.spawn();
     child.map_err(|error| OrbitError::Io(format!("failed to launch {}: {error}", spec.ssh_program)))
 }
 
