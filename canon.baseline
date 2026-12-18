@@ -418,7 +418,6 @@ STD-12 §R13	1	crates/orbit-core/tests/runtime/pre_family_tool_names.rs
 STD-12 §R13	2	crates/orbit-core/tests/runtime/provider_failure_hold.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/rebase_recovery_attempts.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/recovery_provider_auth.rs
-STD-12 §R13	4	crates/orbit-core/tests/runtime/resident_authority.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/checkpoint_history.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/control_admission.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/resident_cycle/deadline_expiry.rs
