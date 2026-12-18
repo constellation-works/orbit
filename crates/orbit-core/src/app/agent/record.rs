@@ -122,14 +122,19 @@ pub(in crate::app::agent) fn run_spans(history: &[TaskHistoryEntry]) -> Vec<Run>
 /// The description and acceptance criteria an `updated` entry names.
 pub(in crate::app::agent) fn spec_documents(entry: &TaskHistoryEntry) -> Option<Vec<&'static str>> {
     let updated = entry.updated_documents()?;
-    let documents: Vec<&'static str> = [
-        TaskDocumentKind::Description,
-        TaskDocumentKind::AcceptanceCriteria,
-    ]
-    .into_iter()
-    .filter(|document| updated.contains(document))
-    .map(TaskDocumentKind::as_str)
-    .collect();
+    // History can list documents in any order or repeat them. Display each
+    // specification document once in its canonical enum order.
+    let mut documents: Vec<_> = updated
+        .iter()
+        .copied()
+        .filter(|document| document.is_specification())
+        .collect();
+    documents.sort_unstable();
+    documents.dedup();
+    let documents: Vec<_> = documents
+        .into_iter()
+        .map(TaskDocumentKind::as_str)
+        .collect();
     (!documents.is_empty()).then_some(documents)
 }
 
