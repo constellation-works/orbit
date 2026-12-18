@@ -54,6 +54,54 @@ def native_nice_ceiling():
                               text=True, capture_output=True).stdout)
 
 
+# Replaces the script's `read` with Bash 3.2 timed-read semantics, on any Bash.
+# Bash 3.2 returns 1 on timeout and keeps no partial input: the bytes are
+# consumed from the fifo and the variable keeps its prior value. Bash 4.0+
+# returns >128 and assigns the partial input. The shim consumes the bytes as
+# the real read did, then restores the prior value, so a multi-byte timed read
+# loses a split signal's prefix exactly as Bash 3.2 does.
+BASH32_READ_SHIM = r'''
+read() {
+  local result=0 index timeout_at=-1 variable prior
+  local args=("$@")
+  for ((index = 0; index < ${#args[@]}; index++)); do
+    if [[ "${args[index]}" == -t ]]; then timeout_at=$((index + 1)); fi
+  done
+  if ((timeout_at < 0)); then
+    builtin read "$@"
+    return
+  fi
+  variable="${args[${#args[@]} - 1]}"
+  prior="${!variable}"
+  # The first grace read follows the first wait timeout, so the log holds just
+  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
+  # "completes" lets the read outlast a peer released by the wait timeout, which
+  # signals inside it; "expires" ends it at once as a timeout, as when a peer
+  # resumes only after grace, and the test then releases that peer.
+  if [[ -n "${GUARD_TEST_GRACE:-}" && "${args[timeout_at]}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
+        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
+    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
+      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
+      return 1
+    fi
+    args[timeout_at]=30
+  fi
+  builtin read "${args[@]}" || result=$?
+  if ((result > 128 || result == 1)); then
+    printf 'timeout %s\n' "${args[timeout_at]}" >> "$GUARD_TEST_TIMEOUTS"
+    printf -v "$variable" '%s' "$prior"
+    return 1
+  fi
+  return "$result"
+}
+'''
+
+
+def bash32_reads(source):
+    """Return a guard script whose timed reads follow Bash 3.2 semantics."""
+    return source.replace('set -euo pipefail\n', 'set -euo pipefail\n' + BASH32_READ_SHIM, 1)
+
+
 class GuardrailTests(unittest.TestCase):
     def setUp(self):
         scratch = SCRIPTS.parents[1] / ".orbit/tmp"
@@ -226,37 +274,7 @@ else:
         shutil.copy2(SCRIPTS_ROOT / script_path(name), self.scripts / script_path(name))
         if bash32_timeouts:
             script = self.scripts / script_path(name)
-            source = script.read_text()
-            shim = '''
-read() {
-  local result=0
-  # bash 3.2 sets no alarm for a zero timeout: it is an ordinary blocking read.
-  if [[ "${2:-}" == -t && "${3:-}" == 0 ]]; then
-    builtin read -r "${@:4}"
-    return
-  fi
-  # The first grace read follows the first wait timeout, so the log holds just
-  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
-  # "completes" lets the read outlast a peer released by the wait timeout, which
-  # signals inside it; "expires" ends it at once as a timeout, as when a peer
-  # resumes only after grace, and the test then releases that peer.
-  if [[ -n "${GUARD_TEST_GRACE:-}" && "${2:-}" == -t && "${3:-}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
-        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
-    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
-      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
-      return 1
-    fi
-    set -- "$1" "$2" 30 "${@:4}"
-  fi
-  builtin read "$@" || result=$?
-  if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
-    printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
-    return 1
-  fi
-  return "$result"
-}
-'''
-            script.write_text(source.replace('set -euo pipefail\n', 'set -euo pipefail\n' + shim, 1))
+            script.write_text(bash32_reads(script.read_text()))
         interpreter = "python3" if name.endswith(".py") else "/bin/bash"
         overrides = dict(env_overrides or {})
         if bash32_timeouts:
@@ -1146,11 +1164,11 @@ sys.exit(3)
         """A completion signal split across a timed read is reassembled.
 
         Launch-index 0 writes its prefix without the newline, holds past the
-        pool wait, then writes the newline. The first timed read consumes the
-        prefix and times out; the pool must prepend it once the remainder
-        arrives instead of rejecting the remainder as an invalid signal.
-        Width 1 keeps the fifo free of interleaved signals so the split is
-        deterministic.
+        pool wait, then writes the newline. The pool must take the remainder as
+        the whole index instead of rejecting it as an invalid signal. Bash 4.0+
+        keeps the prefix a timed read consumed; Bash 3.2 consumes it and drops
+        it, so the bash32 case models that drop with the shared shim. Width 1
+        keeps the fifo free of interleaved signals so the split is deterministic.
         """
         self.prepare_ci()
         runner = self.scripts / "ci/ci-guardrails.sh"
@@ -1166,18 +1184,24 @@ sys.exit(3)
                  '        printf \'%s\\n\' "$index" >&3\n'
                  '      fi\n'
                  '    fi')
-        runner.write_text(original.replace(marker, split, 1))
-        result = subprocess.run(
-            ["/bin/bash", str(runner), "--fast"],
-            env=dict(self.env, CI_TEST_BASE="missing-delivery-base",
-                     ORBIT_GUARD_POOL_WAIT_SECONDS="1", ORBIT_CARGO_JOBS="1"),
-            text=True, capture_output=True, timeout=120,
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("completion signal is invalid", result.stderr)
-        self.assertNotIn("lost a completion signal", result.stderr)
-        self.assertNotIn("exited without signaling completion", result.stderr)
-        self.assertNotIn("FAILED", result.stderr)
+        for bash32 in (False, True):
+            with self.subTest(bash32=bash32):
+                source = original.replace(marker, split, 1)
+                if bash32:
+                    source = bash32_reads(source)
+                runner.write_text(source)
+                result = subprocess.run(
+                    ["/bin/bash", str(runner), "--fast"],
+                    env=dict(self.env, CI_TEST_BASE="missing-delivery-base",
+                             ORBIT_GUARD_POOL_WAIT_SECONDS="1", ORBIT_CARGO_JOBS="1",
+                             GUARD_TEST_TIMEOUTS=str(self.root / f"timeouts-{bash32}")),
+                    text=True, capture_output=True, timeout=120,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("completion signal is invalid", result.stderr)
+                self.assertNotIn("lost a completion signal", result.stderr)
+                self.assertNotIn("exited without signaling completion", result.stderr)
+                self.assertNotIn("FAILED", result.stderr)
 
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
