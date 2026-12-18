@@ -159,6 +159,73 @@ fn worktree_inventory_refuses_multiline_lock_reason_forged_record() {
 
 #[cfg(unix)]
 #[test]
+fn worktree_inventory_accepts_trailing_newline_lock_reason() {
+    use orbit_common::fs::git::list_worktrees_with;
+
+    let common = tempfile::tempdir().unwrap();
+    let common_answer = format!("{}\n", common.path().display()).into_bytes();
+    let admin = common.path().join("worktrees/linked");
+    std::fs::create_dir_all(&admin).unwrap();
+    std::fs::write(admin.join("gitdir"), b"/repo/linked/.git\n").unwrap();
+    // Git writes the lock reason with a single trailing newline.
+    std::fs::write(admin.join("locked"), b"why not\n").unwrap();
+
+    let listing = [
+        b"worktree /repo\nHEAD 0123456789012345678901234567890123456789\ndetached\n\n".as_slice(),
+        b"worktree /repo/linked\nHEAD 0123456789012345678901234567890123456789\ndetached\nlocked why not\n\n",
+    ]
+    .concat();
+    let records = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect("a single trailing newline in the lock reason is Git's format");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].path, PathBuf::from("/repo/linked"));
+    assert!(records[1].locked, "the linked worktree is locked");
+
+    std::fs::write(admin.join("locked"), b"reason\nforged\n").unwrap();
+    let err = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect_err("an embedded newline in the lock reason must be refused");
+    assert!(
+        err.to_string()
+            .contains("cannot decode legacy git worktree list unambiguously"),
+        "unexpected error: {err}"
+    );
+
+    std::fs::write(admin.join("locked"), b"rea\0son\n").unwrap();
+    let err = list_worktrees_with(|args| {
+        if args.last() == Some(&"-z") {
+            Ok(None)
+        } else if args.first() == Some(&"rev-parse") {
+            Ok(Some(common_answer.clone()))
+        } else {
+            Ok(Some(listing.clone()))
+        }
+    })
+    .expect_err("a NUL in the lock reason must be refused");
+    assert!(
+        err.to_string()
+            .contains("cannot decode legacy git worktree list unambiguously"),
+        "unexpected error: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn worktree_inventory_preserves_newline_path_with_modern_git() {
     use orbit_common::fs::git::list_worktrees;
     use std::process::Command;
