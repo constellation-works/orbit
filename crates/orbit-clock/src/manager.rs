@@ -55,15 +55,7 @@ pub(super) trait ClockCommandRunner {
     fn run(&self, command: &ManagerCommand) -> Result<bool, OrbitError>;
     fn stdout(&self, command: &ManagerCommand) -> Result<Option<String>, OrbitError>;
 
-    fn probe(&self, command: &ManagerCommand) -> Result<ManagerCommandOutput, OrbitError> {
-        let success = self.run(command)?;
-        Ok(ManagerCommandOutput {
-            success,
-            exit_code: Some(if success { 0 } else { 1 }),
-            stdout: String::new(),
-            stderr: String::new(),
-        })
-    }
+    fn probe(&self, command: &ManagerCommand) -> Result<ManagerCommandOutput, OrbitError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
