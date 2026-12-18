@@ -6,7 +6,7 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN as ORBIT_PLUGIN_ENV;
 /// host-issued descriptor. Older hosts stamped their retired token here;
 /// current hosts stamp a non-secret marker that never authorizes a callback.
 pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK as ORBIT_PLUGIN_CALLBACK_ENV;
-/// Names the callback descriptor when it is not [`PLUGIN_CALLBACK_FD`].
+/// Names the callback descriptor when it is not `PLUGIN_CALLBACK_FD`.
 ///
 /// Stamped by the host as information and as the seam a test uses; it is not
 /// the gate. A child that rewrites or drops it only changes which number is
@@ -20,7 +20,7 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK_FD as ORBIT_PLUGIN_CALLBAC
 /// way and a descendant inherits it without being told. A shell backend must
 /// therefore leave it alone: `exec 3<&-` throws the plugin's identity away
 /// and every callback the child or its descendants make is refused.
-pub const PLUGIN_CALLBACK_FD: i32 = 3;
+pub(crate) const PLUGIN_CALLBACK_FD: i32 = 3;
 
 pub(super) const SESSION_DIR: &str = "state/plugin-callbacks";
 
@@ -114,6 +114,17 @@ impl PluginCallbackSession {
         ))
     }
 
+    /// The host descriptor the child must receive as [`PLUGIN_CALLBACK_FD`].
+    ///
+    /// Borrowed, not transferred: this session owns it and has to outlive the
+    /// spawn that maps it. Unix-only: no session is minted elsewhere.
+    #[cfg(unix)]
+    pub(crate) fn credential_fd(&self) -> i32 {
+        use std::os::fd::AsRawFd;
+
+        self.credential.as_raw_fd()
+    }
+
     /// Bind the spawning caller and the sandbox workspace before opening the host route.
     pub(crate) fn bind_spawn_context(
         &mut self,
@@ -131,21 +142,6 @@ impl PluginCallbackSession {
             }));
         }
         self.bind_workspace_root(ctx.workspace_root.as_deref(), unconfined)
-    }
-
-    /// Record the workspace used to render this backend's sandbox before spawn.
-    /// Older records omit this binding and cannot preflight explicit selectors.
-    pub fn bind_workspace_root(
-        &mut self,
-        root: Option<&Path>,
-        unconfined: bool,
-    ) -> Result<(), OrbitError> {
-        self.record.unconfined = unconfined;
-        self.record.workspace_root =
-            root.map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
-        // Refuses, before any write, a binding whose record could outgrow the
-        // readers' bound once the child's identity is bound.
-        rewrite_session_in_place(&self.path, &self.record)
     }
 
     /// Create the session file and return a guard that unlinks it on drop.
@@ -251,17 +247,6 @@ impl PluginCallbackSession {
         );
     }
 
-    /// The host descriptor the child must receive as [`PLUGIN_CALLBACK_FD`].
-    ///
-    /// Borrowed, not transferred: this session owns it and has to outlive the
-    /// spawn that maps it. Unix-only: no session is minted elsewhere.
-    #[cfg(unix)]
-    pub fn credential_fd(&self) -> i32 {
-        use std::os::fd::AsRawFd;
-
-        self.credential.as_raw_fd()
-    }
-
     /// Enable the pre-commit run-binding recheck callback on this session's
     /// host route, requiring no `orbit_tools` grant.
     ///
@@ -285,7 +270,7 @@ impl PluginCallbackSession {
     ///
     /// Opened before the profile is built, so the spawn maps the route at
     /// [`super::PLUGIN_HOST_ROUTE_FD`] beside the credential.
-    pub fn open_host_route(
+    pub(crate) fn open_host_route(
         &mut self,
         host: Option<&std::sync::Arc<dyn crate::OrbitToolHost>>,
     ) -> Result<(), OrbitError> {
@@ -316,8 +301,8 @@ impl PluginCallbackSession {
     }
 
     /// The host descriptor the child must receive as
-    /// [`super::PLUGIN_HOST_ROUTE_FD`], when [`Self::open_host_route`] opened
-    /// one. Borrowed like [`Self::credential_fd`].
+    /// `super::PLUGIN_HOST_ROUTE_FD`, when `Self::open_host_route` opened
+    /// one. Borrowed like `Self::credential_fd`.
     #[cfg(unix)]
     pub fn host_route_fd(&self) -> Option<i32> {
         self.host_route
@@ -369,6 +354,21 @@ impl PluginCallbackSession {
         })?;
         self.record.pid = key.pid;
         self.record.starttime = key.starttime;
+        rewrite_session_in_place(&self.path, &self.record)
+    }
+
+    /// Record the workspace used to render this backend's sandbox before spawn.
+    /// Older records omit this binding and cannot preflight explicit selectors.
+    fn bind_workspace_root(
+        &mut self,
+        root: Option<&Path>,
+        unconfined: bool,
+    ) -> Result<(), OrbitError> {
+        self.record.unconfined = unconfined;
+        self.record.workspace_root =
+            root.map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
+        // Refuses, before any write, a binding whose record could outgrow the
+        // readers' bound once the child's identity is bound.
         rewrite_session_in_place(&self.path, &self.record)
     }
 }

@@ -110,7 +110,7 @@ pub const PLUGIN_GRANT_WITNESS_DIR: &str = ".grants";
 /// declared name whatever the symlink layout on the operator's `PATH` was.
 /// The plugin is granted read on it and never write, so it cannot re-point a
 /// granted name; only the host writes these links.
-pub const PLUGIN_PROGRAM_LINK_DIR: &str = ".programs";
+const PLUGIN_PROGRAM_LINK_DIR: &str = ".programs";
 
 /// The same narrowing for the workspace's `.orbit/`: the stores a callback
 /// writes, never `plugins.yaml` (the install pin), `routines/`, `auto_tasks/`
@@ -308,7 +308,7 @@ impl PluginSecretDelivery {
     }
 
     /// Whether the manifest declares `name` and marks it `rotatable`.
-    pub fn is_rotatable(&self, name: &str) -> bool {
+    pub(crate) fn is_rotatable(&self, name: &str) -> bool {
         self.declares(name) && self.rotatable.iter().any(|rotatable| rotatable == name)
     }
 
@@ -464,14 +464,14 @@ pub fn orbit_product_markers_above_roots(roots: impl IntoIterator<Item = PathBuf
 }
 
 /// Where `plugin`'s witness sits, relative to the global root.
-pub fn plugin_grant_witness_relative(plugin: &str) -> PathBuf {
+pub(crate) fn plugin_grant_witness_relative(plugin: &str) -> PathBuf {
     Path::new("plugins")
         .join(PLUGIN_GRANT_WITNESS_DIR)
         .join(format!("{plugin}.json"))
 }
 
 /// Where `plugin`'s program links sit, relative to the global root.
-pub fn plugin_program_links_relative(plugin: &str) -> PathBuf {
+pub(crate) fn plugin_program_links_relative(plugin: &str) -> PathBuf {
     Path::new("plugins")
         .join(PLUGIN_PROGRAM_LINK_DIR)
         .join(plugin)
