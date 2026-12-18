@@ -212,7 +212,8 @@ installed binary. With nobody live it could apply a breaking migration, and ever
 installed command on the host would be refused as "behind" although no deploy was missed.
 
 So before a process that is not the installed executable applies a workspace layout or
-store schema migration that older writers cannot keep, it asks the installed `orbit` in the
+store schema migration that older writers cannot keep, it first inspects the store with a
+read-only schema probe, and only then asks the installed `orbit` in the
 managed install directory (`$ORBIT_INSTALL_DIR`, default `~/.orbit/bin`) for its
 compatibility through `orbit update --contract --json`. When the installed binary would lose
 the state, the build refuses before writing anything:
@@ -226,10 +227,23 @@ home with their own workspace, or install this build first with
 `orbit update --local-candidate` so the installed orbit applies the migration
 ```
 
+That migration verdict comes only after the store inspection, and the inspection can
+refuse first: when `orbit.db` exists under the authority root but the read-only schema probe
+fails, the open is refused before the installed binary is asked to report its compatibility,
+and independently of whether any breaking migration is pending. Nothing is changed either way.
+A lock another process still holds refuses with a `cannot read store schema` error naming the
+database and the installed binary — wait for that process to finish (or stop it) and re-run.
+An unreadable or damaged store refuses the same way — keep the main file and any `-wal` and
+`-shm` sidecars together and run `orbit doctor --deep` to recover it (see
+[Recover a Corrupted Database](./RB-06-database-recovery.md)) before re-running. Either
+refusal stops before any migration, so clearing it never migrates the store past the
+installed binary.
+
 - Additive migrations and a fresh workspace or store (version 0) are never refused, and
   neither is the installed executable itself, however it is reached.
 - When an `orbit` exists in the managed install directory but does not report its compatibility in time,
-  nothing is refused and the open logs a warning instead.
+  no migration is refused and the open logs a warning instead. A store the probe cannot read
+  still refuses before that check, as above.
 - With no `orbit` there (as on a Homebrew, npm or `cargo install` host, or in a disposable QA home),
   nothing is refused and this guard logs no compatibility warning because there is no executable to query.
 - Run QA builds against their own home and workspace

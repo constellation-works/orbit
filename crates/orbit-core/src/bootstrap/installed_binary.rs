@@ -36,7 +36,13 @@ struct Advance {
 /// `shared_root` or the store schema under `global_root` that the installed
 /// Orbit could no longer write through, when this process is not the
 /// installed executable. Without an installed executable, or when it does not
-/// report its compatibility, nothing is refused.
+/// report its compatibility, no migration verdict is refused.
+///
+/// The store-schema probe runs before the installed executable is asked to
+/// report its compatibility, and before any breaking advance is established:
+/// when `orbit.db` exists but cannot be inspected or read, the guard refuses
+/// fail-closed without consulting the installed binary, so a later writable
+/// open cannot migrate a store the installed binary could not keep using.
 pub(crate) fn verify_installed_binary_keeps_state(
     env: &orbit_common::Env,
     global_root: &Path,
@@ -68,7 +74,8 @@ pub(crate) fn verify_installed_binary_keeps_state(
     let database_exists = database.try_exists().map_err(|error| {
         OrbitError::Execution(format!(
             "upgrade admission refused: cannot inspect store at '{}' to verify that the \
-             installed orbit '{}' can keep using it: {error}. Nothing was changed",
+             installed orbit '{}' can keep using it: {error}. Nothing was changed. Check that \
+             the store directory is accessible and re-run",
             database.display(),
             installed.display(),
         ))
@@ -78,9 +85,20 @@ pub(crate) fn verify_installed_binary_keeps_state(
             .open_read_only(&database)
             .and_then(|store| store.schema_version())
             .map_err(|error| {
+                // A lock another connection still holds only needs a retry
+                // once it lets go; anything else means the store cannot be
+                // read at all. Each gets its own remedy (STD-02 §R26).
+                let remedy = if error.is_lock_busy() {
+                    "Another Orbit process may still hold the store lock: wait for it to finish \
+                     (or stop it) and re-run"
+                } else {
+                    "The store file may be unreadable or damaged: keep it and any `-wal`/`-shm` \
+                     sidecars in place and run `orbit doctor --deep` to recover it, then re-run"
+                };
                 OrbitError::Execution(format!(
                     "upgrade admission refused: cannot read store schema at '{}' to verify that \
-                     the installed orbit '{}' can keep using it: {error}. Nothing was changed",
+                     the installed orbit '{}' can keep using it: {error}. Nothing was changed. \
+                     {remedy}",
                     database.display(),
                     installed.display(),
                 ))
