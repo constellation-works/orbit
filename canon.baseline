@@ -339,9 +339,6 @@ STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/resource_pressure
 STD-12 §R13	1	crates/orbit-core/tests/runtime/admission_audit/review_support.rs
 STD-12 §R13	4	crates/orbit-core/tests/runtime/admission_audit/workflow_tools.rs
 STD-12 §R13	9	crates/orbit-core/tests/runtime/artifact_tools.rs
-STD-12 §R13	1	crates/orbit-core/tests/runtime/auto_task_job_steps.rs
-STD-12 §R13	1	crates/orbit-core/tests/runtime/auto_task_reuse.rs
-STD-12 §R13	2	crates/orbit-core/tests/runtime/auto_task_shared_completion.rs
 STD-12 §R13	3	crates/orbit-core/tests/runtime/backlog_review_modes.rs
 STD-12 §R13	1	crates/orbit-core/tests/runtime/baseline_red_repair.rs
 STD-12 §R13	2	crates/orbit-core/tests/runtime/blocked_recheck.rs

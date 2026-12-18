@@ -16,8 +16,8 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::completion::contract_admission_hold;
-use super::job_step::{bound_task, parse_frozen_job, resolve_target};
+use super::step::{bound_task, parse_frozen_job, resolve_target};
+use crate::app::auto_task::completion::contract_admission_hold;
 use crate::app::automation::condition::{evaluate_guard, facts};
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -27,14 +27,14 @@ use crate::runtime::Stored;
 const RECHECK_SECONDS: i64 = 60;
 
 /// One step of a frozen execution, as its checkpoint records it.
-pub(super) struct StepContext {
-    pub(super) state: PipelineState,
-    pub(super) checkpoint: AutoTaskRunCheckpoint,
+pub(in crate::app::auto_task) struct StepContext {
+    pub(in crate::app::auto_task) state: PipelineState,
+    pub(in crate::app::auto_task) checkpoint: AutoTaskRunCheckpoint,
     job: JobV2,
-    pub(super) checked: CheckedAutoTaskStep,
+    pub(in crate::app::auto_task) checked: CheckedAutoTaskStep,
     /// Every auto-task step of the frozen job, this one included.
-    pub(super) steps: Vec<CheckedAutoTaskStep>,
-    pub(super) record: Option<AutoTaskStepRecord>,
+    pub(in crate::app::auto_task) steps: Vec<CheckedAutoTaskStep>,
+    pub(in crate::app::auto_task) record: Option<AutoTaskStepRecord>,
 }
 
 impl StepContext {
@@ -99,7 +99,7 @@ impl StepContext {
 
     /// The definition a mint uses: the one this execution froze, or the
     /// current one, which the reservation checkpoint then freezes.
-    pub(super) fn minting_definition(
+    pub(in crate::app::auto_task) fn minting_definition(
         &self,
         runtime: &Base,
         now: DateTime<Utc>,
@@ -118,7 +118,7 @@ impl StepContext {
         }
     }
 
-    pub(super) fn step_facts(&self, id: &str) -> StepFacts {
+    pub(in crate::app::auto_task) fn step_facts(&self, id: &str) -> StepFacts {
         if let Some(record) = self.checkpoint.steps.get(id) {
             return StepFacts {
                 status: record.status.as_str().to_string(),
@@ -344,7 +344,7 @@ pub(super) fn observe_with(
 
 /// The digest of what a step's task is minted for. Its creation receipt keeps
 /// this, so evidence can be tied back to one definition and source revision.
-pub(super) fn step_input_digest(
+pub(in crate::app::auto_task) fn step_input_digest(
     auto_task: &str,
     definition_digest: Option<&str>,
     require_result: Option<&str>,
@@ -372,7 +372,7 @@ fn definition_hold(
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match super::crud::auto_task_show(runtime.base(), name) {
+    let definition = match crate::app::auto_task::crud::auto_task_show(runtime.base(), name) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` is missing")),
         Err(error) => return Some(format!("auto-task `{name}` is unreadable: {error}")),
@@ -471,16 +471,17 @@ pub(super) fn reuse_verdict(
         return Ok(ReuseVerdict::NoMatch);
     };
     let name = &step.checked.auto_task;
-    let receipt = match super::scheduler::auto_task_accepted_history(runtime.base(), name) {
-        AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
-        AutoTaskAcceptedHistory::Unreadable(why) => {
-            return Ok(ReuseVerdict::Held(format!(
-                "reuse_when cannot judge auto-task `{name}`'s accepted results, which are \
+    let receipt =
+        match crate::app::auto_task::scheduler::auto_task_accepted_history(runtime.base(), name) {
+            AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
+            AutoTaskAcceptedHistory::Unreadable(why) => {
+                return Ok(ReuseVerdict::Held(format!(
+                    "reuse_when cannot judge auto-task `{name}`'s accepted results, which are \
                  unreadable: {why}; nothing is minted"
-            )));
-        }
-        AutoTaskAcceptedHistory::Latest(receipt) => receipt,
-    };
+                )));
+            }
+            AutoTaskAcceptedHistory::Latest(receipt) => receipt,
+        };
     let mut facts = wait_facts(runtime, step, now)?;
     facts.result = Some(ResultFacts {
         status: receipt.status.as_str().to_string(),

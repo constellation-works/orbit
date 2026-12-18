@@ -6,7 +6,7 @@
 //! park the run, and recheck a minted child before it starts.
 //!
 //! Observation writes no task or run state; judging a completion against its
-//! declared contract ([`super::completion`]) runs the adapter in its own scratch
+//! declared contract ([`crate::app::auto_task::completion`]) runs the adapter in its own scratch
 //! space on the engine's pass only. Admission requires a durable reservation, so a
 //! lost creation reply resolves to the task its creation receipt names
 //! instead of a second mint. Job mints never read or write a definition's
@@ -29,8 +29,8 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
-use super::{completion, cursor_state_path, scheduler};
+use super::observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
+use crate::app::auto_task::{completion, cursor_state_path, scheduler};
 use crate::app::automation::condition::render_placeholders;
 use crate::app::task;
 use crate::runtime::Base;
@@ -636,7 +636,9 @@ fn open_instance_mismatch(
     })
 }
 
-pub(super) fn creation_receipt(history: &[TaskHistoryEntry]) -> Option<&JobStepInvocation> {
+pub(in crate::app::auto_task) fn creation_receipt(
+    history: &[TaskHistoryEntry],
+) -> Option<&JobStepInvocation> {
     history.iter().find_map(|entry| match &entry.decision {
         Some(TaskDecision::JobStepInvocation(invocation)) => Some(invocation),
         _ => None,
@@ -650,12 +652,12 @@ pub(super) fn resolve_target(
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<(AutoTaskDefinition, FrozenAutoTaskTarget)>, OrbitError> {
-    let Some((_, path)) = super::read::auto_task_read_source(runtime, name)? else {
+    let Some((_, path)) = crate::app::auto_task::read::auto_task_read_source(runtime, name)? else {
         return Ok(None);
     };
     let bytes = std::fs::read(&path)
         .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
-    let Some(definition) = super::crud::auto_task_show(runtime, name)? else {
+    let Some(definition) = crate::app::auto_task::crud::auto_task_show(runtime, name)? else {
         return Ok(None);
     };
     let source = serde_json::to_string(&definition)

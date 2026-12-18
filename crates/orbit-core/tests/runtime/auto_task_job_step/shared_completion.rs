@@ -23,7 +23,11 @@ use std::rc::Rc;
 pub(super) const TARGET: &str = "full-qa-sweep";
 
 /// A one-step readiness job whose `qa` step requires the fixture contract.
-pub(super) const QA_STEP: &str = "    - id: qa\n      target: auto-task:full-qa-sweep\n      require_result: release-readiness/v1\n";
+pub(super) const QA_STEP: &str = concat!(
+    "    - id: qa\n",
+    "      target: auto-task:full-qa-sweep\n",
+    "      require_result: release-readiness/v1\n",
+);
 
 /// A repository at one integration revision, and `full-qa-sweep` declaring
 /// `release-readiness/v1` with a granted adapter script.
@@ -287,7 +291,10 @@ pub(super) fn complete_with_evidence(
             "run_id": execution.run_id,
             "source_revision": revision,
         },
-        "artifacts": [{"path": "report.json", "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())}],
+        "artifacts": [{
+            "path": "report.json",
+            "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())
+        }],
     });
     task::force_update_task_with_identity(
         runtime,
