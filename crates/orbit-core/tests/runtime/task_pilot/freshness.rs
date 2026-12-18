@@ -271,8 +271,7 @@ fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
         },
     )
     .unwrap();
-    let mut routine = pilot_routine();
-    routine.name = "task_pilot".into();
+    let routine = workspace.seed_task_pilot_routine();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();
@@ -331,13 +330,14 @@ fn discover(workspace: &Workspace) -> Value {
 }
 
 fn discover_as_task_pilot(workspace: &Workspace) -> Value {
+    let routine = workspace.seed_task_pilot_routine();
     let run = workspace
         .jobs
         .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     state.trigger = Some(orbit_types::workflow::JobRunTrigger::routine(
-        "task_pilot",
+        &routine.name,
         "2026-12-01T00:00:00Z",
     ));
     orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state).unwrap();

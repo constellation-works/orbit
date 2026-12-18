@@ -24,9 +24,12 @@ impl<'a> Host<'a> {
         trigger: &'a StateTrigger,
         dry_run: bool,
     ) -> Self {
+        let task_pilot_routine = trigger.kind == StateTriggerKind::PreparationEligible
+            && preparation::is_task_pilot_routine(runtime.base(), routine);
         Self {
             runtime,
             routine,
+            task_pilot_routine,
             trigger,
             dry_run,
             policy: preparation::resolve_policy(runtime.base(), Some(trigger)),

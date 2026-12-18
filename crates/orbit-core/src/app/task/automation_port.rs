@@ -133,4 +133,7 @@ pub(crate) trait TaskAutomationPort {
     /// Whether `run_id` is the local Orbit run owning `task` for coverage
     /// evidence attribution.
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError>;
+
+    /// Whether `routine` is the workspace's seeded `task_pilot` routine.
+    fn is_task_pilot_routine(&self, routine: &str) -> bool;
 }

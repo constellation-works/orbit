@@ -24,6 +24,7 @@ pub(crate) struct Host<'a> {
     /// The state routine this consumer serves; admitted runs name it as their
     /// trigger [ORB-13016].
     routine: &'a str,
+    task_pilot_routine: bool,
     trigger: &'a StateTrigger,
     /// Status inspection and sweep previews resolve cached refs without
     /// fetching; only a real evaluation refreshes origin.

@@ -144,7 +144,7 @@ impl Host<'_> {
                     }
                     if let Some(reason) = preparation::routine_pilot_exclusion(
                         &task,
-                        self.routine,
+                        self.task_pilot_routine,
                         self.eligibility(),
                     ) {
                         withheld.insert(task.id, reason);
