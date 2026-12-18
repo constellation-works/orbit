@@ -9,9 +9,9 @@ use orbit_types::task::{ArtifactWriter, ExternalRef, TaskArtifact};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewBudget, ReviewCertificate,
-    ReviewConsumption, ReviewEvidenceKind, ReviewEvidenceRequirement, ReviewVerdict,
-    ReviewerIdentity,
+    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewAttempt, ReviewAttemptState, ReviewBudget,
+    ReviewCertificate, ReviewConsumption, ReviewEvidenceKind, ReviewEvidenceRequirement,
+    ReviewLedger, ReviewVerdict, ReviewerIdentity,
 };
 use std::os::unix::fs::PermissionsExt;
 
@@ -19,8 +19,6 @@ use super::completion_wait::reserve_for_completion;
 use super::*;
 
 pub(super) const SCRIBE_1337_PR: u64 = 1337;
-
-pub(super) const SCRIBE_1337_HEAD: &str = "c85022c76e032076f280f4aeead54be69967ea98";
 
 pub(super) const SCRIBE_1337_MERGE: &str = "1111111111111111111111111111111111111337";
 
@@ -31,8 +29,6 @@ pub(super) const SCRIBE_1337_PRE_RUN: u64 = 50241400001;
 pub(super) const SCRIBE_1337_CLOSE_RUN: u64 = 50241445746;
 
 pub(super) const SCRIBE_1343_PR: u64 = 1343;
-
-pub(super) const SCRIBE_1343_HEAD: &str = "1385f1ff30d7a82f242c2a24d9c86b4903a9a7db";
 
 pub(super) const SCRIBE_1343_MERGE: &str = "2222222222222222222222222222222222221343";
 
@@ -109,31 +105,27 @@ pub(super) struct InterruptedFixture {
 }
 
 impl InterruptedFixture {
-    pub(super) fn setup(
-        pr_number: u64,
-        head_sha: &str,
-        merge_commit: &str,
-        merged_at: &str,
-    ) -> Self {
-        Self::setup_inner(pr_number, Some(head_sha), merge_commit, merged_at)
+    /// A reviewed PR whose merged head is a refreshed successor of the
+    /// published head. The successor is a real commit in the hermetic repo, so
+    /// the review certificate and check seeds name an object the landing
+    /// checkout holds.
+    pub(super) fn setup(pr_number: u64, merge_commit: &str, merged_at: &str) -> Self {
+        Self::setup_inner(pr_number, true, merge_commit, merged_at)
     }
 
     pub(super) fn setup_unreviewed(pr_number: u64, merge_commit: &str, merged_at: &str) -> Self {
-        Self::setup_inner(pr_number, None, merge_commit, merged_at)
+        Self::setup_inner(pr_number, false, merge_commit, merged_at)
     }
 
-    fn setup_inner(
-        pr_number: u64,
-        reviewed_head: Option<&str>,
-        merge_commit: &str,
-        merged_at: &str,
-    ) -> Self {
+    fn setup_inner(pr_number: u64, reviewed: bool, merge_commit: &str, merged_at: &str) -> Self {
         let (mut f, _) = completion::fixture_with_auto_fix(false);
         let pr_str = pr_number.to_string();
         let pr_url = format!("https://github.com/owner/repository/pull/{pr_number}");
-        let head_sha = reviewed_head
-            .map(str::to_string)
-            .unwrap_or_else(|| f.head.clone());
+        let head_sha = if reviewed {
+            refreshed_successor(&f)
+        } else {
+            f.head.clone()
+        };
 
         f.source.pid = Some(999_999_999);
         f.source.pid_start_time = None;
@@ -185,8 +177,8 @@ impl InterruptedFixture {
         let forge_impl: Arc<dyn TaskPrForge> = Arc::new(GhTaskPrForge::new(&env));
         let runtime =
             orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), forge_impl.clone());
-        if let Some(sha) = reviewed_head {
-            record_review_certificate(&runtime, &f, sha, None);
+        if reviewed {
+            record_review_certificate(&runtime, &f, &head_sha, None);
         }
         let reservation = reserve_for_completion(&runtime, &f.source.run_id);
 
@@ -762,6 +754,17 @@ pub(super) fn mutate_json(path: &Path, edit: impl FnOnce(&mut Value)) {
     std::fs::write(path, value.to_string()).unwrap();
 }
 
+/// A commit on the published head's tree, one step after it: the refreshed
+/// head a merged PR carries when GitHub reports a head other than the
+/// published one.
+fn refreshed_successor(f: &Fixture) -> String {
+    let tree = git(&f.repo, &["rev-parse", &format!("{}^{{tree}}", f.head)]);
+    git(
+        &f.repo,
+        &["commit-tree", &tree, "-p", &f.head, "-m", "refreshed head"],
+    )
+}
+
 pub(super) fn record_review_certificate(
     rt: &Run,
     f: &Fixture,
@@ -769,13 +772,14 @@ pub(super) fn record_review_certificate(
     owed_hosted_check: Option<&str>,
 ) {
     let task_record = task::get_task(rt.stored(), &f.task).unwrap();
+    let ws = rt.base().workspace_id().unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         f.task.clone(),
         orbit_automation::review::task_meaning_digest(&task_record).unwrap(),
     )])
     .unwrap();
     let base_tree = git(&f.repo, &["rev-parse", &format!("{}^{{tree}}", f.base)]);
-    let head_tree = git(&f.repo, &["rev-parse", &format!("{}^{{tree}}", f.head)]);
+    let head_tree = git(&f.repo, &["rev-parse", &format!("{head_sha}^{{tree}}")]);
     let owner_owed_evidence = owed_hosted_check
         .map(|name| {
             vec![ReviewEvidenceRequirement {
@@ -791,7 +795,7 @@ pub(super) fn record_review_certificate(
     let cert = ReviewCertificate {
         schema_version: REVIEW_CONTRACT_VERSION,
         attempt_id: format!("rev-attempt-{}-{head_sha}", f.task),
-        lineage_key: format!("lineage-{}", f.task),
+        lineage_key: format!("{ws}/{}/main/{}", f.task, f.source.run_id),
         task_ids: vec![f.task.clone()],
         task_meaning_digest: digest,
         repository: "owner/repository".to_string(),
@@ -842,11 +846,36 @@ pub(super) fn record_review_certificate(
         resumed_hold_attempt: None,
         issued_at: Utc::now(),
     };
-    let ws = rt.base().workspace_id().unwrap();
+    // The settled attempt the certificate names is the ledger row the review
+    // gate reads back before it accepts a replacement review.
+    let mut ledger = ReviewLedger::new(
+        &cert.lineage_key,
+        cert.task_ids.clone(),
+        cert.budget,
+        Utc::now(),
+    );
+    ledger.attempts.push(ReviewAttempt {
+        attempt_id: cert.attempt_id.clone(),
+        index: 1,
+        run_id: f.source.run_id.clone(),
+        task_meaning_digest: cert.task_meaning_digest.clone(),
+        candidate: cert.reviewed_candidate.clone(),
+        started_at: Utc::now(),
+        state: ReviewAttemptState::Settled {
+            verdict: cert.verdict,
+        },
+        elapsed_seconds: Some(1),
+        released_at: None,
+        reviewer_seconds: 1,
+        reviewer_running: None,
+    });
     rt.stored()
         .sqlite_store()
         .unwrap()
-        .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
+        .write(|tx| {
+            tx.review().put_ledger(&ws, None, &mut ledger, Utc::now())?;
+            orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert)
+        })
         .unwrap();
     let artifact =
         TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
