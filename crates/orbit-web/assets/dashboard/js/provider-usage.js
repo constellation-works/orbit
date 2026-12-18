@@ -717,21 +717,47 @@ function placeholder(title) {
   ]);
 }
 
+function hasWordToken(value, targets) {
+  if (typeof value !== 'string' || !value) return false;
+  return value.toLowerCase().split(/[^a-z0-9]+/).some(part => part && targets.includes(part));
+}
+
+function isHiddenAntigravityWindow(provider, scope, windowId) {
+  if (provider !== 'antigravity' && provider !== 'agy') return false;
+  return hasWordToken(scope, ['claude', 'gpt']) || hasWordToken(windowId, ['3p', 'claude', 'gpt']);
+}
+
+const isHiddenProviderReading = reading =>
+  isHiddenAntigravityWindow(reading?.provider, reading?.scope, reading?.window);
+
+// An older host's payload may still carry a hidden Antigravity window as the
+// binding pressure_window; reset that entry to neutral without inventing one.
+function sanitizeProviderPressure(value) {
+  const win = value.pressure_window;
+  if (!win || !isHiddenAntigravityWindow(value.provider, win.scope, win.window)) return value;
+  return { ...value, pressure: 1, pressure_window: null };
+}
+
 /// The chips for `payload.provider_limits`: one button per provider, worst
 /// first, showing its name, its worst window's value, a meter and the weekly
 /// pressure (`claude 13% ▮ ×1.09`), with the rest folded into `+N more`; below
 /// 1900px CSS shows one summary chip instead. Each opens a dialog with the
 /// provider's windows; `+N more` and the summary chip open one that lists
-/// every provider. A stale or gating-off provider says so in a flag. A payload
-/// without readings (an older host, a failed poll) keeps one placeholder chip
-/// that explains itself in its title, so the bar never loses the group. A poll
-/// that changes nothing leaves the chips and an open dialog alone.
+/// every provider. Antigravity omits Claude and GPT (`3p-*`) windows before
+/// grouping, severity and pressure selection. A stale or gating-off provider
+/// says so in a flag. A payload without readings (an older host, a failed
+/// poll) keeps one placeholder chip that explains itself in its title, so the
+/// bar never loses the group. A poll that changes nothing leaves the chips and
+/// an open dialog alone.
 export function renderProviderUsage(payload, host = document.getElementById('provider-usage-chips')) {
   if (!host) return;
   const readings = Array.isArray(payload?.provider_limits)
-    ? payload.provider_limits.filter(reading => reading && reading.provider) : null;
+    ? payload.provider_limits.filter(reading => reading && reading.provider && !isHiddenProviderReading(reading)) : null;
   const pressures = Array.isArray(payload?.provider_pressures)
-    ? payload.provider_pressures.filter(value => value?.provider && Number.isFinite(value.pressure)) : null;
+    ? payload.provider_pressures
+      .filter(value => value?.provider && Number.isFinite(value.pressure))
+      .map(sanitizeProviderPressure)
+    : null;
   if ((!readings || readings.length === 0) && !pressures?.length) {
     const title = !payload ? 'Provider usage unavailable: the host resource API did not answer'
       : readings ? 'No provider usage readings on this host'

@@ -288,7 +288,7 @@ A workspace override applies only to that workspace's admission.
 - The endpoint covers every active registered local checkout, whatever `?workspace=` says, or with none. It never covers remote hosts.
 - It returns severity, sample time and age, thresholds, verdict and reason.
 - It carries `provider_limits`, the same live readings as readiness's `provider_limits`, for the dashboard's top bar. They are read through the default workspace's effective config for thresholds and crew coverage.
-- It also carries additive `provider_pressures` and `crew_pressures` arrays. See [usage pressure](20-provider-limits.md#usage-pressure-draws).
+- It also carries additive `provider_pressures` (from the top bar's pressure view, which merges `shares_default_login` and excludes Antigravity Claude and GPT windows before choosing bar pressure) and `crew_pressures` arrays. See [usage pressure](20-provider-limits.md#usage-pressure-draws).
 - These fields are `null` when no workspace can be opened or the store cannot be read.
 
 ### See it on the dashboard

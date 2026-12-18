@@ -667,6 +667,12 @@ credential is its own chip.
   provider's crews uses the default login. They merge into the provider's chip.
 - That chip's pressure is the default login's weekly pressure. It includes weekly
   readings stored on those crews, never another login's.
+- Antigravity omits its Claude and GPT (`3p-*`) windows from the top-bar chip,
+  dialog windows, severity, reset and bar pressure selection (including cached
+  readings and both weekly and short windows), so Gemini windows determine the
+  display and a login with only those third-party windows reads `no usage reported`
+  with neutral `×1` pressure. Raw observations, standalone Claude and Codex,
+  readiness, doctor, gates and scheduling keep every window.
 - A login with no reading stays its own chip, reading `no usage reported`.
 - The strip shows the pressure beside the readings.
 
