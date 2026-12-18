@@ -14,7 +14,10 @@ function segments(text) {
 
 function wrapText(text) {
   return segments(text).flatMap((part) => {
-    const node = { type: 'text', value: part };
+    const textNode = { type: 'text', value: part };
+    const node = /^\s+$/.test(part) ? textNode : {
+      type: 'element', tagName: 'span', properties: { className: ['orbit-inline-token'] }, children: [textNode],
+    };
     return /[\s/.=]$/.test(part)
       ? [node, { type: 'element', tagName: 'wbr', properties: {}, children: [] }]
       : [node];
@@ -38,8 +41,10 @@ function wrapRawHtml(html) {
     return part.replace(/(<code\b(?:"[^"]*"|'[^']*'|[^'">])*>)([\s\S]*?)(<\/code\s*>)/gi, (_match, open, content, close) => {
       const wrapped = content.split(/(<(?:"[^"]*"|'[^']*'|[^'">])*>)/g).map((text, textIndex) => {
         if (textIndex % 2) return text;
-        return segments(text).map((segment) =>
-          `${segment}${/[\s/.=]$/.test(segment) ? '<wbr>' : ''}`).join('');
+        return segments(text).map((segment) => {
+          const token = /^\s+$/.test(segment) ? segment : `<span class="orbit-inline-token">${segment}</span>`;
+          return `${token}${/[\s/.=]$/.test(segment) ? '<wbr>' : ''}`;
+        }).join('');
       }).join('');
       return `<span class="${CODE_BOX_CLASS}">${open}${wrapped}${close}</span>`;
     });
