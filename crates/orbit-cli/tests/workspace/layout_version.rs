@@ -262,9 +262,11 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
         ("ORBIT_INSTALL_DIR", install_dir.as_os_str()),
     ]);
 
-    // 1. SQLite busy: an exclusive lock held by another connection causes the
-    // zero-busy-timeout read-only probe to fail with SQLITE_BUSY. The guard
-    // must refuse rather than fall through to a writable open.
+    // 1. SQLite busy: an exclusive lock held by another connection blocks the
+    // read-only probe's first read. On a writable directory the probe is a
+    // plain read-only open carrying rusqlite's default 5000 ms busy timeout
+    // (not zero), so it waits out the lock before failing with SQLITE_BUSY.
+    // The guard must refuse rather than fall through to a writable open.
     {
         let blocker = rusqlite::Connection::open(&database).expect("open orbit.db");
         blocker
@@ -289,12 +291,37 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
             message.contains(&installed.display().to_string()),
             "{message}"
         );
+        assert!(
+            message.contains("may still hold the store lock"),
+            "{message}"
+        );
 
         let refused = orbit(&["task", "list", "--json"]);
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success(), "{refused:?}");
         assert!(stderr.contains("upgrade admission refused"), "{stderr}");
         assert!(stderr.contains("cannot read store schema"), "{stderr}");
+        assert!(stderr.contains("may still hold the store lock"), "{stderr}");
+
+        // The probe refuses before the installed binary reports: with a
+        // non-reporting stand-in the same held lock still refuses with the
+        // probe error instead of warning and allowing the open.
+        install_non_reporting_stand_in(&install_dir);
+        let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
+            &env,
+            &global_root,
+            &workspace_root,
+        ) else {
+            panic!("probe must refuse before the installed binary reports compatibility");
+        };
+        let message = error.to_string();
+        assert!(message.contains("upgrade admission refused"), "{message}");
+        assert!(message.contains("cannot read store schema"), "{message}");
+        assert!(
+            message.contains("may still hold the store lock"),
+            "{message}"
+        );
+        install_stand_in(&install_dir, &installed_identity);
     }
 
     // Once unlocked, probing succeeds (the store is already at the compiled schema).
@@ -318,12 +345,14 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
     let message = error.to_string();
     assert!(message.contains("upgrade admission refused"), "{message}");
     assert!(message.contains("cannot read store schema"), "{message}");
+    assert!(message.contains("orbit doctor --deep"), "{message}");
 
     let refused = orbit(&["task", "list", "--json"]);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success(), "{refused:?}");
     assert!(stderr.contains("upgrade admission refused"), "{stderr}");
     assert!(stderr.contains("cannot read store schema"), "{stderr}");
+    assert!(stderr.contains("orbit doctor --deep"), "{stderr}");
 }
 
 /// Install an `orbit` stand-in that reports `identity` through
