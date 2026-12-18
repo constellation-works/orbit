@@ -34,7 +34,7 @@ registration if no agent client is wanted.
 A prebuilt CLI provides setup, dashboard and administration:
 
 ```bash
-curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh
+npm install -g @orbit-tools/cli     # needs Node 18+
 # Alternative when Homebrew is the chosen package manager:
 brew install constellation-works/tap/orbit
 ```
