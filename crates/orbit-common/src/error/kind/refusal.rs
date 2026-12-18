@@ -439,9 +439,8 @@ pub enum TaskPilotRefusalCode {
     DeliveryRunning,
     /// This checkout is a replica; the owner machine pilots.
     ReplicaCheckout,
-    /// The task is tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`:
-    /// its result lies outside the repository or an operator skipped its
-    /// pilot, so only a forced request pilots it.
+    /// The task is tagged `no-pilot` (or `no-diff-expected` / `no-diff-needed`
+    /// in a `task_pilot` routine run), so only a forced request pilots it.
     NoDiffTask,
 }
 

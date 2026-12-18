@@ -98,11 +98,13 @@
 #   `recheck_max_age_hours` (0 disables re-checks), its footprint paths
 #   changed since its source revision, or the title or description was
 #   rewritten or new context_files were added.
-# - An explicit selection excludes a task tagged `no-diff-expected`,
-#   `no-diff-needed` or `no-pilot` as `no_diff_task`, however the run was
-#   started: its result lies outside the repository, so a footprint, crew and
-#   complexity assessment buys nothing. Only the run's `force_no_diff` input
-#   (`orbit task repilot --force`, an operator request) pilots such a task.
+# - Prepare excludes a task tagged `no-pilot` as `no_diff_task` on any
+#   unforced run, and excludes `no-diff-expected` / `no-diff-needed` when the
+#   `task_pilot` routine triggers the run. Non-routine triggers (manual CLI,
+#   dashboard, MCP, decision `re_pilot`, edit `--repilot`, drain/sweep child
+#   runs) pilot `no-diff-expected` / `no-diff-needed` without `force_no_diff`;
+#   only the run's `force_no_diff` input (`orbit task repilot --force`, an
+#   operator request) overrides `no-pilot` or forced routine exclusion.
 #
 # Crew resolution
 # - The pilot steps name `workflow.purpose_crews.task_pilot` as their

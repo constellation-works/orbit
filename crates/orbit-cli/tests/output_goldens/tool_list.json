@@ -3701,7 +3701,7 @@
       },
       {
         "name": "force",
-        "description": "repilot: Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot.",
+        "description": "repilot: Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed).",
         "param_type": "boolean",
         "required": false
       },

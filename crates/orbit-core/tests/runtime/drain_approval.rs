@@ -701,8 +701,6 @@ impl Workspace {
             "prepare_task_pilot",
             json!({
                 "task_ids": task_ids, "workspace_path": self.repo, "base_branch": "main",
-                // Fixture partitions may name a task tagged `no-diff-expected`.
-                "force_no_diff": true,
             }),
         )?;
         let mut input = json!({
@@ -733,7 +731,7 @@ impl Workspace {
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {
         let input = json!({
             "task_ids": task_ids, "workspace_path": self.repo,
-            "base_branch": "main", "run_id": run_id, "force_no_diff": true,
+            "base_branch": "main", "run_id": run_id,
         });
         self.action("prepare_task_pilot", input)
             .unwrap_or_else(|error| panic!("prepare {run_id}: {error}"))
@@ -1082,7 +1080,7 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
     assert_eq!(recorded["approved_count"], 1, "{recorded}");
 }
 
-fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
+fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass() {
     let (ws, drain) = harness_for(3600);
     let tagged = ws.task(
         "tagged",
@@ -1092,10 +1090,7 @@ fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
     );
     let scoped = ws.readme_task("scoped");
     let selection = ws.select(&drain);
-    // The exempt task is no candidate, hold or warning; its sibling is
-    // still assessed.
-    assert_task_ids(&selection, &[&scoped]);
-    assert_eq!(held_reason(&selection, &tagged), None, "{selection}");
+    assert_task_ids(&selection, &[&tagged, &scoped]);
     assert_eq!(selection["drain_promotion"], json!({"run_id": drain}));
     assert_eq!(selection["pilot_active"], true, "this pass starts a pilot");
     assert_eq!(selection["pilot_live"], false);
@@ -1108,11 +1103,16 @@ fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
     assert_eq!(during["live_pilot_run_ids"], json!([pilot]));
     assert_eq!(during["pilot_active"], true);
     assert_eq!(during["deferred_candidates"], 1, "{during}");
-    assert_held(&during, &scoped, "pilot_running");
-    assert_eq!(held_reason(&during, &tagged), None, "{during}");
+    for task in [&tagged, &scoped] {
+        assert_held(&during, task, "pilot_running");
+    }
+    let mut no_diff = assessment(&tagged);
+    no_diff["context_files_after"] = json!([]);
+    no_diff["disposition"] = json!("verified_no_diff");
+    no_diff["evidence"] = json!("The result is a filed report outside the repository.");
     let applied = ws.apply_ok(
         &pilot,
-        vec![assessment(&scoped)],
+        vec![no_diff, assessment(&scoped)],
         json!({"drain_promotion": {"run_id": drain}}),
     );
     let decisions = applied["drain_approval"].as_array().unwrap();
@@ -1122,8 +1122,7 @@ fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
             .all(|d| d["decision"] == "promote" && d["approved"] == true),
         "{applied}"
     );
-    assert_approved_by_drain(&ws, &[&scoped], &drain);
-    assert_status(&ws, &tagged, TaskStatus::Proposed);
+    assert_approved_by_drain(&ws, &[&tagged, &scoped], &drain);
     let still_running = ws.select(&drain);
     assert_eq!(still_running["pilot_finished"], false, "{still_running}");
     assert_task_ids(&still_running, &[]);
@@ -1137,47 +1136,63 @@ fn tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass() {
         "the next pilot starts"
     );
     let recorded = ws.record(&drain);
-    assert_eq!(recorded["approved"], json!([scoped.id]));
-    assert_eq!(recorded["approved_count"], 1);
+    assert_eq!(recorded["approved"], json!([tagged.id, scoped.id]));
+    assert_eq!(recorded["approved_count"], 2);
     assert_eq!(recorded["pilots"][0]["run_id"], json!(pilot));
     assert_eq!(recorded["pilots"][0]["status"], "success");
-    assert_eq!(ws.drain_report(&drain).approved_total, 1);
+    assert_eq!(ws.drain_report(&drain).approved_total, 2);
     let input = json!({"run_id": drain, "max_active_leaf_runs": 4});
     let admitted = ws.action("classify_workspace_auto_tasks", input).unwrap();
     let loose = admitted["loose_task_ids"].as_array().unwrap();
-    assert!(
-        loose.contains(&json!(scoped.id)),
-        "the approved task is admitted in the pass that recorded it: {admitted}"
-    );
+    for task in [&tagged, &scoped] {
+        assert!(
+            loose.contains(&json!(task.id)),
+            "the approved task is admitted in the pass that recorded it: {admitted}"
+        );
+    }
     assert_eq!(ws.select(&drain)["pilot_finished"], false);
     assert_eq!(ws.record(&drain)["approved"], json!([]));
-    assert_eq!(ws.drain_report(&drain).approved_total, 1);
+    assert_eq!(ws.drain_report(&drain).approved_total, 2);
 }
 
-fn a_drain_with_only_no_diff_exempt_tasks_starts_no_pilot() {
+fn a_drain_keeps_independent_opt_outs_and_no_pilot_held_while_piloting_no_diff_tasks() {
     let (ws, drain) = harness_for(3600);
-    let tagged = ws.task(
-        "tagged",
-        &["no-diff-expected"],
-        &[],
-        TaskComplexity::Unassessed,
-    );
-    let alias = ws.task(
-        "alias",
+    let unassessed_alias = ws.task(
+        "unassessed alias",
         &["no-diff-needed"],
         &[],
         TaskComplexity::Unassessed,
     );
+    let mixed_no_pilot = ws.task(
+        "mixed no-pilot",
+        &["no-diff-expected", "no-pilot"],
+        &[],
+        TaskComplexity::Unassessed,
+    );
+    let opted_out = ws.tagged_task("opted out", &["no-drain", "no-diff-expected"]);
+    let held_only = ws.select(&drain);
+    assert_task_ids(&held_only, &[]);
+    assert_eq!(held_only["candidate_count"], 0, "{held_only}");
+    assert_eq!(held_only["pilot_active"], false, "{held_only}");
+    assert_held(&held_only, &unassessed_alias, "missing_context_files");
+    assert_held(&held_only, &mixed_no_pilot, "no_pilot");
+    assert_held(&held_only, &opted_out, "no-drain");
+
+    let no_diff = ws.task(
+        "no diff",
+        &["no-diff-expected"],
+        &[],
+        TaskComplexity::Unassessed,
+    );
+    let assessed_alias = ws.task(
+        "assessed alias",
+        &["no-diff-needed"],
+        &["file:README.md"],
+        TaskComplexity::Low,
+    );
     let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[]);
-    assert_eq!(selection["candidate_count"], 0, "{selection}");
-    assert_eq!(selection["pilot_active"], false, "{selection}");
-    for task in [&tagged, &alias] {
-        assert_eq!(held_reason(&selection, task), None, "{selection}");
-        assert_status(&ws, task, TaskStatus::Proposed);
-    }
-    let held = ws.tagged_task("opted out", &["no-drain", "no-diff-expected"]);
-    assert_held(&ws.select(&drain), &held, "no-drain");
+    assert_task_ids(&selection, &[&no_diff, &assessed_alias]);
+    assert_eq!(selection["pilot_active"], true, "{selection}");
 }
 
 fn unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons() {
@@ -2147,9 +2162,9 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
-    tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass_scenarios,
-    tasks_filed_mid_window_are_approved_by_fields_and_admitted_the_same_pass,
-    a_drain_with_only_no_diff_exempt_tasks_starts_no_pilot,
+    tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass_scenarios,
+    tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass,
+    a_drain_keeps_independent_opt_outs_and_no_pilot_held_while_piloting_no_diff_tasks,
     a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain,
     unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons,
     no_auto_approve_is_held_by_every_promotion_authority,

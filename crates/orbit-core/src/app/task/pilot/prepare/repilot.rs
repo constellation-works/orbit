@@ -55,9 +55,9 @@ pub(super) fn recheck_request(
     })
 }
 
-/// Whether the run's operator forced a pilot of tasks tagged `no-diff-expected`,
-/// `no-diff-needed` or `no-pilot`, which an explicit selection excludes
-/// otherwise.
+/// Whether the run's operator forced a pilot of `no-pilot` tasks (or, in
+/// `task_pilot` routine runs, `no-diff-expected` / `no-diff-needed` tasks),
+/// which selection excludes otherwise.
 pub(super) fn force_no_diff(action: &str, input: &Value) -> Result<bool, DispatchError> {
     match input.get("force_no_diff") {
         None | Some(Value::Null) => Ok(false),
@@ -87,21 +87,26 @@ pub(super) fn left_automatic_selection(
     task: &Task,
     stale_repilot: bool,
     pr_route_lacks_forge: bool,
+    exclude_no_diff: bool,
+    exclude_no_pilot: bool,
 ) -> Option<Value> {
     let exclusion = exclusion::automatic_exclusion_reason(
         task.status,
         &task.context_files,
         task.complexity,
         &task.tags,
+        exclude_no_diff,
+        exclude_no_pilot,
     )?;
     // A stale-repilot selection keeps its assessed selectors and complexity:
     // they are the stale assessment's output, not a move out of selection.
-    // Independent exclusions hidden behind that reason (no-diff, missing
-    // forge) still mark a move out of selection; active preparations are
-    // re-checked at reservation below.
+    // Independent exclusions hidden behind that reason (no-pilot, routine
+    // no-diff, missing forge) still mark a move out of selection; active
+    // preparations are re-checked at reservation below.
     if stale_repilot
         && exclusion == "context_files_not_empty"
-        && exclusion::no_diff_exclusion_reason(&task.tags).is_none()
+        && exclusion::pilot_skip_exclusion_reason(&task.tags, exclude_no_diff, exclude_no_pilot)
+            .is_none()
         && !pr_route_lacks_forge
     {
         return None;

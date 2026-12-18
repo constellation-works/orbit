@@ -73,6 +73,8 @@ impl Prep<'_> {
                 &task,
                 selection.stale_repilot_ids.contains(&task_id),
                 self.forge_refused(&task.tags),
+                self.exclude_no_diff(),
+                self.exclude_no_pilot(),
             ) {
                 return Ok(Err(outcome));
             }

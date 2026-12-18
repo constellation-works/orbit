@@ -296,7 +296,7 @@ pub(super) fn apply_option_answer(
         crate::app::port::TaskJob(rt).request_explicit_task_pilot(
             task_id,
             Some(actor_label),
-            orbit_types::workflow::JobRunTrigger::cli(),
+            explicit_pilot_trigger(via),
             Default::default(),
         )
         .map_err(|error| OrbitError::Execution(format!(
@@ -324,10 +324,23 @@ pub(super) fn apply_option_answer(
     })
 }
 
+fn explicit_pilot_trigger(via: &str) -> orbit_types::workflow::JobRunTrigger {
+    match via {
+        "dashboard" => orbit_types::workflow::JobRunTrigger::dashboard(),
+        "mcp" => orbit_types::workflow::JobRunTrigger::mcp(),
+        _ => orbit_types::workflow::JobRunTrigger::cli(),
+    }
+}
+
 /// Under the answer's task lock, request the assessment of the edited
 /// requirements. Record the answer first so a re-check sees the choice
 /// in its inputs, and preserve it if job submission fails.
-pub(super) fn request_pilot_after_decision_rewrite(rt: &Run, task_id: &str, actor_label: &str) {
+pub(super) fn request_pilot_after_decision_rewrite(
+    rt: &Run,
+    task_id: &str,
+    actor_label: &str,
+    via: &str,
+) {
     let request_pilot = || -> Result<(), OrbitError> {
         let task = task::get_task(rt.stored(), task_id)?;
         if pilot_assessable_status(task.status)
@@ -341,7 +354,7 @@ pub(super) fn request_pilot_after_decision_rewrite(rt: &Run, task_id: &str, acto
                 .request_explicit_task_pilot(
                     task_id,
                     Some(actor_label),
-                    orbit_types::workflow::JobRunTrigger::cli(),
+                    explicit_pilot_trigger(via),
                     Default::default(),
                 )
                 .map_err(|error| OrbitError::Execution(error.to_string()))?;

@@ -149,7 +149,7 @@ pub(crate) use reuse::{
     task_pilot_preparation_assessment,
 };
 pub(crate) use skip::{
-    is_no_diff_task, pilot_exempt_tag, pilot_skip_history, refuse_unauthorized_pilot_skip,
+    is_no_diff_task, no_pilot_tag, pilot_skip_history, refuse_unauthorized_pilot_skip, skips_pilot,
 };
 pub(crate) use source::{
     INSPECTION_PROOF_KEY, SourceSnapshot, inspection_proof_error, inspection_proof_required,

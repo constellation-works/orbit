@@ -339,13 +339,13 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
     tool_name: "orbit.task.repilot",
     tool_description: "Request a new pilot assessment for a proposed or backlog task (operator on \
         the owner, or live resident cycle with `dispatch` in its mandate's workspace). A task \
-        tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless \
-        `force` is set. Rules and `full` fallback: the orbit skill's \
-        tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
+        tagged `no-pilot` is refused unless `force` is set (`no-diff-expected` and its alias \
+        `no-diff-needed` only skip the `task_pilot` routine). Rules and `full` fallback: the \
+        orbit skill's tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
     cli_about: "Explicitly request one new pilot assessment",
     cli_help: CliHelp {
         long_about: Some(
-            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged no-diff-expected, no-diff-needed or no-pilot is refused unless --force is given.",
+            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged `no-pilot` is refused unless --force is given; `no-diff-expected` and its alias `no-diff-needed` only skip the `task_pilot` routine.",
         ),
         ..CliHelp::NONE
     },
@@ -370,9 +370,9 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
         both(
             "force",
             ParamType::Switch,
-            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot.",
+            "Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed).",
             CliArgKind::flag("force"),
-            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot",
+            "Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed)",
         ),
     ]],
     at_least_one_of: &[],
