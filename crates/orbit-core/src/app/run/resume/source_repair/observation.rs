@@ -177,10 +177,7 @@ fn failure_handoff_keeps_pipeline_publication(
             .is_some_and(|id| !id.is_empty()),
     };
     run_ok
-        && receipt.activity_name == "pr_failure_handoff"
-        && orbit_types::workflow::FailureHandoffDecision::from_output(output)
-            .is_some_and(orbit_types::workflow::FailureHandoffDecision::keeps_pipeline_publication)
-        && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
+        && receipt.keeps_pipeline_publication()
         && output.get("task_id").and_then(Value::as_str) == Some(task_id)
         && output.get("failed_step_id").and_then(Value::as_str)
             == Some(receipt.failed_step_id.as_str())

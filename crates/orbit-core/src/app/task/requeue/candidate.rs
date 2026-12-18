@@ -486,15 +486,9 @@ fn pipeline_publication_kept(rt: &Run, task: &Task) -> Result<bool, OrbitError> 
     };
     if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)?
         && let Some(checkpoint) = state.failure_activity_checkpoint.as_ref()
+        && checkpoint.keeps_pipeline_publication()
     {
-        let output = &checkpoint.output;
-        if checkpoint.activity_name == "pr_failure_handoff"
-            && FailureHandoffDecision::from_output(output)
-                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
-        {
-            return Ok(true);
-        }
+        return Ok(true);
     }
     crate::app::port::TaskJob(rt).held_completion_retry_keeps_publication(task)
 }
