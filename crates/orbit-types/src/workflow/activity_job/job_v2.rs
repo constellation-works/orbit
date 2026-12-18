@@ -137,16 +137,7 @@ impl JobV2 {
                 let effective = step.stage.as_ref().or(current);
                 current = effective;
                 out.push((step.id.as_str(), effective));
-                match &step.body {
-                    JobV2StepBody::Parallel { parallel } => {
-                        walk(&parallel.branches, effective, out);
-                    }
-                    JobV2StepBody::FanOut { fan_out, .. } => {
-                        walk(std::slice::from_ref(&*fan_out.worker), effective, out);
-                    }
-                    JobV2StepBody::Loop { loop_ } => walk(&loop_.steps, effective, out),
-                    JobV2StepBody::TargetRef(_) | JobV2StepBody::Target(_) => {}
-                }
+                walk(step.children(), effective, out);
             }
         }
         let mut out = Vec::new();
@@ -161,14 +152,7 @@ impl JobV2 {
                 if step.auto_task_name().is_some() {
                     out.push(step);
                 }
-                match &step.body {
-                    JobV2StepBody::Parallel { parallel } => walk(&parallel.branches, out),
-                    JobV2StepBody::FanOut { fan_out, .. } => {
-                        walk(std::slice::from_ref(&*fan_out.worker), out);
-                    }
-                    JobV2StepBody::Loop { loop_ } => walk(&loop_.steps, out),
-                    JobV2StepBody::TargetRef(_) | JobV2StepBody::Target(_) => {}
-                }
+                walk(step.children(), out);
             }
         }
         let mut out = Vec::new();
@@ -184,14 +168,7 @@ impl JobV2 {
             steps.iter().any(|step| {
                 step.auto_task_name().is_some()
                     || step.declares_auto_task_wait_fields()
-                    || match &step.body {
-                        JobV2StepBody::Parallel { parallel } => any_step(&parallel.branches),
-                        JobV2StepBody::FanOut { fan_out, .. } => {
-                            any_step(std::slice::from_ref(&*fan_out.worker))
-                        }
-                        JobV2StepBody::Loop { loop_ } => any_step(&loop_.steps),
-                        JobV2StepBody::TargetRef(_) | JobV2StepBody::Target(_) => false,
-                    }
+                    || any_step(step.children())
             })
         }
         self.expire_when.is_some() || any_step(&self.steps)
@@ -384,6 +361,16 @@ pub struct JobV2Step {
 }
 
 impl JobV2Step {
+    /// Immediate nested steps in declaration order, or an empty slice for a leaf.
+    pub fn children(&self) -> &[JobV2Step] {
+        match &self.body {
+            JobV2StepBody::Loop { loop_ } => &loop_.steps,
+            JobV2StepBody::Parallel { parallel } => &parallel.branches,
+            JobV2StepBody::FanOut { fan_out, .. } => std::slice::from_ref(&*fan_out.worker),
+            JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => &[],
+        }
+    }
+
     /// Whether this step sets `wait_until`, `expire_when`, `reuse_when` or
     /// `require_result`.
     pub fn declares_auto_task_wait_fields(&self) -> bool {

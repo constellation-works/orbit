@@ -78,99 +78,46 @@ pub(in crate::app::run::resume::source_repair) fn step_contains_id(
     step: &JobV2Step,
     target: &str,
 ) -> bool {
-    if step.id == target {
-        return true;
-    }
-    match &step.body {
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(|s| step_contains_id(s, target)),
-        JobV2StepBody::Parallel { parallel } => parallel
-            .branches
-            .iter()
-            .any(|s| step_contains_id(s, target)),
-        JobV2StepBody::FanOut { fan_out, .. } => step_contains_id(&fan_out.worker, target),
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => false,
-    }
+    step.id == target || step.children().iter().any(|s| step_contains_id(s, target))
 }
 
 pub(super) fn collect_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
     out.insert(step.id.as_str());
-    match &step.body {
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_ids(&fan_out.worker, out),
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    for child in step.children() {
+        collect_step_ids(child, out);
     }
 }
 
 pub(super) fn collect_step_activities<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Target(target) => {
-            if let Some(name) = target.activity_name.as_deref() {
-                out.insert(name);
-            }
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_step_activities(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_step_activities(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_activities(&fan_out.worker, out),
-        JobV2StepBody::TargetRef(_) => {}
+    if let JobV2StepBody::Target(target) = &step.body
+        && let Some(name) = target.activity_name.as_deref()
+    {
+        out.insert(name);
     }
+    for child in step.children() {
+        collect_step_activities(child, out);
+    }
+}
+
+fn is_protected_action(step: &JobV2Step) -> bool {
+    matches!(
+        &step.body,
+        JobV2StepBody::Target(target)
+            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
+                if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str()))
+    )
 }
 
 pub(super) fn step_has_protected_action(step: &JobV2Step) -> bool {
-    match &step.body {
-        JobV2StepBody::Target(target) => matches!(
-            &target.spec,
-            ActivityV2Spec::Deterministic(spec)
-                if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str())
-        ),
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(step_has_protected_action),
-        JobV2StepBody::Parallel { parallel } => {
-            parallel.branches.iter().any(step_has_protected_action)
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => step_has_protected_action(&fan_out.worker),
-        JobV2StepBody::TargetRef(_) => false,
-    }
+    is_protected_action(step) || step.children().iter().any(step_has_protected_action)
 }
 
 pub(super) fn collect_protected_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Target(target) => {
-            if matches!(
-                &target.spec,
-                ActivityV2Spec::Deterministic(spec)
-                    if PROTECTED_POST_ADOPTION_ACTIONS.contains(&spec.action.as_str())
-            ) {
-                out.insert(step.id.as_str());
-            }
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for child in &loop_.steps {
-                collect_protected_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::Parallel { parallel } => {
-            for child in &parallel.branches {
-                collect_protected_step_ids(child, out);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_protected_step_ids(&fan_out.worker, out),
-        JobV2StepBody::TargetRef(_) => {}
+    if is_protected_action(step) {
+        out.insert(step.id.as_str());
+    }
+    for child in step.children() {
+        collect_protected_step_ids(child, out);
     }
 }
 
