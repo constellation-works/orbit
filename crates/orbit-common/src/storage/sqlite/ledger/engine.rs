@@ -4,7 +4,7 @@ use std::path::Path;
 use super::compatibility::write_compat_record;
 use super::{AppliedMigration, LedgeredDatabase, Migration, evaluate_newer_database};
 use crate::storage::compatibility::ForwardCompatibleOpen;
-use crate::storage::sqlite::{pragma, sqlite_error, sqlite_store_error};
+use crate::storage::sqlite::{is_lock_busy_sqlite_error, pragma, sqlite_error, sqlite_store_error};
 use crate::{OrbitError, SqliteContention, StorageLayer};
 
 const LEDGER_KEY_PREFIX: &str = "migration.v";
@@ -223,10 +223,8 @@ fn migration_begin_error(
     migration: &Migration,
     error: rusqlite::Error,
 ) -> OrbitError {
-    if matches!(
-        error.sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    ) && let Some(path) = path
+    if is_lock_busy_sqlite_error(&error)
+        && let Some(path) = path
     {
         return OrbitError::SqliteContention(Box::new(SqliteContention {
             path: path.display().to_string(),
