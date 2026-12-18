@@ -14,10 +14,15 @@ else `workflow.base_branch`, and pins one `source_revision`, preserving primary
 HEAD, index, dirty and untracked files.
 
 A supplied non-empty `source_revision` (a full commit ID) resolves directly
-with no origin fetch. Without a supplied revision, prepare fetches that landing
-branch from origin and pins `origin/<base>` when an origin remote exists, so
-manual preparation without a pinned source stops on remote failure; without an
-origin remote it resolves `refs/heads/<base>` locally with no fetch.
+with no origin fetch. Without a supplied revision and with an `origin` remote,
+prepare fetches that landing branch from origin and pins the commit that run's
+own fetch read, reported as `origin/<base>`; a remote failure stops manual
+preparation without a pinned source. Without an origin remote it resolves
+`refs/heads/<base>` locally with no fetch.
+
+The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
+best-effort, so it may differ from that pin or be absent. The prepared
+`source_revision` identifies the inspected commit, not that ref.
 
 State-triggered preparation best-effort fetches once during evaluation and pins
 origin, keeping a local branch already ahead of origin; on fetch failure it uses the
