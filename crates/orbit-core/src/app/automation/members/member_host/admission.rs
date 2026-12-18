@@ -66,7 +66,7 @@ impl Host<'_> {
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
                 if crate::app::task::pilot::task_pilot_preparation_assessment(
-                    self.runtime.stored(),
+                    self.runtime.host(),
                     id,
                 )?
                 .is_some()
