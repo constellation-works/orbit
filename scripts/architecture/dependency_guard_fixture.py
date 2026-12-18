@@ -56,6 +56,7 @@ SCAN_DIRECTORIES = (
     # requires these roots to exist, as it does for task and auto_task above.
     "crates/orbit-core/src/app/workspace",
     "crates/orbit-core/src/app/attention",
+    "crates/orbit-core/src/app/exec",
     "crates/orbit-core/src/app/automation",
     # The migrate layer names no adapter or joiner.
     "crates/orbit-core/src/migrate",

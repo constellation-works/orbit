@@ -21,7 +21,7 @@ pub use dispatch::{
 };
 pub use dispatch::{
     DryRunResult, GlobalAuditStoreCache, GlobalToolCall, ToolCommandCall, ToolEntryPoint,
-    audit_role_label, audit_role_label_for_entry_point, execute_global_in_process_tool_dispatch,
+    audit_role_label_for_entry_point, execute_global_in_process_tool_dispatch,
     execute_global_in_process_tool_dispatch_with_audit_writer, refuse_plugin_child_cli_command,
     refuse_plugin_child_remote_callback, take_tool_audit_recorded, tool_suggestion_context,
     trusted_mcp_audit_context,
@@ -32,9 +32,7 @@ pub use dispatch::{
     execute_tool_command_dispatch_with_session_context_and_env,
     execute_tool_command_with_session_context,
 };
-pub(crate) use dispatch::{
-    mark_tool_audit_recorded, stamp_plugin_call_binding, stamp_registered_tool_denial_liveness,
-};
+pub(crate) use dispatch::{stamp_plugin_call_binding, stamp_registered_tool_denial_liveness};
 pub use orbit_tools::tool_suggestions;
 pub use plugin::{
     HostPluginMcpCache, HostPluginMcpSurface, MAX_PLUGIN_SECRET_BYTES, PluginAddOptions,

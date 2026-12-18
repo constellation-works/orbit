@@ -11,7 +11,7 @@ mod claimed;
 mod dry_run;
 mod execute;
 
-pub use audit::{audit_role_label, audit_role_label_for_entry_point, trusted_mcp_audit_context};
+pub use audit::{audit_role_label_for_entry_point, trusted_mcp_audit_context};
 #[cfg(unix)]
 pub(crate) use brokered::RunDispatch;
 pub(crate) use callback::with_decision_apply_attribution;
@@ -35,9 +35,7 @@ pub use execute::{
     execute_tool_command_dispatch_with_session_context_and_env,
     execute_tool_command_with_session_context,
 };
-pub(crate) use execute::{
-    mark_tool_audit_recorded, stamp_plugin_call_binding, stamp_registered_tool_denial_liveness,
-};
+pub(crate) use execute::{stamp_plugin_call_binding, stamp_registered_tool_denial_liveness};
 
 fn is_notice_mutation(tool: &str) -> bool {
     matches!(tool, "orbit.notice.post" | "orbit.notice.close")
