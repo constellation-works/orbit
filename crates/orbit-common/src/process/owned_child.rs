@@ -185,10 +185,13 @@ impl Drop for OwnedChild {
     }
 }
 
-/// Kill the child's group and the child, reap it, then drain the group.
-/// Poll `child` until it exits or `timeout` passes, sleeping `poll_interval`
-/// between checks but never past the deadline. Returns `Ok(None)` on timeout
-/// and leaves the child running; the caller decides what teardown follows.
+/// Poll `child` for an exit status without sending any signal. Each round makes
+/// a nonblocking `try_wait` check, then sleeps for `poll_interval` clamped to
+/// the time left in `timeout`. A check always runs first, so a zero `timeout`
+/// still reports an exit that has already happened. Returns `Ok(Some(status))`
+/// once the child has exited and `Ok(None)` when `timeout` expires with no
+/// observed exit. On `Ok(None)` the child keeps running; the caller owns any
+/// teardown (kill, reap and group drain) its policy requires.
 ///
 /// # Errors
 /// Returns an OS wait error from `Child::try_wait`.
@@ -210,6 +213,7 @@ pub fn wait_child_exit(
     }
 }
 
+/// Kill the child's group and the child, reap it, then drain the group.
 fn kill_and_reap_child(child: &mut Child) {
     let pid = child.id();
     let _ = OwnedChild::signal_spawned_group(pid, 9);
