@@ -148,7 +148,7 @@ pub(crate) fn suggest_tool_field<'a>(unknown: &str, allowed: &[&'a str]) -> Opti
 fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
     match unknown {
         "task" => &["task_id", "task_ids", "id"],
-        "task_id" => &["id", "task", "linked_task"],
+        "task_id" => &["id", "task", "linked_task", "subject"],
         "q" => &["query"],
         "run_id" => &["run", "run_ids", "id"],
         "timeout_secs" => &["timeout_seconds"],
