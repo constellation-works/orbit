@@ -369,6 +369,96 @@ fn friction_read_actions_recommend_orbit_search() {
     }
 }
 
+/// Refused `orbit.auto_task` reads (`show`) keep the family action list at
+/// `list, add, update, mint` and name the `orbit.auto_task` list read route
+/// and the `orbit auto-task show` CLI. Agents retried this action when the
+/// refusal named no read route (ORB-38646).
+#[test]
+fn auto_task_show_action_recommends_list_and_cli_show() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "auto-task-action-hints"])
+        .assert()
+        .success();
+
+    let input = serde_json::json!({"action": "show", "name": "nightly"}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input,
+            "--format",
+            "json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains(
+            "unknown `orbit.auto_task` action `show`; expected one of list, add, update, mint;"
+        ),
+        "the unsupported action must remain refused with the valid actions listed: {message}"
+    );
+    assert!(
+        message.contains("`orbit.auto_task` with `action: \"list\"`"),
+        "the refusal must name the list action that reads definitions: {message}"
+    );
+    assert!(
+        message.contains("`orbit auto-task show <name>`"),
+        "the refusal must name the CLI that shows one definition: {message}"
+    );
+
+    let unrelated = serde_json::json!({"action": "bogus"}).to_string();
+    let unrelated_output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &unrelated,
+            "--format",
+            "json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let unrelated_error: Value =
+        serde_json::from_slice(&unrelated_output.stderr).expect("JSON tool error");
+    assert_eq!(
+        unrelated_error["code"], "invalid_input",
+        "{unrelated_error}"
+    );
+    let unrelated_message = unrelated_error["error"].as_str().expect("error string");
+    assert!(
+        unrelated_message.contains(
+            "unknown `orbit.auto_task` action `bogus`; expected one of list, add, update, mint"
+        ),
+        "an unrelated unknown action must keep its existing refusal: {unrelated_message}"
+    );
+    assert!(
+        !unrelated_message.contains("orbit auto-task show"),
+        "an unrelated unknown action must not carry the show read route: {unrelated_message}"
+    );
+
+    tool_stdout_json(
+        &work,
+        &home,
+        &["orbit.auto_task", "--input", "{\"action\":\"list\"}"],
+    );
+}
+
 /// [ORB-25881] A refused friction read prescribes an `orbit.search` input that
 /// must return a resolved record when queried by its ID. Each refusal is
 /// followed as written: the JSON it prescribes runs with `query` set to the
