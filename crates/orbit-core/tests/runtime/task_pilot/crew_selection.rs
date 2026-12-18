@@ -357,6 +357,25 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
                 .into_owned(),
             "--list".to_string(),
         ]);
+        if pin == "pool" {
+            let denied = orbit_core::app::run::submit_pipeline_run(
+                &workspace.runtime,
+                "task_local_pipeline",
+                json!({"task_id": task.id, "allowed_crews": ["low_lane"]}),
+                None,
+                Some("fixture"),
+            )
+            .expect_err("a stale tier cannot satisfy the allowlist");
+            assert!(denied.to_string().contains("allow"), "{denied}");
+            assert!(
+                workspace
+                    .jobs
+                    .list_job_runs("task_local_pipeline")
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(redraws(&workspace, &task), 0);
+        }
         let submitted = orbit_core::app::run::submit_pipeline_run(
             &workspace.runtime,
             "task_local_pipeline",

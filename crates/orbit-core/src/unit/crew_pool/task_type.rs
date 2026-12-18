@@ -96,6 +96,10 @@ pub(crate) fn type_assignment_candidates(
     let Some((task_type, tier)) = source.type_route() else {
         return Ok(None);
     };
+    // A retained delivery may still name a type pool from the prior tier.
+    if task.complexity != Some(tier) {
+        return Ok(None);
+    }
     type_pool_candidates(
         rt,
         &TypePoolRoute {
