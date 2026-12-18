@@ -20,6 +20,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_common::process::exponential_backoff_chrono;
 use orbit_store::V2AuditEventRow;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::{
@@ -421,11 +422,12 @@ fn visual_hold_from(history: &[CanaryCheck], now: DateTime<Utc>) -> Option<Visua
         return None;
     }
     let last_miss_at = history.first()?.at;
-    let doublings = u32::try_from(misses - VISUAL_HOLD_CONSECUTIVE_MISSES)
-        .unwrap_or(u32::MAX)
-        .min(16);
-    let backoff = Duration::minutes(VISUAL_HOLD_BASE_MINUTES.saturating_mul(1_i64 << doublings))
-        .min(Duration::hours(VISUAL_HOLD_MAX_HOURS));
+    let doublings = u32::try_from(misses - VISUAL_HOLD_CONSECUTIVE_MISSES).unwrap_or(u32::MAX);
+    let backoff = exponential_backoff_chrono(
+        Duration::minutes(VISUAL_HOLD_BASE_MINUTES),
+        doublings,
+        Duration::hours(VISUAL_HOLD_MAX_HOURS),
+    );
     let until = last_miss_at + backoff;
     (until > now).then_some(VisualHold {
         consecutive_misses: misses,

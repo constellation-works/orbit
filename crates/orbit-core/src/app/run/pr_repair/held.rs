@@ -23,6 +23,7 @@
 //!   reports it under the hold code.
 
 use chrono::{DateTime, Utc};
+use orbit_common::process::exponential_backoff_duration;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{DeliveryRefusal, HeldStepCause, JobRun, JobRunState};
 use std::time::Duration;
@@ -109,7 +110,7 @@ pub(super) fn held_backoff(history: &[TaskHistoryEntry], pr_number: &str, code: 
         .filter(|start| start.hold_code.as_deref() == Some(code))
         .count()
         .min(HELD_HANDBACK_CEILING);
-    HELD_BACKOFF_BASE.saturating_mul(1 << earlier)
+    exponential_backoff_duration(HELD_BACKOFF_BASE, earlier as u32, Duration::MAX)
 }
 
 /// When a held leaf that ended at `finished_at` may next be handed back, or

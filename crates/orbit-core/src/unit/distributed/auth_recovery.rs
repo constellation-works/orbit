@@ -8,6 +8,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_common::process::exponential_backoff_chrono;
 use orbit_engine::activity_job::cli_runner::{auth_credential_source, run_auth_probe};
 use orbit_store::contract::{ClaimMutation, JobRunQuery, LocalPullAdmission};
 use orbit_types::workflow::{Provider, PullAuthExclusion, PullAuthRecovery};
@@ -224,7 +225,7 @@ pub(crate) fn recover_pull_auth_exclusions(rt: &Run, run_id: &str) -> Result<(),
                     .max()
                     .unwrap_or(0)
                     .saturating_add(1);
-                let delay = (INITIAL_DELAY * 2_i32.pow(attempts.min(2))).min(MAX_DELAY);
+                let delay = exponential_backoff_chrono(INITIAL_DELAY, attempts, MAX_DELAY);
                 for id in &ids {
                     if let Some(incident) = state.pull_drain.pull_auth_recovery.get_mut(id) {
                         incident.exclusion.attempts = attempts;

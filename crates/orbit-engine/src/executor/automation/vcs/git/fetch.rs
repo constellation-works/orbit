@@ -4,6 +4,7 @@ use orbit_common::fs::git::{
     git_fetch_cas_retry_delay, git_fetch_lock_target, should_retry_git_ref_cas,
 };
 use orbit_common::fs::io::{FileLockOptions, FileLockTimeout, with_exclusive_file_lock_options};
+use orbit_common::process::exponential_backoff_duration;
 use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 use std::cell::Cell;
 use std::io;
@@ -230,7 +231,8 @@ fn fetch_remote_base_locked(
             }
             tracing::warn!(attempt, branch, %error, "retrying remote base fetch after transport failure");
             last_transport_error = Some(error);
-            let backoff = Duration::from_millis(250 * (1 << attempt));
+            let backoff =
+                exponential_backoff_duration(Duration::from_millis(250), attempt, Duration::MAX);
             crate::executor::automation::vcs::remote_probe::fixed_wait(
                 backoff.min(hold_limit.saturating_sub(held_since.elapsed())),
             );

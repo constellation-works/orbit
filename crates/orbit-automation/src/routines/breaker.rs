@@ -16,6 +16,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_common::process::exponential_backoff_chrono;
 use orbit_common::storage::timestamp::parse_stored_timestamp;
 use orbit_store::contract::{
     RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState, RoutineFireRecord,
@@ -121,11 +122,11 @@ enum GateAttempt {
 
 /// Backoff before the trial that follows the `trips`-th trip.
 pub fn breaker_backoff(trips: u32) -> Duration {
-    let doublings = trips.saturating_sub(1).min(16);
-    let minutes = BREAKER_BASE_BACKOFF_MINUTES
-        .saturating_mul(1_i64 << doublings)
-        .min(BREAKER_MAX_BACKOFF_MINUTES);
-    Duration::minutes(minutes)
+    exponential_backoff_chrono(
+        Duration::minutes(BREAKER_BASE_BACKOFF_MINUTES),
+        trips.saturating_sub(1),
+        Duration::minutes(BREAKER_MAX_BACKOFF_MINUTES),
+    )
 }
 
 /// Decide whether `routine` may be evaluated this pass, tripping, arming,
