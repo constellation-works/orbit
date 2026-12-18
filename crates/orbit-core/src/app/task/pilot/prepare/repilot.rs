@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
-use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskStatus};
+use orbit_types::task::{Task, TaskComment, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -171,14 +171,7 @@ pub(super) fn stale_repilot_candidate(
         .rev()
         .find(|entry| {
             entry.event == crate::app::task::pilot::reuse::PILOT_CONTEXT_FILES_EDITED_EVENT
-                || entry.updated_documents().is_some_and(|documents| {
-                    documents.iter().any(|document| {
-                        matches!(
-                            document,
-                            TaskDocumentKind::Description | TaskDocumentKind::AcceptanceCriteria
-                        )
-                    })
-                })
+                || entry.specification_edited()
         })
         .map(|entry| entry.at);
     if history.iter().any(|entry| {

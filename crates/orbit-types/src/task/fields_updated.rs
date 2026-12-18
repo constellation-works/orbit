@@ -67,6 +67,11 @@ impl TaskDocumentKind {
         task_fields_updated_note(&names)
     }
 
+    /// Whether this document is part of the task specification.
+    pub const fn is_specification(self) -> bool {
+        matches!(self, Self::Description | Self::AcceptanceCriteria)
+    }
+
     /// Canonical `snake_case` document name used in history notes and displays.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -85,6 +90,12 @@ impl fmt::Display for TaskDocumentKind {
 }
 
 impl TaskHistoryEntry {
+    /// Whether this entry records an edit to the task specification.
+    pub fn specification_edited(&self) -> bool {
+        self.updated_documents()
+            .is_some_and(|documents| documents.iter().any(|document| document.is_specification()))
+    }
+
     /// The body documents an `updated` ([`TASK_FIELDS_UPDATED_EVENT`]) history
     /// entry changed.
     ///
