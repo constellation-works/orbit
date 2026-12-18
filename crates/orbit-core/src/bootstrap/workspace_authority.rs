@@ -55,6 +55,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
+use crate::unit::store_opener::StoreOpener;
 
 /// Record of the authority protecting a workspace, relative to its `.orbit`.
 const AUTHORITY_RECORD: &str = "state/generation-authority.json";
@@ -190,14 +191,16 @@ enum Standing {
 /// does not protect, or a layout or store schema migration the installed orbit
 /// could not keep using, without writing anything.
 ///
-/// Command surfaces call this before their own incidental writes; runtime
-/// composition repeats it before bootstrap and records the authority.
-pub fn verify_workspace_layout_authority(
+/// Command surfaces call this through composition before their own incidental
+/// writes; runtime composition repeats it before bootstrap and records the
+/// authority.
+pub(crate) fn verify_workspace_layout_authority(
     env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
+    opener: StoreOpener,
 ) -> Result<(), OrbitError> {
-    verify_installed_binary_keeps_state(env, global_root, shared_root)?;
+    verify_installed_binary_keeps_state(env, global_root, shared_root, opener)?;
     layout_authority_standing(&authority_root(global_root)?, shared_root).map(|_| ())
 }
 
@@ -209,14 +212,21 @@ pub(crate) fn admit_workspace_layout_authority(
     env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
+    opener: StoreOpener,
 ) -> Result<LayoutAuthorityAdmission, OrbitError> {
     // A build that is not the installed orbit may not migrate past it, even
     // under the authority protecting the workspace [ORB-20262].
-    verify_installed_binary_keeps_state(env, global_root, shared_root)?;
+    verify_installed_binary_keeps_state(env, global_root, shared_root, opener)?;
     let process = authority_root(global_root)?;
     let standing = layout_authority_standing(&process, shared_root)?;
-    let pending = matches!(standing, Standing::Admitted { pending: true });
-    if !pending && !matches!(standing, Standing::Create) && ledger_lists(shared_root, &process) {
+    let pending = match standing {
+        Standing::Admitted { pending } => pending,
+        // Version 0 upgrades from the baseline on first open just like any
+        // other pending layout migration, so other served authorities must be
+        // fenced before the record is published and the layout advances.
+        Standing::Create => true,
+    };
+    if !pending && ledger_lists(shared_root, &process) {
         return Ok(LayoutAuthorityAdmission::unfenced());
     }
     // This process already participates in its own authority. Every other
@@ -572,17 +582,21 @@ pub fn layout_migration_fenced_authorities(
     authorities_to_fence(shared_root, &process, false, &|_, error| error)
 }
 
-/// Whether every authority the ledger lists now, other than `process`, is
-/// among `fenced` or has never served as an authority. An unusable ledger
-/// is not.
+/// Whether every authority the ledger lists now, and `shared_root` itself
+/// when it has served as an authority, other than `process`, is among `fenced`
+/// or has never served as an authority. An unusable ledger is not.
 fn ledger_within(shared_root: &Path, process: &Path, fenced: &BTreeSet<PathBuf>) -> bool {
-    read_authority_ledger(shared_root).is_ok_and(|ledger| {
-        ledger.authorities.iter().all(|authority| {
-            authority == process
-                || fenced.contains(authority)
-                || !authority.join(GENERATION_LOCK).is_file()
+    let shared_covered = !shared_root.join(GENERATION_LOCK).is_file()
+        || authority_root(shared_root)
+            .is_ok_and(|shared| shared == process || fenced.contains(&shared));
+    shared_covered
+        && read_authority_ledger(shared_root).is_ok_and(|ledger| {
+            ledger.authorities.iter().all(|authority| {
+                authority == process
+                    || fenced.contains(authority)
+                    || !authority.join(GENERATION_LOCK).is_file()
+            })
         })
-    })
 }
 
 fn acquire_authority_fence(shared_root: &Path) -> Result<FileLockGuard, OrbitError> {

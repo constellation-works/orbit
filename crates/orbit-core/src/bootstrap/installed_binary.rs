@@ -19,6 +19,8 @@ use orbit_store::migrate::compiled_compatibility;
 use orbit_store::migrate::layout::current_layout_version;
 use std::path::Path;
 
+use crate::unit::store_opener::StoreOpener;
+
 /// One state ledger this process would migrate past the installed binary.
 struct Advance {
     ledger: &'static str,
@@ -39,6 +41,7 @@ pub(crate) fn verify_installed_binary_keeps_state(
     env: &orbit_common::Env,
     global_root: &Path,
     shared_root: &Path,
+    opener: StoreOpener,
 ) -> Result<(), OrbitError> {
     let Some(installed) = installed_executable_other_than_this_process(env) else {
         return Ok(());
@@ -57,20 +60,40 @@ pub(crate) fn verify_installed_binary_keeps_state(
     }
     // Derive the database under the validated authority root, so a caller-
     // selected root cannot redirect this observational open through traversal
-    // or a symlinked root spelling.
+    // or a symlinked root spelling. Fail closed on integrity: if the store
+    // exists and cannot be inspected or read (for example SQLite busy or an
+    // unreadable file), refuse rather than letting a later writable open
+    // migrate the store past the installed binary.
     let database = authority_root(global_root)?.join("orbit.db");
-    if database.is_file()
-        && let Ok(schema) = crate::composition::open_store_read_only(&database)
+    let database_exists = database.try_exists().map_err(|error| {
+        OrbitError::Execution(format!(
+            "upgrade admission refused: cannot inspect store at '{}' to verify that the \
+             installed orbit '{}' can keep using it: {error}. Nothing was changed",
+            database.display(),
+            installed.display(),
+        ))
+    })?;
+    if database_exists {
+        let schema = opener
+            .open_read_only(&database)
             .and_then(|store| store.schema_version())
-        && let Some(breaking) = breaking_advance(schema, compiled.store_schema)
-    {
-        advances.push(Advance {
-            ledger: "store schema",
-            location: database.display().to_string(),
-            current: schema,
-            breaking,
-            select: |identity| identity.store_schema,
-        });
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "upgrade admission refused: cannot read store schema at '{}' to verify that \
+                     the installed orbit '{}' can keep using it: {error}. Nothing was changed",
+                    database.display(),
+                    installed.display(),
+                ))
+            })?;
+        if let Some(breaking) = breaking_advance(schema, compiled.store_schema) {
+            advances.push(Advance {
+                ledger: "store schema",
+                location: database.display().to_string(),
+                current: schema,
+                breaking,
+                select: |identity| identity.store_schema,
+            });
+        }
     }
     if advances.is_empty() {
         return Ok(());

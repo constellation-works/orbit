@@ -253,7 +253,7 @@ pub fn init_workspace_at_root(
     } else {
         0
     };
-    let created_config = if options.global_only {
+    let mut created_config = if options.global_only {
         let config_path = orbit_root.join("config.toml");
         seed_default_config(&config_path, options.config_seed.as_ref())?
     } else {
@@ -324,6 +324,7 @@ pub fn init_workspace_at_root(
             )?;
             refreshed_skill_files = global_result.refreshed_skill_files;
             created_skills_symlink = global_result.created_skills_symlink;
+            created_config = global_result.created_config;
             if let Some(ship_mode) = options.workspace_ship_mode {
                 seed_workspace_review(
                     env,

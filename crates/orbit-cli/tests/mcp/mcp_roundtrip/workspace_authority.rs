@@ -464,6 +464,102 @@ fn a_malformed_record_fails_closed() {
     );
 }
 
+/// A first open (`Standing::Create`, layout v0) must fence other served
+/// authorities — including `shared_root` itself when a live client runs under
+/// `--root <shared_root>` — before recording an authority or upgrading the
+/// layout. Once that client quiesces, the foreign authority may proceed.
+fn live_client_under_shared_root_blocks_foreign_v0_layout_upgrade() {
+    let foreign = McpWorkspace::init_with_workspace_name("foreign-v0-authority");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = temp.path().join("repo");
+    std::fs::create_dir_all(&repo).expect("create repo");
+    let git_init = crate::git_repo::command()
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .output()
+        .expect("git init");
+    assert!(git_init.status.success(), "{git_init:?}");
+
+    let workspace_root = repo.join(".orbit");
+    std::fs::create_dir_all(&workspace_root).expect("create workspace .orbit");
+    let current = orbit_core::composition::compiled_compatibility()
+        .workspace_layout
+        .version;
+
+    // A live client using `--root <shared_root>` holds `.generation.lock` in
+    // `workspace_root` while the workspace layout is still unstamped (v0).
+    let mut identity = orbit_core::composition::compiled_compatibility();
+    identity.workspace_layout.version = current - 1;
+    identity.workspace_layout.writer_floor = current - 1;
+    identity.workspace_layout.reader_floor = current - 1;
+    let digest = executable_generation(Path::new(env!("CARGO_BIN_EXE_orbit")))
+        .expect("fixture executable digest");
+    let participant = Participant {
+        digest: &digest,
+        identity: &identity,
+        role: ParticipantRole::McpServe,
+        access: Access::Write,
+        handover: None,
+        in_activity: false,
+    };
+    let live_shared_root_client =
+        GenerationGuard::join(&workspace_root, &participant, Duration::ZERO, || Ok(0))
+            .expect("live client joins shared_root authority");
+    assert!(
+        workspace_root.join(".generation.lock").is_file(),
+        "live --root <shared_root> client must create .generation.lock"
+    );
+    assert!(has_live_participant(&workspace_root));
+
+    let refused = McpWorkspace::orbit_command(&repo, &foreign.home)
+        .env(QUIESCE_TIMEOUT_ENV, "0")
+        .args(["task", "list", "--json"])
+        .output()
+        .expect("foreign task list");
+    assert_refused_with(&refused, "has also used this workspace");
+    assert!(
+        !workspace_root.join("state/layout.version").exists(),
+        "foreign authority upgraded v0 layout under live --root <shared_root> client: {refused:?}"
+    );
+    assert!(
+        !workspace_root.join(RECORD).exists(),
+        "foreign authority recorded itself under live --root <shared_root> client: {refused:?}"
+    );
+    assert!(
+        has_live_participant(&workspace_root),
+        "live --root <shared_root> client must remain live"
+    );
+
+    // Once the live client under `--root <shared_root>` exits, the foreign
+    // authority can fence it cleanly, record itself, and upgrade the layout.
+    drop(live_shared_root_client);
+    let admitted = McpWorkspace::orbit_command(&repo, &foreign.home)
+        .env(QUIESCE_TIMEOUT_ENV, "0")
+        .args(["task", "list", "--json"])
+        .output()
+        .expect("foreign task list after quiesce");
+    assert!(admitted.status.success(), "{admitted:?}");
+    assert_eq!(
+        std::fs::read_to_string(workspace_root.join("state/layout.version"))
+            .expect("layout marker"),
+        format!("{current}\n")
+    );
+    let record: Value = serde_json::from_slice(
+        &std::fs::read(workspace_root.join(RECORD)).expect("authority record"),
+    )
+    .expect("record JSON");
+    assert_eq!(
+        PathBuf::from(record["authority"].as_str().expect("authority path"))
+            .canonicalize()
+            .expect("recorded authority resolves"),
+        foreign
+            .home
+            .join(".orbit")
+            .canonicalize()
+            .expect("foreign authority resolves")
+    );
+}
+
 #[test]
 fn workspace_authority_adoption() {
     for (name, check) in [
@@ -479,6 +575,10 @@ fn workspace_authority_adoption() {
         (
             "a_malformed_record_fails_closed",
             a_malformed_record_fails_closed as fn(),
+        ),
+        (
+            "live_client_under_shared_root_blocks_foreign_v0_layout_upgrade",
+            live_client_under_shared_root_blocks_foreign_v0_layout_upgrade as fn(),
         ),
     ] {
         check();

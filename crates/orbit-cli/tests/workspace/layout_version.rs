@@ -187,6 +187,145 @@ fn a_build_that_is_not_installed_cannot_migrate_past_the_installed_orbit() {
     );
 }
 
+/// When `orbit.db` exists and its read-only schema probe fails (for example
+/// SQLite busy or an unreadable/corrupt file), the installed-binary guard must
+/// fail closed rather than returning `Ok(())` and letting a non-installed
+/// binary open and migrate the store past the installed executable.
+#[cfg(unix)]
+#[test]
+fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
+    if crate::isolated_test::run_in_child(
+        "layout_version::installed_binary_guard_fails_closed_when_store_schema_probe_fails",
+    ) {
+        return;
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    let install_dir = temp.path().join("installed-bin");
+    for dir in [&home, &repo, &install_dir] {
+        fs::create_dir_all(dir).expect("fixture dir");
+    }
+    let init = crate::git_repo::command()
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .output()
+        .expect("git init");
+    assert!(init.status.success(), "{init:?}");
+    let orbit = |args: &[&str]| {
+        let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
+        orbit_common::test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("ORBIT_INSTALL_DIR", &install_dir)
+            .args(args)
+            .output()
+            .expect("run orbit")
+    };
+    for args in [
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "installed-store-guard",
+            "--task-prefix",
+            "ISG",
+        ][..],
+        &["workspace", "init", "--name", "installed-store-guard"][..],
+        &["task", "list", "--json"][..],
+    ] {
+        let output = orbit(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    let global_root = home.join(".orbit");
+    let workspace_root = repo.join(".orbit");
+    let database = global_root.join("orbit.db");
+    assert!(database.is_file(), "fixture must create orbit.db");
+
+    let compiled = orbit_core::composition::compiled_compatibility();
+    let mut installed_identity = compiled.clone();
+    installed_identity.store_schema.version = compiled.store_schema.version.saturating_sub(1);
+    installed_identity.store_schema.writer_floor = installed_identity.store_schema.version;
+    installed_identity.store_schema.reader_floor = installed_identity.store_schema.version;
+    let installed = install_stand_in(&install_dir, &installed_identity);
+
+    let env = orbit_common::Env::from_vars([
+        ("HOME", home.as_os_str()),
+        ("USERPROFILE", home.as_os_str()),
+        ("ORBIT_INSTALL_DIR", install_dir.as_os_str()),
+    ]);
+
+    // 1. SQLite busy: an exclusive lock held by another connection causes the
+    // zero-busy-timeout read-only probe to fail with SQLITE_BUSY. The guard
+    // must refuse rather than fall through to a writable open.
+    {
+        let blocker = rusqlite::Connection::open(&database).expect("open orbit.db");
+        blocker
+            .execute_batch(
+                "PRAGMA locking_mode = EXCLUSIVE; \
+                 BEGIN EXCLUSIVE; \
+                 CREATE TABLE _installed_guard_lock_probe (id INTEGER);",
+            )
+            .expect("hold exclusive SQLite lock");
+
+        let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
+            &env,
+            &global_root,
+            &workspace_root,
+        ) else {
+            panic!("guard must fail closed when orbit.db schema probe hits SQLITE_BUSY");
+        };
+        let message = error.to_string();
+        assert!(message.contains("upgrade admission refused"), "{message}");
+        assert!(message.contains("cannot read store schema"), "{message}");
+        assert!(
+            message.contains(&installed.display().to_string()),
+            "{message}"
+        );
+
+        let refused = orbit(&["task", "list", "--json"]);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(stderr.contains("upgrade admission refused"), "{stderr}");
+        assert!(stderr.contains("cannot read store schema"), "{stderr}");
+    }
+
+    // Once unlocked, probing succeeds (the store is already at the compiled schema).
+    orbit_core::composition::verify_workspace_layout_authority(&env, &global_root, &workspace_root)
+        .expect("unlocked current store passes installed-binary guard");
+
+    // 2. Unreadable / corrupt orbit.db: the guard must also fail closed rather
+    // than swallowing the read-only probe error.
+    for sidecar in ["orbit.db-wal", "orbit.db-shm"] {
+        let _ = fs::remove_file(global_root.join(sidecar));
+    }
+    fs::write(&database, b"not a sqlite database").expect("corrupt orbit.db");
+
+    let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
+        &env,
+        &global_root,
+        &workspace_root,
+    ) else {
+        panic!("guard must fail closed when orbit.db cannot be read as SQLite");
+    };
+    let message = error.to_string();
+    assert!(message.contains("upgrade admission refused"), "{message}");
+    assert!(message.contains("cannot read store schema"), "{message}");
+
+    let refused = orbit(&["task", "list", "--json"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(stderr.contains("upgrade admission refused"), "{stderr}");
+    assert!(stderr.contains("cannot read store schema"), "{stderr}");
+}
+
 /// Install an `orbit` stand-in that reports `identity` through
 /// `update --contract --json`, replacing any earlier one by rename.
 #[cfg(unix)]

@@ -309,4 +309,50 @@ fn unlink_skills_does_not_follow_a_symlinked_discovery_directory() {
     assert!(root.join(".agents").is_dir());
 }
 
+#[test]
+fn workspace_init_propagates_created_config_from_global_seed() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "workspace_init_propagates_created_config_from_global_seed",
+    ) {
+        return;
+    }
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global/.orbit");
+    let workspace_root = temp.path().join("workspace/.orbit");
+    let env = orbit_common::Env::capture();
+
+    let first = init_workspace_at_root(
+        &env,
+        &workspace_root,
+        InitOptions {
+            global_root_override: Some(global_root.clone()),
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("first workspace init seeds fresh global config");
+    assert!(
+        first.created_config,
+        "workspace init must report created_config when it seeds a new global config.toml"
+    );
+    assert!(global_root.join("config.toml").is_file());
+
+    let second = init_workspace_at_root(
+        &env,
+        &workspace_root,
+        InitOptions {
+            global_root_override: Some(global_root),
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("second workspace init reuses existing global config");
+    assert!(
+        !second.created_config,
+        "workspace init must report created_config = false when global config.toml already exists"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.

@@ -3353,6 +3353,27 @@ class RelativeImportTests(unittest.TestCase):
             for tree in ("r#bootstrap::Probe", "{r#composition::Probe}")
         ], rejected=True)
 
+    def test_bootstrap_paths_into_composition_rejected(self):
+        self.check_rows([
+            ("../bootstrap/installed_binary.rs", f"use {tree};\n")
+            for tree in (
+                "crate::composition::open_store_read_only",
+                "crate::{composition::open_store_read_only}",
+                "super::super::composition::open_store_read_only",
+                "super::super::{composition::open_store_read_only}",
+                "crate::r#composition::open_store_read_only",
+            )
+        ] + [
+            (
+                "../bootstrap/installed_binary.rs",
+                "fn probe() {\n    let _ = crate::composition::open_store_read_only;\n}\n",
+            ),
+        ], rejected=True)
+        self.check_rows([
+            ("../bootstrap/installed_binary.rs", "use crate::unit::store_opener::StoreOpener;\n"),
+            ("../bootstrap/tests/fixture.rs", "use crate::composition::from_roots;\n"),
+        ], rejected=False)
+
     def test_function_calls_into_bootstrap_and_composition_rejected(self):
         # One guard run per owner, with both callers present: check_rows
         # requires the guard to report each caller's own path.
