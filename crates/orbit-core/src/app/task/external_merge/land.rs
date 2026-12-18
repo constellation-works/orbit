@@ -289,10 +289,11 @@ pub fn land_task_pull_request(
         id,
         number,
         DeliveryMergePin {
-            head: publication
-                .as_ref()
-                .filter(|_| candidate.interrupted_completion)
-                .map(|proof| proof.head.as_str()),
+            // The stopped publication is judged in `merge_delivery_pull_request`:
+            // the published head, or its verified clean base refresh, is accepted
+            // there and the merge names the head it read. Pinning the published
+            // head here would refuse that refresh.
+            head: None,
             head_branch: None,
             url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
             base: &expected_base,

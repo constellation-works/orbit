@@ -59,6 +59,7 @@ impl Forge {
             merged: None,
             merged_checks: None,
             merge_refusal: None,
+            merge_commit: MERGE.into(),
             merges: 0,
         })))
     }
@@ -77,13 +78,14 @@ impl Forge {
     fn merge(&self) {
         let mut state = self.0.lock().unwrap();
         let pull = state.pull.take().unwrap();
+        let merge_commit = state.merge_commit.clone();
         state.merged_checks = Some(pull.blockers.clone());
         state.merged = Some(MergedPullRequest {
             pull: pull.blockers.pull,
             url: "https://github.com/owner/repository/pull/17".into(),
             base_branch: pull.base_branch,
             head_sha: pull.blockers.head_sha,
-            merge_commit: MERGE.into(),
+            merge_commit,
             merged_at: Utc::now(),
         });
         state.merges += 1;
@@ -185,9 +187,16 @@ impl TaskPrForge for Forge {
             hook();
         }
         self.merge();
-        Ok(PullRequestMergeOutcome::Merged {
-            merge_commit: MERGE.into(),
-        })
+        let merge_commit = self
+            .0
+            .lock()
+            .unwrap()
+            .merged
+            .as_ref()
+            .unwrap()
+            .merge_commit
+            .clone();
+        Ok(PullRequestMergeOutcome::Merged { merge_commit })
     }
 
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
@@ -204,6 +213,8 @@ struct ForgeState {
     merged: Option<MergedPullRequest>,
     merged_checks: Option<PullRequestBlockers>,
     merge_refusal: Option<String>,
+    /// The commit the next merge reports.
+    merge_commit: String,
     merges: usize,
 }
 
@@ -743,8 +754,13 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
 }
 
 fn stopped_review_publication() -> (Fixture, PathBuf) {
+    stopped_review_publication_in(JobRunState::Success)
+}
+
+/// [`stopped_review_publication`] whose stopped native run ends in `state`.
+fn stopped_review_publication_in(state: JobRunState) -> (Fixture, PathBuf) {
     let (mut f, checkout, _) = escalated_completion_fixture();
-    f.source.state = JobRunState::Success;
+    f.source.state = state;
     super::published_owner::save_run(&f, &f.source);
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
@@ -756,6 +772,39 @@ fn stopped_review_publication() -> (Fixture, PathBuf) {
         )
         .unwrap();
     (f, checkout)
+}
+
+/// [`stopped_review_publication_in`] for a run that stopped while it waited on
+/// its pull request's checks: the state a held or interrupted landing reads.
+fn stopped_waiting_publication(state: JobRunState) -> (Fixture, PathBuf) {
+    let (mut f, checkout) = stopped_review_publication_in(state);
+    let mut run_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    run_state.completion_deadlines.insert("17".into(), u64::MAX);
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &run_state)
+        .unwrap();
+    f.state = run_state;
+    (f, checkout)
+}
+
+/// Make the fake forge's next merge squash `head` onto `origin/main` and
+/// report that squash commit as the merge, as the forge does.
+fn squash_on_merge(f: &Fixture, forge: &Forge, head: &str) {
+    let repo = f.repo.clone();
+    let head = head.to_string();
+    let forge = forge.clone();
+    ON_MERGE.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            git(&repo, &["fetch", "-q", "origin"]);
+            git(&repo, &["checkout", "-q", "main"]);
+            git(&repo, &["reset", "-q", "--hard", "origin/main"]);
+            git(&repo, &["merge", "-q", "--squash", &head]);
+            git(&repo, &["commit", "-qm", "Squash-merge the delivery"]);
+            git(&repo, &["push", "-q", "origin", "HEAD:main"]);
+            forge.0.lock().unwrap().merge_commit = git(&repo, &["rev-parse", "HEAD"]);
+        }));
+    });
 }
 
 fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged() {
@@ -1915,6 +1964,72 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
     );
 }
 
+fn an_interrupted_publication_refreshed_clean_lands_through_land() {
+    // ORB-38728: a held or interrupted native publication whose pull request
+    // was cleanly refreshed onto its base, with its required checks green,
+    // lands through `orbit.workflow` land at the refreshed head. A head that is
+    // not a verified clean refresh is refused before any merge request.
+    for state in [JobRunState::Interrupted, JobRunState::Held] {
+        let (mut f, checkout) = stopped_waiting_publication(state);
+        // The settled review covers the published head; the refresh keeps it.
+        record_review_certificate(&f, &f.head, |_, _| {});
+        let refreshed = refresh_from_advanced_base(&f, &checkout);
+        assert_ne!(refreshed, f.head);
+        git(
+            &checkout,
+            &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
+        );
+        let forge = Forge::for_fixture(&f);
+        forge.set_head(&refreshed);
+        squash_on_merge(&f, &forge, &refreshed);
+        f.runtime =
+            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+        let landed = task::land_task_pull_request(&f.runtime, &f.task, None)
+            .unwrap_or_else(|error| panic!("{state:?}: a verified clean refresh lands: {error}"));
+        let squash = forge.0.lock().unwrap().merge_commit.clone();
+        assert_eq!(landed.pull_request, 17, "{state:?}");
+        assert_eq!(landed.merge_commit, squash, "{state:?}");
+        assert_eq!(landed.status, TaskStatus::Done, "{state:?}: {landed:?}");
+        assert_eq!(forge.merges(), 1, "{state:?}: merged once");
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done,
+            "{state:?}"
+        );
+    }
+
+    let (mut f, checkout) = stopped_waiting_publication(JobRunState::Interrupted);
+    record_review_certificate(&f, &f.head, |_, _| {});
+    refresh_from_advanced_base(&f, &checkout);
+    std::fs::write(checkout.join("unverified.txt"), "unverified\n").unwrap();
+    git(&checkout, &["add", "unverified.txt"]);
+    git(&checkout, &["commit", "-qm", "Edit after the refresh"]);
+    let edited = git(&checkout, &["rev-parse", "HEAD"]);
+    git(
+        &checkout,
+        &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
+    );
+    let base_runtime = f.runtime.clone();
+    for moved in [edited, "b".repeat(40)] {
+        let forge = Forge::for_fixture(&f);
+        forge.set_head(&moved);
+        f.runtime =
+            orbit_core::runtime::with_task_pr_forge(base_runtime.clone(), Arc::new(forge.clone()));
+        let refusal = task::land_task_pull_request(&f.runtime, &f.task, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("task_landing_refused") && refusal.contains(&moved),
+            "{refusal}"
+        );
+        assert_eq!(forge.merges(), 0, "an unverified head is not merged");
+    }
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Review
+    );
+}
+
 fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
     let (mut f, checkout, _) = escalated_completion_fixture();
     std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
@@ -1957,4 +2072,5 @@ crate::scenario_table!(
     conflict_resolution_rejects_misbound_or_superseded_review,
     a_merged_delivery_whose_landing_push_was_when_skipped_settles,
     refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,
+    an_interrupted_publication_refreshed_clean_lands_through_land,
 );
