@@ -492,6 +492,7 @@ impl ConfigSnapshot {
                 .and_then(|raw| PrBodyTemplateSource::parse("pr.body_template", raw).ok()),
             agent_sections: self.pr_agent_sections.clone(),
             required_sections: self.pr_required_sections.clone(),
+            required_fields: self.pr_required_fields.clone(),
             missing_section: self.pr_missing_required_section,
             screenshot_section: PR_SCREENSHOT_SECTION,
             freshness_section: PR_FRESHNESS_SECTION,

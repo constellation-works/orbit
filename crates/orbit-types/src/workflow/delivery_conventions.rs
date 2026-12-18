@@ -120,6 +120,10 @@ pub const COMMIT_REGRESSION_TRAILERS: bool = true;
 pub struct PrSectionGap {
     /// Configured names of the required sections published without content.
     pub missing_sections: Vec<String>,
+    /// Configured names of the required body fields missing or placeholder-only
+    /// in the rendered body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_fields: Vec<String>,
     /// `pr.missing_required_section` when the gap was found.
     pub action: MissingSectionPolicy,
     /// Job run (execution) that rendered the body.
@@ -585,6 +589,9 @@ pub struct DeliveryConventions {
     pub agent_sections: Vec<String>,
     /// `pr.required_sections`: headings the implementer must fill.
     pub required_sections: Vec<String>,
+    /// `pr.required_fields`: line-oriented `Key: value` fields required in the
+    /// rendered pull request body before ready publication.
+    pub required_fields: Vec<String>,
     /// `pr.missing_required_section`.
     pub missing_section: MissingSectionPolicy,
     /// When the Screenshots table renders; [`PR_SCREENSHOT_SECTION`].
@@ -630,34 +637,66 @@ impl DeliveryConventions {
         sections
     }
 
-    /// The implement step's instruction to fill the agent-filled sections,
-    /// or `None` when none is configured.
+    /// The implement step's instruction to fill agent-filled sections and/or
+    /// required pull request fields, or `None` when neither is configured.
     pub fn implement_instruction(&self) -> Option<String> {
         let sections = self.agent_filled_sections();
-        if sections.is_empty() {
-            return None;
+        let mut blocks = Vec::new();
+        if !sections.is_empty() {
+            let listed = sections
+                .iter()
+                .map(|name| {
+                    let required = if self.is_required_section(name) {
+                        " (required)"
+                    } else {
+                        ""
+                    };
+                    format!("- `{}`{required}", name.trim())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            blocks.push(format!(
+                "Pull request sections\n\nThis workspace's pull requests carry sections only the \
+                 implementer can write. Before handoff, write \
+                 `.orbit/tmp/{PR_SECTIONS_ARTIFACT}` as \
+                 `{{\"sections\": {{\"<heading>\": \"<markdown>\"}}}}` with one entry per heading \
+                 below, and attach it as task artifact `{PR_SECTIONS_ARTIFACT}` (in claimed mode, \
+                 list it in `task_artifacts`). Write each section's content without its heading. \
+                 Delivery publishes only this artifact, never your final message; a required \
+                 section left out opens the pull request as a draft or holds it.\n\n{listed}"
+            ));
         }
-        let listed = sections
-            .iter()
-            .map(|name| {
-                let required = if self.is_required_section(name) {
-                    " (required)"
-                } else {
-                    ""
-                };
-                format!("- `{}`{required}", name.trim())
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        Some(format!(
-            "Pull request sections\n\nThis workspace's pull requests carry sections only the \
-             implementer can write. Before handoff, write `.orbit/tmp/{PR_SECTIONS_ARTIFACT}` as \
-             `{{\"sections\": {{\"<heading>\": \"<markdown>\"}}}}` with one entry per heading \
-             below, and attach it as task artifact `{PR_SECTIONS_ARTIFACT}` (in claimed mode, \
-             list it in `task_artifacts`). Write each section's content without its heading. \
-             Delivery publishes only this artifact, never your final message; a required section \
-             left out opens the pull request as a draft or holds it.\n\n{listed}"
-        ))
+        if !self.required_fields.is_empty() {
+            let listed = self
+                .required_fields
+                .iter()
+                .map(|name| format!("- `{}: <value>`", name.trim()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let placement = if sections.is_empty() {
+                "Put these lines in your execution summary for the pull request body."
+            } else {
+                "Use the matching section of `pr-sections.json` or your execution summary \
+                 if it appears in the pull request body."
+            };
+            blocks.push(format!(
+                "Required pull request fields\n\nThis workspace validates line-oriented fields on \
+                 the rendered pull request body before publishing a ready pull request. Put each \
+                 required key on its own plain line (`Key: <value>`) without bullets or emphasis, \
+                 outside HTML comments and fenced code blocks. Use concrete evidence, \
+                 never combine multiple keys on one line and never fabricate evidence. \
+                 {placement} Any missing or placeholder \
+                 field causes delivery to open the pull request as a draft or refuse it under \
+                 `pr.missing_required_section`.\n\n{listed}"
+            ));
+        }
+        (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+    }
+
+    /// Configured `pr.required_fields` keys that are missing or placeholder-only
+    /// in the rendered pull request `body`.
+    pub fn missing_required_fields(&self, body: &str) -> Vec<String> {
+        super::missing_required_pr_fields(body, &self.required_fields)
     }
 
     /// Whether `name` is a required section.
@@ -675,6 +714,7 @@ impl Default for DeliveryConventions {
             pr_body: None,
             agent_sections: Vec::new(),
             required_sections: Vec::new(),
+            required_fields: Vec::new(),
             missing_section: MissingSectionPolicy::Draft,
             screenshot_section: PR_SCREENSHOT_SECTION,
             freshness_section: PR_FRESHNESS_SECTION,

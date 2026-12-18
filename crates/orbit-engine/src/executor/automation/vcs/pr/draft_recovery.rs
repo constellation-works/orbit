@@ -15,12 +15,43 @@ use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
+/// Required sections and fields missing on a handed-off section-gap draft.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct HandedOffSectionGaps {
+    pub(in crate::executor::automation::vcs) missing_sections: Vec<String>,
+    pub(in crate::executor::automation::vcs) missing_fields: Vec<String>,
+}
+
+impl HandedOffSectionGaps {
+    pub(in crate::executor::automation::vcs) fn is_empty(&self) -> bool {
+        self.missing_sections.is_empty() && self.missing_fields.is_empty()
+    }
+
+    pub(in crate::executor::automation::vcs) fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.missing_sections.is_empty() {
+            parts.push(format!(
+                "missing required sections: {}",
+                self.missing_sections.join(", ")
+            ));
+        }
+        if !self.missing_fields.is_empty() {
+            parts.push(format!(
+                "missing required fields: {}",
+                self.missing_fields.join(", ")
+            ));
+        }
+        parts.join("; ")
+    }
+}
+
 pub(super) fn recover_section_gap_draft<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffContext,
     pr: &PullRequestStatus,
     body: &str,
-    missing: &[String],
+    missing_sections: &[String],
+    missing_fields: &[String],
     config: &PrConfig,
 ) -> Result<(), OrbitError> {
     if !pr.is_draft {
@@ -64,7 +95,7 @@ pub(super) fn recover_section_gap_draft<H: RunLifecycle + HostEnvironment + ?Siz
         && draft_section_gap(host, context.tasks.iter().map(|task| task.id.as_str()), pr)?.is_none()
     {
         PrDraftRecoveryOutcome::UnrelatedDraft
-    } else if !missing.is_empty() {
+    } else if !missing_sections.is_empty() || !missing_fields.is_empty() {
         PrDraftRecoveryOutcome::MissingSections
     } else {
         PrDraftRecoveryOutcome::RefreshingBody
@@ -101,17 +132,20 @@ pub(in crate::executor::automation::vcs) fn handed_off_section_gaps<
     workspace: &std::path::Path,
     task_id: &str,
     pr_number: &str,
-) -> Result<Vec<String>, OrbitError> {
+) -> Result<HandedOffSectionGaps, OrbitError> {
     let response = host.run_private_vcs_operation(
         operations::PR_VIEW,
         json!({"pr": pr_number, "workspace_path": workspace}),
     )?;
     let pr = PullRequestStatus::from_view_response(&response)?;
     if !pr.is_draft {
-        return Ok(Vec::new());
+        return Ok(HandedOffSectionGaps::default());
     }
     Ok(draft_section_gap(host, std::iter::once(task_id), &pr)?
-        .map(|gap| gap.missing_sections)
+        .map(|gap| HandedOffSectionGaps {
+            missing_sections: gap.missing_sections,
+            missing_fields: gap.missing_fields,
+        })
         .unwrap_or_default())
 }
 
@@ -171,6 +205,7 @@ fn legacy_section_gap(live_body: &str, head: Option<&str>) -> Option<PrSectionGa
     let missing_sections = body::missing_section_names(live_body);
     (!missing_sections.is_empty()).then(|| PrSectionGap {
         missing_sections,
+        missing_fields: Vec::new(),
         action: MissingSectionPolicy::Draft,
         run_id: String::new(),
         head_branch: head.unwrap_or_default().to_string(),
@@ -189,13 +224,13 @@ fn record_draft_recovery<H: RunLifecycle + ?Sized>(
         }
         PrDraftRecoveryOutcome::UnrelatedDraft => "kept draft: no section-gap recovery evidence",
         PrDraftRecoveryOutcome::MissingSections => {
-            "kept draft: required sections are still missing"
+            "kept draft: required sections or fields are still missing"
         }
         PrDraftRecoveryOutcome::RefreshingBody => {
-            "refreshing body: required sections are now filled"
+            "refreshing body: required sections and fields are now filled"
         }
         PrDraftRecoveryOutcome::Ready => {
-            "marked ready for review: required sections are now filled"
+            "marked ready for review: required sections and fields are now filled"
         }
     };
     for task in &context.tasks {

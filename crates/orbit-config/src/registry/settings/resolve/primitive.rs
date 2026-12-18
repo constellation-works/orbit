@@ -195,6 +195,21 @@ pub(in crate::registry::settings) fn resolve_name_list(
     Ok(names)
 }
 
+pub(in crate::registry::settings) fn resolve_required_fields(
+    raw: Option<Vec<String>>,
+    key: &str,
+) -> Result<Vec<String>, OrbitError> {
+    let names = resolve_name_list(raw, key)?;
+    for name in &names {
+        if name.contains([':', '\r', '\n']) {
+            return Err(OrbitError::InvalidInput(format!(
+                "{key} entry '{name}' must not contain ':' or line breaks"
+            )));
+        }
+    }
+    Ok(names)
+}
+
 /// A text template keeps its whitespace: a body template may begin or end
 /// with blank lines on purpose. Only an all-blank value is refused.
 pub(super) fn resolve_optional_non_empty_raw(

@@ -3,7 +3,8 @@
 
 use orbit_types::task::names_task_delivery_pull_request;
 use orbit_types::workflow::{
-    ConventionTemplate, DEFAULT_BRANCH_PREFIX, Placeholder, default_branch_template,
+    ConventionTemplate, DEFAULT_BRANCH_PREFIX, DeliveryConventions, Placeholder,
+    default_branch_template, missing_required_pr_fields,
 };
 
 fn is_orb_id(candidate: &str) -> bool {
@@ -160,4 +161,167 @@ fn branch_readers_refuse_disagreeing_repeated_task_ids() {
             );
         }
     }
+}
+
+#[test]
+fn pr_required_fields_validate_missing_commented_combined_placeholder_and_multiline_bodies() {
+    let fields: Vec<String> = ["Cases", "Coverage", "Cost", "Validation"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+    // Unconfigured workspaces perform no field validation.
+    assert!(missing_required_pr_fields("## Task\n\nNo fields here.\n", &[]).is_empty());
+
+    // Outcome 1 (e.g. default Orbit body without evidence lines): all four missing.
+    let orbit_default_body = "\
+## Task
+
+ORB-38396 — Update evidence handling
+
+## Execution Summary
+
+<details>
+<summary>Click to expand</summary>
+
+Outcome: success
+Changes:
+- Updated handler.
+
+</details>
+
+## Validation
+
+- Not reported
+
+## Branch Freshness
+
+- Base ref: `agent-main`
+";
+    assert_eq!(
+        missing_required_pr_fields(orbit_default_body, &fields),
+        fields
+    );
+
+    // Outcome 2 (commented-out template examples and fenced samples): ignored, all four missing.
+    let commented_and_fenced = "\
+<!--
+Cases: example case
+Coverage: example coverage
+Cost: example cost
+Validation: example validation
+-->
+<!-- Cases: inline comment -->
+
+```markdown
+Cases: fenced sample
+Coverage: fenced sample
+Cost: fenced sample
+Validation: fenced sample
+```
+
+~~~text
+Cases: tilde fenced sample
+~~~
+
+> Cases: quoted sample should not match
+## Validation: heading should not match
+";
+    assert_eq!(
+        missing_required_pr_fields(commented_and_fenced, &fields),
+        fields
+    );
+
+    // Outcome 3 (combined fields on the Cases line): only Cases is matched.
+    let combined_line = "\
+## Test evidence
+
+Cases: 3 parser tests; Coverage: all paths; Cost: <1s; Validation: cargo test
+";
+    assert_eq!(
+        missing_required_pr_fields(combined_line, &fields),
+        vec!["Coverage", "Cost", "Validation"]
+    );
+
+    // Placeholders and empty values are rejected.
+    for placeholder_body in [
+        "Cases: \nCoverage: TBD\nCost: N/A\nValidation: Not reported\n",
+        "Cases: <!-- cases -->\nCoverage: <coverage>\nCost: [TODO]\nValidation: {{validation}}\n",
+        "Cases: -\nCoverage: ...\nCost: none\nValidation: TODO: fill later\n",
+        "Cases: *pending*\nCoverage: `tbd`\nCost: —\nValidation: ???\n",
+    ] {
+        assert_eq!(
+            missing_required_pr_fields(placeholder_body, &fields),
+            fields,
+            "{placeholder_body}"
+        );
+    }
+
+    // The external checker compares the literal prefix before the first colon.
+    let decorated = "- Cases: tests\n**Coverage**: all\n`Cost`: 1s\n_Validation:_ passed";
+    assert_eq!(missing_required_pr_fields(decorated, &fields), fields);
+    let joined = "Cases: tests<!-- hidden\nline -->Coverage: parser\nCost: 1s\nValidation: passed";
+    assert_eq!(
+        missing_required_pr_fields(joined, &fields),
+        vec!["Coverage"]
+    );
+
+    let completed = "\
+## Test evidence
+
+<!-- keep comments out of the parsed fields -->
+Cases: 4 offline fixtures covering missing, commented, combined and placeholder bodies.
+Coverage: parser, config admission, pr_open draft/refuse, and draft recovery.
+Cost: <1s offline unit and integration tests ($0 external API).
+Validation: `cargo test -p orbit-cli -p orbit-types --test contracts` passed.
+";
+    assert!(missing_required_pr_fields(completed, &fields).is_empty());
+}
+
+#[test]
+fn implement_instruction_carries_required_fields_and_preserves_unconfigured_none() {
+    let default = DeliveryConventions::default();
+    assert_eq!(default.implement_instruction(), None);
+
+    let fields_only = DeliveryConventions {
+        required_fields: vec![
+            "Cases".into(),
+            "Coverage".into(),
+            "Cost".into(),
+            "Validation".into(),
+        ],
+        ..DeliveryConventions::default()
+    };
+    let text = fields_only
+        .implement_instruction()
+        .expect("required_fields emits instruction");
+    for needle in [
+        "Required pull request fields",
+        "`Cases: <value>`",
+        "`Coverage: <value>`",
+        "`Cost: <value>`",
+        "`Validation: <value>`",
+        "never combine multiple keys on one line",
+        "execution summary",
+    ] {
+        assert!(text.contains(needle), "missing {needle:?} in {text}");
+    }
+    assert!(!text.contains("pr-sections.json"), "{text}");
+
+    let both = DeliveryConventions {
+        required_sections: vec!["Test evidence".into()],
+        required_fields: vec!["Cases".into(), "Validation".into()],
+        ..DeliveryConventions::default()
+    };
+    let combined = both
+        .implement_instruction()
+        .expect("sections and fields emit instruction");
+    assert!(combined.contains("Pull request sections"), "{combined}");
+    assert!(combined.contains("pr-sections.json"), "{combined}");
+    assert!(
+        combined.contains("Required pull request fields"),
+        "{combined}"
+    );
+    assert!(combined.contains("`Cases: <value>`"), "{combined}");
+    assert!(combined.contains("`Validation: <value>`"), "{combined}");
 }

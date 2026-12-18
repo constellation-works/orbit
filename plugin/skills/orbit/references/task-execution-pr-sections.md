@@ -7,6 +7,15 @@ the `agent_implement` instruction lists the headings to fill. Optional agent
 sections may be left to the template; required sections must have content.
 When neither setting adds a heading, no section artifact is needed.
 
+When the workspace configures `pr.required_fields`, the `agent_implement`
+instruction also lists the line-oriented `Key: <value>` fields validated on
+the final rendered PR body before ready publication. Put each required key on
+its own plain line without bullets or emphasis. Outside HTML comments and
+fenced code blocks, supply concrete,
+non-placeholder evidence (in the matching `pr-sections.json` section when
+sections are configured, or in your execution summary). Combining multiple
+keys on one line satisfies only the leading key.
+
 Write `pr-sections.json` under `.orbit/tmp/` with exactly this top-level shape, using
 one entry per configured heading. Each value is the Markdown for that section
 without its heading:
@@ -49,13 +58,14 @@ optional sections keep the template text, or are omitted from the built-in
 body.
 
 When a checked required section has no content, it is rendered with a “Missing
-required section” note. The task history records a `pr_section_gap` event
-naming the gap and the configured `pr.missing_required_section` policy drafts
-the PR or refuses to open it. Verify the resulting PR body and, when required
-content is missing, the task history and delivery outcome.
+required section” note. Missing required sections and missing or
+placeholder-only `pr.required_fields` entries record a `pr_section_gap` event
+naming the gaps and follow `pr.missing_required_section` (`draft` or `refuse`).
+Verify the resulting PR body and, when required content is missing, the task
+history and delivery outcome.
 
 A reused draft is
-marked ready only when no required section is still
+marked ready only when no required section or required field is still
 missing, and one of these recovery paths applies: its live body exactly matches
 the body Orbit created for a typed `pr_section_gap` publication; a matching
 body refresh was reserved before an interrupted ready transition; or, when no

@@ -36,7 +36,8 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.body_template` | unset | `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. See [Body template lookup](#body-template-lookup) |
 | `pr.agent_sections` | `[]` | Body headings the implementer may fill through the `pr-sections.json` task artifact. See [Require sections in the pull request body](#require-sections-in-the-pull-request-body) |
 | `pr.required_sections` | `[]` | Body headings the implementer must fill. A gap follows `pr.missing_required_section` |
-| `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft with a note under the heading. `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
+| `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
+| `pr.required_fields` | `[]` | Line-oriented `Key: value` field names that must be non-empty and non-placeholder in the rendered PR body before ready publication. A gap follows `pr.missing_required_section`. See [Require line-oriented evidence fields](#require-line-oriented-evidence-fields) |
 | `pr.labels` | `[]` | Labels that `gh pr create` applies to each PR Orbit opens |
 | `pr.task_tag_labels` | `[]` | Allowlist of task tags mirrored as PR labels, matched exactly (case-sensitive) |
 | `pr.task_type_labels` | `{}` | Table mapping `feature`, `bug`, `refactor` or `chore` to a PR label name. Unknown types are refused |
@@ -195,6 +196,27 @@ Owner landing returns the claim for an automatic repair, instead of leaving it s
 If the automatic repair was already used, the owner preserves the candidate and returns it to the backlog for another repair round. The existing landing repair budget still applies.
 
 Drafts without section-gap evidence, including an edited body, keep their refusal. An operator marks the PR ready and retries landing.
+
+### Require line-oriented evidence fields
+
+Some repositories run a PR body validator (for example, a test-evidence check) that expects specific `Key: value` fields on separate lines. Set `pr.required_fields` to opt a workspace into validating those keys on the final rendered PR body before Orbit publishes a ready PR. Unconfigured workspaces keep `pr.required_fields = []` and behave unchanged.
+
+When `pr.required_fields` is non-empty:
+
+- `agent_implement` lists every configured key in its prompt and asks for one concrete `Key: <value>` line per key (never combined on one line and never fabricated).
+- `pr_open` validates the final bounded PR body after all sections, review notes and evidence blocks are rendered. It ignores HTML comments (`<!-- ... -->`) and fenced code blocks, matches only the first plain `Key: value` per line (no list bullets or Markdown around the key), and rejects empty values and placeholders (`TBD`, `TODO`, `N/A`, `none`, `Not reported`, `-`, `...`, `<...>`, `[...]`, `{{...}}`).
+- Missing or placeholder fields follow `pr.missing_required_section` (`draft` or `refuse`), record `missing_fields` in the typed `pr_section_gap` event and its history note, and reuse the exact-body `pr_draft_recovery` path: a resumed `pr_open` refreshes and marks ready only a matching gap draft once every field is complete, and preserves any human edit to the draft body.
+- Optional forge checks (such as an optional test-evidence workflow) never trigger or consume automatic source-repair budget; only failing required checks route to `auto_fix`.
+
+Example opt-in workspace configuration (such as a workspace enforcing Scribe's test-evidence fields; keep separate from live workspace settings until the workspace owner enables it):
+
+```toml
+[pr]
+required_fields = ["Cases", "Coverage", "Cost", "Validation"]
+missing_required_section = "draft"
+```
+
+Combine `pr.required_fields` with `pr.body_template` and `pr.required_sections` when the fields belong under a dedicated section in `pr-sections.json`, or enable `pr.required_fields` alone when the implementer supplies the lines in its execution summary.
 
 ## Show screenshots in the pull request
 

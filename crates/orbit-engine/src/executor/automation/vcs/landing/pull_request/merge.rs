@@ -86,11 +86,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                     "return the claim for one automatic repair round"
                 };
                 let reason = format!(
-                    "pull request #{pr_number} is still a section-gap draft; missing required \
-                     sections: {}; next action: {action}. Fill the named sections or attach \
-                     their required evidence, then resume pr_open to refresh the body and \
-                     mark the PR ready before a new validated handoff",
-                    missing.join(", ")
+                    "pull request #{pr_number} is still a section-gap draft; {}; next action: \
+                     {action}. Fill the named sections or required fields, then resume pr_open \
+                     to refresh the body and mark the PR ready before a new validated handoff",
+                    missing.summary()
                 );
                 return Err(if context.automatic_repair_spent {
                     refuse_pr(

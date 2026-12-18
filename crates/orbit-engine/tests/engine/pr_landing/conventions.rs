@@ -778,3 +778,346 @@ fn fresh_pr_task_links_use_stable_task_urls_or_plain_ids() {
         },
     );
 }
+
+fn evidence_fields() -> Vec<String> {
+    ["Cases", "Coverage", "Cost", "Validation"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+fn completed_evidence_summary() -> String {
+    "\
+Outcome: success
+Changes:
+- Added line-oriented field checks.
+Cases: 4 offline fixtures reproducing missing, commented, combined and placeholder bodies.
+Coverage: parser, config admission, pr_open draft/refuse, and draft recovery.
+Cost: <1s offline tests.
+Validation: cargo test -p orbit-cli -p orbit-engine --test engine pr_landing::conventions passed."
+        .to_string()
+}
+
+#[test]
+fn pr_open_checks_opt_in_fields_under_draft_and_refuse() {
+    isolated(
+        "conventions::pr_open_checks_opt_in_fields_under_draft_and_refuse",
+        |sandbox| {
+            // Unconfigured workspace is unchanged: missing evidence fields still open ready.
+            let (fx, host) = fx_host(sandbox);
+            let opened = open_ok(&fx, &host);
+            assert_eq!(opened["draft"], false);
+            assert!(opened.get("missing_required_fields").is_none());
+            assert!(fx.forge_state("pr-draft").is_none());
+            assert!(gap_notes(&host).is_empty());
+
+            // Configured Draft policy catches missing fields on Orbit's generated body.
+            let (fx, host) = fx_host(sandbox);
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Draft,
+                ..DeliveryConventions::default()
+            });
+            let opened = open_ok(&fx, &host);
+            assert_eq!(opened["draft"], true);
+            assert_eq!(
+                opened["missing_required_fields"],
+                json!(["Cases", "Coverage", "Cost", "Validation"])
+            );
+            assert!(fx.forge_state("pr-draft").is_some());
+            let notes = gap_notes(&host);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            for field in ["`Cases`", "`Coverage`", "`Cost`", "`Validation`"] {
+                assert!(notes[0].contains(field), "{notes:?}");
+            }
+            let [gap] = host.section_gap_decisions(TASK_ID).try_into().unwrap();
+            assert!(gap.missing_sections.is_empty());
+            assert_eq!(gap.missing_fields, evidence_fields());
+            assert_eq!(gap.action, MissingSectionPolicy::Draft);
+            let published = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            let publication = gap.publication.as_ref().unwrap();
+            assert_eq!(publication.body_sha256, sha256_hex(published.as_bytes()));
+
+            // Combined fields on one line leave the remaining three keys missing.
+            let (fx, host) = fx_host(sandbox);
+            locked(&host.tasks)
+                .get_mut(TASK_ID)
+                .unwrap()
+                .execution_summary =
+                "Cases: 3 tests; Coverage: parser; Cost: <1s; Validation: cargo test".into();
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Draft,
+                ..DeliveryConventions::default()
+            });
+            let opened = open_ok(&fx, &host);
+            assert_eq!(opened["draft"], true);
+            assert_eq!(
+                opened["missing_required_fields"],
+                json!(["Coverage", "Cost", "Validation"])
+            );
+
+            // Explicit PR bodies are also validated before ready publication.
+            let (fx, host) = fx_host(sandbox);
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Draft,
+                ..DeliveryConventions::default()
+            });
+            let mut explicit_input = fx.open_input(&fx.candidate, &fx.base_sha);
+            explicit_input["body"] = json!("## Summary\n\nCases: TBD\n");
+            let opened = action_ok(&host, "pr_open", &explicit_input);
+            assert_eq!(opened["draft"], true);
+            assert_eq!(
+                opened["missing_required_fields"],
+                json!(["Cases", "Coverage", "Cost", "Validation"])
+            );
+
+            // Configured Refuse policy refuses PR creation and names the missing fields.
+            let (fx, host) = fx_host(sandbox);
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                ..DeliveryConventions::default()
+            });
+            let error = action(
+                &host,
+                "pr_open",
+                &fx.open_input(&fx.candidate, &fx.base_sha),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains("pr_required_section_missing")
+                    && error.contains("`Cases`")
+                    && error.contains("`Validation`"),
+                "{error}"
+            );
+            assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
+            let [gap] = host.section_gap_decisions(TASK_ID).try_into().unwrap();
+            assert_eq!(gap.action, MissingSectionPolicy::Refuse);
+            assert_eq!(gap.missing_fields, evidence_fields());
+            assert_eq!(gap.publication, None);
+
+            // Complete multiline body opens ready with no gap recorded.
+            let (fx, host) = fx_host(sandbox);
+            locked(&host.tasks)
+                .get_mut(TASK_ID)
+                .unwrap()
+                .execution_summary = completed_evidence_summary();
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                ..DeliveryConventions::default()
+            });
+            let opened = open_ok(&fx, &host);
+            assert_eq!(opened["draft"], false);
+            assert_eq!(opened["missing_required_fields"], json!([]));
+            assert!(fx.forge_state("pr-draft").is_none());
+            assert!(gap_notes(&host).is_empty());
+        },
+    );
+}
+
+#[test]
+fn pr_open_recovers_matching_field_drafts_and_keeps_edits() {
+    isolated(
+        "conventions::pr_open_recovers_matching_field_drafts_and_keeps_edits",
+        |sandbox| {
+            for case in ["recovered", "still_missing", "human_edited", "manual_draft"] {
+                let (fx, host) = fx_host(sandbox);
+                host.set_conventions(DeliveryConventions {
+                    required_fields: evidence_fields(),
+                    missing_section: MissingSectionPolicy::Draft,
+                    ..DeliveryConventions::default()
+                });
+                if case == "manual_draft" {
+                    locked(&host.tasks)
+                        .get_mut(TASK_ID)
+                        .unwrap()
+                        .execution_summary = completed_evidence_summary();
+                    assert_eq!(open_ok(&fx, &host)["draft"], false);
+                    fx.write_forge("pr-draft", "");
+                    fx.write_forge("pr-body", "Human manual draft body");
+                } else {
+                    assert_eq!(open_ok(&fx, &host)["draft"], true);
+                }
+                let original_body = fx.forge_state("pr-body").unwrap();
+                let edited_body = if case == "human_edited" {
+                    let edited = format!("{original_body}\n\nHuman reviewer note.");
+                    fx.write_forge("pr-body", &edited);
+                    Some(edited)
+                } else {
+                    None
+                };
+                match case {
+                    "recovered" | "human_edited" => {
+                        locked(&host.tasks)
+                            .get_mut(TASK_ID)
+                            .unwrap()
+                            .execution_summary = completed_evidence_summary();
+                    }
+                    "still_missing" => {
+                        locked(&host.tasks)
+                            .get_mut(TASK_ID)
+                            .unwrap()
+                            .execution_summary =
+                            "Cases: 3 tests\nCoverage: parser\nCost: <1s\nValidation: TBD".into();
+                    }
+                    "manual_draft" => {}
+                    _ => unreachable!(),
+                }
+                let reused = open_ok(&fx, &host);
+                assert_eq!(reused["pr_reused"], true, "{case}");
+                let decision = host
+                    .history(TASK_ID)
+                    .into_iter()
+                    .rev()
+                    .find(|entry| entry.event == orbit_types::workflow::PR_DRAFT_RECOVERY_EVENT)
+                    .and_then(|entry| entry.decision)
+                    .unwrap();
+                let orbit_types::task::TaskDecision::PrDraftRecovery(record) = decision else {
+                    panic!("{decision:?}")
+                };
+                use orbit_types::workflow::PrDraftRecoveryOutcome;
+                assert_eq!(
+                    record.outcome,
+                    match case {
+                        "recovered" => PrDraftRecoveryOutcome::Ready,
+                        "still_missing" => PrDraftRecoveryOutcome::MissingSections,
+                        "human_edited" | "manual_draft" => PrDraftRecoveryOutcome::UnrelatedDraft,
+                        _ => unreachable!(),
+                    },
+                    "{case}"
+                );
+                let live_body = fx.forge_state("pr-body").unwrap();
+                if case == "recovered" {
+                    assert!(fx.forge_state("pr-draft").is_none());
+                    assert!(
+                        live_body.contains("Cases: 4 offline fixtures"),
+                        "{live_body}"
+                    );
+                    host.set_status(TASK_ID, TaskStatus::Review);
+                    let completed = action_ok(&host, "pr_complete", &fx.complete_input());
+                    assert_eq!(completed["merge"]["merged"], true, "{completed}");
+                } else {
+                    assert!(fx.forge_state("pr-draft").is_some(), "{case}");
+                    assert_eq!(
+                        live_body,
+                        edited_body.as_deref().unwrap_or(&original_body),
+                        "{case}: human or existing draft body must be preserved"
+                    );
+                    assert!(
+                        !fx.forge_calls()
+                            .iter()
+                            .any(|call| call == "pr edit" || call == "pr ready"),
+                        "{case}: {:?}",
+                        fx.forge_calls()
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn only_required_evidence_failure_routes_to_source_repair() {
+    isolated(
+        "conventions::only_required_evidence_failure_routes_to_source_repair",
+        |sandbox| {
+            for case in ["optional_clean", "optional_blocked", "required_failure"] {
+                let (fx, host) = fx_host(sandbox);
+                open_review(&fx, &host);
+                host.script("ci.prerequisite_evidence", json!({"evidence": null}));
+                let mut input = fx.complete_ungated_input();
+                input["auto_fix"] = json!(true);
+                input["completion"] = json!("review");
+                let required_conclusion = if case == "required_failure" {
+                    "FAILURE"
+                } else {
+                    "SUCCESS"
+                };
+                let policy = json!({"headRefOid": fx.candidate, "commits": {"nodes": [{"commit": {
+                    "oid": fx.candidate,
+                    "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false},
+                        "nodes": [
+                            {
+                                "name": "test",
+                                "isRequired": true,
+                                "status": "COMPLETED",
+                                "conclusion": required_conclusion
+                            },
+                            {
+                                "name": "coverage",
+                                "isRequired": false,
+                                "status": "COMPLETED",
+                                "conclusion": "FAILURE"
+                            }
+                        ]
+                    }}
+                }}]}});
+                fs::write(
+                    fx.forge.join("required-policy"),
+                    serde_json::to_vec(&json!({"data": {"repository": {"pullRequest": policy}}}))
+                        .unwrap(),
+                )
+                .unwrap();
+
+                match case {
+                    "optional_clean" => {
+                        fx.script_checks(&["mixed_success"]);
+                        let completed = action_ok(&host, "pr_complete", &input);
+                        assert_eq!(completed["merge"]["reason"], "auto_fix_mergeable");
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            "optional evidence failure must not spend source repair budget"
+                        );
+                    }
+                    "optional_blocked" => {
+                        fx.script_checks(&["mixed_pending"]);
+                        let error = action(&host, "pr_complete", &input)
+                            .expect_err("optional-only failure under BLOCKED must stop")
+                            .to_string();
+                        assert!(error.contains("only optional checks failed"), "{error}");
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            "optional evidence failure must not spend source repair budget"
+                        );
+                    }
+                    "required_failure" => {
+                        fx.script_checks(&["mixed_failure"]);
+                        host.script(
+                            "ci.commit_jobs",
+                            json!({
+                                "jobs": [{
+                                    "name": "test",
+                                    "conclusion": "failure",
+                                    "run_id": 10,
+                                    "job_id": 11,
+                                    "failed_step": "compile"
+                                }]
+                            }),
+                        );
+                        host.script(
+                            "ci.job_log",
+                            json!({"log": "error[E0433]: cannot find module `broken`"}),
+                        );
+                        let error = action(&host, "pr_complete", &input)
+                            .expect_err("required failure must route to repair")
+                            .to_string();
+                        assert!(
+                            orbit_types::workflow::is_pr_auto_fix_check_repair(&error),
+                            "required failure must retain normal repair routing: {error}"
+                        );
+                        assert_eq!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).len(),
+                            1
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        },
+    );
+}

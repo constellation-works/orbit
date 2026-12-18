@@ -236,7 +236,7 @@ macro_rules! assemble_config_settings {
     },
     pr_missing_required_section: MissingSectionPolicy => String {
         key: "pr.missing_required_section", value_type: "string",
-        description: "What happens when a required pull request section is unfilled.",
+        description: "What happens when a required pull request section or field is unfilled.",
         section: ConfigSection::Delivery, order: 174,
         tier: ConfigKeyTier::Advanced,
         allowed: one_of(MissingSectionPolicy::VALUES),
@@ -245,6 +245,14 @@ macro_rules! assemble_config_settings {
             resolve_choice(raw, "draft", "pr.missing_required_section")
                 .map(|value| MissingSectionPolicy::parse(&value).unwrap_or_default())
         },
+    },
+    pr_required_fields: Vec<String> => Vec<String> {
+        key: "pr.required_fields", value_type: "array<string>",
+        description: "Line-oriented pull request body field keys (`Key: value`) required before \
+            ready publication.",
+        section: ConfigSection::Delivery, order: 175,
+        tier: ConfigKeyTier::Advanced,
+        resolve: |raw: Option<Vec<String>>| resolve_required_fields(raw, "pr.required_fields"),
     },
     pr_labels: Vec<String> => Vec<String> {
         key: "pr.labels", value_type: "array<string>",
