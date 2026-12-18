@@ -184,8 +184,8 @@ run, or a newer settlement from a pull drain. It leaves a task alone when:
   is newer;
 - its stored crew already matches;
 - you assigned its crew explicitly after the delivery ran;
-- its next assignment was redrawn after the delivery ran, and it still has the crew
-  that redraw chose.
+- its next assignment was redrawn after the delivery ran, and it still has the
+  crew name and assignment source that redraw chose.
 
 ```text
 task crew backfill in workspace ws_0123456789abcdef: 2 changed of 9 tasks with a delivery crew selection
