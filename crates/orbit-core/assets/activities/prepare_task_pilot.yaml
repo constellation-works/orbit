@@ -32,10 +32,16 @@ spec:
     forge refusal (`pr_forge_remote_missing`). It also needs no live
     execution claim on the task, and a failed repilot is not retried until
     the task's requirements change again.
-    In a Git workspace this step also fetches the
-    landing branch and pins one verified source revision without changing
-    the primary HEAD, index, or working files, including dirty and untracked
-    content. Remote failures stop preparation before any agent call. This action never promotes or dispatches work. In automatic mode,
+    In a Git workspace this step pins one verified source revision without
+    changing the primary HEAD, index, or working files, including dirty and
+    untracked content. A non-empty `source_revision` must be a full commit ID
+    that resolves to a commit; it is pinned as given, with no remote contact,
+    as when a state trigger supplies the revision it selected. Without one,
+    and when the workspace has an `origin` remote, preparation fetches the
+    base branch from origin and pins the commit that fetch read; a failure of
+    that fetch stops preparation before any agent call. Without one and
+    without `origin`, preparation pins the local base branch with no fetch.
+    This action never promotes or dispatches work. In automatic mode,
     `excluded` itemizes only a bounded sample of routine exclusions; the full
     breakdown is always available via `excluded_total` and
     `excluded_by_reason`, with `excluded_sample_truncated` and
