@@ -218,10 +218,7 @@ pub(super) fn approve_as_drain(
     drain_run_id: &str,
     operation_id: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let note = match operation_id {
-        Some(operation_id) => format!("{} (operation {operation_id})", approval_note(drain_run_id)),
-        None => approval_note(drain_run_id),
-    };
+    let note = approval_note(drain_run_id);
     task::approve_task_with_decision(
         runtime,
         task_id,
