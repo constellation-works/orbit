@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-12
+last_validated: 2026-12-18
 created_date: 2026-12-10
 ---
 
@@ -114,6 +114,19 @@ When an unclaimed `blocked` task has a readable shortfall, the refusal names a r
 Changing status or clearing the plan leaves the report active. It stays active until a later implementer handoff reports every criterion met, or the returned task reaches `review` and is approved.
 
 When the newest report on an unclaimed task cannot be read, settlement fails closed. It returns only the unreadability reason, with no `orbit task update` command.
+
+### Interrupted-completion check evidence and PR-close skips
+
+When an interrupted native completion settles an already-merged pull request, Orbit keeps all review, candidate, completion-hold, decision-request, and owed-check gates and verifies required checks against the exact merged head, base branch, merge commit, merge timestamp, and effective required-check policy (classic branch protection and active branch rulesets, including required app identity).
+
+The required-check rollup classifier always treats `SKIPPED` and `NEUTRAL` results as inconclusive for proof; Orbit never treats a skipped check as passed or falls back to an older green run. If a pull-request-close workflow runs after merge and skips jobs sharing required CI lane names, Orbit recovers pre-merge passing proof only when complete, non-truncated forge history proves all of:
+
+- **Exact merged identity and policy**: the GraphQL pull-request document matches the merged PR's URL, head branch, head SHA, base branch, merge commit, and `mergedAt` timestamp, and every classic and ruleset required gate (including app identity) is readable.
+- **Complete pre-merge passing proof**: for every required gate, the latest completed check run at or before `mergedAt` matching that context and app concluded `SUCCESS` with `isRequired: true` and valid `startedAt <= completedAt <= mergedAt` timestamps. A check skipped, neutral, failed, cancelled, pending, or missing before merge, or satisfied only by a different app, never recovers.
+- **Zero substantive post-merge failures or reruns**: no check run or workflow run on the merged head remained unfinished, was rerun (`run_attempt > 1`) after merge, or concluded `FAILURE`, `CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`, or `NEUTRAL` after merge (including separate non-close workflow runs such as `ready_for_review` evidence runs).
+- **Authenticated close-only bookkeeping**: every post-merge check run touching a required check belongs to a distinct, first-attempt (`run_attempt == 1`), `pull_request`-triggered workflow run created within the PR-close window at or after `mergedAt`, bound to the same PR, head branch, app, and workflow identity, whose suite and every job concluded `SKIPPED`. Unprovable event identity (such as a non-workflow check run, `workflow_dispatch`, `push`, or missing workflow-run record), truncated history, missing or ambiguous timestamps, or a changed policy requirement fails closed.
+
+When interrupted-completion check verification refuses settlement, the refusal and `merge_settlement_refused` attention item name the missing or inconclusive checks, distinguish genuinely absent pre-merge proof from unproven post-merge activity or an incomplete timeline, and point to a safe recovery action: inspect the merged PR's checks (`gh pr view <pr>`), verify whether the merged head satisfies repository requirements (or land a follow-up fix), and either approve the task (`orbit task update <task-id> --approve`) or retry `orbit task settle-merged <task-id>` if complete forge evidence becomes readable. Repeated sweeps deduplicate identical refusals while the task stays in `review`.
 
 ### What settlement records
 

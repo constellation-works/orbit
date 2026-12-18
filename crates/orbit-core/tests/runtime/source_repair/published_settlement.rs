@@ -1,5 +1,9 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
+#[path = "published_settlement/close_skip_evidence.rs"]
+mod close_skip_evidence;
+#[path = "published_settlement/close_skip_fixture.rs"]
+mod close_skip_fixture;
 #[path = "published_settlement/completion_wait.rs"]
 mod completion_wait;
 
@@ -16,6 +20,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use close_skip_evidence::{
+    close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
+    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
+    scribe_1337_settles_once_across_authenticated_close_only_skips,
+    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+};
 use completion_wait::{
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
@@ -520,6 +530,10 @@ crate::scenario_table!(
     an_unsent_operator_merge_can_be_retried,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
+    scribe_1337_settles_once_across_authenticated_close_only_skips,
+    scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
+    existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,

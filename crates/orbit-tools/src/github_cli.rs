@@ -67,6 +67,8 @@ pub use crate::builtin::github::task_prs::{
     branch_protection_rules as branch_protection_rules_request,
     close_pull_request as close_pull_request_request,
     commit_workflow_runs as commit_workflow_runs_request,
+    commit_workflow_runs_api as commit_workflow_runs_api_request,
+    merged_pull_request_checks as merged_pull_request_checks_request,
     merged_pull_requests as merged_pull_requests_request,
     open_pull_requests as open_pull_requests_request,
     pull_request_blockers as pull_request_blockers_request,

@@ -167,6 +167,35 @@ fn next_action(
                 subject.show_next(),
             ],
         },
+        MergeSettlementRefusalCode::SettlementRefused
+            if refusal
+                .reason
+                .contains("required checks lack passing proof")
+                || refusal.reason.contains("lacks passing hosted checks") =>
+        {
+            AttentionNext {
+                summary: format!(
+                    "Inspect merged PR #{} checks on {} before approving or retrying settlement",
+                    refusal.pull_request,
+                    short_sha(&refusal.head_sha),
+                ),
+                tool: None,
+                input: None,
+                command: format!("gh pr view {}", refusal.pull_request),
+                needs: Vec::new(),
+                also: vec![
+                    approve_without_also(
+                        subject,
+                        "Approve the task after verifying the merged PR checks",
+                    ),
+                    settle_merged_next(
+                        subject,
+                        "Retry settlement once verified check evidence is available",
+                    ),
+                    subject.show_next(),
+                ],
+            }
+        }
         MergeSettlementRefusalCode::SettlementRefused => {
             let mut next = settle_merged_next(
                 subject,

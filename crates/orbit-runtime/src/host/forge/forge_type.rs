@@ -78,6 +78,44 @@ pub struct PullRequestBlockers {
     /// candidate; a policy the forge read but could not interpret leaves
     /// this `None`.
     pub policy_read_failure: Option<String>,
+    /// Structured diagnostic when merged-PR check history could not recover
+    /// verified pre-merge passing proof for an inconclusive or incomplete
+    /// post-merge rollup. `None` for open-PR reads or when proof was complete.
+    pub merged_proof_gap: Option<MergedChecksProofGap>,
+}
+
+/// Why merged-PR check verification could not recover pre-merge passing proof,
+/// distinguishing genuinely absent pre-merge proof from unproven post-merge
+/// activity or incomplete timelines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergedChecksProofGap {
+    /// One or more required checks had no verifiable pre-merge passing proof
+    /// for the final head, base, required policy and app identity (for example,
+    /// skipped or neutral before merge, unreported, or app-mismatched).
+    AbsentPreMergeProof {
+        /// Required check names lacking verified pre-merge passing proof.
+        missing_or_inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
+    /// Pre-merge passing proof existed, but post-merge activity could not be
+    /// authenticated as close-only bookkeeping (for example, a substantive
+    /// post-merge failure, cancellation, neutral result, actual rerun, or
+    /// unprovable event identity).
+    PostMergeNoiseUnproven {
+        /// Required check names left inconclusive or affected.
+        inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
+    /// Check or workflow history was truncated, incomplete, or had missing or
+    /// ambiguous timestamps, so pre-merge proof could not be verified.
+    IncompleteTimeline {
+        /// Required check names that could not be verified.
+        inconclusive: Vec<String>,
+        /// Concise factual cause.
+        detail: String,
+    },
 }
 
 /// A base branch's tip and whether every required check passed there.

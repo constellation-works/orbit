@@ -133,6 +133,64 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
     )
 }
 
+/// Complete head check rollup, check-suite history, merge metadata and classic
+/// branch protection (with app identity) for merged pull request `number`.
+pub fn merged_pull_request_checks(number: u64) -> ExecRequest {
+    let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
+        pullRequest(number:$pr){state url body author{login} headRefName headRefOid baseRefName \
+        mergedAt mergeCommit{oid} \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}}} \
+        commits(last:1){nodes{commit{oid \
+        statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
+        ... on CheckRun{databaseId name status conclusion startedAt completedAt \
+        isRequired(pullRequestNumber:$pr) \
+        checkSuite{databaseId app{databaseId} workflowRun{databaseId workflow{databaseId name}}}} \
+        ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}} \
+        checkSuites(first:100){pageInfo{hasNextPage} nodes{databaseId createdAt updatedAt \
+        status conclusion app{databaseId} workflowRun{databaseId workflow{databaseId name}} \
+        checkRuns(first:100){pageInfo{hasNextPage} nodes{databaseId name status conclusion \
+        startedAt completedAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            "graphql".into(),
+            "-F".into(),
+            "owner={owner}".into(),
+            "-F".into(),
+            "repo={repo}".into(),
+            "-F".into(),
+            format!("pr={number}"),
+            "-f".into(),
+            format!("query={query}"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
+/// Workflow runs on commit `head_sha` via the Actions REST API, paginated at
+/// 100 entries per page. Used to authenticate trigger event, attempt number,
+/// pull-request association and timestamps for merged-check history.
+pub fn commit_workflow_runs_api(head_sha: &str, page: usize) -> Result<ExecRequest, OrbitError> {
+    if !orbit_types::plugin::is_full_commit_id(head_sha) {
+        return Err(OrbitError::InvalidInput(
+            "Invalid commit SHA for workflow runs lookup".into(),
+        ));
+    }
+    let endpoint = if page <= 1 {
+        format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head_sha}&per_page=100")
+    } else {
+        format!(
+            "repos/{{owner}}/{{repo}}/actions/runs?head_sha={head_sha}&per_page=100&page={page}"
+        )
+    };
+    Ok(super::gh_exec_request(
+        vec!["api".into(), endpoint],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    ))
+}
+
 /// The current review PR and both exact-head check rollups. The base rollup
 /// lets an operator distinguish a cleared base hold from a PR that needs repair.
 /// `owner` and `name` are `{owner}` and `{repo}` for the repository `gh`

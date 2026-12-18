@@ -16,6 +16,7 @@
 mod bubblewrap_coverage;
 mod forge_type;
 mod gh;
+mod merged_check;
 mod parse;
 pub mod refresh;
 mod rerun;
