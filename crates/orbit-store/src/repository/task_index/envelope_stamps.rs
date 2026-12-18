@@ -11,8 +11,8 @@
 //! stamps.
 
 use orbit_common::OrbitError;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
+use orbit_common::storage::sqlite::{is_lock_busy_sqlite_error, sqlite_store_error};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::collections::HashMap;
 
 use super::partition_id::validate_partition_id;
@@ -99,7 +99,7 @@ fn write_envelope_stamps(
 ) -> Result<bool, OrbitError> {
     let tx = match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(tx) => tx,
-        Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => {
+        Err(error) if is_lock_busy_sqlite_error(&error) => {
             return Ok(false);
         }
         Err(error) => return Err(sqlite_store_error(error)),
