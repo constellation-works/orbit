@@ -132,7 +132,7 @@ An operator can also skip pilot admission with the `no-pilot` tag. It bypasses
 a stale assessment and ordinary findings, but not a current `host_operational`
 hold.
 
-The routine and the drain queue a fresh pilot when:
+The enabled routine and zero-input preparation can queue a fresh pilot when:
 
 - you edit the description or acceptance criteria of a task without a no-diff
   tag; or
@@ -140,7 +140,11 @@ The routine and the drain queue a fresh pilot when:
   the current rules digest; or
 - a person or an agent session edits `context_files` on a `proposed` or
   `backlog` task whose latest assessment holds a warning or an admission hold
-  (the usual answer to a scope or footprint finding).
+  (the usual answer to a scope or footprint finding). A clean assessment stays
+  settled after a selector edit.
+
+Routine eligibility, live execution claims and unresolved pilot failures can
+still withhold automatic work. An explicit repilot remains available.
 
 Scheduled discovery and an `--approve-proposed` drain also queue a fresh pilot
 when the feasibility-rule digest is outdated and no live claim holds the task.

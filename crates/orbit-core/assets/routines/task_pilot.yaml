@@ -12,10 +12,11 @@
 # Siblings with different stored crews share that run; prepare gives each
 # crew its own partitions of at most five tasks [ORB-16839, ORB-12746]. A
 # hand-assembled `orbit run task-pilot` list that mixes crews is still
-# refused. A fresh assessment, including an unready verdict, never
-# re-dispatches unless its description or acceptance criteria change. Such
-# requirements edits create new work when no live execution claim or unresolved
-# failed pilot holds the task; unrelated material/policy changes stay settled.
+# refused. A fresh assessment is reused until requirements or feasibility
+# rules change, or a person or agent edits selectors after a holding warning
+# or admission hold. A clean receipt stays settled on selector edits. Live
+# execution claims and unresolved failed pilots still withhold work; unrelated
+# material/policy changes stay settled.
 # Nothing fires while the backlog is unchanged. Preparation never promotes or
 # dispatches the assessed task.
 #
@@ -60,8 +61,8 @@ schemaVersion: 1
 name: __ORBIT_ROUTINE_NAME__
 description: >
   Preflight proposed/backlog tasks whose material fingerprint has no fresh
-  task-pilot assessment. State-triggered: fires on creation or requirements edit
-  and stays quiet otherwise. Set enabled to false in this versioned
+  task-pilot assessment. State-triggered: also retries a held assessment after
+  an ordinary selector edit. Set enabled to false in this versioned
   definition to opt this workspace out of scheduled task preflight.
 enabled: true
 trigger:
