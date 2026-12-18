@@ -7,14 +7,11 @@ the `agent_implement` instruction lists the headings to fill. Optional agent
 sections may be left to the template; required sections must have content.
 When neither setting adds a heading, no section artifact is needed.
 
-When the workspace configures `pr.required_fields`, the `agent_implement`
-instruction also lists the line-oriented `Key: <value>` fields validated on
-the final rendered PR body before ready publication. Put each required key on
-its own plain line without bullets or emphasis. Outside HTML comments and
-fenced code blocks, supply concrete,
-non-placeholder evidence (in the matching `pr-sections.json` section when
-sections are configured, or in your execution summary). Combining multiple
-keys on one line satisfies only the leading key.
+For each `pr.required_fields` key listed by `agent_implement`, put concrete
+evidence on a separate plain `Key: value` line in the matching
+`pr-sections.json` section or rendered execution summary. Omit bullets and
+emphasis around the key. Orbit checks only the first key per line and
+ignores HTML comments, fenced code blocks and placeholder values.
 
 Write `pr-sections.json` under `.orbit/tmp/` with exactly this top-level shape, using
 one entry per configured heading. Each value is the Markdown for that section
