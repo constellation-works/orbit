@@ -427,15 +427,12 @@ impl DestinationSession {
     /// The session process's exit code once it has ended, waiting briefly;
     /// `None` while it still runs or when a signal ended it.
     fn exit_code(&mut self) -> Option<i32> {
-        let deadline = Instant::now() + STDERR_SETTLE_GRACE;
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return status.code(),
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                Ok(None) | Err(_) => return None,
-            }
+        match self
+            .child
+            .wait_exit(STDERR_SETTLE_GRACE, Duration::from_millis(10))
+        {
+            Ok(Some(status)) => status.code(),
+            Ok(None) | Err(_) => None,
         }
     }
 

@@ -1,7 +1,7 @@
 use super::{
     AtomicU64, BufRead, Child, ChildStderr, Duration, ExitStatus, OWNER_PROBE_TERM_GRACE, Ordering,
     OwnedChild, Read, Receiver, STDERR_SETTLE_GRACE, STDERR_TAIL_BYTES, STDERR_TAIL_CHARS,
-    STDERR_TAIL_LINES, SshConnection, SyncSender, Write, io, sync_channel,
+    STDERR_TAIL_LINES, SshConnection, SyncSender, Write, io, sync_channel, wait_child_exit,
 };
 
 /// What a session's cleanup path may signal.
@@ -69,6 +69,23 @@ impl SessionChild {
                 Ok(status)
             }
             SessionChildKind::Group(owned) => owned.try_wait(),
+        }
+    }
+
+    pub(super) fn wait_exit(
+        &mut self,
+        timeout: Duration,
+        poll_interval: Duration,
+    ) -> io::Result<Option<ExitStatus>> {
+        match &mut self.kind {
+            SessionChildKind::Direct { child, reaped } => {
+                let status = wait_child_exit(child, timeout, poll_interval)?;
+                if status.is_some() {
+                    *reaped = true;
+                }
+                Ok(status)
+            }
+            SessionChildKind::Group(owned) => owned.wait_exit(timeout, poll_interval),
         }
     }
 
