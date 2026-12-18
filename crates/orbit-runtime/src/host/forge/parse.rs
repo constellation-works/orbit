@@ -183,6 +183,7 @@ pub(super) fn pull_request_blockers_from_json(
         unreported_required_checks,
         requires_status_checks,
         policy_read_failure: None,
+        merged_proof_gap: None,
     })
 }
 

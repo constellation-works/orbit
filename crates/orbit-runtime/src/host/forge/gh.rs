@@ -242,21 +242,7 @@ impl TaskPrForge for GhTaskPrForge {
         repo_root: &Path,
         merge: &MergedPullRequest,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        let number = merge.pull.number;
-        let pull = pull_request_document(&self.env, repo_root, number)?;
-        if !has_state(&pull, "merged") || pull["baseRefName"].as_str() != Some(&merge.base_branch) {
-            return Ok(None);
-        }
-        let Some(mut blockers) = pull_request_blockers_from_json(number, &pull) else {
-            return Ok(None);
-        };
-        if blockers.head_sha != merge.head_sha
-            || blockers.pull.head_branch != merge.pull.head_branch
-        {
-            return Ok(None);
-        }
-        populate_requires_status_checks(&self.env, repo_root, &pull, &mut blockers);
-        Ok(Some(blockers))
+        merged_check::read_merged_pull_request_checks(&self.env, repo_root, merge)
     }
 
     /// Waits up to 120 seconds for in-progress workflows on the head, then

@@ -175,7 +175,7 @@ fn set_pr_answer(path: &Path, update: impl FnOnce(&mut Value)) {
     std::fs::write(path, answer.to_string()).unwrap();
 }
 
-fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
+pub(super) fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
     let result = rt
         .stored()
         .stores()
@@ -196,7 +196,7 @@ fn reserve_for_completion(rt: &Run, run_id: &str) -> String {
     result.reservation_id.unwrap()
 }
 
-fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunState) {
+pub(super) fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunState) {
     let run = rt
         .stored()
         .stores()
