@@ -110,7 +110,10 @@ fn ensure_legacy_worktree_paths_are_single_line(common_output: &[u8]) -> Result<
         std::io::Read::take(file, (GIT_OUTPUT_LIMIT + 1) as u64)
             .read_to_end(&mut content)
             .map_err(|_| refuse())?;
-        if content.len() > GIT_OUTPUT_LIMIT || content.contains(&b'\n') || content.contains(&0) {
+        // Git terminates the lock reason with a single trailing newline; only
+        // an embedded newline or NUL is ambiguous.
+        let reason = content.strip_suffix(b"\n").unwrap_or(&content);
+        if content.len() > GIT_OUTPUT_LIMIT || reason.contains(&b'\n') || reason.contains(&0) {
             return Err(refuse());
         }
     }
