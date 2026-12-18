@@ -17,7 +17,7 @@ use orbit_tools::plugin::{
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginProvenance, PluginStatus,
-    parse_stored_grants,
+    RenderedShellArg, parse_stored_grants, render_shell_arg,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpToolScope;
@@ -436,18 +436,28 @@ fn load_host_plugins_with_audit(
                 if installed.iter().any(|plugin| plugin.name == pin.name) {
                     continue;
                 }
-                let source = pin
-                    .source
-                    .clone()
-                    .unwrap_or_else(|| "<no source pinned>".to_string());
+                let message = match pin.source.as_deref().map(render_shell_arg) {
+                    None => format!(
+                        "plugin '{}' is pinned by this workspace but is not installed on this \
+                         host; run `orbit plugin sync` or `orbit plugin add <no source pinned>`",
+                        pin.name
+                    ),
+                    Some(RenderedShellArg::Quoted(quoted_source)) => format!(
+                        "plugin '{}' is pinned by this workspace but is not installed on this \
+                         host; run `orbit plugin sync` or `orbit plugin add {quoted_source}`",
+                        pin.name
+                    ),
+                    Some(RenderedShellArg::Separated(escaped_source)) => format!(
+                        "plugin '{}' is pinned by this workspace (source contains terminal control \
+                         characters: {escaped_source}) but is not installed on this host; run \
+                         `orbit plugin sync` or `orbit plugin add <source>`",
+                        pin.name
+                    ),
+                };
                 load.diagnostics.push(PluginDiagnostic {
                     plugin: pin.name.clone(),
                     status: PluginStatus::Missing,
-                    message: format!(
-                        "plugin '{}' is pinned by this workspace but is not installed on this \
-                         host; run `orbit plugin sync` or `orbit plugin add {source}`",
-                        pin.name
-                    ),
+                    message,
                 });
             }
         }

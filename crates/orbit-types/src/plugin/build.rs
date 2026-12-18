@@ -328,6 +328,9 @@ pub fn is_sha1_commit_id(value: &str) -> bool {
 /// `(url, commit)` when `source` is `git+<url>#<full commit id>`, the only
 /// source form that may build (§3.1). The commit is lowercased.
 pub fn git_commit_source(source: &str) -> Option<(&str, String)> {
+    if super::has_terminal_control(source) {
+        return None;
+    }
     let (url, reference) = source.strip_prefix("git+")?.split_once('#')?;
     (!url.trim().is_empty() && is_full_commit_id(reference))
         .then(|| (url, reference.to_ascii_lowercase()))

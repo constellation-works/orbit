@@ -1095,4 +1095,321 @@ fn workspace_plugin_toggles(
     ))
 }
 
+fn extract_backtick_command<'a>(message: &'a str, prefix: &str) -> &'a str {
+    let start = message
+        .find(prefix)
+        .unwrap_or_else(|| panic!("expected `{prefix}` in message: {message}"));
+    let rest = &message[start..];
+    let end = rest
+        .find('`')
+        .unwrap_or_else(|| panic!("expected closing backtick in message: {message}"));
+    &rest[..end]
+}
+
+#[cfg(unix)]
+fn assert_shell_command_passes_literal_args(
+    parent: &Path,
+    command: &str,
+    expected_args: &[&str],
+    forbidden_marker: &Path,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir_in(parent).expect("shell capture dir");
+    let capture = temp.path().join("argv");
+    let fake_orbit = temp.path().join("orbit");
+    std::fs::write(
+        &fake_orbit,
+        "#!/bin/sh\nset -eu\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > \"$ORBIT_TEST_CAPTURE\"\n",
+    )
+    .expect("write fake orbit");
+    std::fs::set_permissions(&fake_orbit, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fake orbit");
+
+    let path_env = format!("{}:/bin:/usr/bin", temp.path().display());
+    let output = std::process::Command::new("sh")
+        .args(["-c", command])
+        .env("PATH", path_env)
+        .env("ORBIT_TEST_CAPTURE", &capture)
+        .output()
+        .expect("run rendered command in sh");
+    assert!(
+        output.status.success(),
+        "rendered command `{command}` failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !forbidden_marker.exists(),
+        "shell metacharacters executed side effect via `{command}`"
+    );
+    let captured = std::fs::read_to_string(&capture).expect("read captured argv");
+    let actual_args: Vec<&str> = captured.lines().collect();
+    assert_eq!(actual_args, expected_args, "command: {command}");
+}
+
+#[cfg(unix)]
+#[test]
+fn build_doctor_and_pin_drift_quote_metacharacters_and_neutralize_controls() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "build_doctor_and_pin_drift_quote_metacharacters_and_neutralize_controls",
+    ) {
+        return;
+    }
+
+    let test = "build_doctor_and_pin_drift_quote_metacharacters_and_neutralize_controls";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = write_build_source(&fixture, true);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions::default(),
+    )
+    .expect("install prebuilt plugin");
+
+    let marker = fixture._root.path().join("build-pwned");
+    let crafted_build_source = format!(
+        "git+https://example.test/demo.git?x=$(touch {});'q'#{COMMIT}",
+        marker.display()
+    );
+    let mut record = build_record(vec![PluginBuildOutputRecord {
+        to: "bin/backend".to_string(),
+        mode: 0o755,
+        sha256: "0".repeat(64),
+    }]);
+    record.source = crafted_build_source.clone();
+    attach_build(&fixture, &record);
+
+    // 1. `build_rows`: modified build output renders POSIX-quoted upgrade command.
+    let rows = plugin_doctor(fixture.reopen().host()).expect("doctor");
+    let modified = rows
+        .iter()
+        .find(|row| row.plugin == "demo" && row.message.contains("was modified after its build"))
+        .unwrap_or_else(|| panic!("expected modified-build row: {rows:?}"));
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&modified.message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "demo",
+            &crafted_build_source,
+            "--allow-build",
+        ],
+        &marker,
+    );
+
+    // 2. `build_rows` and `verify_build_record`: control/ESC bytes in stored build.source are
+    // neutralized and presented separately from `<source>`.
+    let mut esc_record = record.clone();
+    esc_record.source = format!("git+https://example.test/demo.git?x=\x1b[31mpwn#{COMMIT}");
+    attach_build(&fixture, &esc_record);
+    let rows = plugin_doctor(fixture.reopen().host()).expect("doctor");
+    let esc_row = rows
+        .iter()
+        .find(|row| row.plugin == "demo" && row.message.contains("was modified after its build"))
+        .unwrap_or_else(|| panic!("expected modified-build row: {rows:?}"));
+    assert!(
+        !esc_row.message.contains('\x1b')
+            && esc_row
+                .message
+                .contains("orbit plugin upgrade demo <source> --allow-build")
+            && esc_row.message.contains("\\u{1b}[31mpwn"),
+        "control bytes must be separated and escaped: {:?}",
+        esc_row.message
+    );
+
+    // 3. `build_pin_drift`: drifted pin source quotes metacharacters and passes ordinary sources.
+    std::fs::remove_file(Path::new(&installed.install_path).join("bin/backend")).ok();
+    attach_build(&fixture, &build_record(Vec::new()));
+    let other_commit = "f".repeat(40);
+    let crafted_pin_source = format!(
+        "git+https://example.test/demo.git?x=$(touch {});'q'#{other_commit}",
+        marker.display()
+    );
+    write_pins(
+        &fixture,
+        &format!("  - name: demo\n    source: \"{crafted_pin_source}\"\n"),
+    );
+    let outcomes = sync_plugins(fixture.reopen().host(), false, &[]).expect("sync");
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&outcomes[0].message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "demo",
+            &crafted_pin_source,
+            "--allow-build",
+        ],
+        &marker,
+    );
+    let doctor_rows = plugin_doctor(fixture.reopen().host()).expect("doctor");
+    let drift_row = doctor_rows
+        .iter()
+        .find(|row| {
+            row.plugin == "demo" && row.message.contains("does not match the pinned commit")
+        })
+        .unwrap_or_else(|| panic!("expected pin-drift doctor row: {doctor_rows:?}"));
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&drift_row.message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "demo",
+            &crafted_pin_source,
+            "--allow-build",
+        ],
+        &marker,
+    );
+
+    let ordinary_pin_source = format!("git+https://example.test/demo.git#{other_commit}");
+    write_pins(
+        &fixture,
+        &format!("  - name: demo\n    source: \"{ordinary_pin_source}\"\n"),
+    );
+    let outcomes = sync_plugins(fixture.reopen().host(), false, &[]).expect("sync");
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&outcomes[0].message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "demo",
+            &ordinary_pin_source,
+            "--allow-build",
+        ],
+        &marker,
+    );
+
+    // 4. `build_pin_drift` via pin file with ESC byte is rejected without raw ESC in output.
+    write_pins(
+        &fixture,
+        &format!(
+            "  - name: demo\n    source: \
+             \"git+https://example.test/demo.git?x=\\u001b[31mpwn#{other_commit}\"\n"
+        ),
+    );
+    let err = sync_plugins(fixture.reopen().host(), false, &[]).unwrap_err();
+    assert!(!err.to_string().contains('\x1b'), "{err}");
+    let doctor_rows = plugin_doctor(fixture.reopen().host()).expect("doctor");
+    assert!(
+        doctor_rows.iter().any(|row| row.plugin == "pin file"),
+        "{doctor_rows:?}"
+    );
+    for row in &doctor_rows {
+        assert!(!row.message.contains('\x1b'), "{row:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn prepare_build_and_sync_consent_quote_metacharacters_and_neutralize_controls() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "prepare_build_and_sync_consent_quote_metacharacters_and_neutralize_controls",
+    ) {
+        return;
+    }
+
+    let test = "prepare_build_and_sync_consent_quote_metacharacters_and_neutralize_controls";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test)
+        || !enter_fake_git_commit_child(test, BUILD_MANIFEST, &[])
+    {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let marker = fixture._root.path().join("prepare-pwned");
+
+    // 1. `sync_plugins` `PluginBuildConsentRequired`: quotes metacharacters in `pin.source`.
+    let crafted_pin_source = format!(
+        "git+https://example.test/demo.git?x=$(touch {});'q'#{COMMIT}",
+        marker.display()
+    );
+    write_pins(
+        &fixture,
+        &format!("  - name: demo\n    source: \"{crafted_pin_source}\"\n"),
+    );
+    let outcomes = sync_plugins(fixture.runtime.host(), false, &[]).expect("sync");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].status, PluginStatus::Missing);
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&outcomes[0].message, "orbit plugin add "),
+        &["plugin", "add", &crafted_pin_source, "--allow-build"],
+        &marker,
+    );
+
+    // Ordinary `git+<url>#<commit>` pin renders a runnable command.
+    let ordinary_pin_source = commit_source();
+    write_pins(
+        &fixture,
+        &format!("  - name: demo\n    source: \"{ordinary_pin_source}\"\n"),
+    );
+    let outcomes = sync_plugins(fixture.runtime.host(), false, &[]).expect("sync");
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&outcomes[0].message, "orbit plugin add "),
+        &["plugin", "add", &ordinary_pin_source, "--allow-build"],
+        &marker,
+    );
+
+    // 2. `prepare_build`: SCP-style `git+` source preserves metacharacters without redacting,
+    // and both `orbit plugin add` and `orbit plugin upgrade` consent commands must quote it.
+    let crafted_scp_source = format!(
+        "git+git@example.test:demo.git?x=$(touch {});'q'#{COMMIT}",
+        marker.display()
+    );
+    let error = install_plugin(
+        fixture.runtime.host(),
+        &crafted_scp_source,
+        &PluginAddOptions::default(),
+    )
+    .expect_err("build needs explicit consent");
+    let OrbitError::PluginBuildConsentRequired(message) = error else {
+        panic!("expected PluginBuildConsentRequired, got {error:?}");
+    };
+    let add_line = message
+        .lines()
+        .find(|line| line.trim_start().starts_with("orbit plugin add "))
+        .unwrap_or_else(|| panic!("expected add consent line: {message}"))
+        .trim();
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        add_line,
+        &["plugin", "add", &crafted_scp_source, "--allow-build"],
+        &marker,
+    );
+    assert_shell_command_passes_literal_args(
+        fixture._root.path(),
+        extract_backtick_command(&message, "orbit plugin upgrade "),
+        &[
+            "plugin",
+            "upgrade",
+            "demo",
+            &crafted_scp_source,
+            "--allow-build",
+        ],
+        &marker,
+    );
+
+    // 3. Control / ESC bytes in `orbit plugin add` source are rejected before running `git`
+    // and never emit raw ESC bytes.
+    let esc_source = format!("git+git@example.test:demo.git?x=\x1b[31mpwn#{COMMIT}");
+    let esc_err = install_plugin(
+        fixture.runtime.host(),
+        &esc_source,
+        &PluginAddOptions::default(),
+    )
+    .expect_err("ESC source must be rejected");
+    assert!(
+        !esc_err.to_string().contains('\x1b'),
+        "consent/source error must not contain raw ESC: {esc_err}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.

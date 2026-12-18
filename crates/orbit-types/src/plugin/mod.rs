@@ -14,6 +14,7 @@ mod manifest;
 mod namespace;
 mod pin;
 mod record;
+mod shell;
 mod template;
 mod version;
 
@@ -58,6 +59,10 @@ pub use pin::{
 };
 pub use record::{
     InstalledPlugin, PluginDisabledLayer, PluginProvenance, PluginSecretUpdateStatus, PluginStatus,
+};
+pub use shell::{
+    RenderedShellArg, escape_terminal_control, has_terminal_control, is_unsafe_terminal_char,
+    posix_shell_word, render_shell_arg,
 };
 pub use template::{
     PluginTemplateVars, is_allowed_template_reference, render_template, template_references,

@@ -7,8 +7,8 @@ use orbit_tools::plugin::{
     PLUGIN_BUILD_DIR_PREFIX, installed_artifact_digest, is_live_plugin_build_dir,
 };
 use orbit_types::plugin::{
-    PluginBuildRecord, PluginDisabledLayer, PluginStatus, SemverRange, Version,
-    format_plugin_build_argv, parse_archive_digest, remote_archive_source,
+    PluginBuildRecord, PluginDisabledLayer, PluginStatus, RenderedShellArg, SemverRange, Version,
+    format_plugin_build_argv, parse_archive_digest, remote_archive_source, render_shell_arg,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -371,17 +371,33 @@ fn archive_digest_drift_rows(
             continue;
         };
         let name = &pin.name;
-        let message = match installed.archive_digest.as_deref() {
-            Some(actual) if actual == expected => continue,
-            Some(actual) => format!(
+        let message = match (installed.archive_digest.as_deref(), render_shell_arg(url)) {
+            (Some(actual), _) if actual == expected => continue,
+            (Some(actual), RenderedShellArg::Quoted(quoted_url)) => format!(
                 "plugin '{name}' was installed from an archive hashing to sha256:{actual}, but \
                  the workspace pin for '{name}' now names sha256:{expected}; run `orbit plugin \
-                 upgrade {name} {url} --digest sha256:{expected}` to install the pinned archive"
+                 upgrade {name} {quoted_url} --digest sha256:{expected}` to install the pinned \
+                 archive"
             ),
-            None => format!(
+            (Some(actual), RenderedShellArg::Separated(escaped_url)) => format!(
+                "plugin '{name}' was installed from an archive hashing to sha256:{actual}, but \
+                 the workspace pin for '{name}' now names sha256:{expected}; the pinned source \
+                 contains terminal control characters ({escaped_url}), so inspect \
+                 `.orbit/plugins.yaml` and run `orbit plugin upgrade {name} <source> --digest \
+                 sha256:{expected}`"
+            ),
+            (None, RenderedShellArg::Quoted(quoted_url)) => format!(
                 "plugin '{name}' is pinned to the archive {url} at sha256:{expected}, but this \
                  host's install records no archive digest and so was never checked against it; \
-                 reinstall it with `orbit plugin upgrade {name} {url} --digest sha256:{expected}`"
+                 reinstall it with `orbit plugin upgrade {name} {quoted_url} --digest \
+                 sha256:{expected}`"
+            ),
+            (None, RenderedShellArg::Separated(escaped_url)) => format!(
+                "plugin '{name}' is pinned to an archive whose source contains terminal control \
+                 characters ({escaped_url}) at sha256:{expected}, but this host's install records \
+                 no archive digest and so was never checked against it; inspect \
+                 `.orbit/plugins.yaml` and reinstall it with `orbit plugin upgrade {name} \
+                 <source> --digest sha256:{expected}`"
             ),
         };
         rows.push(PluginDoctorResult {
@@ -451,14 +467,18 @@ fn build_rows(
                         }
                     })
             {
-                rows.push(row(
-                    false,
-                    format!(
+                let message = match render_shell_arg(&build.source) {
+                    RenderedShellArg::Quoted(quoted_source) => format!(
                         "plugin '{name}' was modified after its build: {detail}; reinstall it \
-                         with `orbit plugin upgrade {name} {} --allow-build`",
-                        build.source
+                         with `orbit plugin upgrade {name} {quoted_source} --allow-build`"
                     ),
-                ));
+                    RenderedShellArg::Separated(escaped_source) => format!(
+                        "plugin '{name}' was modified after its build: {detail}; the recorded \
+                         build source contains terminal control characters ({escaped_source}); \
+                         reinstall it with `orbit plugin upgrade {name} <source> --allow-build`"
+                    ),
+                };
+                rows.push(row(false, message));
             }
             let gone = build
                 .programs
