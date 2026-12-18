@@ -55,7 +55,7 @@ At the two-hour checkpoint the harness was still resetting for the output
 comparison. It had produced no positive parity result or timing sample.
 The requested historical comparison also lacked an archive location and
 digest. More time on the current fixture could not recover that input.
-ORB-31603 tracks reducing reset I/O while preserving comparison fidelity.
+ORB-31603 was filed to reduce reset I/O while preserving comparison fidelity.
 
 **ORB-31416 — an informational benchmark still occupied the shared lane.**
 The readiness task made its timing threshold informational but still required

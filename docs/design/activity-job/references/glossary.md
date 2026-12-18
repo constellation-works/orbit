@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Glossary: Activity / Job"
-last_validated: 2026-12-03
+last_validated: 2026-12-18
 created_date: 2026-04-21
 ---
 
