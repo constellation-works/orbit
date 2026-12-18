@@ -340,9 +340,10 @@ pub(in crate::app::task::pilot) fn apply_task(
                 history_summary.push_str(warning);
             }
             let no_target_assessment = if task.after.is_empty() {
-                // Record the meaning *after* the atomic write. A marker made
-                // from the prepared task would immediately be stale when the
-                // pilot changes its complexity or status.
+                // Record the meaning *after* the atomic write. A fingerprint
+                // made from the prepared task would immediately be stale when
+                // the pilot changes its complexity or status. It lives only in
+                // the typed receipt, never in the human-readable summary.
                 let mut assessed = current.clone();
                 assessed.context_files = task.after.clone();
                 assessed.tags = tags_after.clone();
@@ -358,10 +359,6 @@ pub(in crate::app::task::pilot) fn apply_task(
                         policy,
                     )
                     .map_err(orbit_automation::automation_error_to_orbit)?;
-                history_summary.push_str(&format!(
-                    " [no-target-assessed:{}:{fingerprint}]",
-                    target_status.cli_name()
-                ));
                 Some(NoTargetPilotAssessment {
                     status: target_status,
                     fingerprint,
