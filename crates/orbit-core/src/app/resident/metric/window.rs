@@ -6,7 +6,7 @@ use orbit_types::workflow::{
 };
 
 use crate::app::resident::control::{
-    RESIDENT_CONTROL_EVENT, ResidentControlAction, ResidentControlEntry, ResidentControlState,
+    RESIDENT_CONTROL_EVENT, ResidentControlAction, ResidentControlState, decode_control,
 };
 use crate::app::resident::due::{checkpoints_with_times, started_cycles};
 use crate::app::resident::resident_mandate_ended;
@@ -205,8 +205,7 @@ pub(super) fn mandate_ended_at(
         .iter()
         .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
         .filter_map(|entry| {
-            let parsed =
-                serde_json::from_str::<ResidentControlEntry>(entry.note.as_deref()?).ok()?;
+            let parsed = decode_control(entry).ok()?;
             (parsed.state == ResidentControlState::Ended
                 || parsed.action == ResidentControlAction::Stop)
                 .then_some(entry.at)
