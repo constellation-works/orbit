@@ -11,6 +11,7 @@ use super::pool::{capture_auto_crew_pools, complexity_pool_candidates};
 use crate::app::task;
 use crate::app::task::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
 use crate::unit::crew_pool::admission::task_crew_has_admitted_delivery;
@@ -54,14 +55,14 @@ pub(crate) fn task_crew_source(rt: &Stored, task: &Task) -> Result<Option<CrewSo
 /// deliveries keep their admitted crew and source; a later fresh admission
 /// evaluates the edited classification independently.
 pub(crate) fn rerate_task_crew(
-    rt: &Host,
+    runtime: &Run,
     task: &mut Task,
     complexity: Option<TaskComplexity>,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
+    let rt = runtime.host();
     // A task assigned to a human crew keeps it: no re-rate draws it onto
     // an agent.
-    if rt.is_human_crew(task.crew.as_deref()) || task_crew_has_admitted_delivery(rt.stored(), task)?
-    {
+    if rt.is_human_crew(task.crew.as_deref()) {
         return Ok(None);
     }
     let Some(source) = task_crew_source(rt.stored(), task)? else {
@@ -84,7 +85,8 @@ pub(crate) fn rerate_task_crew(
     } else {
         target.as_ref() == Some(&source)
     };
-    if unchanged {
+    let tier_change = complexity_changed && complexity.is_some_and(|tier| tier.is_assessed());
+    if unchanged || task_crew_has_admitted_delivery(runtime, task, tier_change)? {
         return Ok(None);
     }
     let before = CrewAssignmentState::new(task.crew.clone(), Some(source.clone()));

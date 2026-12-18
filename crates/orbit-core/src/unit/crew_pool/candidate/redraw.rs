@@ -177,6 +177,11 @@ fn auto_task_crew_candidates_unresolved(
     } else if matches!(source, CrewSource::Type { .. }) {
         type_assignment_candidates(rt.host(), task)?
     } else if let Some(tier) = source.pool_tier() {
+        // A tier change can leave the previous delivery recorded on the task.
+        // Its pool cannot satisfy an allowlist that excluded the new tier.
+        if task.complexity != Some(tier) {
+            return Ok(result);
+        }
         complexity_pool_candidates(rt.host(), Some(tier), pools, PoolHost::Executing)?
     } else {
         None

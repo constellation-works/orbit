@@ -109,7 +109,9 @@ history. A crew with no assignment evidence at all counts as named.
 
 ### The write-back after admission
 
-`task.crew` names the crew of the task's latest delivery. When admission runs a task on a
+`task.crew` normally names the latest delivery crew. After a released task changes
+complexity, it can show the new automatic assignment for future work. The prior
+run retains its actual crew and selection evidence. When admission runs a task on a
 different crew, it writes that crew back. It records a `crew_source` naming why, and a
 `crew_assigned` entry, such as
 ``crew changed from `muse-wonder` to `luna` by experiment exp-4e3e0399 arm cheap-pool``.
@@ -133,7 +135,8 @@ including one that overlapped the first, returns the original receipt and leaves
 crew alone.
 
 `orbit migrate --backfill-task-crews` repairs tasks admitted before the write-back
-existed. It records them as `crew_source: backfill:admission`.
+existed. It records them as `crew_source: backfill:admission`. It preserves a
+newer explicit assignment or recorded redraw for future work.
 
 ### Allowlists
 
@@ -145,7 +148,8 @@ are kept.
 - Without `--allow-crew`, readiness and the dashboard's Drain card apply the live drain's
   own set, and report it as `capacity.allowed_crews`.
 - When a crew drawn earlier from a purpose, type or complexity pool is now excluded,
-  admission draws again from the permitted members of the same pool. It records the crew
+  admission draws again from permitted members of the current pool. An allowlist
+  cannot reopen a previous complexity tier. Orbit records the crew
   that ran on the task and the run.
 - A crew you named, or an older pin, waits. So does a task whose pool has no permitted
   member.
@@ -209,6 +213,13 @@ complexity-pool members.
 
 A type pool is drawn from at creation, on `task update --crew ""`, on a complexity change
 before admission, and at a fresh admission.
+
+A pilot assessment or direct update that changes the assessed tier can redraw a
+pool, type or default assignment on proposed, backlog or someday work after
+delivery ends. Orbit checks for live reservations, claims and retained candidates.
+A linked run must be local and have a matching terminal selection. Held or
+interrupted runs keep their assignment. A redraw records the new source even if
+the same crew wins both tiers. It does not release holds or start another run.
 
 Editing a task's tags or context files can move it to another type. If the task is
 proposed, backlog or someday work that no run has reserved, and its source is a pool,

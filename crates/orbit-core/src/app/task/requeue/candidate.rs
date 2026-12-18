@@ -238,13 +238,14 @@ pub fn task_has_discardable_candidate(rt: &Run, task: &Task) -> Result<bool, Orb
         .rev()
         .find(|entry| entry.event == CANDIDATE_DISCARDED_EVENT)
         .map(|entry| entry.at);
-    if let Some((_, held_at)) = stopped_run_held_candidate(rt.stored(), task)?
+    if let Some((_, held_at)) = stopped_run_held_candidate_with(rt.stored(), task, Some(&history))?
         && discarded_at.is_none_or(|at| held_at > at)
     {
         return Ok(true);
     }
-    if let Some(kept) = rt.stored().stores().tasks().kept_claim_candidate(
-        &task.id,
+    if let Some(kept) = rt.stored().stores().tasks().observe_kept_claim_candidate(
+        task,
+        &history,
         rt.stored()
             .automation_machine_identity()
             .unwrap_or_default(),
