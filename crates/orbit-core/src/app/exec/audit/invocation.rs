@@ -86,12 +86,7 @@ impl AuditGuard {
                     input,
                     agent,
                     model,
-                }) => crate::adapter::command::audit_role_label(
-                    env,
-                    input,
-                    agent.as_deref(),
-                    model.as_deref(),
-                ),
+                }) => super::role::audit_role_label(env, input, agent.as_deref(), model.as_deref()),
                 None => runtime.base().actor().audit_role().to_string(),
             },
             status: self.status,
@@ -172,7 +167,7 @@ impl Drop for AuditGuard {
         // invocation scope then writes it, and reports the failure if it
         // fails again.
         if matches!(written, Ok(Ok(()))) {
-            crate::adapter::command::mark_tool_audit_recorded();
+            super::scope::mark_tool_audit_recorded();
         }
     }
 }

@@ -727,6 +727,8 @@ elif a[:2] == ['pr','merge']:
     sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
+elif any('/rules/branches/' in x for x in a):
+    out = []
 elif 'graphql' in a:
     query = ' '.join(a)
     if p == 'transient_checks' and 'autoMergeAllowed' not in query:
