@@ -21,7 +21,7 @@ pub use bounded::{
     BoundedRunError, CapturedOutput, run_bounded, run_bounded_capped,
     run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
-pub use owned_child::OwnedChild;
+pub use owned_child::{OwnedChild, wait_child_exit};
 
 #[cfg(test)]
 mod tests;

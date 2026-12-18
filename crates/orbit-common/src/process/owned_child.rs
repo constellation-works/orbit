@@ -2,11 +2,8 @@
 
 use std::io;
 use std::process::{Child, ExitStatus};
-#[cfg(unix)]
 use std::thread;
-use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use super::identity::{KernelLiveness, probe_process_group_liveness};
@@ -75,6 +72,23 @@ impl OwnedChild {
     /// Returns an OS wait error from `Child::try_wait`.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.mark_reaped();
+        }
+        Ok(status)
+    }
+
+    /// Poll until the child exits or `timeout` passes, marking this handle
+    /// reaped when an exit status is observed. See [`wait_child_exit`].
+    ///
+    /// # Errors
+    /// Returns an OS wait error from `Child::try_wait`.
+    pub fn wait_exit(
+        &mut self,
+        timeout: Duration,
+        poll_interval: Duration,
+    ) -> io::Result<Option<ExitStatus>> {
+        let status = wait_child_exit(&mut self.child, timeout, poll_interval)?;
         if status.is_some() {
             self.mark_reaped();
         }
@@ -172,6 +186,30 @@ impl Drop for OwnedChild {
 }
 
 /// Kill the child's group and the child, reap it, then drain the group.
+/// Poll `child` until it exits or `timeout` passes, sleeping `poll_interval`
+/// between checks but never past the deadline. Returns `Ok(None)` on timeout
+/// and leaves the child running; the caller decides what teardown follows.
+///
+/// # Errors
+/// Returns an OS wait error from `Child::try_wait`.
+pub fn wait_child_exit(
+    child: &mut Child,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(poll_interval.min(remaining));
+    }
+}
+
 fn kill_and_reap_child(child: &mut Child) {
     let pid = child.id();
     let _ = OwnedChild::signal_spawned_group(pid, 9);
