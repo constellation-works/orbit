@@ -331,6 +331,101 @@ impl PluginBackendSpec {
         })
     }
 
+    /// Bound what the plugin may spawn by who chose the call (§4.3).
+    ///
+    /// For an agent or unattested caller, a context that restricts programs
+    /// (an activity-scoped run) bounds it: every program the manifest declares
+    /// must be on the caller's list, checked through the same gate
+    /// `proc.spawn` uses. A deterministic step has no agent to bound, so the
+    /// operator's grant does instead (`Self::enforce_granted_programs`).
+    pub(crate) fn enforce_programs(
+        &self,
+        ctx: &ToolContext,
+        tool_name: &str,
+    ) -> Result<(), OrbitError> {
+        match &ctx.caller {
+            ToolCaller::Agent => {
+                for program in &self.programs {
+                    enforce_program_allowlist(ctx, tool_name, program)?;
+                }
+                Ok(())
+            }
+            ToolCaller::DeterministicStep(step) => self.enforce_granted_programs(step, tool_name),
+        }
+    }
+
+    /// Every declared program must be granted: recorded at consent, still
+    /// the executable recorded there, recorded identically in the witness the
+    /// dispatcher re-read for this call, and on the step activity's own
+    /// allowlist when it declares one [ORB-13270].
+    fn enforce_granted_programs(
+        &self,
+        step: &DeterministicStepPrograms,
+        tool_name: &str,
+    ) -> Result<(), OrbitError> {
+        let plugin = &self.provenance.name;
+        for program in self.programs.iter().map(String::as_str) {
+            let refuse = |reason: &str| {
+                tracing::warn!(
+                    target: "orbit.policy.deny",
+                    tool = tool_name,
+                    path = program,
+                    profile = "plugin.requires.programs",
+                    matched_rule = reason,
+                );
+                Err(OrbitError::PolicyDenied(format!(
+                    "program '{program}' is not granted to plugin '{plugin}' for a deterministic \
+                     step: {reason}"
+                )))
+            };
+            let followed = self.followed_programs.get(program);
+            if followed.is_none()
+                && let Some(problem) = super::programs::program_status(
+                    program,
+                    &self.program_paths,
+                    &self.global_root,
+                    &self.state_dir,
+                )
+                .problem
+            {
+                return refuse(&format!(
+                    "{problem}; re-run `orbit plugin enable {plugin}` where it resolves"
+                ));
+            }
+            let witnessed = match &step.witnessed {
+                Some(grant) if grant.plugin == *plugin => match &grant.programs {
+                    Ok(programs) => programs,
+                    Err(reason) => return refuse(reason),
+                },
+                Some(_) | None => {
+                    return refuse("no grant was verified for this call");
+                }
+            };
+            let agrees = witnessed.followed_programs.get(program) == followed
+                && match followed {
+                    Some(_) => witnessed.programs.contains_key(program),
+                    None => witnessed.programs.get(program) == self.program_paths.get(program),
+                };
+            if !agrees {
+                return refuse(&format!(
+                    "the grant recorded now differs from the one this plugin was loaded with; \
+                     re-run `orbit plugin enable {plugin}` to consent to the current one"
+                ));
+            }
+            if let Some(allowed) = &step.activity_allowed_programs
+                && !allowed.iter().any(|entry| entry == program)
+            {
+                let listed = if allowed.is_empty() {
+                    "<no allowed programs>".to_string()
+                } else {
+                    allowed.join(", ")
+                };
+                return refuse(&format!("the step's activity allows only [{listed}]"));
+            }
+        }
+        Ok(())
+    }
+
     /// Whether `path` resolves at or beneath a denied tree without resolving
     /// into this plugin's own state tree.
     fn inside_foreign_denied_tree(&self, path: &Path, read_denies: &[PathBuf]) -> bool {
@@ -563,97 +658,6 @@ impl PluginBackendSpec {
                     .as_ref()
                     .is_some_and(|policy| policy.denies(name))
         })
-    }
-
-    /// Bound what the plugin may spawn by who chose the call (§4.3).
-    ///
-    /// For an agent or unattested caller, a context that restricts programs
-    /// (an activity-scoped run) bounds it: every program the manifest declares
-    /// must be on the caller's list, checked through the same gate
-    /// `proc.spawn` uses. A deterministic step has no agent to bound, so the
-    /// operator's grant does instead (`Self::enforce_granted_programs`).
-    pub fn enforce_programs(&self, ctx: &ToolContext, tool_name: &str) -> Result<(), OrbitError> {
-        match &ctx.caller {
-            ToolCaller::Agent => {
-                for program in &self.programs {
-                    enforce_program_allowlist(ctx, tool_name, program)?;
-                }
-                Ok(())
-            }
-            ToolCaller::DeterministicStep(step) => self.enforce_granted_programs(step, tool_name),
-        }
-    }
-
-    /// Every declared program must be granted: recorded at consent, still
-    /// the executable recorded there, recorded identically in the witness the
-    /// dispatcher re-read for this call, and on the step activity's own
-    /// allowlist when it declares one [ORB-13270].
-    fn enforce_granted_programs(
-        &self,
-        step: &DeterministicStepPrograms,
-        tool_name: &str,
-    ) -> Result<(), OrbitError> {
-        let plugin = &self.provenance.name;
-        for program in self.programs.iter().map(String::as_str) {
-            let refuse = |reason: &str| {
-                tracing::warn!(
-                    target: "orbit.policy.deny",
-                    tool = tool_name,
-                    path = program,
-                    profile = "plugin.requires.programs",
-                    matched_rule = reason,
-                );
-                Err(OrbitError::PolicyDenied(format!(
-                    "program '{program}' is not granted to plugin '{plugin}' for a deterministic \
-                     step: {reason}"
-                )))
-            };
-            let followed = self.followed_programs.get(program);
-            if followed.is_none()
-                && let Some(problem) = super::programs::program_status(
-                    program,
-                    &self.program_paths,
-                    &self.global_root,
-                    &self.state_dir,
-                )
-                .problem
-            {
-                return refuse(&format!(
-                    "{problem}; re-run `orbit plugin enable {plugin}` where it resolves"
-                ));
-            }
-            let witnessed = match &step.witnessed {
-                Some(grant) if grant.plugin == *plugin => match &grant.programs {
-                    Ok(programs) => programs,
-                    Err(reason) => return refuse(reason),
-                },
-                Some(_) | None => {
-                    return refuse("no grant was verified for this call");
-                }
-            };
-            let agrees = witnessed.followed_programs.get(program) == followed
-                && match followed {
-                    Some(_) => witnessed.programs.contains_key(program),
-                    None => witnessed.programs.get(program) == self.program_paths.get(program),
-                };
-            if !agrees {
-                return refuse(&format!(
-                    "the grant recorded now differs from the one this plugin was loaded with; \
-                     re-run `orbit plugin enable {plugin}` to consent to the current one"
-                ));
-            }
-            if let Some(allowed) = &step.activity_allowed_programs
-                && !allowed.iter().any(|entry| entry == program)
-            {
-                let listed = if allowed.is_empty() {
-                    "<no allowed programs>".to_string()
-                } else {
-                    allowed.join(", ")
-                };
-                return refuse(&format!("the step's activity allows only [{listed}]"));
-            }
-        }
-        Ok(())
     }
 }
 

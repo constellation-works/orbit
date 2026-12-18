@@ -150,7 +150,7 @@ pub fn refuse_covering_fs_write_roots(
 
 /// Exact file writes cannot target any file in the install tree, even
 /// when a source tree is being validated outside the global install root.
-pub fn fs_write_file_covers(
+pub(crate) fn fs_write_file_covers(
     write: &Path,
     plugin_root: &Path,
     global_root: &Path,

@@ -120,7 +120,7 @@ fn refuse_unresolvable_refs(root: &Value, node: &Value) -> Result<(), String> {
 /// Flatten the top-level `properties` of an object schema into parameters.
 /// Nested shapes are kept as their outer type; `orbit tool run --input`
 /// still accepts the full payload.
-pub fn params_from_input_schema(schema: &Value) -> Vec<ToolParam> {
+pub(crate) fn params_from_input_schema(schema: &Value) -> Vec<ToolParam> {
     let required = schema
         .get("required")
         .and_then(Value::as_array)
@@ -201,7 +201,7 @@ fn param_type_for(property: &Value) -> String {
 
 /// The canonical object schema for a parameter list, as a manifest
 /// `input_schema` value.
-pub fn input_schema_from_params(tool_name: &str, params: &[ToolParam]) -> Value {
+pub(crate) fn input_schema_from_params(tool_name: &str, params: &[ToolParam]) -> Value {
     let mut schema: Map<String, Value> = tool_input_schema_for(tool_name, params, true);
     // A manifest schema describes the plugin's contract, not the transport's
     // extra-key policy; the adapter re-applies that when it advertises.

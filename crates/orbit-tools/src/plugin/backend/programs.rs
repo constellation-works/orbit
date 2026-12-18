@@ -221,10 +221,7 @@ pub fn resolve_declared_programs(
 /// operator re-enables the plugin. A recorded target that is itself replaced
 /// (removed, or turned into a link) stops matching. Only operator-approved
 /// follow consent carries a grant to an alias's new target.
-pub fn resolve_declared_program(
-    program: &str,
-    search_path: Option<&OsStr>,
-) -> Result<PathBuf, String> {
+fn resolve_declared_program(program: &str, search_path: Option<&OsStr>) -> Result<PathBuf, String> {
     resolve_program_entry(program, search_path).map(|entry| entry.target)
 }
 

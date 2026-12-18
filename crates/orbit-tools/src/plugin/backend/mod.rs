@@ -39,5 +39,6 @@ use crate::{TIMEOUT_SLOW_MS, ToolContext, upsert_env};
 
 pub use self::brokered::*;
 pub use self::model::*;
+pub(crate) use self::model::{plugin_grant_witness_relative, plugin_program_links_relative};
 pub use self::programs::*;
 pub use self::sandbox::*;

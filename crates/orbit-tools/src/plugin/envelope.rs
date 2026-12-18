@@ -17,7 +17,7 @@ use super::schema::CompiledSchema;
 use crate::ToolContext;
 
 /// The stdin envelope version the backend receives.
-pub const PLUGIN_ENVELOPE_SCHEMA_VERSION: u32 = 1;
+const PLUGIN_ENVELOPE_SCHEMA_VERSION: u32 = 1;
 
 /// Maximum serialized JSON bytes retained from a backend's error detail.
 pub(crate) const MAX_PLUGIN_ERROR_DETAIL_BYTES: usize = 16 * 1024;

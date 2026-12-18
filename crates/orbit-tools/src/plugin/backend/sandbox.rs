@@ -82,7 +82,7 @@ impl PluginSandboxProfile {
     /// host wrote for it. The grant is a single file: the directory stays
     /// unlistable and every other plugin's live record stays out of reach.
     #[must_use]
-    pub fn with_callback_session(mut self, session: &PluginCallbackSession) -> Self {
+    pub(crate) fn with_callback_session(mut self, session: &PluginCallbackSession) -> Self {
         self.read.push(session.path().to_path_buf());
         // Sessions are minted only on Unix, where descriptors are inherited.
         #[cfg(unix)]
@@ -94,7 +94,7 @@ impl PluginSandboxProfile {
     }
 
     /// The single files this profile re-allows inside a denied directory:
-    /// the callback record [`Self::with_callback_session`] granted and the
+    /// the callback record `Self::with_callback_session` granted and the
     /// plugin's own grant witness, and nothing else.
     pub fn readable_denied_files(&self) -> Vec<PathBuf> {
         self.read
