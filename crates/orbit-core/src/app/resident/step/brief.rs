@@ -21,6 +21,13 @@ use crate::app::resident::would_wake::ConditionWakeBrief;
 use crate::app::task;
 use crate::runtime::Run;
 
+// Bound the history quoted to each cycle; full records remain on their tasks.
+const BRIEF_COMMENTS_MAX: usize = 20;
+
+const BRIEF_COMMENT_CHARS: usize = 600;
+
+const BRIEF_REQUESTS_MAX: usize = 20;
+
 pub(super) struct ResidentBriefInput<'a> {
     pub(super) task_id: &'a str,
     pub(super) mandate: &'a ResidentMandate,
@@ -124,7 +131,7 @@ pub(super) fn resident_brief(
             })
         })
         .collect();
-    let messages: Vec<Value> = comments
+    let mut eligible_comments: Vec<_> = comments
         .iter()
         .filter(|comment| since.is_none_or(|since| comment.at >= since))
         .filter(|comment| {
@@ -133,7 +140,20 @@ pub(super) fn resident_brief(
                 Ok(ResidentComment::Checkpoint(_) | ResidentComment::Request(_))
             )
         })
-        .map(|comment| json!({"at": comment.at, "by": comment.by, "message": comment.message}))
+        .collect();
+    eligible_comments.sort_by_key(|comment| comment.at);
+    let comments_total = eligible_comments.len();
+    let comments_omitted = comments_total.saturating_sub(BRIEF_COMMENTS_MAX);
+    let messages: Vec<Value> = eligible_comments
+        .into_iter()
+        .skip(comments_omitted)
+        .map(|comment| {
+            json!({
+                "at": comment.at,
+                "by": comment.by,
+                "message": comment.message.chars().take(BRIEF_COMMENT_CHARS).collect::<String>(),
+            })
+        })
         .collect();
     let recovered = grant
         .recovery_of
@@ -142,6 +162,7 @@ pub(super) fn resident_brief(
         .unwrap_or_default();
     let mut open_requests =
         resident_open_requests(rt, task_id, mandate, real.last().copied(), &comments)?;
+    let mut request_times = resident_request_times(task_id, &comments);
     if let Some(seat) = &mandate.seat {
         crate::app::resident::ConsensusReader(rt).add_to_brief(seat, &mut open_requests)?;
     }
@@ -180,6 +201,12 @@ pub(super) fn resident_brief(
                     "requests": requests,
                 }));
             } else {
+                let previous_comments =
+                    task::get_task_comments(rt.stored(), &previous.assignment.id)?;
+                request_times.extend(resident_request_times(
+                    &previous.assignment.id,
+                    &previous_comments,
+                ));
                 for request in previous.requests {
                     if !open_requests
                         .iter()
@@ -191,6 +218,32 @@ pub(super) fn resident_brief(
             }
         }
     }
+    // Sort after all sources have contributed. Legacy request comments lack
+    // raised_at in their brief entry, so use the comment's timestamp for them.
+    open_requests.sort_by(|a, b| {
+        let priority = |entry: &Value| match entry["state"].as_str() {
+            Some("open") => 0,
+            Some("answered") => 1,
+            _ => 2,
+        };
+        let raised_at = |entry: &Value| {
+            entry["raised_at"]
+                .as_str()
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.with_timezone(&Utc))
+                .or_else(|| {
+                    entry["decision_request"]
+                        .as_str()
+                        .and_then(|id| request_times.get(id).copied())
+                })
+        };
+        priority(a)
+            .cmp(&priority(b))
+            .then_with(|| raised_at(b).cmp(&raised_at(a)))
+    });
+    let open_requests_total = open_requests.len();
+    open_requests.truncate(BRIEF_REQUESTS_MAX);
+    let open_requests_omitted = open_requests_total - open_requests.len();
     let resolved_notices;
     let in_scope_notices = match notices {
         Some(notices) => notices,
@@ -247,15 +300,15 @@ pub(super) fn resident_brief(
         "continuity_reason": continuity_reason,
         "action_key_prefix": format!("resident:{task_id}:{}:", grant.cycle),
         "mandate": mandate,
-        "standing_goals": {
-            "goal": mandate.goal,
-            "exit_criteria": mandate.exit_criteria,
-        },
         "authority": grant,
         "checkpoints": recent,
         "earlier_checkpoint_summaries": earlier_checkpoint_summaries,
         "open_requests": open_requests,
+        "open_requests_total": open_requests_total,
+        "open_requests_omitted": open_requests_omitted,
         "comments_since_last_cycle": messages,
+        "comments_since_last_cycle_total": comments_total,
+        "comments_since_last_cycle_omitted": comments_omitted,
         "wake": {"reasons": grant.reasons, "digest": grant.digest},
         "condition_items": condition_items.items,
         "condition_items_total": condition_items.total,
@@ -276,6 +329,21 @@ pub(super) fn resident_brief(
     }
     crate::app::resident::BlindSeats(rt.host()).project_consensus(&mut brief);
     Ok(brief)
+}
+
+fn resident_request_times(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> std::collections::BTreeMap<String, DateTime<Utc>> {
+    comments
+        .iter()
+        .filter_map(|comment| match ResidentComment::parse(&comment.message) {
+            Ok(ResidentComment::Request(request)) if request.mandate == task_id => {
+                Some((request.decision_request, comment.at))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn rebuild_resumed_condition_brief(

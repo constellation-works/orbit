@@ -17,10 +17,13 @@ pub(crate) fn run(env: orbit_common::Env) {
     // dashboard (`orbit web serve`). Test harnesses never execute this main.
     orbit_core::app::run::mark_process_as_pipeline_worker_binary();
     // Provider lines are retained for `run logs --follow`, while diagnostics
-    // stay quiet on stderr. An explicit RUST_LOG still overrides both defaults.
+    // stay quiet on stderr. The last-resort actor fallback is expected in a
+    // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
+    // feed, and a machine-mode error must remain one JSON object on stderr
+    // (STD-01 R19). An explicit RUST_LOG still overrides both defaults.
     orbit_common::observability::logging::init_subscriber_with_file_filter(
         &env,
-        "warn",
+        "warn,orbit.core.actor=off",
         "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
     );
     output::common::pipe::install_handler();
