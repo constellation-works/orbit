@@ -289,6 +289,12 @@ starlight-toc h2 {
   white-space: nowrap;
 }
 
+/* Table code permits wrapping, but individual flags and identifiers must not
+   break at the browser's implicit hyphen opportunities. */
+.sl-markdown-content .orbit-inline-token {
+  white-space: nowrap;
+}
+
 .sl-markdown-content a code:not(pre code) {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--sl-color-text-accent) 45%, transparent);
@@ -429,6 +435,7 @@ starlight-toc h2 {
 }
 
 .sl-markdown-content table.orbit-cli-commands code:not(pre code) {
+  max-width: 100%;
   overflow-x: visible;
   white-space: normal;
 }
@@ -490,6 +497,10 @@ starlight-toc h2 {
 }
 
 .sl-markdown-content table code:not(pre code) {
+  vertical-align: baseline;
+}
+
+.sl-markdown-content table.orbit-cli-commands td:first-child code:not(pre code) {
   vertical-align: top;
 }
 
