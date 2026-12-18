@@ -6726,7 +6726,7 @@ fn auto_fix_includes_authenticated_waiter_dependency_failure() {
             config["required"] = json!(["lint"]);
             match case {
                 "unreadable" => config["log_404_jobs"] = json!([1000]),
-                "proof" => config["incomplete"] = json!(true),
+                "proof" => config["incomplete_proof"] = json!(true),
                 "forged" => config["changed_helper"] = json!(true),
                 _ => {}
             }

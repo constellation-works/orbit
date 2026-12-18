@@ -119,10 +119,7 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
             "failed observation, authentication, fresh status and merged readback"
         );
         assert_eq!(
-            requests
-                .lines()
-                .filter(|l| l.starts_with("api repos/"))
-                .count(),
+            requests.lines().filter(|l| is_merge_request(l)).count(),
             1,
             "one merge of the authenticated head"
         );
@@ -176,7 +173,7 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
             !std::fs::read_to_string(calls)
                 .unwrap()
                 .lines()
-                .any(|l| l.starts_with("api repos/"))
+                .any(is_merge_request)
         );
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
         // As the real executor does when the failed run stops, release its
@@ -259,7 +256,7 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
             !std::fs::read_to_string(calls)
                 .unwrap()
                 .lines()
-                .any(|l| l.starts_with("api repos/"))
+                .any(is_merge_request)
         );
     }
 }

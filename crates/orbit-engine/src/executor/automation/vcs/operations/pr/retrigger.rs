@@ -64,7 +64,11 @@ fn observe(
     };
     Ok(Observed {
         state: field("state")?,
-        draft: view["isDraft"].as_bool().unwrap_or(false),
+        draft: view["isDraft"].as_bool().ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "pull request #{number} did not report a boolean isDraft for a check re-trigger"
+            ))
+        })?,
         head_sha: field("headRefOid")?,
     })
 }

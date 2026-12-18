@@ -126,9 +126,9 @@ fi
 case "$1 ${2:-}" in
     'pr view')
         if [ -f "$forge/review-missing" ]; then
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s",%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         else
-            printf '{"number":42,"state":"%s","mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
+            printf '{"number":42,"state":"%s","isDraft":false,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":%s,%s"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":%s,"url":"https://github.com/%s/pull/42"}\n' "$state" "$merged_at" "$merge_state" "$review_json" "$rollup_field" "$branch" "$head" "$base" "$merge_commit" "$slug"
         fi ;;
     # [ORB-23812] A check re-trigger closes and reopens the pull request;
     # `checks-on-reopen` makes the reopened head report its required check.
@@ -167,7 +167,7 @@ case "$1 ${2:-}" in
     'api repos/{owner}/{repo}/actions/workflows?per_page=100')
         if [ -f "$forge/truncated" ]; then echo '{"total_count":2,"workflows":[]}'; exit; fi
         if [ -f "$forge/website-workflow" ]; then
-            echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/website-check.yml","state":"active"}]}'; exit
+            echo '{"total_count":2,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"},{"id":601,"path":".github/workflows/site #?%.yml","state":"active"}]}'; exit
         fi
         echo '{"total_count":1,"workflows":[{"id":600,"path":".github/workflows/ci.yml","state":"active"}]}' ;;
     'api apps/github-actions') echo '{"id":900,"slug":"github-actions"}' ;;
@@ -274,6 +274,7 @@ case "$1 ${2:-}" in
 
             *'/contents/'*)
                 path=${2#*'/contents/'}; ref=${path#*'?ref='}; path=${path%'?ref='*}
+                if [ "$path" = '.github/workflows/site%20%23%3F%25.yml' ]; then path='.github/workflows/site #?%.yml'; fi
                 blob=$(git --git-dir="$remote" rev-parse "$ref:$path")
                 size=$(git --git-dir="$remote" cat-file -s "$blob")
                 [ ! -f "$forge/source-truncated" ] || size=$((size+1))

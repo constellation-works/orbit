@@ -744,6 +744,7 @@ case "$1 ${2:-}" in
         fi
         printf 'Closed\n' ;;
     "pr view")
+        if [ -f "$forge/retrigger-view" ]; then cat "$forge/retrigger-view"; exit; fi
         if [ -f "$forge/pr-view-outcomes" ]; then
             view_attempt=$(( $(cat "$forge/pr-view-reads") + 1 ))
             printf '%s\n' "$view_attempt" > "$forge/pr-view-reads"
@@ -836,6 +837,10 @@ PYVIEW
         if [ -f "$forge/push-before-merge" ] && [ ! -f "$forge/pushed" ]; then
             advance "$(cat "$forge/pr-head")" "Unreviewed push"
             touch "$forge/pushed"
+        fi
+        if [ -f "$forge/merge-only" ]; then
+            printf '{"data":{"repository":{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{"baseRefName":"%s","baseRef":{"branchProtectionRule":null}}}}}\n' "$(cat "$forge/pr-base")"
+            exit
         fi
         allowed=true
         [ ! -f "$forge/merge-methods-disallowed" ] || allowed=false

@@ -218,6 +218,10 @@ EOF
       printf '{{"merged":true,"sha":"%s","message":"merged"}}\n' "$head_oid"
       exit 0
       ;;
+    *"/rules/branches/"*)
+      printf '[]\n'
+      exit 0
+      ;;
     *"graphql"*"autoMergeAllowed"*)
       base_branch="$(sed -n 's/.*"baseRefName":"\([^"]*\)".*/\1/p' "$STATE_FILE")"
       printf '{{"data":{{"repository":{{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{{"baseRefName":"%s","baseRef":{{"branchProtectionRule":{{"requiresLinearHistory":false}}}}}}}}}}}}\n' "$base_branch"
