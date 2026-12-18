@@ -33,10 +33,12 @@
 # The resolved freshness guards drift during prepare/apply; changing it alone
 # does not queue another pilot after an applied task assessment.
 #
-# `eligibility` is optional and defaults to the values shown: proposed or
-# backlog tasks not tagged `no-diff-expected` / `no-diff-needed` / `no-pilot`, of any type,
-# with no required tags. Narrow it here; changing it invalidates assessments
-# accepted under the old predicate. See
+# `eligibility` is optional and defaults to proposed or backlog tasks not
+# tagged `no-pilot`, of any type, with no required tags. The seeded block below
+# spells the routine's predicate out explicitly: it additionally excludes
+# `no-diff-expected` / `no-diff-needed`, so it is non-default and is folded
+# into the material fingerprint. Narrow it here; changing it invalidates
+# assessments accepted under the old predicate. See
 # docs/design/automation-triggers/references/operations.md.
 #
 # Only this host evaluates the trigger (`owner_machine`); a second host

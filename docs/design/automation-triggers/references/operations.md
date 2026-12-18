@@ -864,11 +864,11 @@ trigger:
     batch_size: 5                               # optional; default 5, never above max_items
     retries: 1
     deadline_minutes: 90
-    eligibility:                                # optional; these are the defaults
-      statuses: [proposed, backlog]
-      exclude_tags: [no-diff-expected, no-diff-needed, no-pilot]
-      require_tags: []
-      task_types: []
+    eligibility:                                # optional; seeded routine predicate (non-default)
+      statuses: [proposed, backlog]               # default statuses
+      exclude_tags: [no-diff-expected, no-diff-needed, no-pilot]  # default is [no-pilot]
+      require_tags: []                            # default: no required tags
+      task_types: []                              # default: every type
     freshness:                                  # optional; overrides config per key
       material_fields: [title, description, criteria, plan, selectors]
       source_sensitivity: ignore                # ignore | context_files | any
@@ -893,8 +893,11 @@ One resolved value governs observation (the status filter and the
 fingerprint of a claimed run. The resolved
 predicate is material input: a non-default value is folded into the
 fingerprint, so changing it invalidates assessments accepted under the old
-one, while the default adds nothing and keeps the fingerprints accepted before
-the block existed. Explicit and other non-routine runs do not consult it.
+one, while the default adds nothing. The seeded routine's explicit three-tag
+block is non-default under the current default, so it is folded into the
+fingerprint; claims made under the stock routine hash differently from the
+bare default. Explicit and other non-routine runs use the default predicate
+and do not exclude `no-diff-expected` / `no-diff-needed` tasks.
 
 An explicit pilot started for one task id skips only a task tagged `no-pilot`
 ([ORB-38455] superseded the broader explicit exclusion in [ORB-30933] for

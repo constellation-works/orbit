@@ -7,8 +7,11 @@ orbit run job task_pilot_pipeline
 ```
 
 Zero-input discovery finds proposed/backlog tasks with empty context in the
-selected workspace, excluding no-diff tasks and tasks an active pilot already
-prepares; normal preparation needs no task IDs. Use
+selected workspace, excluding tasks tagged `no-pilot` and tasks an active pilot already
+prepares; it does not exclude `no-diff-expected` / `no-diff-needed` tasks —
+only the `task_pilot` routine skips those automatically.
+
+Normal preparation needs no task IDs. Use
 `orbit run task-pilot <task-id>` only for a deliberate targeted re-audit,
 including of a task that already has selectors. Do not clear valid context to
 force automatic discovery.
