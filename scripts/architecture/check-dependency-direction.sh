@@ -2579,6 +2579,9 @@ fi
 # [ORB-25492] orbit-web: api and serve sit above state, projections, lease and
 # the leaves, including runtime_memo. Production code in the lower modules
 # names neither api nor serve.
+# [ORB-38722] host_tunnels sits below state (sharing HostApiErrorCode through
+# the host_api_error leaf), so host_tunnels.rs must not name state, and
+# host_api_error.rs names none of api, serve, state or host_tunnels.
 # lease may name api::leases; it must not name serve. A missing scan root fails
 # closed. Tests are skipped inside module_paths_into.
 web_src="$repo_root/crates/orbit-web/src"
@@ -2590,6 +2593,14 @@ for module in \
     fail=1
   fi
 done
+if ! module_paths_into "$web_src" host_tunnels.rs state; then
+  echo "orbit-web host_tunnels.rs must not name state"
+  fail=1
+fi
+if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnels'; then
+  echo "orbit-web host_api_error.rs must not name api, serve, state or host_tunnels"
+  fail=1
+fi
 if ! module_paths_into "$web_src" lease serve; then
   echo "orbit-web lease must not name serve"
   fail=1

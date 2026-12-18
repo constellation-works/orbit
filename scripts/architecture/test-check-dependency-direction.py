@@ -4547,6 +4547,48 @@ class RelativeImportTests(unittest.TestCase):
             finally:
                 missing.write_text("")
 
+    def test_orbit_web_host_tunnels_and_host_api_error_direction(self):
+        # [ORB-38722] host_tunnels sits below state and shares HostApiErrorCode
+        # through host_api_error; host_api_error sits below api, serve, state
+        # and host_tunnels. Comments and string literals are not edges, and a
+        # missing leaf fails closed.
+        web = self.root / "crates/orbit-web/src"
+        self.check_rejected_exact_rows(web, [
+            ("host_tunnels.rs", "use crate::state::HostApiErrorCode;\n", 1),
+            ("host_tunnels.rs", "use crate::{connect::DEFAULT_DASHBOARD_PORT, state::HostApiErrorCode};\n", 1),
+            ("host_tunnels.rs", "fn probe() { let _ = crate::state::HostApiErrorCode::InternalError; }\n", 1),
+            ("host_api_error.rs", "use crate::state::HostTarget;\n", 1),
+            ("host_api_error.rs", "use crate::api::host;\n", 1),
+            ("host_api_error.rs", "use crate::serve::ServeArgs;\n", 1),
+            ("host_api_error.rs", "use crate::host_tunnels::HostTunnels;\n", 1),
+            ("host_api_error.rs", "fn probe() { crate::state::DashboardState::single; }\n", 1),
+        ])
+        self.check_files({
+            "host_tunnels.rs": (
+                "use crate::host_api_error::HostApiErrorCode;\n"
+                "// use crate::state::HostApiErrorCode;\n"
+                'const NOTE: &str = "crate::state::HostApiErrorCode";\n'
+                "fn lock_state(state: u8) -> u8 { state }\n"
+            ),
+            "host_api_error.rs": (
+                "use axum::http::StatusCode;\n"
+                "use orbit_common::OrbitError;\n"
+                "use serde::Serialize;\n"
+                "// crate::state::HostApiErrorCode moved here\n"
+                'const NOTE: &str = "crate::api::host";\n'
+            ),
+        }, rejected=False, base=web)
+        missing = web / "host_api_error.rs"
+        missing.unlink()
+        try:
+            result = self.run_guard()
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dependency scan path missing", result.stderr)
+            self.assertIn("host_api_error.rs", result.stderr)
+            self.assertNotIn("dependency direction guard passed", result.stdout)
+        finally:
+            missing.write_text("")
+
 
 class RunnerReportingTests(unittest.TestCase):
     """Runner checks that run serially after the concurrent cases.
