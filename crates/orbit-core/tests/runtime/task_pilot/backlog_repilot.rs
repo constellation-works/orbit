@@ -9,7 +9,7 @@ use super::freshness;
 use super::source_moves::{apply_claim, prepare_claim};
 use super::*;
 
-fn bundled_routine() -> RoutineDefinition {
+fn bundled_routine(workspace: &Workspace) -> RoutineDefinition {
     let template = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/routines/task_pilot.yaml"),
     )
@@ -19,6 +19,14 @@ fn bundled_routine() -> RoutineDefinition {
     .replace("__ORBIT_BASE_BRANCH__", "main");
     let mut routine: RoutineDefinition = serde_yaml::from_str(&template).unwrap();
     routine.enabled = true;
+    // Prepare and apply reload the explicit bundled filters from the catalog.
+    let routines = workspace.runtime.base().shared_root().join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        serde_yaml::to_string(&routine).unwrap(),
+    )
+    .unwrap();
     routine
 }
 
@@ -71,7 +79,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
         let workspace = Workspace::new();
         workspace.install_pilot_job();
         let task = assessed_backlog(&workspace);
-        let routine = bundled_routine();
+        let routine = bundled_routine(&workspace);
         let now = Utc::now();
         let unchanged = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
         assert!(unchanged.batch.is_empty(), "{unchanged:?}");
@@ -181,7 +189,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         workspace.install_pilot_job();
         let task = assessed_backlog(&workspace);
         update_as(&workspace, &task, "tags", json!(["no-drain"]));
-        let routine = bundled_routine();
+        let routine = bundled_routine(&workspace);
         let now = Utc::now();
         evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
 
@@ -358,7 +366,7 @@ fn live_execution_claim_keeps_edited_backlog_settled() {
     let task = assessed_backlog(&workspace);
     edit_requirements(&workspace, &task, "description");
     let connection = hold_execution_claim(&workspace, &task);
-    let routine = bundled_routine();
+    let routine = bundled_routine(&workspace);
     for minutes in [3, 15] {
         let held = evaluate_routine(
             &workspace.runtime,
@@ -409,7 +417,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     workspace.install_pilot_job();
     let task = assessed_backlog(&workspace);
     edit_requirements(&workspace, &task, "description");
-    let routine = bundled_routine();
+    let routine = bundled_routine(&workspace);
     let now = Utc::now();
     evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let due = evaluate_routine(

@@ -142,9 +142,11 @@ impl Host<'_> {
                         withheld.insert(task.id, "human_crew".into());
                         continue;
                     }
-                    if let Some(reason) =
-                        preparation::routine_pilot_exclusion(&task, self.eligibility())
-                    {
+                    if let Some(reason) = preparation::routine_pilot_exclusion(
+                        &task,
+                        self.routine,
+                        self.eligibility(),
+                    ) {
                         withheld.insert(task.id, reason);
                         continue;
                     }

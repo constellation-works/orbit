@@ -47,7 +47,7 @@ impl Host<'_> {
                     Err(error) => return Err(error.into()),
                 };
                 if let Some(reason) =
-                    preparation::routine_pilot_exclusion(&task, self.eligibility())
+                    preparation::routine_pilot_exclusion(&task, self.routine, self.eligibility())
                 {
                     return Ok(MemberAdmission::Retire(reason));
                 }

@@ -271,7 +271,8 @@ fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
         },
     )
     .unwrap();
-    let routine = pilot_routine();
+    let mut routine = pilot_routine();
+    routine.name = "task_pilot".into();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();
@@ -329,14 +330,14 @@ fn discover(workspace: &Workspace) -> Value {
     )
 }
 
-fn discover_as_routine(workspace: &Workspace) -> Value {
+fn discover_as_task_pilot(workspace: &Workspace) -> Value {
     let run = workspace
         .jobs
         .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     state.trigger = Some(orbit_types::workflow::JobRunTrigger::routine(
-        "fixture-pilot",
+        "task_pilot",
         "2026-12-01T00:00:00Z",
     ));
     orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state).unwrap();
@@ -368,7 +369,7 @@ fn stale_scoped_no_diff_task_is_excluded_while_eligible_stale_task_is_selected()
     edit_description_and_tags(&workspace, &eligible.id, &[]);
     // Routine discovery skips the `no-diff-expected` task as `no_diff_task`,
     // while non-routine discovery selects both stale tasks.
-    let routine_discovered = discover_as_routine(&workspace);
+    let routine_discovered = discover_as_task_pilot(&workspace);
     assert_eq!(
         routine_discovered["task_ids"],
         json!([eligible.id]),

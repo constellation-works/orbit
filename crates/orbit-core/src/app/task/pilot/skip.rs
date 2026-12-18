@@ -143,8 +143,14 @@ pub(crate) fn no_pilot_tag(tags: &[String]) -> Option<&str> {
 /// prior pilot hold or warning no longer stalls execution, while manual and
 /// other non-routine requests may still pilot them.
 pub(crate) fn is_no_diff_task(tags: &[String]) -> bool {
+    no_diff_tag(tags).is_some()
+}
+
+/// Preserve the actual tag spelling in routine diagnostics.
+pub(crate) fn no_diff_tag(tags: &[String]) -> Option<&str> {
     tags.iter()
-        .any(|tag| NO_DIFF_PILOT_TAGS.contains(&tag.as_str()))
+        .map(String::as_str)
+        .find(|tag| NO_DIFF_PILOT_TAGS.contains(tag))
 }
 
 /// Whether `tags` carry the operator's pilot skip.

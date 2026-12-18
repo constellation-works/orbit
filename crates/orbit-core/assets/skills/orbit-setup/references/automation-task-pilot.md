@@ -7,8 +7,10 @@
 ## Tuning which tasks task-pilot prepares
 
 The seeded `task_pilot.yaml` has an optional `eligibility` block under
-`trigger.state`. Every key is optional; seeded values are the defaults, and a
-definition without the block behaves identically:
+`trigger.state`. Every key is optional. The seeded example spells out the
+tags the named `task_pilot` routine skips even when the block is absent.
+Other preparation routines exclude only `no-pilot` by default. They can
+list either no-diff tag explicitly in `exclude_tags`.
 
 ```yaml
 trigger:

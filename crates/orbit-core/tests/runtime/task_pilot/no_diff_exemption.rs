@@ -367,7 +367,8 @@ fn blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure(
 /// `no-diff-expected`, its alias `no-diff-needed`, and `no-pilot` unless forced.
 fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    let routine = pilot_routine();
+    let mut routine = pilot_routine();
+    routine.name = "task_pilot".into();
     for exempt in ["none", "no-diff-expected", "no-diff-needed", "no-pilot"] {
         let workspace = Workspace::new();
         workspace.install_pilot_job();
@@ -411,6 +412,18 @@ fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
     // still excludes `no-diff-expected` / `no-diff-needed` unless forced.
     for exempt in ROUTINE_SKIP_TAGS {
         let workspace = Workspace::new();
+        let task = workspace.task("tagged after admission");
+        evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+        let attempt = workspace.admitted_batch_for(&routine.name, &[&task], 2);
+        tag(&workspace, &task, exempt);
+        let claimed = super::source_moves::prepare_claim(&workspace, &attempt);
+        assert_eq!(claimed["task_ids"], json!([]), "{exempt}: {claimed}");
+        assert_eq!(
+            claimed["excluded_by_reason"]["no_diff_task"], 1,
+            "{claimed}"
+        );
+
+        let workspace = Workspace::new();
         let task = workspace.task("routine downstream exclusion");
         tag(&workspace, &task, exempt);
 
@@ -419,10 +432,7 @@ fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
             .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
             .unwrap();
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
-        state.trigger = Some(JobRunTrigger::routine(
-            "fixture-pilot",
-            "2026-12-01T00:00:00Z",
-        ));
+        state.trigger = Some(JobRunTrigger::routine("task_pilot", "2026-12-01T00:00:00Z"));
         orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state)
             .unwrap();
 
@@ -450,6 +460,70 @@ fn task_pilot_routine_skips_tagged_tasks_and_downstream_preparation() {
 
         let forced = prepare_explicit(&workspace, &task, Some(&run.run_id), true);
         assert_eq!(forced["task_ids"], json!([task.id]), "{exempt}: {forced}");
+    }
+}
+
+/// A preparation claim identifies its own routine even without a stored trigger.
+fn unrelated_routine_respects_only_its_own_no_diff_filters() {
+    for exempt in NO_DIFF_TAGS {
+        let workspace = Workspace::new();
+        let task = workspace.task("unrelated state pilot");
+        tag(&workspace, &task, exempt);
+        let now = Utc::now();
+        let mut routine = pilot_routine();
+        let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        assert!(
+            observed
+                .state
+                .unwrap()
+                .members
+                .unwrap()
+                .pending
+                .contains_key(&task.id)
+        );
+        let attempt = workspace.admitted_batch(&[&task], 2);
+        let prepared = super::source_moves::prepare_claim(&workspace, &attempt);
+        assert_eq!(
+            prepared["task_ids"],
+            json!([task.id]),
+            "{exempt}: {prepared}"
+        );
+
+        let workspace = Workspace::new();
+        let task = workspace.task("custom state filter");
+        tag(&workspace, &task, exempt);
+        let eligibility = &mut routine.trigger.state.as_mut().unwrap().eligibility;
+        eligibility.exclude_tags = vec![exempt.into()];
+        let filtered = evaluate_routine(&workspace.runtime, &routine, true, now).unwrap();
+        let members = filtered.state.unwrap().members.unwrap();
+        assert_eq!(
+            members.withheld[&task.id],
+            format!("excluded_tag: {exempt}")
+        );
+        assert!(!members.pending.contains_key(&task.id));
+
+        for trigger in [
+            JobRunTrigger::routine("fixture-pilot", "2026-12-01T00:00:00Z"),
+            JobRunTrigger::state_routine("fixture-pilot", "host/ws/routine/fixture-pilot"),
+        ] {
+            let workspace = Workspace::new();
+            let task = workspace.task("unrelated downstream pilot");
+            tag(&workspace, &task, exempt);
+            let run = workspace
+                .jobs
+                .insert_job_run("task_pilot_pipeline", 1, now, None, None)
+                .unwrap();
+            let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
+            state.trigger = Some(trigger);
+            orbit_core::app::run::write_run_state(workspace.runtime.stored(), &run.run_id, &state)
+                .unwrap();
+            let selected = prepare_explicit(&workspace, &task, Some(&run.run_id), false);
+            assert_eq!(
+                selected["task_ids"],
+                json!([task.id]),
+                "{exempt}: {selected}"
+            );
+        }
     }
 }
 
@@ -936,6 +1010,7 @@ crate::scenario_table!(
     no_diff_exemption_scenarios,
     blocked_no_diff_decision_repilot_submits_once_and_handles_replay_and_failure,
     task_pilot_routine_skips_tagged_tasks_and_downstream_preparation,
+    unrelated_routine_respects_only_its_own_no_diff_filters,
     non_routine_triggers_pilot_no_diff_tasks_through_actual_selection,
     independent_protections_and_mixed_tags_hold,
     gaining_a_no_diff_tag_clears_the_pilot_hold_and_warning

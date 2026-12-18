@@ -93,7 +93,7 @@ pub(super) struct Prep<'a> {
     pub(super) explicit_task_ids: Vec<String>,
     pub(super) recheck_request: RecheckRequest,
     pub(super) force_no_diff: bool,
-    pub(super) routine_triggered: bool,
+    pub(super) task_pilot_routine: bool,
     pub(super) run_id: Option<&'a str>,
     pub(super) active_preparations: BTreeMap<String, BTreeSet<String>>,
     pub(super) ship_mode: ShipMode,
@@ -160,12 +160,16 @@ impl<'a> Prep<'a> {
         // or scheduled routine run) skips `no-diff-expected` / `no-diff-needed`
         // automatically. Manual CLI, dashboard, MCP, decision and child runs keep
         // assessing them when asked; `no-pilot` still skips every unforced run.
-        let routine_triggered = claim
-            .as_ref()
-            .is_some_and(|claim| claim.kind == StateTriggerKind::PreparationEligible)
-            || run_trigger.as_ref().is_some_and(|trigger| {
-                trigger.kind == JobRunTriggerKind::Routine && trigger.fire_id.is_none()
-            });
+        let task_pilot_routine = match &claim {
+            Some(claim) => {
+                claim.kind == StateTriggerKind::PreparationEligible
+                    && claim.consumer.ends_with("/routine/task_pilot")
+            }
+            None => run_trigger.as_ref().is_some_and(|trigger| {
+                trigger.kind == JobRunTriggerKind::Routine
+                    && trigger.routine.as_deref() == Some("task_pilot")
+            }),
+        };
         let mut active_preparations = crate::app::port::TaskAutomation(runtime)
             .pilot_preparation_holders()
             .map_err(fail)?;
@@ -208,7 +212,7 @@ impl<'a> Prep<'a> {
             explicit_task_ids,
             recheck_request,
             force_no_diff,
-            routine_triggered,
+            task_pilot_routine,
             run_id,
             active_preparations,
             // Shared with delivery admission: the workspace's own ship mode
@@ -223,7 +227,7 @@ impl<'a> Prep<'a> {
     }
 
     pub(super) fn exclude_no_diff(&self) -> bool {
-        self.routine_triggered && !self.force_no_diff
+        self.task_pilot_routine && !self.force_no_diff
     }
 
     pub(super) fn exclude_no_pilot(&self) -> bool {

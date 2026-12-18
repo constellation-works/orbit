@@ -139,7 +139,9 @@ impl FootprintPilots {
         self.routines
             .iter()
             .filter(|routine| routine.enabled && routine.owned_here)
-            .filter(|routine| routine_pilot_exclusion(task, &routine.eligibility).is_none())
+            .filter(|routine| {
+                routine_pilot_exclusion(task, &routine.name, &routine.eligibility).is_none()
+            })
             .map(|routine| task.updated_at + routine.wait)
             .max()
     }
@@ -149,8 +151,17 @@ impl FootprintPilots {
 /// This filter sits outside freshness so it does not invalidate pilot evidence.
 pub(crate) fn routine_pilot_exclusion(
     task: &Task,
+    routine: &str,
     eligibility: &PreparationEligibility,
 ) -> Option<String> {
+    if task::pilot::skips_pilot(&task.tags) {
+        return Some("excluded_tag: no-pilot".into());
+    }
+    if routine == "task_pilot"
+        && let Some(tag) = task::pilot::no_diff_tag(&task.tags)
+    {
+        return Some(format!("excluded_tag: {tag}"));
+    }
     if !preparation::eligible(task, eligibility) {
         return Some(
             eligibility
