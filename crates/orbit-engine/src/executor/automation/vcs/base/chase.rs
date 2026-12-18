@@ -84,6 +84,7 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
     bases.insert(base_sha.to_string());
     if bases.len() - 1 > MAX_BASE_CHASES {
         return Err(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::BaseChaseExhausted,
             message: format!(
                 "base_chase_exhausted: '{base_ref}' advanced to '{base_sha}' after step \

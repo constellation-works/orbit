@@ -123,7 +123,12 @@ impl OrbitError {
                 message: format!("{message}{suffix}"),
                 payload,
             },
-            Self::DeliveryRefused { refusal, message } => Self::DeliveryRefused {
+            Self::DeliveryRefused {
+                cause,
+                refusal,
+                message,
+            } => Self::DeliveryRefused {
+                cause,
                 refusal,
                 message: format!("{message}{suffix}"),
             },

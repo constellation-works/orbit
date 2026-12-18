@@ -85,6 +85,7 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
         }
         Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
             OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message: forge_observation_hold_message(&error.to_string()),
             }
@@ -118,6 +119,7 @@ pub(super) fn checked_required_check_observation_failure<H: RunLifecycle + ?Size
         return error;
     }
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::CheckEvidenceInconclusive,
         message: error.to_string(),
     }

@@ -374,7 +374,7 @@ fn owner_recheck_types_a_task_scope_change_after_the_evidence_as_stale() {
     assert!(
         matches!(
             &error,
-            OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message }
+            OrbitError::DeliveryRefused { refusal: DeliveryRefusal::EvidenceStale, message, .. }
                 if message.contains("already_landed_unverified")
                     && message.contains("scope.relations")
         ),

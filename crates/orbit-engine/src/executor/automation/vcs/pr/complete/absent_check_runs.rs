@@ -138,6 +138,7 @@ impl AbsentCheckRuns {
             .map(|outcome| format!(" ({outcome})"))
             .unwrap_or_default();
         OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::CheckRunsAbsent,
             message: format!(
                 "pr_complete: pull request #{pr} head {head} has no workflow run and no run of \

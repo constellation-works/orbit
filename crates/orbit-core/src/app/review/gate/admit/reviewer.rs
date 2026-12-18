@@ -232,6 +232,7 @@ pub(super) fn preflight_budget(
         && ledger.remaining_at(Utc::now()).seconds == 0
     {
         return Err(OrbitError::DeliveryRefused {
+            cause: None,
             refusal: DeliveryRefusal::ReviewBudgetExhausted,
             message: format!(
                 "review_budget_exhausted: review_minutes_exhausted for lineage '{lineage}'; {}",

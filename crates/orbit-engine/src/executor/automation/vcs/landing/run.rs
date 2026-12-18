@@ -221,6 +221,7 @@ fn hold_unloaded_context(handoff_id: &str, passes: u32, error: OrbitError) -> Or
          holding the run"
     );
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::ForgeObservationUnavailable,
         message: format!(
             "handoff_land: handoff {handoff_id} could not be landed{tries}: {detail}; the \
@@ -407,6 +408,7 @@ pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
                 "handoff_land: the held run's stop could not be recorded; holding without it"
             );
             OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::ForgeObservationUnavailable,
                 message: format!(
                     "handoff_land: {held}; the owner's task store stayed locked while \

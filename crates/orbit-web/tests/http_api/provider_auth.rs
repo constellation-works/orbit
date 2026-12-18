@@ -445,6 +445,7 @@ fn save_failed(
     run.run_id = run_id.into();
     fixture.save_run(&run);
     let step = JobRunStep {
+        held_cause: None,
         lock_wait_ms: None,
         step_index: 0,
         target_type: JobTargetType::Activity,

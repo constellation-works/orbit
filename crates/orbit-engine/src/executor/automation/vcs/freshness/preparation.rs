@@ -53,6 +53,7 @@ fn preparation(input: &Value) -> Option<&Value> {
 
 fn exhausted(reason: impl std::fmt::Display) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::BaseChaseExhausted,
         message: format!(
             "base_chase_exhausted: {reason}; the candidate is preserved for a later delivery"

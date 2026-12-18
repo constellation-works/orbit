@@ -158,12 +158,14 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 )))
             }
             PrMergeState::Closed => Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::PullRequestClosed,
                 message: format!(
                     "pr_complete: pull request #{pr_number} was closed without being merged; the task stays in review"
                 ),
             }),
             PrMergeState::Contradictory(reason) => Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::EvidenceStale,
                 message: format!(
                     "delivery_evidence_stale: pull request #{pr_number} reports a contradictory merge state ({reason}); completion needs an unambiguous merged state, so the task stays in review"

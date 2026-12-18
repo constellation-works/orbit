@@ -250,6 +250,7 @@ pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
             );
             return Err(if action == "pr_complete" {
                 OrbitError::DeliveryRefused {
+                    cause: None,
                     refusal: DeliveryRefusal::TaskNotPromotable,
                     message,
                 }

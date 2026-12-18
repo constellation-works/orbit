@@ -880,7 +880,7 @@ impl PipelineWorkerSupervisor {
             run,
             started_at,
             finished_at,
-            error_code,
+            (error_code, None),
             message,
             state,
         )

@@ -98,6 +98,7 @@ pub(super) fn delivery_execution_records(
             records.insert(
                 step_id.clone(),
                 JobRunStep {
+                    held_cause: None,
                     lock_wait_ms: None,
                     step_index: step.index,
                     target_type: JobTargetType::Activity,

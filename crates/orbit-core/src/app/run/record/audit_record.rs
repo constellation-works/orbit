@@ -38,6 +38,7 @@ pub(crate) trait SupervisedRuns: Send + Sync {
         &self,
         run_id: &str,
         params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError>;
 }
 
@@ -54,8 +55,9 @@ impl SupervisedRuns for JobRuns {
         &self,
         run_id: &str,
         params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError> {
-        JobRuns::complete_job_run_step(self, run_id, params)
+        JobRuns::complete_job_run_step_with_cause(self, run_id, params, held_cause)
     }
 }
 
@@ -88,7 +90,7 @@ pub(crate) fn record_pipeline_diagnostic_step(
         run,
         started_at,
         finished_at,
-        error_code,
+        (error_code, None),
         message,
         state,
     )
@@ -232,7 +234,7 @@ pub(crate) fn diagnostic_step(
     run: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
-    error_code: Option<&str>,
+    diagnostic: (Option<&str>, Option<orbit_types::workflow::HeldStepCause>),
     message: &str,
     state: JobRunState,
 ) -> Result<(), OrbitError> {
@@ -252,7 +254,7 @@ pub(crate) fn diagnostic_step(
         &current,
         started_at,
         finished_at,
-        error_code,
+        diagnostic,
         message,
         state,
     )
@@ -286,7 +288,7 @@ pub(crate) fn watchdog_diagnostic_step(
         &current,
         started_at,
         finished_at,
-        error_code,
+        (error_code, None),
         message,
         state,
     )
@@ -297,7 +299,7 @@ fn write_diagnostic_step(
     current: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
-    error_code: Option<&str>,
+    diagnostic: (Option<&str>, Option<orbit_types::workflow::HeldStepCause>),
     message: &str,
     state: JobRunState,
 ) -> Result<(), OrbitError> {
@@ -314,6 +316,7 @@ fn write_diagnostic_step(
             .num_milliseconds()
             .max(0) as u64,
     );
+    let (error_code, held_cause) = diagnostic;
     let params = JobRunStepParams {
         lock_wait_ms: None,
         step_index,
@@ -328,6 +331,6 @@ fn write_diagnostic_step(
         error_code: error_code.map(str::to_string),
         error_message: Some(message.to_string()),
     };
-    let _ = runs.complete_job_run_step(&current.run_id, &params)?;
+    let _ = runs.complete_job_run_step(&current.run_id, &params, held_cause)?;
     Ok(())
 }

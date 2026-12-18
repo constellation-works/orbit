@@ -882,6 +882,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0113".to_string(),
                 "audit_plugin_binding".to_string()
             ),
+            (
+                "migration.v0114".to_string(),
+                "job_run_step_held_cause".to_string()
+            ),
         ]
     );
 }

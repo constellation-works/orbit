@@ -118,6 +118,7 @@ fn stale_base_refusal(
     reason: &str,
 ) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::StaleBranch,
         message: format!(
             "worktree setup refusing stale base: owner checkout '{}' holds '{branch}' at {owner}, and origin/{branch} is at {origin}; the checkout {reason}. Left it untouched for operator inspection. Reconcile the checkout with origin, then retry.",
@@ -130,6 +131,7 @@ fn stale_base_refusal(
 /// the operator at an unrelated one, so the refusal names the branch itself.
 fn unattached_stale_base_refusal(branch: &str, owner: &str, origin: &str) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::StaleBranch,
         message: format!(
             "worktree setup refusing stale base: no checkout holds '{branch}', which is at {owner}, and origin/{branch} is at {origin}; the branch has diverged from origin, so it was not moved. Left it untouched for operator inspection. Reconcile '{branch}' with origin/{branch}, then retry."

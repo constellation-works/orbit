@@ -90,6 +90,7 @@ pub(in crate::executor::automation) fn setup_worktree<
         base_sync_mode,
     ) {
         Err(OrbitError::DeliveryRefused {
+            cause,
             refusal: DeliveryRefusal::OriginUnavailable,
             message,
         }) => {
@@ -99,6 +100,7 @@ pub(in crate::executor::automation) fn setup_worktree<
                 .collect::<Result<Vec<_>, _>>()?;
             if tasks.iter().all(|task| task.status == TaskStatus::Backlog) {
                 return Err(OrbitError::DeliveryRefused {
+                    cause,
                     refusal: DeliveryRefusal::OriginUnavailable,
                     message,
                 });
@@ -171,6 +173,7 @@ pub(in crate::executor::automation) fn setup_worktree<
                     .all(|task| task.status == TaskStatus::Backlog) =>
             {
                 return Err(OrbitError::DeliveryRefused {
+                    cause: None,
                     refusal: DeliveryRefusal::DependencyNotDelivered,
                     message: error.to_string(),
                 });
@@ -635,6 +638,7 @@ fn refuse_stale_branch(
         return Ok(());
     }
     Err(OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::StaleBranch,
         message: format!(
             "worktree setup refusing stale branch '{branch}' at tip {tip}; requested base {base}. \

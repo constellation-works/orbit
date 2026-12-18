@@ -104,6 +104,7 @@ fn worktree_setup_requires_owned_dependency_delivery_beneath_fixes_quotes() {
                 let Err(OrbitError::DeliveryRefused {
                     refusal: DeliveryRefusal::DependencyNotDelivered,
                     message,
+                    ..
                 }) = refused
                 else {
                     panic!("{case}: quote-only base must hold dependency admission: {refused:?}");
@@ -234,6 +235,7 @@ fn worktree_setup_refuses_prose_dependency_mentions_and_accepts_delivery_markers
                     let Err(OrbitError::DeliveryRefused {
                         refusal: DeliveryRefusal::DependencyNotDelivered,
                         message,
+                        ..
                     }) = outcome
                     else {
                         panic!(
@@ -305,7 +307,10 @@ fn worktree_setup_holds_backlog_but_fails_in_progress_on_undelivered_dependency(
                 let outcome = action(&host, "worktree_setup", &input);
                 match status {
                     TaskStatus::Backlog => {
-                        let Err(OrbitError::DeliveryRefused { refusal, message }) = outcome else {
+                        let Err(OrbitError::DeliveryRefused {
+                            refusal, message, ..
+                        }) = outcome
+                        else {
                             panic!("{case}: a backlog task must be held: {outcome:?}");
                         };
                         assert_eq!(refusal, DeliveryRefusal::DependencyNotDelivered);

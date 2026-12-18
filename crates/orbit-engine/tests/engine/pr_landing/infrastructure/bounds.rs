@@ -537,6 +537,7 @@ fn deadline_arriving_during_read_holds_instead_of_failing_the_read() {
                         orbit_common::OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                             message,
+                            ..
                         } if message.contains("completion deadline expired")
                             && !message.contains("process timed out")
                     ),
@@ -596,6 +597,7 @@ fn deadline_arriving_during_job_log_read_holds_instead_of_failing_the_read() {
                         orbit_common::OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                             message,
+                            ..
                         } if message.contains("completion deadline expired")
                             && !message.contains("process timed out")
                     ),
@@ -747,6 +749,7 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                                 orbit_common::OrbitError::DeliveryRefused {
                                     refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                                     message,
+                                    ..
                                 } if message.contains("auto_fix_stopped")
                             ),
                             "{case}: expected typed infrastructure deadline hold with stop diagnostic, got {error}; reads={:?}",
@@ -964,6 +967,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                     Err(orbit_common::OrbitError::DeliveryRefused {
                         refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                         message,
+                        ..
                     }) if message.contains("its required checks could not be read")
                         && message.contains("error connecting to api.github.com")
                 ),
@@ -977,6 +981,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                     Err(orbit_common::OrbitError::DeliveryRefused {
                         refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
                         message,
+                        ..
                     }) if message.contains("auto_fix_stopped")
                 ),
                 "a read refused before starting after expiry must remain a typed hold: {result:?}"

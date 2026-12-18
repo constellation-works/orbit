@@ -180,6 +180,7 @@ fn error(reason: &str) -> OrbitError {
 
 fn expired() -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::CompletionBudgetExpired,
         message: "workflow prerequisite evidence is unavailable (completion deadline expired)"
             .to_string(),

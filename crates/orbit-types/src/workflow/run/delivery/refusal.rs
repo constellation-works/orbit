@@ -2,6 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Why an auto-fix attempt left a delivery step held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldStepCause {
+    /// Auto-fix stopped before another repair could be admitted.
+    AutoFixStopped,
+    /// Recovery ran but did not repair the failing head.
+    UnrepairedCheckRepair,
+}
+
 /// A deliberate delivery refusal that parks a run. Only the raising boundary
 /// assigns these values; diagnostic text alone never establishes a hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

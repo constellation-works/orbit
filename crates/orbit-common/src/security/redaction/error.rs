@@ -251,7 +251,12 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             message: redact(&message),
             payload: redact_json_with(payload, redact),
         },
-        OrbitError::DeliveryRefused { refusal, message } => OrbitError::DeliveryRefused {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => OrbitError::DeliveryRefused {
+            cause,
             refusal,
             message: redact(&message),
         },

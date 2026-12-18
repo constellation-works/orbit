@@ -217,6 +217,7 @@ pub(crate) fn offer_completion_wait(
         Ok(offer.merge_pending)
     })
     .map_err(|error: OrbitError| OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::RequirementsUnsatisfied,
         message: format!(
             "could not withdraw the manual landing offer; inspect the running landing: {error}"

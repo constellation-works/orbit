@@ -380,6 +380,7 @@ fn check_repair_route(
 fn hold_absent_check_repair(failure: StepFailure) -> Result<StepOutcome, DispatchError> {
     let diagnostic = failure.diagnostic();
     Err(DispatchError::DeliveryRefused {
+        cause: None,
         action: check_repair_hold_action(&failure),
         refusal: orbit_types::workflow::DeliveryRefusal::CheckRepairActivityAbsent,
         message: format!(
@@ -401,7 +402,9 @@ fn hold_absent_check_repair(failure: StepFailure) -> Result<StepOutcome, Dispatc
 /// the original handoff, with its attempt counter, stays in the message.
 fn hold_unrepaired_check_repair(failure: StepFailure) -> Result<StepOutcome, DispatchError> {
     let diagnostic = failure.diagnostic();
+    let held_cause = orbit_types::workflow::HeldStepCause::UnrepairedCheckRepair;
     Err(DispatchError::DeliveryRefused {
+        cause: Some(held_cause),
         action: check_repair_hold_action(&failure),
         refusal: orbit_types::workflow::DeliveryRefusal::RepairDispatched,
         message: format!(
@@ -497,10 +500,12 @@ fn post_recovery_attempt(
         }
         Err(error @ DispatchError::RunTerminal { .. }) => PostRecovery::Settled(Err(error)),
         Err(DispatchError::DeliveryRefused {
+            cause,
             action,
             refusal,
             message,
         }) => PostRecovery::Settled(Err(DispatchError::DeliveryRefused {
+            cause,
             action,
             refusal,
             message: format!("{message}; original error before recovery: {original}"),

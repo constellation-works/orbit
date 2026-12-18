@@ -24,7 +24,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{DeliveryRefusal, JobRun, JobRunState};
+use orbit_types::workflow::{DeliveryRefusal, HeldStepCause, JobRun, JobRunState};
 use std::time::Duration;
 
 use super::ledger::out_of_run_starts;
@@ -36,9 +36,6 @@ pub(super) const HELD_HANDBACK_CEILING: usize = 3;
 /// The wait after a held leaf ended before its first hand-back; each earlier
 /// hand-back of the same pull request for the same hold code doubles it.
 pub(super) const HELD_BACKOFF_BASE: Duration = Duration::from_secs(300);
-
-/// The diagnostic prefix an auto-fix stop carries inside its hold message.
-const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
 
 /// The delivery refusals a fresh forge read can clear, so completion is
 /// handed the pull request again. Each other refusal names its own next step
@@ -139,68 +136,47 @@ pub(super) fn held_handbacks(
         .count()
 }
 
-/// A run held by an auto-fix stop that no hand-back hold covers, which can be
-/// reconsidered once checks turn green [ORB-27221].
-///
-/// `hold_auto_fix_stop` gives a stop its typed refusal and keeps the
-/// `auto_fix_stopped: ...` diagnostic inside the step's message, so a stored
-/// hold is that typed code (never `auto_fix_stopped` itself) with the text in
-/// `error_message`. A stop whose typed refusal [`handed_back_hold`] already
-/// covers is handed back under that code instead. Base-chase exhaustion keeps
-/// its own recovery path even when its diagnostic carries the stop prefix.
+/// Prefer the producer's decision even if the diagnostic mentions another hold.
+fn held_cause(run: &JobRun) -> Option<HeldStepCause> {
+    let step = run.steps.last()?;
+    step.held_cause
+        .or_else(|| legacy_held_cause(step.error_message.as_deref()?))
+}
+
+/// Older steps only recorded the handoff in their diagnostic. A marker in
+/// the original error appended after recovery belongs to the earlier attempt.
+fn legacy_held_cause(message: &str) -> Option<HeldStepCause> {
+    const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
+    if message.contains(AUTO_FIX_STOP_DIAGNOSTIC) {
+        return Some(HeldStepCause::AutoFixStopped);
+    }
+    (orbit_types::workflow::is_pr_auto_fix_check_repair(message)
+        && message
+            .split_once(orbit_types::workflow::PR_AUTO_FIX_CHECK_REPAIR_MARKER)
+            .is_some_and(|(prefix, _)| !prefix.contains("; original error before recovery:")))
+    .then_some(HeldStepCause::UnrepairedCheckRepair)
+}
+
+/// Reconsider a stopped auto-fix once checks turn green. Base chase and
+/// hand-back holds have their own recovery paths.
 pub(crate) fn auto_fix_stopped(run: &JobRun) -> bool {
     let Some(refusal) = held_refusal(run) else {
         return false;
     };
     refusal != DeliveryRefusal::BaseChaseExhausted
         && !handed_back_hold(refusal)
-        && run
-            .steps
-            .last()
-            .and_then(|step| step.error_message.as_deref())
-            .is_some_and(|message| message.contains(AUTO_FIX_STOP_DIAGNOSTIC))
+        && held_cause(run) == Some(HeldStepCause::AutoFixStopped)
 }
 
-/// A leaf held on a stale required-checks answer: the typed refusal is
-/// [`DeliveryRefusal::CheckEvidenceInconclusive`] with the `auto_fix_stopped:`
-/// diagnostic from the stale-rollup stop [ORB-28510]. Unlike a generic
-/// inconclusive-evidence hold, it owns a published head: an unowned
-/// replacement head on the same pull-request branch is never repaired, while
-/// a matching-head blocker still reaches the repair ledger and an
-/// Orbit-audited clean base refresh of that head remains eligible [ORB-28519].
+/// A stale required-checks answer stopped auto-fix on a published head.
 pub(crate) fn stale_check_answer_hold(run: &JobRun) -> bool {
-    if held_refusal(run) != Some(DeliveryRefusal::CheckEvidenceInconclusive) {
-        return false;
-    }
-    run.steps
-        .last()
-        .and_then(|step| step.error_message.as_deref())
-        .is_some_and(|message| message.contains(AUTO_FIX_STOP_DIAGNOSTIC))
+    held_refusal(run) == Some(DeliveryRefusal::CheckEvidenceInconclusive)
+        && held_cause(run) == Some(HeldStepCause::AutoFixStopped)
 }
 
-/// A run held because an admitted check repair's `step_failure_recovery` ran
-/// and did not repair or publish a new head (`hold_unrepaired_check_repair`).
-///
-/// Its typed refusal is [`DeliveryRefusal::RepairDispatched`] with the
-/// `pr_auto_fix_check_repair:` handoff diagnostic in `error_message` and
-/// neither an `auto_fix_stopped:` prefix nor a `; original error before
-/// recovery:` wrapper (which marks a post-recovery `pr_complete` hold such as
-/// a spent or failed no-edit rerun). The pull request's unspent auto-fix
-/// budget remains usable on a later run.
+/// Recovery ran without repairing the head. Unspent auto-fix budget
+/// remains available on a later run.
 pub(crate) fn unrepaired_check_repair(run: &JobRun) -> bool {
-    if held_refusal(run) != Some(DeliveryRefusal::RepairDispatched) {
-        return false;
-    }
-    run.steps
-        .last()
-        .and_then(|step| step.error_message.as_deref())
-        .is_some_and(|message| {
-            !message.contains(AUTO_FIX_STOP_DIAGNOSTIC)
-                && orbit_types::workflow::is_pr_auto_fix_check_repair(message)
-                && message
-                    .split_once(orbit_types::workflow::PR_AUTO_FIX_CHECK_REPAIR_MARKER)
-                    .is_some_and(|(prefix, _)| {
-                        !prefix.contains("; original error before recovery:")
-                    })
-        })
+    held_refusal(run) == Some(DeliveryRefusal::RepairDispatched)
+        && held_cause(run) == Some(HeldStepCause::UnrepairedCheckRepair)
 }

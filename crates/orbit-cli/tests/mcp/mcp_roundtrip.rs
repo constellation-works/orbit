@@ -2400,6 +2400,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
                     &workspace_id,
                     run_id,
                     &JobRunStep {
+                        held_cause: None,
                         lock_wait_ms: None,
                         step_index: index,
                         target_type: JobTargetType::Activity,

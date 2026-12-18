@@ -450,6 +450,7 @@ fn origin_probe_confirms_transport_failure(
 
 fn origin_unavailable_refusal(error: impl std::fmt::Display) -> OrbitError {
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: orbit_types::workflow::DeliveryRefusal::OriginUnavailable,
         message: format!("origin transport was unavailable during worktree setup: {error}"),
     }

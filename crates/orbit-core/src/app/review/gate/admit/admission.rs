@@ -144,6 +144,7 @@ pub(super) fn admit(
         ReviewReservation::Resumed { attempt } => (attempt, true),
         ReviewReservation::Exhausted { reason, consumed } => {
             return Err(OrbitError::DeliveryRefused {
+                cause: None,
                 refusal: DeliveryRefusal::ReviewBudgetExhausted,
                 message: format!(
                     "review_budget_exhausted: {reason} for candidate {} in lineage '{lineage_key}' \

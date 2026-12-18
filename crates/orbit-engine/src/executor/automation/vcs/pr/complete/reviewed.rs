@@ -21,6 +21,7 @@ pub(super) fn merge_wait_timeout(
         .unwrap_or_default();
     let unreported = unreported.timeout_note();
     OrbitError::DeliveryRefused {
+        cause: None,
         refusal: DeliveryRefusal::CompletionBudgetExpired,
         message: format!(
             "pr_complete: timed out after {waited_seconds}s waiting for pull request \

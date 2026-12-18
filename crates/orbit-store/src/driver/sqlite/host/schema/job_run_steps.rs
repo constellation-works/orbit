@@ -4,6 +4,11 @@ use rusqlite::Connection;
 
 use super::introspect::{add_column_if_missing, table_has_column};
 
+/// Older steps retain NULL and use the legacy diagnostic classifier.
+pub(super) fn apply_job_run_step_held_cause(conn: &Connection) -> Result<(), OrbitError> {
+    add_column_if_missing(conn, "job_run_steps", "held_cause", "TEXT")
+}
+
 /// Add optional timing without inventing observations for historical steps.
 /// Idempotent: a rewound ledger replays this over a table that already has it.
 pub(super) fn apply_job_run_step_lock_wait(conn: &Connection) -> Result<(), OrbitError> {

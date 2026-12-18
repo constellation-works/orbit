@@ -1483,6 +1483,7 @@ pub(super) fn run_step(
     state: JobRunState,
 ) -> JobRunStep {
     JobRunStep {
+        held_cause: None,
         lock_wait_ms: None,
         step_index: 0,
         target_type,

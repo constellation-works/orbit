@@ -66,8 +66,10 @@ impl SupervisedRuns for ReadFaultStore {
         &self,
         run_id: &str,
         params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
     ) -> Result<bool, OrbitError> {
-        self.inner.complete_job_run_step(run_id, params)
+        self.inner
+            .complete_job_run_step_with_cause(run_id, params, held_cause)
     }
 }
 

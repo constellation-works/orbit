@@ -966,6 +966,7 @@ fn post_recovery_completion_core_quota_holds() {
         action,
         refusal,
         message,
+        ..
     }) = &run.outcome
     else {
         panic!("quota refusal must hold the run: {:?}", run.outcome);

@@ -1025,6 +1025,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: audit_events::apply_audit_plugin_binding,
     },
+    Migration {
+        version: 114,
+        name: "job_run_step_held_cause",
+        compat: MigrationCompatibility::Additive,
+        apply: job_run_steps::apply_job_run_step_held_cause,
+    },
 ];
 
 #[cfg(test)]

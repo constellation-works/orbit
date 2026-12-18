@@ -367,6 +367,7 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
                         OrbitError::DeliveryRefused {
                             refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                             message,
+                            ..
                         } if message.contains("TLS handshake timeout")
                     ),
                     "in-invocation conflict refresh followed by TLS error must hold: {err}"

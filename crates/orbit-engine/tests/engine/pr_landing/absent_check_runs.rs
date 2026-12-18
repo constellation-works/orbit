@@ -52,7 +52,9 @@ fn a_head_without_any_required_check_run_is_retriggered_once_then_held() {
             let error =
                 complete_with_logical_clock(&host, &input).expect_err("absent checks never merge");
             match &error {
-                OrbitError::DeliveryRefused { refusal, message } => {
+                OrbitError::DeliveryRefused {
+                    refusal, message, ..
+                } => {
                     assert_eq!(*refusal, DeliveryRefusal::CheckRunsAbsent, "{message}");
                     assert!(message.contains("#42"), "{message}");
                     assert!(message.contains(&fx.candidate), "{message}");
@@ -140,7 +142,9 @@ fn a_queued_or_in_progress_workflow_with_no_check_runs_waits_out_the_budget() {
                 let error = complete_with_logical_clock(&host, &input)
                     .expect_err("a workflow still waiting for a runner does not merge");
                 match &error {
-                    OrbitError::DeliveryRefused { refusal, message } => {
+                    OrbitError::DeliveryRefused {
+                        refusal, message, ..
+                    } => {
                         assert_eq!(
                             *refusal,
                             DeliveryRefusal::CompletionBudgetExpired,

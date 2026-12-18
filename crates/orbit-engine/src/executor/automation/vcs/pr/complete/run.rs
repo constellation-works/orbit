@@ -110,6 +110,7 @@ where
             };
             if !ready {
                 return Err(OrbitError::DeliveryRefused {
+                    cause: None,
                     refusal: DeliveryRefusal::RequirementsUnsatisfied,
                     message: format!(
                         "`{SECURITY_STATE_REVIEW_TAG}` requires a passing review of this exact candidate before landing"

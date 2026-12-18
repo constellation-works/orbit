@@ -324,15 +324,19 @@ pub(crate) fn finalize_v2_pipeline_run(
                     .then_some("protocol_skew")
                     .or_else(|| typed_code.as_ref().map(|code| code.as_str())),
             };
+            let held_cause = match error {
+                OrbitError::DeliveryRefused { cause, .. } if held.is_some() => *cause,
+                _ => None,
+            };
             log_best_effort(
                 "record failure step",
                 &run.run_id,
-                crate::app::run::record_pipeline_diagnostic_step(
-                    rt.stored(),
+                crate::app::run::diagnostic_step(
+                    rt.stored().stores().jobs(),
                     run,
                     started_at,
                     finished_at,
-                    code,
+                    (code, held_cause),
                     &message,
                     final_state,
                 ),

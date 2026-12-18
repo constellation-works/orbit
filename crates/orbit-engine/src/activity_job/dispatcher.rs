@@ -316,6 +316,7 @@ fn run_deterministic(
                     }
                     if let Some(refusal) = hold.fallback {
                         return DispatchError::DeliveryRefused {
+                            cause: None,
                             action: spec.action.clone(),
                             refusal,
                             message: failure.message.clone(),
@@ -329,13 +330,16 @@ fn run_deterministic(
                             message,
                         }
                     }
-                    OrbitError::DeliveryRefused { refusal, message } => {
-                        DispatchError::DeliveryRefused {
-                            action: spec.action.clone(),
-                            refusal,
-                            message,
-                        }
-                    }
+                    OrbitError::DeliveryRefused {
+                        cause,
+                        refusal,
+                        message,
+                    } => DispatchError::DeliveryRefused {
+                        cause,
+                        action: spec.action.clone(),
+                        refusal,
+                        message,
+                    },
                     OrbitError::RecoverableVcsConflict(conflict) => {
                         DispatchError::RecoverableVcsConflict(conflict)
                     }

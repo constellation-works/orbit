@@ -118,9 +118,14 @@ fn admission_output(
     // repeat; everything else (Git, store contention) may be transient.
     let refused_or_failed = |error: OrbitError| match error {
         OrbitError::CapabilityDenied(message) => refused(message),
-        OrbitError::DeliveryRefused { refusal, message } => {
+        OrbitError::DeliveryRefused {
+            cause,
+            refusal,
+            message,
+        } => {
             // Preserve the typed hold for job finalization; its text is diagnostic.
             DispatchError::DeliveryRefused {
+                cause,
                 action: action.to_string(),
                 refusal,
                 message,

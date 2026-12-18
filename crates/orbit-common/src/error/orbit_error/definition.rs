@@ -344,6 +344,9 @@ pub enum OrbitError {
     DeliveryRefused {
         /// Typed decision governing whether delivery enters a hold.
         refusal: orbit_types::workflow::DeliveryRefusal,
+        /// Optional detail for the held step.
+        #[serde(skip)]
+        cause: Option<orbit_types::workflow::HeldStepCause>,
         /// Reader guidance describing the failed delivery condition.
         message: String,
     },
