@@ -1142,6 +1142,43 @@ sys.exit(3)
                 if status:
                     self.assertIn("FAILED test-check-dependency-direction.py (exit 23)", result.stderr)
 
+    def test_split_completion_signal_is_reassembled_across_timed_reads(self):
+        """A completion signal split across a timed read is reassembled.
+
+        Launch-index 0 writes its prefix without the newline, holds past the
+        pool wait, then writes the newline. The first timed read consumes the
+        prefix and times out; the pool must prepend it once the remainder
+        arrives instead of rejecting the remainder as an invalid signal.
+        Width 1 keeps the fifo free of interleaved signals so the split is
+        deterministic.
+        """
+        self.prepare_ci()
+        runner = self.scripts / "ci/ci-guardrails.sh"
+        original = runner.read_text()
+        marker = '    if [[ "$notify" == true ]]; then\n      printf \'%s\\n\' "$index" >&3\n    fi'
+        self.assertEqual(original.count(marker), 1)
+        split = ('    if [[ "$notify" == true ]]; then\n'
+                 '      if [[ "$index" == 0 ]]; then\n'
+                 '        printf \'%s\' "$index" >&3\n'
+                 '        sleep 2\n'
+                 '        printf \'\\n\' >&3\n'
+                 '      else\n'
+                 '        printf \'%s\\n\' "$index" >&3\n'
+                 '      fi\n'
+                 '    fi')
+        runner.write_text(original.replace(marker, split, 1))
+        result = subprocess.run(
+            ["/bin/bash", str(runner), "--fast"],
+            env=dict(self.env, CI_TEST_BASE="missing-delivery-base",
+                     ORBIT_GUARD_POOL_WAIT_SECONDS="1", ORBIT_CARGO_JOBS="1"),
+            text=True, capture_output=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("completion signal is invalid", result.stderr)
+        self.assertNotIn("lost a completion signal", result.stderr)
+        self.assertNotIn("exited without signaling completion", result.stderr)
+        self.assertNotIn("FAILED", result.stderr)
+
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
         diagnostic = "STD-11 §R11 docs/example.md: paragraph is too long"

@@ -448,20 +448,31 @@ record_finished_guard() {
 # it takes: bash 3.2 treats `read -t 0` as an untimed blocking read, which would
 # hang on an empty fifo or consume a completion.
 pending_index=""
+# Bytes of a completion signal consumed by a timed-out `read -r -t` before its
+# newline arrived. The timed read keeps the partial prefix in its variable but
+# consumes it from the fifo, so the next read would see only the remainder.
+# Accumulate the prefix here and prepend it once the newline arrives.
+completion_prefix=""
 reap_unsignaled_guard() {
-  local index status read_status
+  local index status read_status chunk
   for ((index = 0; index < launched; index++)); do
     if [[ -n "${finished[$index]}" ]] || kill -0 "${pids[$index]}" 2>/dev/null; then
       continue
     fi
     read_status=0
-    IFS= read -r -t 1 pending_index <&3 || read_status=$?
+    chunk=""
+    IFS= read -r -t 1 chunk <&3 || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
+      pending_index="${completion_prefix}${chunk}"
+      completion_prefix=""
       return 2
     elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
+    # Timeout (1 on Bash 3.2, >128 on newer Bash): keep the partial prefix
+    # for the next read instead of discarding it.
+    completion_prefix="${completion_prefix}${chunk}"
     status=0
     wait "${pids[$index]}" || status=$?
     # A member that exits 0 without signaling is still a lost guard.
@@ -479,28 +490,37 @@ reap_unsignaled_guard() {
 # The fifo is held read-write, so it never reaches EOF: each wait is bounded,
 # and a timeout looks for members that exited without signaling.
 collect_finished_guard() {
-  local index="" status=0 read_status
+  local index="" status=0 read_status chunk
   while true; do
     read_status=0
-    IFS= read -r -t "$done_wait_seconds" index <&3 || read_status=$?
+    chunk=""
+    IFS= read -r -t "$done_wait_seconds" chunk <&3 || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
+      index="${completion_prefix}${chunk}"
+      completion_prefix=""
       break
     elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
+    # Timeout: keep the partial prefix consumed before the newline arrived.
+    completion_prefix="${completion_prefix}${chunk}"
     # Bash 3.2 returns 1 on timeout; newer versions return >128. The fifo is
     # held open read-write, so status 1 cannot be EOF here.
     # A member that signaled and exited just now left its index in
     # the fifo, so take it before judging any dead member lost.
     read_status=0
-    IFS= read -r -t 1 index <&3 || read_status=$?
+    chunk=""
+    IFS= read -r -t 1 chunk <&3 || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
+      index="${completion_prefix}${chunk}"
+      completion_prefix=""
       break
     elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
+    completion_prefix="${completion_prefix}${chunk}"
     read_status=0
     reap_unsignaled_guard || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
