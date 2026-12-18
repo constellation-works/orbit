@@ -339,7 +339,7 @@ fn check_task_pilot_request(
             },
         ));
     }
-    if !force && let Some(tag) = crate::app::task::pilot::pilot_exempt_tag(&task.tags) {
+    if !force && let Some(tag) = crate::app::task::pilot::no_pilot_tag(&task.tags) {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::NoDiffTask {
                 tag: tag.to_string(),

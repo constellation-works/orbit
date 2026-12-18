@@ -552,7 +552,13 @@ fn answer_decision_request_admitted(
                 crate::app::port::TaskReview(rt).resume_review_evidence(&task_id)?;
             }
             if effects.requirements_rewritten {
-                super::option::request_pilot_after_decision_rewrite(rt, &task_id, &actor_label);
+                let via = provenance.as_deref().unwrap_or("cli");
+                super::option::request_pilot_after_decision_rewrite(
+                    rt,
+                    &task_id,
+                    &actor_label,
+                    via,
+                );
             }
             answered = local_task_decision_requests(rt, &task_id)?
                 .requests

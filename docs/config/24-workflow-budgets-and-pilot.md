@@ -106,7 +106,7 @@ An operator can request a pilot with any of these:
 - task update `repilot: true`;
 - a decision option action `re_pilot`.
 
-A request naming a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless forced with `orbit task repilot <id> --force`.
+A request naming a task tagged `no-pilot` is refused unless forced with `orbit task repilot <id> --force`. Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are skipped only by the `task_pilot` routine; manual CLI, dashboard, MCP, decision `re_pilot`, edit `repilot: true` and drain/sweep child requests still pilot them without `--force`.
 
 ### What holds dispatch after an edit
 
@@ -124,7 +124,7 @@ The drain checks freshness under the approval lock. It compares against the exac
 - The pilot's OS routing tag, selectors, complexity and automatic crew redraw permit approval.
 - Later tag, crew, assignment provenance, relation or configured material edits withhold it.
 - The `no-auto-approve` and `no-drain` opt-outs always win.
-- A proposal already carrying `no-diff-expected` or `no-diff-needed` is not selected: the drain starts no pilot for it, and records no pilot hold or warning for that skip. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply. A pilot of a sibling that adds the tag after selection still completes that approval. The CI failure sweep likewise submits no pilot for a reused owner carrying either tag.
+- A proposal carrying `no-diff-expected` may omit `context_files` and assessed complexity (its alias `no-diff-needed` waives neither unless assessed), and non-routine callers (`--approve-proposed` drains and reused CI failure sweep owners) still pilot it unless `no-pilot`, `no-auto-approve` or `no-drain` holds it. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), `no-pilot`, and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply.
 - Replayed writes use their recorded audit, not the task's current values. A pending approval from an older audit without that record needs a new assessment.
 - Approval preserves routing and native-host admission holds.
 

@@ -26,8 +26,11 @@ use crate::runtime::Run;
 /// The tag an operator adds to dispatch a task without a new pilot.
 const NO_PILOT_TAG: &str = "no-pilot";
 
-/// The tags whose result lies outside the repository, so a footprint, crew
-/// and complexity assessment buys nothing and its holds only stall the task.
+/// The no-diff tags whose result lies outside the repository
+/// (`no-diff-expected`, plus its alias `no-diff-needed`). The `task_pilot`
+/// routine excludes them (unless forced), and once set their prior pilot
+/// hold/warning no longer stalls execution; non-routine triggers still
+/// pilot them when requested.
 const NO_DIFF_PILOT_TAGS: [&str; 2] = ["no-diff-expected", "no-diff-needed"];
 
 /// History event an operator's pilot skip records.
@@ -126,24 +129,32 @@ pub(crate) fn pilot_skip_history(
     ))
 }
 
-/// The tag that exempts a task from every pilot started for it alone: a
-/// no-diff tag, or the operator's `no-pilot` skip. Only a forced request
-/// pilots such a task.
-pub(crate) fn pilot_exempt_tag(tags: &[String]) -> Option<&str> {
+/// Whether `tags` carry the operator's `no-pilot` skip tag, returning it.
+/// An unforced explicit pilot request refuses tasks carrying `no-pilot`,
+/// even when combined with a no-diff tag.
+pub(crate) fn no_pilot_tag(tags: &[String]) -> Option<&str> {
     tags.iter()
         .map(String::as_str)
-        .find(|tag| NO_DIFF_PILOT_TAGS.contains(tag) || *tag == NO_PILOT_TAG)
+        .find(|tag| *tag == NO_PILOT_TAG)
 }
 
-/// Whether `tags` carry a no-diff tag. The task's pilot assessment no longer
-/// applies, so it shows no pilot hold or warning.
+/// Whether `tags` carry a no-diff tag (`no-diff-expected` or its alias
+/// `no-diff-needed`). The `task_pilot` routine excludes these tags, and their
+/// prior pilot hold or warning no longer stalls execution, while manual and
+/// other non-routine requests may still pilot them.
 pub(crate) fn is_no_diff_task(tags: &[String]) -> bool {
+    no_diff_tag(tags).is_some()
+}
+
+/// Preserve the actual tag spelling in routine diagnostics.
+pub(crate) fn no_diff_tag(tags: &[String]) -> Option<&str> {
     tags.iter()
-        .any(|tag| NO_DIFF_PILOT_TAGS.contains(&tag.as_str()))
+        .map(String::as_str)
+        .find(|tag| NO_DIFF_PILOT_TAGS.contains(tag))
 }
 
 /// Whether `tags` carry the operator's pilot skip.
-pub(super) fn skips_pilot(tags: &[String]) -> bool {
+pub(crate) fn skips_pilot(tags: &[String]) -> bool {
     tags.iter().any(|tag| tag == NO_PILOT_TAG)
 }
 

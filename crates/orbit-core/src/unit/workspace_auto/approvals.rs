@@ -186,14 +186,6 @@ pub(super) fn approval_snapshot(
             approval_disqualification(&task.tags, &task.context_files, task.complexity);
         let operator_opt_out =
             disqualified == Some(NO_AUTO_APPROVE_TAG) || disqualified == Some(NO_DRAIN_TAG);
-        // A no-diff task's result lies outside the repository, so a drain
-        // pilot could only skip it: no candidate, hold or warning, whatever
-        // its readiness gaps or earlier assessment say. An operator's
-        // `no-auto-approve` or `no-drain` still holds it. A sibling pilot
-        // that adds the tag does so after selection, so it is not affected.
-        if !operator_opt_out && crate::app::task::pilot::is_no_diff_task(&task.tags) {
-            continue;
-        }
         if !operator_opt_out
             && let Some((_, finding)) = crate::app::task::pilot::verified_no_diff(
                 runtime.stored(),
@@ -232,6 +224,14 @@ pub(super) fn approval_snapshot(
         }
         if let Some(reason) = disqualified {
             snapshot.held.push(held(reason, None, Vec::new()));
+            continue;
+        }
+        if crate::app::task::pilot::skips_pilot(&task.tags) {
+            snapshot.held.push(held(
+                "no_pilot",
+                Some("tagged `no-pilot`; the task pilot does not assess it".into()),
+                Vec::new(),
+            ));
             continue;
         }
         let history = task::get_task_history(runtime.stored(), &task.id)?;

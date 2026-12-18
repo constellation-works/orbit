@@ -229,7 +229,11 @@ impl Workspace {
     }
 
     fn routine_state(&self) -> AutomationState {
-        let consumer = consumer_key(self.runtime.stored(), "routine", "fixture-pilot").unwrap();
+        self.routine_state_for("fixture-pilot")
+    }
+
+    fn routine_state_for(&self, name: &str) -> AutomationState {
+        let consumer = consumer_key(self.runtime.stored(), "routine", name).unwrap();
         self.runtime
             .stored()
             .sqlite_store()
@@ -249,8 +253,12 @@ impl Workspace {
 
     /// [`Self::admitted`] for one attempt over several pending members.
     fn admitted_batch(&self, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
+        self.admitted_batch_for("fixture-pilot", tasks, max_attempts)
+    }
+
+    fn admitted_batch_for(&self, name: &str, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
         let store = self.runtime.stored().sqlite_store().unwrap();
-        let state = self.routine_state();
+        let state = self.routine_state_for(name);
         let members = tasks
             .iter()
             .map(|task| state.members.as_ref().unwrap().pending[&task.id].clone())
@@ -938,7 +946,8 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
         .unwrap();
     }
     let task = workspace.task("newest pending member");
-    let routine = pilot_routine();
+    let mut routine = pilot_routine();
+    routine.name = "task_pilot".into();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();

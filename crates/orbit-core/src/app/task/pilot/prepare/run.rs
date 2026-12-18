@@ -1,8 +1,10 @@
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{Task, TaskComplexity};
-use orbit_types::workflow::ShipMode;
-use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
+use orbit_types::workflow::automation::members::{
+    MemberAttempt, PreparationPolicy, StateTriggerKind,
+};
+use orbit_types::workflow::{JobRunTriggerKind, ShipMode};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -21,7 +23,7 @@ use crate::app::task::pilot::{
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
     requested_base_branch,
 };
-use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
+use crate::app::task::{TaskAutomationPort, TaskDispatchPort, TaskRunReadPort};
 use crate::runtime::Run;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
@@ -31,8 +33,6 @@ const HARD_MAX_PARTITION_SIZE: usize = 5;
 const DEFAULT_MAX_TASKS: usize = 50;
 
 const HARD_MAX_TASKS: usize = 500;
-
-pub(super) const NO_DIFF_TAGS: [&str; 2] = ["no-diff-needed", "no-diff-expected"];
 
 /// Cap on individually itemized `excluded` entries in routine discovery output.
 /// Automatic-mode exclusions still carry full counts by reason; this bounds
@@ -93,6 +93,7 @@ pub(super) struct Prep<'a> {
     pub(super) explicit_task_ids: Vec<String>,
     pub(super) recheck_request: RecheckRequest,
     pub(super) force_no_diff: bool,
+    pub(super) task_pilot_routine: bool,
     pub(super) run_id: Option<&'a str>,
     pub(super) active_preparations: BTreeMap<String, BTreeSet<String>>,
     pub(super) ship_mode: ShipMode,
@@ -148,6 +149,27 @@ impl<'a> Prep<'a> {
         let recheck_request = repilot::recheck_request(action, input)?;
         let force_no_diff = repilot::force_no_diff(action, input)?;
         let run_id = repilot::pilot_run_id(input);
+        let run_trigger = match run_id {
+            Some(run_id) => crate::app::port::TaskJob(runtime)
+                .stored_run_state(run_id)
+                .map_err(fail)?
+                .and_then(|state| state.trigger),
+            None => None,
+        };
+        // Only the `task_pilot` routine (state-triggered `preparation_eligible`
+        // or scheduled routine run) skips `no-diff-expected` / `no-diff-needed`
+        // automatically. Manual CLI, dashboard, MCP, decision and child runs keep
+        // assessing them when asked; `no-pilot` still skips every unforced run.
+        let task_pilot_routine = match &claim {
+            Some(claim) => {
+                claim.kind == StateTriggerKind::PreparationEligible
+                    && claim.consumer.ends_with("/routine/task_pilot")
+            }
+            None => run_trigger.as_ref().is_some_and(|trigger| {
+                trigger.kind == JobRunTriggerKind::Routine
+                    && trigger.routine.as_deref() == Some("task_pilot")
+            }),
+        };
         let mut active_preparations = crate::app::port::TaskAutomation(runtime)
             .pilot_preparation_holders()
             .map_err(fail)?;
@@ -190,6 +212,7 @@ impl<'a> Prep<'a> {
             explicit_task_ids,
             recheck_request,
             force_no_diff,
+            task_pilot_routine,
             run_id,
             active_preparations,
             // Shared with delivery admission: the workspace's own ship mode
@@ -201,6 +224,14 @@ impl<'a> Prep<'a> {
 
     pub(super) fn explicit_mode(&self) -> bool {
         !self.explicit_task_ids.is_empty()
+    }
+
+    pub(super) fn exclude_no_diff(&self) -> bool {
+        self.task_pilot_routine && !self.force_no_diff
+    }
+
+    pub(super) fn exclude_no_pilot(&self) -> bool {
+        !self.force_no_diff
     }
 
     pub(super) fn fail(&self, error: impl ToString) -> DispatchError {

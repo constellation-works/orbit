@@ -147,7 +147,7 @@ when the feasibility-rule digest is outdated and no live claim holds the task.
 If a requested re-check finds outdated feasibility rules, it runs a full
 assessment with `mode_reason: feasibility_rules_changed`.
 
-Neither the routine nor the drain pilots a no-diff task. A comment, a plan or
+Only the `task_pilot` routine (and its downstream preparation/execution) skips `no-diff-expected` and its alias `no-diff-needed`; explicit manual, dashboard, MCP, decision, edit, and `--approve-proposed` drain requests still pilot them without `--force`. A comment, a plan or
 execution-summary update, the pilot's own selector writes, the selectors a run
 adds, and edits to any other field do not queue a pilot.
 
@@ -159,9 +159,11 @@ orbit task repilot "$TASK_ID" --full   # reassess everything, not only the held 
 ```
 
 The request is refused while a pilot or a delivery holds the task, for a human
-crew, and on a replica checkout. It is also refused for a task tagged
-`no-diff-expected`, `no-diff-needed`, or `no-pilot`. An operator can pilot such
-a task anyway with `orbit task repilot "$TASK_ID" --force`.
+crew, and on a replica checkout. It is also refused for a task tagged `no-pilot`.
+An operator can pilot such a task anyway with `orbit task repilot "$TASK_ID" --force`.
+Tasks tagged `no-diff-expected` or its alias `no-diff-needed` are only skipped by the
+`task_pilot` routine, not by `orbit task repilot`, `orbit run task-pilot`,
+decision `re_pilot`, or dashboard/MCP requests.
 
 ### If the pilot holds a task
 
@@ -208,12 +210,9 @@ orbit run auto --for 4h --approve-proposed
 
 While the window is open, the drain pilots and approves `proposed` tasks,
 including tasks filed after it starts. A task qualifies when it has
-`context_files` and an assessed complexity, and its pilot reports no
-duplicate, already-landed, conflict, or warning finding. A proposal already
-carrying `no-diff-expected` or `no-diff-needed` does not qualify: it stays
-`proposed` with no pilot, no hold, and no warning. A task the approving pilot
-itself tags `no-diff-expected` during its assessment still completes that
-approval.
+`context_files` and an assessed complexity (or carries `no-diff-expected`), and
+its pilot reports no duplicate, already-landed, conflict, or warning finding.
+Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`.
 
 - Tasks tagged `no-auto-approve` or `no-drain` stay `proposed` until a human
   approves them.

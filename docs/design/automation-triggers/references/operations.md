@@ -879,10 +879,11 @@ policy:
 ```
 
 `eligibility` [ORB-12745] is the predicate a `preparation_eligible` consumer
-evaluates. Absent, or with any key absent, it resolves to the rule that was
-previously hard-coded: `proposed` or `backlog` tasks not tagged
-`no-diff-expected`, `no-diff-needed`, or `no-pilot`, of any type, with no
-required tags.
+evaluates. By default, it admits proposed or backlog tasks of any type,
+requires no tags and excludes `no-pilot`. Only the routine named `task_pilot`
+also skips `no-diff-expected` and `no-diff-needed` automatically. Other routines
+can list either tag explicitly in `exclude_tags`. The operator's `no-pilot`
+opt-out still applies with a custom filter.
 `statuses` must be a non-empty subset of those two; `task_types` empty admits
 every type; unknown keys, blank tags, and a tag both required and excluded fail
 the definition closed, and a non-default block is rejected on any other trigger kind.
@@ -892,21 +893,21 @@ fingerprint of a claimed run. The resolved
 predicate is material input: a non-default value is folded into the
 fingerprint, so changing it invalidates assessments accepted under the old
 one, while the default adds nothing and keeps the fingerprints accepted before
-the block existed. Explicit task-ID runs do not consult it, but they apply the
-no-diff rule below.
+the block existed. Explicit and other non-routine runs do not consult it.
 
-A pilot started for one task id skips a task tagged `no-diff-expected`,
-`no-diff-needed` or `no-pilot` [ORB-30933]: its durable result lies outside the
-repository, so a footprint, crew and complexity assessment buys nothing and its
-holds only stall it. `orbit task repilot`, `orbit.task.repilot`, task update
+An explicit pilot started for one task id skips only a task tagged `no-pilot`
+([ORB-38455] superseded the broader explicit exclusion in [ORB-30933] for
+no-diff tags): `orbit task repilot`, `orbit.task.repilot`, task update
 `repilot: true`, a decision option action `re_pilot` and the dashboard's
-explicit submit refuse it with the typed code `task_pilot_no_diff_task`, which
-Incidents classes as expected. A run that names such a task anyway, including
-a claimed edit-triggered run whose task was tagged after the claim, excludes it
-from preparation as `no_diff_task` and records no failure. An operator pilots
-it only with `orbit task repilot <id> --force` (the run's `force_no_diff`
-input). A task carrying a `no-diff-expected` or `no-diff-needed` tag shows no
-pilot hold or warning, whatever its latest receipt recorded.
+explicit submit refuse `no-pilot` with the typed code `task_pilot_no_diff_task`,
+which Incidents classes as expected. Tasks tagged `no-diff-expected` or its
+alias `no-diff-needed` are excluded as `no_diff_task` only when selected by the
+`task_pilot` routine (including a claimed routine run whose task was tagged
+after the claim, or routine discovery), not by manual CLI, dashboard, MCP,
+decision, edit or child runs. An operator pilots `no-pilot` (or forces a
+routine run) only with `orbit task repilot <id> --force` (the run's
+`force_no_diff` input). A task carrying a `no-diff-expected` or `no-diff-needed`
+tag shows no pilot hold or warning, whatever its latest receipt recorded.
 
 Scheduled task pilots also withhold approved backlog tasks tagged `no-drain`
 (`excluded_tag: no-drain`). The routine checks this at observation and again
