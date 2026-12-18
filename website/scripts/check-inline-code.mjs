@@ -222,7 +222,7 @@ function inspectLayout() {
 // The links whose only content is code, with the page that holds each.
 const codeLinks = [
   { route: '/concepts/scheduling/', text: '--complete' },
-  { route: '/contributing/', text: 'CONTRIBUTING.md' },
+  { route: '/contributing/', text: 'SECURITY.md' },
   { route: '/how-to/dashboard/fleet/', text: 'hosts.toml' },
   { route: '/privacy/', text: 'security.txt' },
 ];
