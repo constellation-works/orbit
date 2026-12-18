@@ -50,12 +50,14 @@ impl Forge {
                     head_sha: f.head.clone(),
                     conflicting: false,
                     passed_required_checks: vec!["Check".into()],
+                    requires_status_checks: Some(true),
                     ..PullRequestBlockers::default()
                 },
                 base_branch: "main".into(),
                 draft: false,
             }),
             merged: None,
+            merged_checks: None,
             merge_refusal: None,
             merges: 0,
         })))
@@ -75,6 +77,7 @@ impl Forge {
     fn merge(&self) {
         let mut state = self.0.lock().unwrap();
         let pull = state.pull.take().unwrap();
+        state.merged_checks = Some(pull.blockers.clone());
         state.merged = Some(MergedPullRequest {
             pull: pull.blockers.pull,
             url: "https://github.com/owner/repository/pull/17".into(),
@@ -109,6 +112,20 @@ impl TaskPrForge for Forge {
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         Ok(self.0.lock().unwrap().merged.iter().cloned().collect())
+    }
+
+    fn open_pull_request_url(&self, _: &Path, _: u64) -> Result<Option<String>, OrbitError> {
+        Ok(Some(
+            "https://github.com/owner/repository/pull/17".to_owned(),
+        ))
+    }
+
+    fn merged_pull_request_checks(
+        &self,
+        _: &Path,
+        _: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        Ok(self.0.lock().unwrap().merged_checks.clone())
     }
 
     fn lease_pull_request(
@@ -185,6 +202,7 @@ impl TaskPrForge for Forge {
 struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
     merged: Option<MergedPullRequest>,
+    merged_checks: Option<PullRequestBlockers>,
     merge_refusal: Option<String>,
     merges: usize,
 }
@@ -724,10 +742,8 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     }
 }
 
-fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged() {
-    // ORB-25994: a stopped native run published head A. A pull request that
-    // moved to B must not be merged: settlement would reject B afterwards.
-    let (mut f, _, _) = escalated_completion_fixture();
+fn stopped_review_publication() -> (Fixture, PathBuf) {
+    let (mut f, checkout, _) = escalated_completion_fixture();
     f.source.state = JobRunState::Success;
     super::published_owner::save_run(&f, &f.source);
     orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -739,6 +755,13 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
             },
         )
         .unwrap();
+    (f, checkout)
+}
+
+fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged() {
+    // ORB-25994: a stopped native run published head A. A pull request that
+    // moved to B must not be merged: settlement would reject B afterwards.
+    let (mut f, _) = stopped_review_publication();
     let forge = Forge::for_fixture(&f);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let moved = "b".repeat(40);
@@ -780,6 +803,18 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         recorded[0]
     );
 
+    let refusal = task::land_task_pull_request(&f.runtime, &f.task, None).unwrap_err();
+    let reason = refusal.to_string();
+    assert!(
+        reason.contains(&f.head) && reason.contains(&moved),
+        "{reason}"
+    );
+    assert_eq!(
+        forge.merges(),
+        0,
+        "manual landing must stop before sending a merge"
+    );
+
     forge
         .0
         .lock()
@@ -813,11 +848,11 @@ fn squash_merged_at(f: &mut Fixture, checkout: &Path, head: &str) -> (Forge, Str
     git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
     let merge = git(&f.repo, &["rev-parse", "HEAD"]);
     let forge = Forge::for_fixture(f);
+    forge.set_head(head);
     forge.merge();
     {
         let mut state = forge.0.lock().unwrap();
         let merged = state.merged.as_mut().unwrap();
-        merged.head_sha = head.to_string();
         merged.merge_commit = merge.clone();
     }
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
@@ -1213,12 +1248,7 @@ fn retargeted_stopped_publication_records_refusal() {
     assert!(refusal.reason.contains("wrong-target") && refusal.reason.contains("main"));
 }
 
-fn hand_resolved_local_merge_has_an_explicit_operator_close() {
-    use orbit_core::app::task::TaskUpdateParams;
-    use orbit_types::tool::{McpCapability, ToolSessionContext};
-    use std::collections::BTreeSet;
-
-    let (mut f, checkout, _) = escalated_completion_fixture();
+fn resolve_conflict(f: &Fixture, checkout: &Path) -> String {
     // Both branches change the same published file so the base merge really
     // requires an operator resolution.
     git(&f.repo, &["checkout", "-q", "main"]);
@@ -1227,19 +1257,148 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     git(&f.repo, &["add", "source.txt"]);
     git(&f.repo, &["commit", "-qm", "Conflicting base"]);
     git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
-    git(&checkout, &["fetch", "-q", "origin", "main"]);
+    git(checkout, &["fetch", "-q", "origin", "main"]);
     let conflict = crate::git_test_support::command()
-        .current_dir(&checkout)
+        .current_dir(checkout)
         .args(["merge", "--no-edit", "origin/main"])
         .output()
         .unwrap();
     assert!(!conflict.status.success(), "merge must conflict");
     std::fs::write(checkout.join("source.txt"), "manual resolution\n").unwrap();
-    git(&checkout, &["add", "source.txt"]);
-    git(&checkout, &["commit", "-qm", "Resolve base conflict"]);
-    let head = git(&checkout, &["rev-parse", "HEAD"]);
-    let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
+    git(checkout, &["add", "source.txt"]);
+    git(checkout, &["commit", "-qm", "Resolve base conflict"]);
+    git(checkout, &["rev-parse", "HEAD"])
+}
+
+fn assert_replacement_requires_checks(f: &Fixture, forge: &Forge) {
+    let green = forge.0.lock().unwrap().merged_checks.clone().unwrap();
+    for case in [
+        "cancelled",
+        "skipped",
+        "missing",
+        "old head",
+        "wrong PR",
+        "unknown policy",
+    ] {
+        let mut checks = green.clone();
+        match case {
+            "cancelled" => {
+                checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks)
+            }
+            "skipped" => checks
+                .inconclusive_required_checks
+                .clone_from(&checks.passed_required_checks),
+            "missing" => checks.passed_required_checks.clear(),
+            "old head" => checks.head_sha.clone_from(&f.head),
+            "wrong PR" => checks.pull.number += 1,
+            "unknown policy" => checks.requires_status_checks = None,
+            _ => unreachable!(),
+        }
+        forge.0.lock().unwrap().merged_checks = Some(checks);
+        let error = task::settle_externally_merged_task(&f.runtime, &f.task).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("required checks lack passing proof"),
+            "{case}: {error}"
+        );
+        assert_ne!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done
+        );
+    }
+    forge.0.lock().unwrap().merged_checks = Some(green);
+}
+
+fn conflict_resolution_requires_a_verified_successor_and_passing_checks() {
+    let (mut f, checkout) = stopped_review_publication();
+    let head = resolve_conflict(&f, &checkout);
+    published_owner::record_auto_fix_push(&f, "system", &f.head, &head, &f.source.run_id);
+    let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+    assert_replacement_requires_checks(&f, &forge);
+    assert_eq!(
+        task::settle_externally_merged_tasks(&f.runtime)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        task::settle_externally_merged_tasks(&f.runtime)
+            .unwrap()
+            .is_empty()
+    );
     assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let notes: Vec<_> = history
+        .iter()
+        .filter(|row| row.event == "external_merge_settled")
+        .collect();
+    assert_eq!(notes.len(), 1);
+    let note = notes[0].note.as_deref().unwrap();
+    assert!(
+        note.contains(&f.head) && note.contains(&head) && note.contains(&f.source.run_id),
+        "{note}"
+    );
+}
+
+fn hand_resolved_local_merge_has_an_explicit_operator_close() {
+    use orbit_core::app::task::TaskUpdateParams;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+    use std::collections::BTreeSet;
+
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    // The failed completion recorded intent to rebase, but never authenticated a push.
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    orbit_types::task::TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT,
+                    )
+                    .with_note(Some(
+                        json!({"operation":"rebase","run_id":f.source.run_id,
+                "pr_number":"17","head_sha":f.head})
+                        .to_string(),
+                    )),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let head = resolve_conflict(&f, &checkout);
+    let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
+    published_owner::record_auto_fix_push(&f, "operator", &f.head, &head, &f.source.run_id);
+    published_owner::record_auto_fix_push(&f, "system", &f.head, &head, "other-run");
+    let reason = task::settle_externally_merged_task(&f.runtime, &f.task)
+        .unwrap_err()
+        .to_string();
+    for detail in [&f.head, &head, "required checks", "settle-merged"] {
+        assert!(reason.contains(detail), "{reason}");
+    }
+    for _ in 0..2 {
+        assert!(
+            task::settle_externally_merged_tasks(&f.runtime)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let refusals: Vec<task::MergeSettlementRefusal> =
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.event == task::MERGE_SETTLEMENT_REFUSED_EVENT)
+            .map(|e| serde_json::from_str(&e.note.unwrap()).unwrap())
+            .collect();
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(
+        refusals[0].code,
+        task::MergeSettlementRefusalCode::UnverifiedMergedHead
+    );
+    assert_eq!(refusals[0].head_sha, head);
+    assert!(refusals[0].reason.contains(&f.head));
 
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["state"] = json!("MERGED");
@@ -1349,12 +1508,13 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
     );
 }
 
-fn record_passing_review_certificate(
+fn record_review_certificate(
     fx: &Fixture,
-    task_id: &str,
-    base_commit: &str,
     reviewed_head: &str,
+    change: impl FnOnce(&mut ReviewCertificate, &mut orbit_types::workflow::ReviewLedger),
 ) {
+    let task_id = fx.task.as_str();
+    let base_commit = &fx.base;
     let task = task::get_task(fx.runtime.stored(), task_id).unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         task_id.to_string(),
@@ -1366,13 +1526,15 @@ fn record_passing_review_certificate(
         &fx.repo,
         &["rev-parse", &format!("{reviewed_head}^{{tree}}")],
     );
-    let cert = ReviewCertificate {
+    use orbit_types::workflow::{ReviewAttempt, ReviewAttemptState, ReviewLedger};
+    let ws = fx.runtime.base().workspace_id().unwrap();
+    let mut cert = ReviewCertificate {
         schema_version: REVIEW_CONTRACT_VERSION,
         attempt_id: format!("rev-attempt-{task_id}-{reviewed_head}"),
-        lineage_key: format!("lineage-{task_id}"),
+        lineage_key: format!("{ws}/{task_id}/main/{}", fx.source.run_id),
         task_ids: vec![task_id.to_string()],
         task_meaning_digest: digest,
-        repository: "owner/repo".to_string(),
+        repository: "owner/repository".into(),
         base: SourceRevision {
             commit: base_commit.to_string(),
             tree: base_tree,
@@ -1420,12 +1582,36 @@ fn record_passing_review_certificate(
         resumed_hold_attempt: None,
         issued_at: Utc::now(),
     };
-    let ws = fx.runtime.base().workspace_id().unwrap();
+    let mut ledger = ReviewLedger::new(
+        &cert.lineage_key,
+        cert.task_ids.clone(),
+        cert.budget,
+        Utc::now(),
+    );
+    ledger.attempts.push(ReviewAttempt {
+        attempt_id: cert.attempt_id.clone(),
+        index: 1,
+        run_id: fx.source.run_id.clone(),
+        task_meaning_digest: cert.task_meaning_digest.clone(),
+        candidate: cert.reviewed_candidate.clone(),
+        started_at: Utc::now(),
+        state: ReviewAttemptState::Settled {
+            verdict: cert.verdict,
+        },
+        elapsed_seconds: Some(1),
+        released_at: None,
+        reviewer_seconds: 1,
+        reviewer_running: None,
+    });
+    change(&mut cert, &mut ledger);
     fx.runtime
         .stored()
         .sqlite_store()
         .unwrap()
-        .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
+        .write(|tx| {
+            tx.review().put_ledger(&ws, None, &mut ledger, Utc::now())?;
+            orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert)
+        })
         .unwrap();
     let artifact =
         TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
@@ -1445,20 +1631,50 @@ fn record_passing_review_certificate(
         .unwrap();
 }
 
+fn conflict_resolution_rejects_misbound_or_superseded_review() {
+    for case in ["run", "repository", "base", "incomplete", "superseded"] {
+        let (mut f, checkout) = stopped_review_publication();
+        let head = resolve_conflict(&f, &checkout);
+        record_review_certificate(&f, &head, |cert, ledger| match case {
+            "run" => ledger.attempts[0].run_id = "other-run".into(),
+            "repository" => cert.repository = "other/repository".into(),
+            "base" => cert.base.commit.clone_from(&f.head),
+            "incomplete" => cert.validation_complete = false,
+            "superseded" => {
+                let mut newer = ledger.attempts[0].clone();
+                newer.index += 1;
+                newer.attempt_id.push_str("-new");
+                ledger.attempts.push(newer);
+            }
+            _ => unreachable!(),
+        });
+        squash_merged_at(&mut f, &checkout, &head);
+        let reason = task::settle_externally_merged_task(&f.runtime, &f.task)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            reason.contains(&head) && reason.contains(&f.head),
+            "{case}: {reason}"
+        );
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Review
+        );
+    }
+}
+
 fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
     for refresh in [false, true] {
-        let (mut f, checkout, _) = escalated_completion_fixture();
-        std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
-        git(&checkout, &["add", "review-fix.txt"]);
-        git(&checkout, &["commit", "-qm", "Reviewer fix"]);
-        let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
-        record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+        let (mut f, checkout) = stopped_review_publication();
+        let reviewed = resolve_conflict(&f, &checkout);
+        record_review_certificate(&f, &reviewed, |_, _| {});
         let head = if refresh {
             refresh_from_advanced_base(&f, &checkout)
         } else {
             reviewed
         };
-        squash_merged_at(&mut f, &checkout, &head);
+        let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+        assert_replacement_requires_checks(&f, &forge);
         task::settle_externally_merged_task(&f.runtime, &f.task)
             .expect("accepted review covers the merged head");
         assert_eq!(
@@ -1705,7 +1921,7 @@ fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
     git(&checkout, &["add", "review-fix.txt"]);
     git(&checkout, &["commit", "-qm", "Reviewer fix"]);
     let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
-    record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+    record_review_certificate(&f, &reviewed, |_, _| {});
     std::fs::write(checkout.join("unreviewed.txt"), "unreviewed\n").unwrap();
     git(&checkout, &["add", "unreviewed.txt"]);
     git(&checkout, &["commit", "-qm", "Unreviewed change"]);
@@ -1737,6 +1953,8 @@ crate::scenario_table!(
     an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention,
     retargeted_stopped_publication_records_refusal,
     hand_resolved_local_merge_has_an_explicit_operator_close,
+    conflict_resolution_requires_a_verified_successor_and_passing_checks,
+    conflict_resolution_rejects_misbound_or_superseded_review,
     a_merged_delivery_whose_landing_push_was_when_skipped_settles,
     refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,
 );

@@ -68,8 +68,8 @@ use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
 use crate::app::task;
 use crate::app::task::{
-    DeliveryCompletion, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
-    TaskWorkspaceAutoPort,
+    DeliveryCompletion, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
+    TaskRunReadPort, TaskWorkspaceAutoPort,
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -288,8 +288,14 @@ fn auto_land_one(
     // A stopped native run's publication is the revision settlement will
     // accept after the merge; a pull request that moved off it would merge
     // the wrong revision and leave the task in review.
-    if let Some(difference) =
-        stopped_publication_mismatch(rt, &candidate, &blockers.pull, base.as_deref(), &head)?
+    let publication =
+        crate::app::port::TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    let successor = publication
+        .as_ref()
+        .filter(|proof| proof.replaced_head.is_some());
+    if let Some(proof) = &publication
+        && let Some(difference) =
+            stopped_publication_mismatch(rt, proof, &blockers.pull, base.as_deref(), &head)
     {
         stop(
             follow_up(
@@ -389,12 +395,13 @@ fn auto_land_one(
         number,
         DeliveryMergePin {
             head: Some(&head),
-            head_branch: None,
-            url: None,
+            head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
+            url: successor.and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
-            complete_checks: false,
+            complete_checks: successor.is_some(),
+            publication: None,
         },
-        needs_passed_check,
+        needs_passed_check || successor.is_some(),
         &super::PullRequestMergeAttribution {
             run_id: Some(&run_id),
             step: AUTO_LAND_MERGE_STEP,

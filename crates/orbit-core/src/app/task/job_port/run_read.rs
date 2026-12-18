@@ -115,6 +115,7 @@ pub(crate) trait TaskRunReadPort {
     fn current_publication_run_digest(
         &self,
         task: &Task,
+        publisher: Option<&str>,
     ) -> Result<Option<blake3::Hash>, OrbitError>;
 
     /// Read the run data for a dashboard task page without per-row queries.

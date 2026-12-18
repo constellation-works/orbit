@@ -99,6 +99,8 @@ impl ReviewAdmissionHook for JobPort<'_> {
 
 /// How a head that differs from the reviewed commit is judged.
 pub(super) enum HeadRefresh<'a> {
+    /// A replacement must match the very certificate read for this attempt.
+    Exact(&'a orbit_types::workflow::ReviewCertificate),
     /// Fetch the base branch when `origin` exists, and the head when it is
     /// missing locally. The caller must not hold the task write lock.
     Remote,
@@ -221,7 +223,8 @@ pub(super) fn handoff_landing_review_ready_with(
     let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
         return Ok(false);
     };
-    if !certificate.verdict.passed()
+    if matches!(refresh, HeadRefresh::Exact(expected) if expected != &certificate)
+        || !certificate.verdict.passed()
         || !certificate.validation_complete
         || !certificate.task_ids.contains(&task.id)
         || (security_review
@@ -236,6 +239,7 @@ pub(super) fn handoff_landing_review_ready_with(
         // Remote may fetch. Bound compares the receipt head, certificate
         // identity and digest already judged, and does not.
         let refreshed = match refresh {
+            HeadRefresh::Exact(_) => false,
             HeadRefresh::Remote => {
                 let base_branch = crate::app::task::delivery_target_branch(rt, task);
                 let pr_number = task

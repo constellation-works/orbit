@@ -37,8 +37,9 @@
 //!
 //! A stopped native completion run's authenticated publication pins the PR
 //! number and URL, head branch and commit, and target branch. It can settle
-//! without a separate forge login lookup. The PR may also have merged at a
-//! accepted review's authenticated final candidate, or at a base refresh of
+//! without a separate forge login lookup. A successor publication or accepted review
+//! replacement also requires fresh passing checks on the merged head.
+//! The PR may have merged at the review's authenticated final candidate or at a base refresh of
 //! either that candidate or the published head (such as a branch update):
 //! a first-parent chain of clean two-parent merges whose other sides were
 //! already on the target branch before this merge, with the merge commit's

@@ -24,6 +24,10 @@ pub(super) struct PublicationReads<'a> {
 pub(crate) struct NativePublicationProof {
     pub(crate) branch: String,
     pub(crate) head: String,
+    /// The authenticated run that published this revision.
+    pub(crate) publisher: String,
+    /// Earlier publication replaced by a host-authenticated push, if any.
+    pub(crate) replaced_head: Option<String>,
     pub(crate) base_sha: String,
     pub(crate) base_branch: String,
     pub(crate) number: String,
@@ -42,6 +46,9 @@ impl From<NativePublicationProof> for NativePublicationIdentity {
         Self {
             branch: proof.branch,
             head: proof.head,
+            publisher: proof.publisher,
+            replaced_head: proof.replaced_head,
+            base_sha: proof.base_sha,
             base_branch: proof.base_branch,
             number: proof.number,
             url: proof.url,
@@ -88,12 +95,35 @@ pub(crate) fn stopped_native_settlement_proof(
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), run_id)?.filter(|state| {
+        state
+            .pipeline
+            .get("pr_open")
+            .is_some_and(|pr| !pr.is_null())
+    }) else {
+        // A completion rebase presupposes a publication. Losing its
+        // checkpoint must not downgrade settlement to a branch-name match.
+        if task::get_task_history(rt.stored(), &task.id)?
+            .iter()
+            .any(|entry| {
+                entry.by == "system"
+                    && entry.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
+                    && entry
+                        .note
+                        .as_deref()
+                        .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                        .is_some_and(|note| {
+                            note["run_id"] == run_id && note["operation"] == "rebase"
+                        })
+            })
+        {
+            return Err(refuse(
+                "the completion rebase has no authenticated publication checkpoint. \
+                 Verify the exact head and its required checks before retrying settlement",
+            ));
+        }
         return Ok(None);
     };
-    if state.pipeline.get("pr_open").is_none_or(Value::is_null) {
-        return Ok(None);
-    }
     // Claim liveness is checked by settlement before observing the
     // publication and again when writing. Past claims do not change who
     // published the current native candidate.
@@ -564,6 +594,13 @@ pub(super) fn authenticate_publication_chain_with(
     Ok(NativePublicationProof {
         branch: branch.into(),
         head: head.into(),
+        publisher: source_id.into(),
+        replaced_head: republished_from
+            .as_deref()
+            .or_else(|| adopted.as_ref().map(|binding| binding.head_sha.as_str()))
+            .filter(|previous| *previous != head)
+            .or_else(|| (pushed != head).then_some(pushed))
+            .map(str::to_owned),
         base_sha: base_sha.into(),
         base_branch: base_branch.into(),
         number: number.into(),

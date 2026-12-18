@@ -483,7 +483,7 @@ The clock tick or owner drain admission pass can also settle a blocked or stalle
 - A merged head carrying any other commit does not settle.
 - This works when REST quota is exhausted and the forge can still list merged PRs. Task history records the PR, merge time, and merge commit under `external_merge_settled`; a closed, unmerged PR leaves the task where it was.
 
-A hand-resolved base conflict changes the merge tree and does not qualify as a clean base refresh. Automatic settlement and guarded desktop completion refuse it, and `reconcile-review` is for accepted foreign handoffs and refuses a local run.
+A hand-resolved base conflict changes the merge tree and does not qualify as a clean base refresh. Settlement requires an [authenticated replacement and passing checks](./RB-33-settle-merged-delivery-prs.md#recover-a-changed-publication). Without that evidence, the task stays open. Guarded desktop completion also refuses an unverified head. Only accepted foreign handoffs qualify for `reconcile-review`.
 
 An operator can close the local task explicitly after independently verifying the stopped run, PR number, repository and branches, published head, exact merged head and merge commit, and fresh review and validation for that merged head:
 

@@ -8,7 +8,7 @@ pub(super) use landing::{
 };
 pub(crate) use refresh::delivery_target_branch;
 pub(super) use refresh::{
-    Candidate, DeliveryLanding, RevokedHandoff, SettlementStage, landing_checks_required,
-    merged_evidence, proven_while_held, recorded_pre_merge, refresh_candidate,
-    settlement_candidate, settlement_candidate_with_claims, settlement_met,
+    Candidate, DeliveryLanding, Replacement, RevokedHandoff, SettlementStage,
+    landing_checks_required, merged_evidence, proven_while_held, recorded_pre_merge,
+    refresh_candidate, settlement_candidate, settlement_candidate_with_claims, settlement_met,
 };

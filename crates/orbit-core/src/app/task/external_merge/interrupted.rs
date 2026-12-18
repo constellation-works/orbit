@@ -67,13 +67,12 @@ pub(super) fn interrupted_completion(rt: &Run, task: &Task) -> Result<bool, Orbi
     )
 }
 
-/// Evidence for a published candidate whose completion worker never
-/// recorded a terminal result. An ordinary forge merge by itself cannot
-/// prove checks or review readiness for this interrupted completion.
-pub(super) fn interrupted_landing_evidence(
+/// Independent gates for interrupted completion and changed publications.
+pub(super) fn merged_landing_evidence(
     rt: &Run,
     task: &Task,
     merge: &MergedPullRequest,
+    replacement: Option<&super::candidate::Replacement>,
 ) -> Result<Vec<HeadObservedEvidence>, OrbitError> {
     let id = &task.id;
     let history = task::get_task_history(rt.stored(), id)?;
@@ -85,6 +84,20 @@ pub(super) fn interrupted_landing_evidence(
         .any(|request| request.state == DecisionRequestState::Open)
     {
         return Err(refused(id, "an operator decision is still open"));
+    }
+    if let Some(proof) = replacement
+        && !rt.base().completion_hold_rules().is_empty()
+        && let Some(hold) = orbit_engine::candidate_commit_completion_hold(
+            rt.base().env(),
+            rt.base().completion_hold_rules(),
+            task,
+            &rt.base().paths().repo_root,
+            &proof.base_sha,
+            &merge.head_sha,
+            &proof.publisher,
+        )?
+    {
+        return Err(refused(id, &hold.summary()));
     }
     let review = crate::app::port::TaskReview(rt);
     if !review.handoff_landing_review_ready(task, Some(&merge.head_sha), None)? {
@@ -98,7 +111,9 @@ pub(super) fn interrupted_landing_evidence(
         refused(
             id,
             &format!(
-                "pull request #{number} merged, but its required checks lack passing proof on {}",
+                "pull request #{number} merged, but its required checks lack passing proof on {}. \
+                 Verify the check policy and rerun missing, cancelled or inconclusive checks on this exact head \
+                 before retrying `orbit task settle-merged {id}`.",
                 merge.head_sha,
             ),
         )
@@ -107,10 +122,14 @@ pub(super) fn interrupted_landing_evidence(
         .host()
         .task_pr_forge()
         .merged_pull_request_checks(&rt.base().paths().repo_root, merge)?
-        .filter(|checks| checks.head_sha == merge.head_sha)
+        .filter(|checks| {
+            checks.head_sha == merge.head_sha
+                && checks.pull.number == number
+                && checks.pull.head_branch == merge.pull.head_branch
+        })
         .ok_or_else(missing)?;
     if blockers.requires_status_checks.is_none()
-        || (blockers.requires_status_checks == Some(true)
+        || ((replacement.is_some() || blockers.requires_status_checks == Some(true))
             && blockers.passed_required_checks.is_empty())
         || !blockers.failed_required_checks.is_empty()
         || !blockers.pending_required_checks.is_empty()
