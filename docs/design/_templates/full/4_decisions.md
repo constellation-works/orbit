@@ -24,6 +24,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 ## <short title, noun phrase>
 
 **Recorded:** YYYY-MM · [ORB-NNNNN]
+**Principles:** <CP-n; when trading off, CP-a over CP-b: reason>
 **Code anchors:** `crates/<crate>/src/<file>.rs::<symbol>`
 
 ### Context
@@ -42,6 +43,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 ## <short title, noun phrase>
 
 **Recorded:** YYYY-MM · [ORB-NNNNN]
+**Principles:** <CP-n; when trading off, CP-a over CP-b: reason>
 
 ### Context
 
