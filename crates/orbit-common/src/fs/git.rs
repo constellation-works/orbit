@@ -210,6 +210,17 @@ impl GitCommandEnvironment {
     }
 }
 
+/// One entry decoded from `git worktree list --porcelain -z`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitWorktreePorcelainRecord {
+    /// Exact filesystem path reported by Git for this worktree.
+    pub path: PathBuf,
+    /// Checked-out branch ref (for example `refs/heads/main`), when not detached or bare.
+    pub branch: Option<String>,
+    /// Whether Git marks this worktree as locked (with or without a reason).
+    pub locked: bool,
+}
+
 /// Read symbolic HEAD first, then probe the commit to distinguish a detached checkout.
 pub fn current_branch(
     env: &crate::Env,
@@ -671,4 +682,74 @@ pub fn git_ancestry(
             stderr: answer.stderr,
         },
     })
+}
+
+/// Decode Git's NUL-delimited `git worktree list --porcelain -z` output.
+///
+/// Every field ends in NUL and an empty field closes a record. A `worktree`
+/// field opens a record; `branch` records its branch ref and `locked` or
+/// `locked <reason>` marks it locked (the reason may hold spaces and
+/// newlines). Other attributes are ignored. A listing that cannot be read
+/// exactly (an attribute outside any entry, an empty path, a path that is not
+/// representable, or a missing NUL terminator) fails with
+/// [`OrbitError::Execution`].
+pub fn decode_worktree_porcelain(
+    bytes: &[u8],
+) -> Result<Vec<GitWorktreePorcelainRecord>, OrbitError> {
+    let mut records = Vec::new();
+    let mut current: Option<GitWorktreePorcelainRecord> = None;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let Some(end) = rest.iter().position(|byte| *byte == 0) else {
+            return Err(OrbitError::Execution(
+                "git's worktree list ended inside a field".to_string(),
+            ));
+        };
+        let field = &rest[..end];
+        rest = &rest[end + 1..];
+        if field.is_empty() {
+            records.extend(current.take());
+        } else if let Some(recorded) = field.strip_prefix(b"worktree ") {
+            records.extend(current.take());
+            if recorded.is_empty() {
+                return Err(OrbitError::Execution(
+                    "git's worktree list has an entry with no path".to_string(),
+                ));
+            }
+            current = Some(GitWorktreePorcelainRecord {
+                path: worktree_path_from_bytes(recorded)?,
+                branch: None,
+                locked: false,
+            });
+        } else if let Some(record) = &mut current {
+            if let Some(branch) = field.strip_prefix(b"branch ") {
+                record.branch = std::str::from_utf8(branch).ok().map(str::to_string);
+            } else if field == b"locked" || field.starts_with(b"locked ") {
+                record.locked = true;
+            }
+        } else {
+            return Err(OrbitError::Execution(
+                "git's worktree list has an attribute outside any entry".to_string(),
+            ));
+        }
+    }
+    records.extend(current.take());
+    Ok(records)
+}
+
+#[cfg(unix)]
+fn worktree_path_from_bytes(bytes: &[u8]) -> Result<PathBuf, OrbitError> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+}
+
+#[cfg(not(unix))]
+fn worktree_path_from_bytes(bytes: &[u8]) -> Result<PathBuf, OrbitError> {
+    std::str::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "git listed a worktree path that is not Unicode: {error}"
+            ))
+        })
 }

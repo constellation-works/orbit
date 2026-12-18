@@ -677,6 +677,8 @@ include!("git_argv.rs");
 #[cfg(unix)]
 include!("git_deadline.rs");
 
+include!("git_worktree_list.rs");
+
 include!("jsonl_exit_flush.rs");
 
 #[cfg(all(target_os = "linux", debug_assertions))]

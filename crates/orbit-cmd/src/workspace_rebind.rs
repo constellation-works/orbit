@@ -1,7 +1,9 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::run_git;
+use orbit_common::fs::git::{
+    GIT_LOCAL_TIMEOUT, decode_worktree_porcelain, run_git, run_git_bytes_within,
+};
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_core::app::workspace::workspace_live_run_ids;
@@ -335,21 +337,25 @@ fn reject_managed_worktrees(
     target: &Path,
     old: &WorkspaceCheckout,
 ) -> Result<(), OrbitError> {
-    let listing = run_git(env, target, &["worktree", "list", "--porcelain", "-z"])?;
-    if !listing.success {
+    let listing = run_git_bytes_within(
+        env,
+        target,
+        &["worktree", "list", "--porcelain", "-z"],
+        GIT_LOCAL_TIMEOUT,
+    )?;
+    if !listing.status.success() {
         return Err(refused(
             "cannot inspect Git worktrees; resolve the Git error before rebinding",
         ));
     }
+    let records = decode_worktree_porcelain(&listing.stdout).map_err(|_| {
+        refused("cannot inspect Git worktrees; resolve the Git error before rebinding")
+    })?;
     let old_managed = old.orbit_dir.join("state/worktrees");
     let new_managed = target.join(".orbit/state/worktrees");
-    if listing
-        .stdout
-        .split('\0')
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .map(Path::new)
-        .any(|path| path.starts_with(&old_managed) || path.starts_with(&new_managed))
-    {
+    if records.iter().any(|record| {
+        record.path.starts_with(&old_managed) || record.path.starts_with(&new_managed)
+    }) {
         return Err(refused(
             "Orbit-managed worktrees remain registered; finish their work and remove them before moving the primary checkout",
         ));
