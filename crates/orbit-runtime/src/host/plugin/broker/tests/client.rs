@@ -7,9 +7,12 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::host::plugin::broker::client::{
-    ForwardCallError, forward_call_with_status, require_same_uid,
+    ExchangeStream, ForwardCallError, connect, exchange_deadline_elapsed_with_message,
+    forward_call_with_status, is_exchange_deadline_elapsed, require_same_uid,
 };
-use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame};
+use crate::host::plugin::broker::protocol::{
+    FrameError, MAX_REQUEST_BYTES, read_frame, write_frame,
+};
 
 const RESPONSE: &[u8] = br#"{"schema_version":1,"ok":true,"output":{"stalled":false}}"#;
 
@@ -183,6 +186,64 @@ fn a_different_server_uid_is_refused() {
             .kind(),
         ErrorKind::PermissionDenied
     );
+}
+
+#[test]
+fn deadline_expiry_is_classified_by_type_not_error_text() {
+    let legacy_text = "broker exchange deadline elapsed";
+    let altered = exchange_deadline_elapsed_with_message("custom deadline wording");
+    assert!(!altered.to_string().contains(legacy_text));
+    assert!(is_exchange_deadline_elapsed(&altered));
+
+    let generic_exact = std::io::Error::new(ErrorKind::TimedOut, legacy_text);
+    let generic_substring = std::io::Error::new(
+        ErrorKind::TimedOut,
+        format!("peer timed out: {legacy_text} while waiting"),
+    );
+    let non_timeout_literal = std::io::Error::other(legacy_text);
+    assert!(!is_exchange_deadline_elapsed(&generic_exact));
+    assert!(!is_exchange_deadline_elapsed(&generic_substring));
+    assert!(!is_exchange_deadline_elapsed(&non_timeout_literal));
+
+    // Connect, write, and read all emit the structured marker once elapsed.
+    let dir = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = dir.path().join("broker-expired-type.sock");
+    let expired = Instant::now();
+    let connect_error = connect(&socket, Some(expired)).expect_err("expired connect");
+    assert!(is_exchange_deadline_elapsed(&connect_error));
+
+    let (client_stream, _peer) = UnixStream::pair().unwrap();
+    let mut stream = ExchangeStream::new(client_stream, Some(expired));
+    let remaining_error = stream.remaining().expect_err("expired remaining");
+    assert!(is_exchange_deadline_elapsed(&remaining_error));
+    for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+        let bounded_error = stream
+            .bounded::<()>(Err(std::io::Error::new(kind, "os timeout text")))
+            .expect_err("expired bounded socket error");
+        assert!(is_exchange_deadline_elapsed(&bounded_error));
+    }
+    let write_error = write_frame(&mut stream, b"{}").expect_err("expired write");
+    assert!(is_exchange_deadline_elapsed(&write_error));
+    let Err(FrameError::Io(read_error)) = read_frame(&mut stream, 64) else {
+        panic!("expired read must return FrameError::Io");
+    };
+    assert!(is_exchange_deadline_elapsed(&read_error));
+
+    // Without an exchange deadline, an unrelated TimedOut carrying the legacy
+    // substring keeps its diagnostic and is not classified as expiry.
+    let (unbounded_stream, _unbounded_peer) = UnixStream::pair().unwrap();
+    let unbounded = ExchangeStream::new(unbounded_stream, None);
+    let passthrough = unbounded
+        .bounded::<()>(Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            format!("socket timeout: {legacy_text}"),
+        )))
+        .expect_err("unbounded timeout passes through");
+    assert!(!is_exchange_deadline_elapsed(&passthrough));
+    assert!(passthrough.to_string().contains("socket timeout:"));
 }
 
 /// A response that keeps making progress still ends at the shared review
