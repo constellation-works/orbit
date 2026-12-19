@@ -1,12 +1,13 @@
-//! Reading Git's `worktree list --porcelain -z` output for a cycle's worktree.
+//! Reading Git's worktree list for a cycle's worktree, through
+//! `orbit_common::fs::git::list_worktrees`: NUL-delimited `--porcelain -z`
+//! first, line-delimited `--porcelain` as the fallback on Git versions
+//! without `-z`.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_LOCAL_TIMEOUT, GitWorktreePorcelainRecord, decode_worktree_porcelain, run_git_bytes_within,
-};
+use orbit_common::fs::git::{GitWorktreePorcelainRecord, list_worktrees};
 use std::path::Path;
 
-use super::lifecycle::{git_stderr_detail, path_text, preserved};
+use super::lifecycle::{path_text, preserved};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RegisteredWorktree {
@@ -25,28 +26,16 @@ pub(super) fn registered_worktree_state(
     repo_root: &Path,
     path: &Path,
 ) -> Result<RegisteredWorktree, OrbitError> {
-    // `-z` makes Git emit each field NUL-terminated and unquoted, so a path
-    // or lock reason holding a newline arrives whole instead of splitting a
-    // record.
-    let output = run_git_bytes_within(
-        &orbit_common::Env::capture(),
-        repo_root,
-        &["worktree", "list", "--porcelain", "-z"],
-        GIT_LOCAL_TIMEOUT,
-    )?;
-    if !output.status.success() {
-        return Err(preserved(
-            &path_text(path),
-            &format!(
-                "could not list registered worktrees: {}",
-                git_stderr_detail(&output.stderr, output.status.code())
-            ),
-        ));
-    }
-    let records = decode_worktree_porcelain(&output.stdout).map_err(|error| match error {
-        OrbitError::Execution(reason) => preserved(&path_text(path), &reason),
-        other => preserved(&path_text(path), &other.to_string()),
-    })?;
+    // `list_worktrees` tries `-z` first, so a path or lock reason holding a
+    // newline arrives whole instead of splitting a record; on Git versions
+    // without `-z` (pre-2.36) it falls back to line-delimited `--porcelain`
+    // and refuses ambiguous legacy listings. Every failure to list or
+    // decode therefore stays a `preserved(...)` refusal for this path.
+    let records =
+        list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| match error {
+            OrbitError::Execution(reason) => preserved(&path_text(path), &reason),
+            other => preserved(&path_text(path), &other.to_string()),
+        })?;
     select_registered_worktree(&records, path)
 }
 
