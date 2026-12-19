@@ -18,7 +18,7 @@
 
 Orbit is a local-first runtime for coding agents. Keep using your authenticated agent CLI; Orbit adds a durable task queue, sandboxed worktrees, file locks for parallel runs, a gated delivery pipeline, and an audit log.
 
-Orbit is pre-1.0. It runs on macOS and Linux (x64 and arm64), and on Windows only through [WSL2](docs/runbooks/RB-23-windows-wsl2.md).
+Orbit is pre-1.0. It runs on macOS and Linux (x64 and arm64), and on Windows only through [WSL2](docs/runbooks/RB-23-windows-wsl2.md), not yet verified on a Windows host.
 
 <p align="center">
   <img src="docs/assets/orbit-demo.gif" alt="Animated tour of Orbit's dashboard and delivery workflow." width="880" />
