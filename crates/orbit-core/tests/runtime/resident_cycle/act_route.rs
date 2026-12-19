@@ -4,8 +4,12 @@
 //! change or an auto-task definition at the `orbit` threshold, and Orbit runs
 //! the call itself as `act:council`; store GC runs on the operator's approval.
 
+use orbit_common::governance::decision::DecisionVerb;
 use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
 use orbit_core::app::auto_task::auto_task_show;
+use orbit_core::app::task::{Command, Input};
+use orbit_core::composition::core_for_command;
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::{Dispatch, PluginBrokerHandle};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::{
@@ -275,10 +279,22 @@ fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
     assert_eq!(card["approval"], "single", "{card}");
     assert_eq!(store_gc_runs(), 0, "a raise runs nothing");
 
-    fx.answer_decision(&request, "1", None);
-    let answered = task::get_decision_request(&fx.runtime, &request)
+    let answered = fx.with_tool_env(&[("ORBIT_OPERATOR", Some("1"))], || {
+        let operator = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        );
+        let fields = json!({"id": request, "answer": "1"})
+            .as_object()
+            .unwrap()
+            .clone();
+        task::exec(
+            &core_for_command(operator),
+            Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+        )
+        .and_then(|outcome| outcome.into_decision_request())
         .unwrap()
-        .unwrap();
+    });
     let rows = &answered.resolution.as_ref().unwrap().act_apply.as_ref().unwrap().rows;
     assert_eq!(rows[0].state, DecisionActState::Applied, "{rows:?}");
     assert_eq!(store_gc_runs(), 1, "the approved invocation admitted one run");
@@ -302,7 +318,7 @@ fn a_direct_store_gc_invocation_is_refused_naming_the_act_route() {
         fx.grant(&mandate, rights);
         let run = fx.cycle_run(&mandate, &format!("store-gc-direct-{}", rights[0]));
         fx.begin_cycle(&run, Utc::now());
-        fx.as_brokered_cycle(&mandate, &run, || {
+        fx.as_brokered_shipped_cycle(&mandate, &run, || {
             let error = fx
                 .agent_call(
                     "orbit.pipeline.invoke",
