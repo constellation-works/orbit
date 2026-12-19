@@ -35,10 +35,12 @@ does not license a replacement request ID. Naming another machine's namespace
 needs operator capability. Idle receipts compact immediately; unsettled claims
 keep full receipts. Do not delete tombstones by age.
 
-Claim listing is operator-only and off MCP:
+Claim listing is operator-only and off MCP. Filter to active claims with
+`state: "active"`, or to one task with `task_id`; an unfiltered listing also
+includes settled history and may be large:
 
 ```bash
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'
+ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'
 ```
 
 It inspects. It does not reclaim.

@@ -33,7 +33,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
 | `archive_superseded` | Archive a `proposed`, `backlog` or `blocked` task the base branch already resolved with `orbit.task.update`, `status: "archived"` and `archive_superseded` (see below) |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | Start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task (with before-PR or before-landing review policy) or a review task whose pull request conflicts with its base (under any review policy, including `review.timing = off`); the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
+| `recover` | Start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task (with before-PR or before-landing review policy) or a review task whose pull request conflicts with its base (under any review policy, including `review.timing = off`); the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's active claims with `orbit.drain.claims` (`state: "active"`) and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer only a final-recovery `block_triage` request's recommended option with `orbit.decision.answer`. Requires no human action, request-wide and recommended-answer risk of `routine` or `reversible`, and a recommended answer that does not archive, reject or land. |
 | `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job (other than `store_gc_pipeline`) or cancel a run; see [Jobs](resident-cycle-authority-operations.md#jobs) |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
@@ -199,7 +199,8 @@ recommended answer.
 ### Claim recovery
 
 To free a task whose drain claim was abandoned (an attention `claim_stale`
-item), read `orbit.drain.claims` for the mandate's own workspace, then call
+item), read `orbit.drain.claims` for the mandate's own workspace with
+`state: "active"` (or `task_id` to inspect one task), then call
 `orbit.task.recover` action `recover_claim` with `claim_id`, the
 `expected_phase` the inspection showed, `status` `blocked` or `backlog`, a
 `reason` and a fresh `request_key`.
