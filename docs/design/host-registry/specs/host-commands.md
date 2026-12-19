@@ -105,7 +105,7 @@ host_os = "macos" # optional; reported by the host during registration
 
 `host add`, `host list`, `host show` and `orbit doctor` read a host's identity from the host
 itself. They open the session federated serve already uses
-(`ssh -T -- <target> orbit mcp serve --remote-caller-machine-id <local id>`), within the
+(`ssh -T -F <orbit-ssh-config> -- <target> orbit mcp serve --remote-caller-machine-id <local id>`), within the
 federated probe budget, and call `orbit.workspace.list`.
 
 The v1 `orbit.workspace.list` envelope already carries `machine_id`. It gains five additive
@@ -344,7 +344,7 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
   `already_registered` for a request identical to the existing registration, which writes
   nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,
   `would_add` or `missing`) and `writes`, the list of what is or would be written.
-- **The host-entry exception.** This is the one dashboard route besides Settings › Hosts that
+- **The host-entry exception.** This is the one dashboard route besides Observe › Fleet that
   can change the host file, and only by adding. With `owner_ssh` and no entry for `owner`, it
   runs `orbit host add` with a probe that refuses any answer other than `owner`
   (`host_identity_mismatch`, 409): the entry is added only for the owner, and a refused probe

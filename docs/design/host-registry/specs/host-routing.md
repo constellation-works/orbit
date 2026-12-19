@@ -131,9 +131,12 @@ local host is allowed.
 It is accepted:
 
 - with `--workspace` on the routable task commands: `orbit task show`, `update`,
-  `artifact put|get`, `review-reset`, `reconcile-review …`, and `requeue`, and on `orbit tool run`;
+  `artifact put|get`, `review-reset`, `reconcile-review …`, `requeue` and `repilot`, and on
+  `orbit tool run`;
 - with `--workspace` on `orbit task recover-claim` and `orbit task revoke-handoff`, which are not
-  id-routed;
+  id-routed: the CLI defines `--host` for them and preflight resolves it (the local host resolves
+  to its workspace id, and local dispatch then strips it), but the CLI subcommand does not deliver
+  them to another host — run them on that host with `ssh <target> orbit …`;
 - with `--pull` on `orbit run auto`.
 
 To resolve, Orbit reads the host's live workspace list and matches the workspace value by

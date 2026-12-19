@@ -25,7 +25,7 @@ must not become a replica protocol. The federated MCP contract itself lives in
 
 **Context.** Host and workspace values are shared across Store, Registry, Core and presentation crates, but file lifecycle needs one owner.
 
-**Decision.** orbit-types owns persistence-neutral host/workspace identity DTOs and validators. orbit-registry owns host.toml and workspaces.json. orbit-cmd owns the join from selected registry state to Core runtime state. CLI, Web and MCP remain outer callers.
+**Decision.** orbit-types owns persistence-neutral host/workspace identity DTOs and validators. orbit-registry owns hosts.toml and workspaces.json; orbit-config owns the `[machine]` settings in `config.toml`. orbit-cmd owns the join from selected registry state to Core runtime state. CLI, Web and MCP remain outer callers.
 
 **Consequences.** Dependency direction stays acyclic and lookup semantics are reusable. Cost: adding a registry field may require coordinated DTO, persistence and composition changes.
 
@@ -223,7 +223,7 @@ protocol skew showed up only when admission refused.
 
 **Decision.** The operator registers remote hosts one at a time with `orbit host add`, which
 reads the host's identity from the host itself
-([host-commands](./specs/host-commands.md)), or from the dashboard's Settings › Hosts view,
+([host-commands](./specs/host-commands.md)), or from the dashboard's Observe › Fleet view,
 which calls the same operations. An entry stores the operator's name, the SSH
 target, and two facts the host cannot change: `machine_id` and `task_prefix`. Everything
 else is read live when asked and never persisted: reachability, version, protocol and
@@ -312,6 +312,6 @@ stops asking the wrong host. Cost:
 - [ORB-14447] fixed replica GC lookup of locally owned task IDs.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
+- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
