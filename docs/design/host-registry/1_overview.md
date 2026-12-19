@@ -96,8 +96,9 @@ remote-host scope is shipped; the questions in the vision are future work.
 - [ORB-12725] moved local machine identity into global config and removed owner display-name projections.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
 - [ORB-16763] added registration-time host OS facts for serving-host crew selection.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 - [ORB-27669] added operator-recorded offline acknowledgements for planned downtime.
 - [ORB-30351] added dashboard replica registration with the owner's host-entry exception.
 
