@@ -71,7 +71,8 @@ const TERMS: &[Term] = &[
             "their implementing model's median cost, removing crew-routing price gaps between ",
             "models. Tasks without a tier, a priced implementation, a recorded implementing ",
             "model, or a model with at least two priced tasks and a positive median are ",
-            "unmeasured; below the requested minimum placement support this term is provisional ",
+            "unmeasured. Equal ratios spanning a tier boundary are also unmeasured; below the ",
+            "requested minimum placement support this term is provisional ",
             "and not scored.",
         ),
         group: "credit",
@@ -623,15 +624,27 @@ fn place_observed_tiers<'a>(
     for &(_, tier, _) in &placed {
         proportions[tier] += 1;
     }
-    placed.sort_by(|left, right| left.2.total_cmp(&right.2).then(left.0.cmp(right.0)));
-    let mut observed = proportions
+    placed.sort_by(|left, right| left.2.total_cmp(&right.2));
+    let observed: Vec<usize> = proportions
         .iter()
         .enumerate()
-        .flat_map(|(tier, count)| std::iter::repeat_n(tier, *count));
-    let tiers = placed
-        .into_iter()
-        .filter_map(|(id, assessed, _)| Some((id, (assessed, observed.next()?))))
+        .flat_map(|(tier, count)| std::iter::repeat_n(tier, *count))
         .collect();
+    let mut tiers = BTreeMap::new();
+    let mut start = 0;
+    while start < placed.len() {
+        let mut end = start + 1;
+        while end < placed.len() && placed[end].2 == placed[start].2 {
+            end += 1;
+        }
+        // A tie spanning a cut provides no evidence for any individual tier.
+        if observed[start] == observed[end - 1] {
+            for &(id, assessed, _) in &placed[start..end] {
+                tiers.insert(id, (assessed, observed[start]));
+            }
+        }
+        start = end;
+    }
     ObservedTiers {
         tiers,
         unplaced_no_model_or_distribution,

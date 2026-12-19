@@ -2129,3 +2129,60 @@ fn pilots_leave_tasks_without_model_distribution_unplaced() {
         },
     );
 }
+
+/// Equal relative costs at a cut cannot support individual tier assignments,
+/// regardless of which assessment receives the earlier task ID.
+#[test]
+fn pilots_leave_boundary_ties_unplaced_regardless_of_task_order() {
+    isolated(
+        "agents_pilots::pilots_leave_boundary_ties_unplaced_regardless_of_task_order",
+        || {
+            for reverse in [false, true] {
+                let fixture = Fixture::new();
+                let repo = init_repo(&fixture);
+                let now = Utc::now();
+                seed_pilot_run(
+                    &fixture,
+                    "jrun-pilot-ties",
+                    "pilot-ties",
+                    "pilot-model",
+                    now - Duration::hours(9),
+                    now - Duration::hours(8),
+                );
+                let mut samples = vec![
+                    ("low-a", TaskComplexity::Low, "cheap", 1.0),
+                    ("low-b", TaskComplexity::Low, "cheap", 1.0),
+                    ("hard-a", TaskComplexity::Hard, "expensive", 100.0),
+                    ("hard-b", TaskComplexity::Hard, "expensive", 100.0),
+                ];
+                if reverse {
+                    samples.reverse();
+                }
+                for (title, complexity, model, cost) in samples {
+                    calibrated_with_model(
+                        &fixture,
+                        &repo,
+                        CalibrationFixture {
+                            title,
+                            complexity,
+                            run: "jrun-pilot-ties",
+                            files: &[&format!("src/{title}.rs")],
+                            cost: Some(cost),
+                            now,
+                        },
+                        Some(model),
+                    );
+                }
+                let server = fixture.server(false);
+                let card = json_ok(server.get(&format!(
+                    "/api/agents/pilots/scorecard?{WS}&window=30d&min_support=1"
+                )));
+                let pilot = row(&card, "pilot-ties", "pilot-model");
+                assert_eq!(pilot["term_units"]["tier_calibration"], 0, "{pilot}");
+                assert_eq!(pilot["counts"]["tier_calibration"], 0, "{pilot}");
+                assert_eq!(stat(pilot, "tier_matrix")["placed"], 0);
+                assert_eq!(stat(pilot, "tier_matrix")["not_placed"], 4);
+            }
+        },
+    );
+}
