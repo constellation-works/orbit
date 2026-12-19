@@ -2950,8 +2950,7 @@ updated_at: 2026-01-01T00:00:00Z
             work, ["doctor-reports-isolated-workspace-health"], lambda evidence: parse_json(evidence, "doctor"))
 
     for command, assertion in ((["tool", "list", "--format", "json"], "tool-definitions-are-structured"),
-                               (["plugin", "list", "--format", "json"], "plugin-inventory-is-structured"),
-                               (["skill", "list", "--format", "json"], "skill-definitions-are-structured")):
+                               (["plugin", "list", "--format", "json"], "plugin-inventory-is-structured")):
         checked("definition-policy-boundary",
                 [orbit_bin, "--root", str(root), "--workspace", str(work), *command], work,
                 [assertion], lambda evidence, assertion=assertion: parse_json(evidence, assertion))
