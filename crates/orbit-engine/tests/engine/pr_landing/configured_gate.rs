@@ -479,3 +479,56 @@ fn checks_the_forge_already_requires_keep_todays_landing() {
         },
     );
 }
+
+#[test]
+fn a_policy_answer_that_is_not_an_explicit_empty_policy_refuses_landing() {
+    isolated(
+        "configured_gate::a_policy_answer_that_is_not_an_explicit_empty_policy_refuses_landing",
+        |sandbox| {
+            let passed = rollup(&[run("evidence", "COMPLETED", "SUCCESS")]);
+            let unread = "required-check policy for 'agent-main' could not be read";
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, None);
+            host.script("pr.branch_policy", json!({"effective_rules": []}));
+            let error = finish(&fx, &host, 30).expect_err("omitted classic protection");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[unread, "classic branch protection was omitted"],
+                "omitted classic protection",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), Some("[{}]"), None);
+            let error = finish(&fx, &host, 30).expect_err("untyped rule");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[unread, "an effective rule omitted its type"],
+                "untyped rule",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, None);
+            fx.write_forge(
+                "classic-protection-error",
+                "gh: Resource not accessible; see HTTP 404 notes (HTTP 403)\n",
+            );
+            let error = finish(&fx, &host, 30).expect_err("403 naming 404");
+            expect_refusal(&fx, &host, &error, &[unread], "403 naming 404");
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, None);
+            host.script(
+                "pr.branch_policy",
+                json!({"effective_rules": [], "classic_protection": {"absent": true}}),
+            );
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("explicit empty: {error}"));
+            assert_eq!(completed["merge"]["merged"], true, "{completed}");
+        },
+    );
+}

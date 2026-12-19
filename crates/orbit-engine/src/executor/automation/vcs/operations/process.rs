@@ -40,10 +40,38 @@ pub(super) fn execute_with_transient_retry(
     timeout_ms: u64,
     operation: &str,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
+    execute_with_transient_retry_accepting(
+        process_env,
+        program,
+        args,
+        current_dir,
+        timeout_ms,
+        operation,
+        |_| false,
+    )
+}
+
+/// [`execute_with_transient_retry`], returning a failed read unchanged when
+/// `accept` recognizes it as an answer rather than a failure.
+pub(super) fn execute_with_transient_retry_accepting(
+    process_env: &dyn VcsEnvironment,
+    program: &str,
+    args: &[String],
+    current_dir: Option<&Path>,
+    timeout_ms: u64,
+    operation: &str,
+    accept: impl Fn(&orbit_exec::ExecutionResult) -> bool,
+) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     let mut attempt = 1;
     loop {
         let result = run_vcs_process(process_env, program, args.to_vec(), current_dir, timeout_ms)
-            .and_then(|result| succeeded_read(result, operation));
+            .and_then(|result| {
+                if !result.success && accept(&result) {
+                    Ok(result)
+                } else {
+                    succeeded_read(result, operation)
+                }
+            });
         match result {
             Ok(result) => return Ok(result),
             Err(error) if attempt < GITHUB_TRANSIENT_ATTEMPTS && is_transient(&error) => {

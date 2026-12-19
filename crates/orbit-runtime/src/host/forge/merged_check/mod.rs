@@ -200,7 +200,7 @@ fn read_required_policy(
     let Some(mut gates) = parse_classic_gates(pull) else {
         return PolicyRead::Unreadable;
     };
-    let rest = match rest_classic_gates(env, repo_root, base_branch) {
+    let rest = match super::branch_policy::rest_classic_gates(env, repo_root, base_branch) {
         Ok(gates) => gates,
         Err(error) => return PolicyRead::RulesReadFailed(error),
     };
@@ -289,38 +289,6 @@ fn configured_names(gates: &[RequiredGate]) -> Vec<String> {
         }
     }
     names
-}
-
-fn rest_classic_gates(
-    env: &orbit_common::Env,
-    repo_root: &Path,
-    base_branch: &str,
-) -> Result<Vec<RequiredGate>, String> {
-    match task_forge_gh_request(
-        env,
-        orbit_tools::github_cli::branch_classic_protection_request(base_branch),
-        repo_root,
-        "gh api branches/protection",
-    ) {
-        Err(error) if orbit_tools::github_cli::classic_protection_absent(&error.to_string()) => {
-            Ok(Vec::new())
-        }
-        Err(error) => Err(error.to_string()),
-        Ok(stdout) => {
-            let body =
-                orbit_tools::github_cli::parse_gh_json(&stdout, "gh api branches/protection")
-                    .map_err(|error| error.to_string())?;
-            orbit_tools::github_cli::classic_protection_checks(&body).map(|checks| {
-                checks
-                    .into_iter()
-                    .map(|check| RequiredGate {
-                        context: check.context,
-                        app_id: check.app_id,
-                    })
-                    .collect()
-            })
-        }
-    }
 }
 
 fn parse_rollup_required(pull: &Value) -> Option<Vec<RollupEntry>> {

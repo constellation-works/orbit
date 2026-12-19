@@ -632,7 +632,7 @@ case "$1 $2" in
   'api repos/'*)
     case "$2" in
       *'/protection'*)
-        echo 'HTTP 404: Not Found' >&2
+        echo 'gh: Branch not protected (HTTP 404)' >&2
         exit 1
         ;;
       *'/rules/branches/'*)

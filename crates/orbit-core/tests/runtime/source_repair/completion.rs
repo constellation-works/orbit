@@ -153,7 +153,7 @@ case "$1 $2" in
      *isRequired*) echo '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"{head}","commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":null}}}}]}}}}}}}}}}';;
      *) echo '{{"data":{{"repository":{{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{{"baseRefName":"main","baseRef":{{"branchProtectionRule":null}}}}}}}}}}';;
     esac;;
- 'api repos/'*'/protection'*) echo 'HTTP 404: Not Found' >&2; exit 1;;
+ 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1;;
  'api repos/'*'/rules/branches/'*) echo '[]';;
  'api repos/'*'/pulls/'*'/merge') touch '{}'; printf '{{"merged":true,"sha":"{}"}}';;
  *) exit 99;;

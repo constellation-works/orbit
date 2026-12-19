@@ -128,7 +128,7 @@ if args[:2] == ["api", "graphql"]:
     sys.exit(0)
 
 if args[:1] == ["api"] and "/branches/" in args[1] and args[1].endswith("/protection"):
-    print("HTTP 404: Not Found", file=sys.stderr)
+    print("gh: Branch not protected (HTTP 404)", file=sys.stderr)
     sys.exit(1)
 
 if args[:1] == ["api"] and "/rules/branches/" in args[1]:

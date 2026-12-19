@@ -741,7 +741,7 @@ if [ -f "$forge/gates" ]; then
             esac ;;
         "api "*)
             case "$2" in
-                *'/branches/'*'/protection'*) echo 'HTTP 404: Not Found' >&2; exit 1 ;;
+                *'/branches/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
                 *'/rules/branches/'*) echo '[]'; exit ;;
                 *'/check-runs?'*)
                     if [ "$observed" = unreported ] || [ "$observed" = unreported_null ]; then echo '{"total_count":0,"check_runs":[]}'; exit; fi
@@ -903,7 +903,7 @@ PYVIEW
             cat "$forge/classic-protection"
             exit
         fi
-        echo 'HTTP 404: Not Found' >&2
+        echo 'gh: Branch not protected (HTTP 404)' >&2
         exit 1 ;;
     "api repos/{owner}/{repo}/rules/branches/"*)
         if [ -f "$forge/required-rules-error" ]; then

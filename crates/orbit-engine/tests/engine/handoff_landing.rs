@@ -289,11 +289,12 @@ impl OpenPullRequestHost {
 
 impl_test_host! {
     impl HostEnvironment for OpenPullRequestHost {
-        fn run_private_vcs_operation(&self, op: &str, _: Value) -> Result<Value, OrbitError> {
+        fn run_private_vcs_operation(&self, op: &str, input: Value) -> Result<Value, OrbitError> {
             let c = &self.context.candidate;
             let head = &c.candidate.commit;
             match op {
                 "ci.commit_jobs" => Ok(json!({"jobs": []})),
+                "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
                 "pr.required_checks" => Ok(
                     json!({
                         "pull_request": {
@@ -685,6 +686,7 @@ impl_test_host! {
                     }
                     Ok(json!({"pull_request": pr}))
                 }
+                "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
                 "pr.required_checks" => {
                     if s.required_check_transients > 0 {
                         s.required_check_transients -= 1;
@@ -1086,6 +1088,12 @@ impl_test_host! {
             Ok(())
         }
     }
+}
+
+/// The branch policy answer for a base that neither rulesets nor classic
+/// protection gate: both sources read, and GitHub answered protection 404.
+fn no_branch_policy() -> Value {
+    json!({"effective_rules": [], "classic_protection": {"absent": true}})
 }
 
 fn pick<T>(cond: bool, t: T, f: T) -> T {
@@ -3270,7 +3278,7 @@ fn transient_non_pull_request_rerun_is_refused_without_retrying() {
         " *'graphql'*) cat gh-policy.json ;;\n",
         " *'pulls/42'*) cat gh-pr.json ;;\n",
         " *'rules/branches/'*) cat gh-rules.json ;;\n",
-        " *'/protection'*) echo 'HTTP 404: Not Found' >&2; exit 1 ;;\n",
+        " *'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n",
         " *'check-runs'*) cat gh-checks.json ;;\n",
         " *'/status'*) cat gh-statuses.json ;;\n",
         " *'/actions/runs?'*) cat gh-runs.json ;;\n",

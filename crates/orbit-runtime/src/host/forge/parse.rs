@@ -299,24 +299,8 @@ fn read_rest_classic_contexts(
     repo_root: &Path,
     base_branch: &str,
 ) -> Result<Vec<String>, String> {
-    match task_forge_gh_request(
-        env,
-        orbit_tools::github_cli::branch_classic_protection_request(base_branch),
-        repo_root,
-        "gh api branches/protection",
-    ) {
-        Err(error) if orbit_tools::github_cli::classic_protection_absent(&error.to_string()) => {
-            Ok(Vec::new())
-        }
-        Err(error) => Err(error.to_string()),
-        Ok(stdout) => {
-            let body =
-                orbit_tools::github_cli::parse_gh_json(&stdout, "gh api branches/protection")
-                    .map_err(|error| error.to_string())?;
-            orbit_tools::github_cli::classic_protection_checks(&body)
-                .map(|checks| checks.into_iter().map(|check| check.context).collect())
-        }
-    }
+    super::branch_policy::rest_classic_gates(env, repo_root, base_branch)
+        .map(|gates| gates.into_iter().map(|gate| gate.context).collect())
 }
 
 /// Put each configured name into the blocker bucket the full head rollup

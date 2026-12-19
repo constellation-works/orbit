@@ -1471,6 +1471,10 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
     };
     let contract = |commit: &str| git(&host.repo, &["show", &format!("{commit}:src/contract")]);
     match operation {
+        "pr.required_checks" if input["policy_rest_only"] == true => Some(json!({
+            "effective_rules": [],
+            "classic_protection": {"absent": true},
+        })),
         "pr.required_checks" => {
             let head = git(
                 &host.repo,

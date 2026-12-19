@@ -3,8 +3,8 @@
 //! Repository rulesets and classic branch protection are one union. When that
 //! union is empty and the forge marks no check required, every check on the
 //! head is required for this landing. A head with no checks still lands.
-//! Hosts that intercept `pr.required_checks` and omit `classic_protection`
-//! keep the forge's mergeable answer.
+//! A policy answer that omits either source, or carries a document this reader
+//! cannot read completely, refuses landing.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
@@ -79,10 +79,6 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
         }
         Ok(document) => document,
     };
-    // A substitute host that does not implement this read keeps today's answer.
-    if document.get("classic_protection").is_none() {
-        return Ok(PrMergeState::Mergeable);
-    }
     let configured = match configured_names(&document) {
         Ok(names) => names,
         Err(why) => {
@@ -114,40 +110,22 @@ fn configured_names(document: &Value) -> Result<Vec<String>, String> {
     let rules = document
         .get("effective_rules")
         .ok_or_else(|| "effective rules were omitted".to_string())?;
-    let rules = rules
-        .as_array()
-        .ok_or_else(|| "effective rules were not a list".to_string())?;
-    if rules.len() >= 100 {
-        return Err("effective rules were truncated".to_string());
-    }
-    let mut names = Vec::new();
-    for rule in rules {
-        if rule.get("type").and_then(Value::as_str) != Some("required_status_checks") {
-            continue;
-        }
-        let checks = rule
-            .pointer("/parameters/required_status_checks")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "a required_status_checks rule omitted its checks".to_string())?;
-        for check in checks {
-            let context = check
-                .get("context")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| "a required status check omitted its context".to_string())?;
-            push_name(&mut names, context);
-        }
-    }
+    let mut gates = orbit_tools::github_cli::ruleset_required_checks(rules)?;
     let protection = document
         .get("classic_protection")
         .ok_or_else(|| "classic branch protection was omitted".to_string())?;
-    if protection.get("absent") == Some(&Value::Bool(true)) {
-        return Ok(names);
+    // Only the operation's own marker for GitHub's 404 answer is an empty
+    // classic source; any other document must read as protection.
+    if protection != &json!({"absent": true}) {
+        for gate in orbit_tools::github_cli::classic_protection_checks(protection)? {
+            if !gates.contains(&gate) {
+                gates.push(gate);
+            }
+        }
     }
-    let checks = orbit_tools::github_cli::classic_protection_checks(protection)?;
-    for check in checks {
-        push_name(&mut names, &check.context);
+    let mut names = Vec::new();
+    for gate in &gates {
+        push_name(&mut names, &gate.context);
     }
     Ok(names)
 }
@@ -230,17 +208,18 @@ fn judge_every_reported(
     let mut failed: BTreeMap<String, bool> = BTreeMap::new();
     let mut pending = Vec::new();
     for check in rollup {
-        let Some(name) = check
+        if check
             .name
             .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-        else {
+            .is_none_or(|name| name.trim().is_empty())
+        {
             unreported.refuse_configured_policy();
             return Ok(PrMergeState::Blocked(
                 "a check on the head omitted its name; refusing to land".into(),
             ));
-        };
+        }
+        let name = check.display_name();
+        let name = name.as_str();
         match check.state {
             None => return Err("required-check evidence is unreadable".into()),
             Some(CheckState::Failed) => {

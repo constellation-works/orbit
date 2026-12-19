@@ -5,7 +5,9 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
-use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::process::{
+    execute_with_transient_retry, execute_with_transient_retry_accepting,
+};
 
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
@@ -483,8 +485,10 @@ fn input_deadline(
 
 /// Rulesets plus classic protection for `base_branch`.
 ///
-/// A 404 on protection is an empty classic source (`absent`). Any other
-/// protection or rules failure is returned so landing refuses.
+/// GitHub's 404 answer to the protection read is an empty classic source
+/// (`absent`); the status is read from the answer, never searched for in
+/// its text. Any other protection or rules failure is returned so landing
+/// refuses.
 fn branch_check_policy(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
@@ -492,33 +496,54 @@ fn branch_check_policy(
     deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
 ) -> Result<Value, OrbitError> {
     let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
+    let protection = classic_protection(process_env, workspace, base_branch, deadline)?;
+    Ok(json!({
+        "effective_rules": rules,
+        "classic_protection": protection,
+    }))
+}
+
+/// The classic protection document for `base_branch`, or `{"absent": true}`
+/// when GitHub answers the read with 404.
+fn classic_protection(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+) -> Result<Value, OrbitError> {
+    const LABEL: &str = "PR branch protection";
     let encoded_base =
         crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
-    let protection_args = vec![
+    let args = vec![
         "api".to_string(),
         format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
     ];
-    match execute_gh_json(
-        process_env,
-        workspace,
-        &protection_args,
-        deadline,
-        "PR branch protection",
-    ) {
-        Ok(body) if body.is_object() => Ok(json!({
-            "effective_rules": rules,
-            "classic_protection": body,
-        })),
+    let absent = orbit_tools::github_cli::classic_protection_absent;
+    let result = match deadline {
+        Some(deadline) => {
+            deadline.execute_accepting(process_env, "gh", args, workspace, LABEL, absent)?
+        }
+        None => execute_with_transient_retry_accepting(
+            process_env,
+            "gh",
+            &args,
+            Some(workspace),
+            DEFAULT_TIMEOUT_MS,
+            LABEL,
+            absent,
+        )?,
+    };
+    if !result.success {
+        return Ok(json!({"absent": true}));
+    }
+    match serde_json::from_str::<Value>(&result.stdout) {
+        Ok(body) if body.is_object() => Ok(body),
         Ok(_) => Err(OrbitError::Execution(
             "classic branch protection was not an object".to_string(),
         )),
-        Err(error) if orbit_tools::github_cli::classic_protection_absent(&error.to_string()) => {
-            Ok(json!({
-                "effective_rules": rules,
-                "classic_protection": {"absent": true},
-            }))
-        }
-        Err(error) => Err(error),
+        Err(error) => Err(OrbitError::Execution(format!(
+            "private automation VCS {LABEL} returned invalid JSON: {error}"
+        ))),
     }
 }
 
