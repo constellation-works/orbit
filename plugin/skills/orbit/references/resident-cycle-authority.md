@@ -224,8 +224,8 @@ itself. A direct `orbit.config.set`, `orbit.auto_task` action `add` or
   recommended option's `acts`. The raise needs no right.
   - `orbit.config.set`: `key` as a plain dotted string, and `value` and
     `old_value` each as JSON text such as `"main"` or `true` (`old_value` is
-    `null` when the key is unset). Read the key first: if it changed before
-    approval, the call is refused as `config_lapsed`.
+    `null` when the key is unset). Read the key first: if it no longer holds
+    `old_value` when the act runs, the write is refused.
   - `orbit.auto_task` action `add` or `update`, with the definition.
   - `orbit.pipeline.invoke` with `job_name` `store_gc_pipeline` and
     `input: {}`.

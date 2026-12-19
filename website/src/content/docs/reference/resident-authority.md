@@ -382,7 +382,7 @@ A direct `store_gc_pipeline` invocation is refused as `resident_act_route`; see 
 
 A resident cannot call `orbit.config.set`, `orbit.auto_task` actions `add` or `update`, or `orbit.pipeline.invoke` of `store_gc_pipeline` itself. Each is refused as `resident_act_route`, and the refusal names this route. No right is needed.
 
-The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key changes before approval, the call is refused as `config_lapsed`. Orbit files a holder task when `task_id` is omitted.
+The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key no longer holds `old_value` when the act runs, the write is refused. Orbit files a holder task when `task_id` is omitted.
 
 Under `[acts] machine_approval = "on"`, the act council releases the act at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
