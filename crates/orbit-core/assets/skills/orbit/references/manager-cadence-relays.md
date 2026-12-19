@@ -29,11 +29,15 @@ pick the next cycle time when nothing wakes it sooner, but only a non-
 plan. Its `next_wake.not_before` is clamped between the floor and the heartbeat
 measured from that cycle's start.
 
-If the latest started cycle has no usable checkpoint of its own, including
-when it has not checkpointed yet or ended `incomplete`, its heartbeat is the
-planned check; a plan from an earlier cycle no longer applies. This is an
-independent wake reason: a quiet resident can wake before heartbeat or sweep,
-subject to the cadence floor and no live cycle.
+If the latest started cycle has no usable checkpoint of its own, including a
+missing or superseded checkpoint or one with an `incomplete` outcome, its
+heartbeat is the planned check; a plan from an earlier cycle no longer applies.
+
+Only a usable `next_wake` from the latest cycle is an independent planned-wake
+reason, and only when its time, clamped between the floor and heartbeat, is
+strictly earlier than heartbeat. The cadence floor and live-cycle guard still
+apply. Other wake reasons remain independent and can still wake the resident
+sooner.
 
 Change-driven early wakes include any change to a task in `watch`, or a state
 change (blocked, review, review decision, done, rejected, a settled decision
