@@ -524,7 +524,7 @@ function syncRailScrollCues() {
   syncHorizontalTabScrollCues();
 }
 
-// Show the same edge cue on the two dashboard tab strips that scroll
+// Show the same edge cue on the dashboard tab strips that scroll
 // horizontally on narrow screens.
 function syncHorizontalTabScrollCues() {
   for (const strip of document.querySelectorAll("#agents-roles, .band-tabs")) {
@@ -1263,7 +1263,7 @@ function initTabsImpl(ctx) {
     railLayout.observe(entry);
   }
   const horizontalTabCueChanges = new MutationObserver(syncHorizontalTabScrollCues);
-  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main")) {
+  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main, #analytics-metrics-main, #analytics-experiments-main, #fleet-body")) {
     horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
   }
   document.addEventListener("scroll", (event) => {
