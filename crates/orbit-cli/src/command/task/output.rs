@@ -109,13 +109,6 @@ pub(super) fn task_table(
 ) -> crate::output::common::table::Table {
     use crate::output::common::table::Column;
     use comfy_table::Cell;
-    let show_tools = tasks.iter().any(|task| {
-        ["required_tools", "granted_tools"].iter().any(|key| {
-            task.get(*key)
-                .and_then(Value::as_array)
-                .is_some_and(|tools| !tools.is_empty())
-        })
-    });
     // `orbit task show <id>` prints the untruncated title and body of any row.
     let mut columns = vec![
         Column::new("ID").fixed(),
@@ -136,22 +129,16 @@ pub(super) fn task_table(
             )
             .filtered(filtered.runs_on),
     ];
-    let show_schedule =
-        filtered.scheduled || tasks.iter().any(|task| task["not_before"].is_string());
-    if show_schedule {
-        columns.push(
-            Column::new("SCHEDULED")
-                .fixed()
-                .keep_when_uniform(true)
-                .filtered(filtered.scheduled),
-        );
-    }
-    if show_tools {
-        columns.extend([
-            Column::new("REQUIRED TOOLS").keep_when_uniform(true),
-            Column::new("GRANTED TOOLS").keep_when_uniform(true),
-        ]);
-    }
+    // SCHEDULED and the tool columns are always declared: plain output is
+    // read positionally, so their presence must not depend on which rows came
+    // back. A terminal table still hides them when every value repeats (or
+    // is empty); `--scheduled` keeps SCHEDULED visible via `filtered`.
+    columns.push(
+        Column::new("SCHEDULED")
+            .fixed()
+            .filtered(filtered.scheduled),
+    );
+    columns.extend([Column::new("REQUIRED TOOLS"), Column::new("GRANTED TOOLS")]);
     if full {
         columns.extend([
             Column::new("IMPLEMENTED_BY").fixed(),
@@ -171,15 +158,11 @@ pub(super) fn task_table(
             crate::output::common::color::cell(field("type"), Domain::TaskType),
             Cell::new(runs_on_cell(task, field("crew").is_empty())),
         ];
-        if show_schedule {
-            row.push(Cell::new(field("not_before")));
-        }
-        if show_tools {
-            row.extend([
-                Cell::new(json_str_list(&task["required_tools"])),
-                Cell::new(json_str_list(&task["granted_tools"])),
-            ]);
-        }
+        row.push(Cell::new(field("not_before")));
+        row.extend([
+            Cell::new(json_str_list(&task["required_tools"])),
+            Cell::new(json_str_list(&task["granted_tools"])),
+        ]);
         if full {
             row.extend([
                 Cell::new(
