@@ -261,8 +261,10 @@ Friction updates and the brokered writes of `recover` (`resume_delivery`) and `j
 (`orbit.pipeline.invoke`, `orbit.pipeline.cancel`) may write in another catalog workspace on
 the same host. Friction update needs no right and is not brokered; the other three go through
 the run's authenticated broker. The `config` and `auto_task` rights are retired and do not
-authorize direct `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` calls;
-those calls are refused as `resident_act_route` regardless of the target workspace. The cycle
+authorize direct `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` calls.
+A direct call whose input names a workspace outside the mandate is refused as
+`resident_scope_refused`; the same call with no workspace or a covered workspace is refused
+as `resident_act_route`. The cycle
 raises a configuration or auto-task definition write as an `orbit` act, and Orbit runs the
 approved call itself. For brokered calls with a covered-workspace target, the guard verifies
 the live cycle on the mandate's home workspace, refuses an uncovered target as
