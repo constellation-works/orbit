@@ -77,7 +77,8 @@ fn sweep_honors_explicit_root_over_uninitialized_home() {
         &fixture.repo,
         &fixture.home,
         &[
-            "sweep",
+            "clock",
+            "tick",
             "--root",
             &root_arg,
             "--dry-run",
@@ -97,7 +98,7 @@ fn sweep_honors_orbit_root_over_uninitialized_home() {
     let outcome = run_json(
         &fixture.repo,
         &fixture.home,
-        &["sweep", "--dry-run", "--format", "json"],
+        &["clock", "tick", "--dry-run", "--format", "json"],
         Some(&fixture.root),
     );
 
@@ -105,29 +106,19 @@ fn sweep_honors_orbit_root_over_uninitialized_home() {
     assert_home_empty(&fixture.home);
 }
 
-fn sweep_alias_and_clock_tick_have_identical_json_output() {
+fn sweep_alias_is_removed() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
-    let shared = ["--root", root_arg.as_str(), "--dry-run", "--format", "json"];
 
-    let sweep = run_json(
+    command(
         &fixture.repo,
         &fixture.home,
-        &[
-            "sweep", shared[0], shared[1], shared[2], shared[3], shared[4],
-        ],
+        &["sweep", "--root", &root_arg, "--dry-run"],
         None,
-    );
-    let tick = run_json(
-        &fixture.repo,
-        &fixture.home,
-        &[
-            "clock", "tick", shared[0], shared[1], shared[2], shared[3], shared[4],
-        ],
-        None,
-    );
-
-    assert_eq!(sweep, tick);
+    )
+    .args(["sweep", "--root", &root_arg, "--dry-run"])
+    .assert()
+    .failure();
 }
 
 fn routine_clock_is_not_a_compatibility_alias() {
@@ -347,10 +338,7 @@ fn sweep_command_contracts_0() {
             "sweep_honors_orbit_root_over_uninitialized_home",
             sweep_honors_orbit_root_over_uninitialized_home as fn(),
         ),
-        (
-            "sweep_alias_and_clock_tick_have_identical_json_output",
-            sweep_alias_and_clock_tick_have_identical_json_output as fn(),
-        ),
+        ("sweep_alias_is_removed", sweep_alias_is_removed as fn()),
         (
             "routine_clock_is_not_a_compatibility_alias",
             routine_clock_is_not_a_compatibility_alias as fn(),

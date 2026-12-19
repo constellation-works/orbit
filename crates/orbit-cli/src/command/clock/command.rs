@@ -19,7 +19,10 @@ use crate::entry::resolved::Resolved;
     about = "Inspect and control the host scheduler clock",
     arg_required_else_help = true,
     subcommand_required = true,
-    after_help = "The host-wide OS clock invokes `orbit clock tick`; it does not change `orbit routine pause <name>` state. `orbit sweep` remains a compatibility alias for `orbit clock tick`."
+    after_help = concat!(
+        "The host-wide OS clock invokes `orbit clock tick`; ",
+        "it does not change `orbit routine pause <name>` state."
+    )
 )]
 pub struct ClockCommand {
     #[command(subcommand)]

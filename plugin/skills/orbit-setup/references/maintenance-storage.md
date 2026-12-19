@@ -185,8 +185,7 @@ size again before renaming.
 
 Long-lived processes separately run rotation and archive pruning at startup,
 even when the active file is within budget:
-`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`
-(compatibility spelling `orbit sweep`).
+`orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, and `orbit clock tick`.
 
 Outside invocations that run startup maintenance, a command that emits no file-routed records—such as `orbit --help`
 when it emits no file-routed diagnostics—neither opens the file nor walks the

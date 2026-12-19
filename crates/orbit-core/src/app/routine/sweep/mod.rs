@@ -1,5 +1,5 @@
 //! The stateless scheduler tick [ORB-10021, ORB-12237]: what runs when the OS
-//! clock invokes `orbit clock tick` (`orbit sweep` is a compatibility alias).
+//! clock invokes `orbit clock tick`.
 //! It never bootstraps a workspace from the caller's cwd, isolates per-routine
 //! failures into report rows, and returns `Err` only for infrastructure
 //! failures (registry unreadable, store unopenable) — an unconfigured host

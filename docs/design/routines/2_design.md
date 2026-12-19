@@ -54,7 +54,7 @@ corrected on disk and left paused, which is what separates it from `enable`.
 `orbit clock pause` disables only launchd/systemd
 scheduled invocations (surviving logout/reboot through the native per-user manager);
 it preserves routine cursors, fire history, and per-routine pauses, and a deliberate
-`orbit clock tick` (or its `orbit sweep` compatibility alias) is still available. `enable`
+`orbit clock tick` is still available. `enable`
 resumes with the configured cadence, while
 `set --cadence-seconds N` atomically rewrites the host setting and reloads the existing
 unit identity. Linux installation, cadence changes, and enablement verify, after native commands
@@ -852,8 +852,7 @@ health, or remote placement service in the v1 path.
 
 ## 3. Clock tick
 
-`orbit clock tick` is the stateless entrypoint the OS clock invokes every minute;
-`orbit sweep` invokes the same implementation as a compatibility alias. It never bootstraps a workspace from the caller's cwd, isolates per-routine
+`orbit clock tick` is the stateless entrypoint the OS clock invokes every minute. It never bootstraps a workspace from the caller's cwd, isolates per-routine
 failures, and exits non-zero on infrastructure errors such as malformed host identity,
 an unreadable registry, or an unopenable store. A valid empty local registry simply
 produces no routines and exits successfully.
@@ -967,8 +966,8 @@ session), `dashboard` (`orbit web serve`), `child` (dispatched by a parent run),
 condition-triggered routine admits carries `routine` and the automation `consumer` that
 admitted it, with no slot ([ORB-12255], [ORB-13016]).
 
-Naming note: `orbit clock tick` is the general scheduler pass and `orbit sweep` is its
-compatibility alias. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
+Naming note: `orbit clock tick` is the general scheduler pass; the former `orbit sweep`
+compatibility alias has been removed. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are

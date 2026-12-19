@@ -30,25 +30,13 @@ fn skill_cli_links_only_owned_catalog_entries_and_preserves_user_files() {
         fs::write(root.join("user-note.txt"), "preserve me").unwrap();
         symlink(&external, root.join("user-skill")).unwrap();
     }
-    let listed = fixture.json(&["skill", "list", "--json"]);
-    let selected = &listed.as_array().unwrap()[0];
-    let id = selected["id"].as_str().unwrap();
-    let shown = fixture.json(&["skill", "show", id, "--json"]);
-    assert_eq!(shown["id"], id);
-    assert_eq!(shown["content_hash"], selected["content_hash"]);
-    assert!(!shown["content"].as_str().unwrap().is_empty());
-    let doctor = fixture.json(&["skill", "doctor", "--json"]);
-    assert!(
-        doctor
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["skill_id"] == id)
-    );
-    fixture
-        .command(&["skill", "show", "missing-fixture-skill", "--json"])
-        .assert()
-        .failure();
+    for removed in [
+        &["skill", "list"][..],
+        &["skill", "show", "orbit"][..],
+        &["skill", "doctor"][..],
+    ] {
+        fixture.command(removed).assert().failure();
+    }
     let unlinked = fixture.json(&["skill", "unlink", "--json"]);
     assert!(unlinked["removed_count"].as_u64().unwrap() > 0);
     for root in roots {
@@ -77,7 +65,6 @@ fn skill_cli_links_only_owned_catalog_entries_and_preserves_user_files() {
         fixture.json(&["skill", "link", "--json"])["linked_count"],
         0
     );
-    assert_eq!(fixture.json(&["skill", "show", id, "--json"]), shown);
 }
 
 #[cfg(unix)]

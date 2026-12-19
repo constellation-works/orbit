@@ -64,8 +64,7 @@ The clock has no login environment. Credentials its runs need (on a Mac,
 install creates; see [macOS](macos.md).
 
 `clock pause` stops scheduled invocation; a manual `orbit clock tick` still
-works. `orbit sweep` is a compatibility alias for the tick, with the same
-output.
+works.
 
 A tick has a five-minute cooperative deadline shared by discovery, routine
 evaluation, auto-tasks and recovery. A running operation finishes before the

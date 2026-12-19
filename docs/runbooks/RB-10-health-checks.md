@@ -210,7 +210,7 @@ Many hosts never run UI checks, so a missing headless browser kit reports `info`
 
 `artifacts-skills` also scans symlinks directly under `.agents/skills` and `.claude/skills` beside the selected global root (`~/.orbit` by default, or `--root` / `ORBIT_ROOT`). A missing target warns with the link path; restore the target or remove that dangling symlink manually.
 
-`orbit skill doctor` reports the same warning, and `orbit doctor --json` and the dashboard Health tab carry it in `artifacts-skills`. Diagnosis leaves discovery entries and targets untouched, and `--fix-stale-artifacts` never removes those links.
+`orbit doctor --json` and the dashboard Health tab carry it in `artifacts-skills`. Diagnosis leaves discovery entries and targets untouched, and `--fix-stale-artifacts` never removes those links.
 
 ### `git-protection` and `worker-containment`
 
@@ -550,7 +550,7 @@ orbit clock tick --json
 orbit doctor
 ```
 
-`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units calling the compatibility alias `orbit sweep` show as stale. `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
+`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units calling the removed legacy `orbit sweep` alias show as stale. `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
 
 ### What `clock-unit` statuses mean
 
@@ -573,7 +573,7 @@ A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
-- **Wrong-binary warning:** running `orbit sweep` or `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. Scheduled passes never print it.
+- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. Scheduled passes never print it.
 - **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op.
 
 ### Fix an unhealthy clock on Linux (`systemd`)

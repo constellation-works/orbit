@@ -601,8 +601,8 @@ fn stderr_ansi_enabled(env: &crate::Env) -> bool {
 
 /// Roll and prune the global JSONL feed.
 ///
-/// Call from long-lived processes (`orbit mcp serve`, `orbit sweep` /
-/// `orbit clock tick`, `orbit web serve`) so archives are reaped even when
+/// Call from long-lived processes (`orbit mcp serve`, `orbit clock tick`,
+/// `orbit web serve`) so archives are reaped even when
 /// the active file is within budget. Short-lived commands skip this and
 /// only rotate on first JSONL write when a single `metadata()` check shows
 /// the active file is oversized.
@@ -708,7 +708,7 @@ fn managed_registry_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {
 /// managed context, so unmanaged invocations never reach this diversion and
 /// keep their ordinary home feed (the friction-tracing fixture depends on
 /// that). `--root` is global and may appear after a subcommand (e.g.
-/// `orbit sweep --root …`), so the whole argv is scanned for its first
+/// `orbit clock tick --root …`), so the whole argv is scanned for its first
 /// occurrence, mirroring `plugin_root_override` in `orbit-cli`; scanning
 /// stops at `--`, after which `--root` belongs to a child command.
 fn explicit_log_root(env: &crate::Env) -> io::Result<Option<PathBuf>> {

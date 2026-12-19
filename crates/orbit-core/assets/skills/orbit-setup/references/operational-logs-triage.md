@@ -118,7 +118,7 @@ record can open `orbit.jsonl`.
 
 Long-lived processes separately run rotation and archive pruning at startup,
 even when the active file is within budget: `orbit mcp serve`, `orbit mcp listen`,
-`orbit web serve`, and `orbit clock tick` (compatibility spelling `orbit sweep`).
+`orbit web serve`, and `orbit clock tick`.
 
 Fixed limits, not configurable: seven days of archives, 500 MiB archive budget,
 100 MiB active-file threshold. If the directory or file is absent, first ask
@@ -178,7 +178,7 @@ Identify the process and platform before assuming `orbit.jsonl` is missing.
 | --- | --- | --- |
 | A process cannot open or prune `$orbit_root/state/logs/orbit.jsonl` | `ls -ld "$orbit_root/state" "$orbit_root/state/logs"`; check the process `HOME` | Confirm the same user initialized the global root and the path is readable/writable. Repair permissions or initialization only with explicit approval. |
 | Archive deletion reports permission, read-only filesystem, or I/O errors | `find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -l {} \;`; `df -h "$orbit_root"` | Retention may no longer bound disk use. Capture the exact path/error; fix capacity or ownership through normal host operations. |
-| Warning from `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, `orbit clock tick` (compatibility spelling `orbit sweep`), or another process that wrote a JSONL record | Correlate the process command and run `orbit log tail --level warn --since 1h` | Global JSONL rotation: inspect the active path, archives, limits, and any concurrent removal of the directory. |
+| Warning from `orbit mcp serve`, `orbit mcp listen`, `orbit web serve`, `orbit clock tick`, or another process that wrote a JSONL record | Correlate the process command and run `orbit log tail --level warn --since 1h` | Global JSONL rotation: inspect the active path, archives, limits, and any concurrent removal of the directory. |
 
 A missing archive directory is ignored by pruning. Scheduler, job-run records,
 audit events and the journal remain useful evidence when investigating warnings.

@@ -35,7 +35,6 @@ pub mod run;
 pub mod script;
 pub mod search;
 pub mod skill;
-pub mod sweep;
 pub mod task;
 pub mod tool;
 pub mod update;
@@ -153,9 +152,6 @@ pub enum Commands {
     // ── hidden compatibility commands ──
     #[command(hide = true)]
     Skill(skill::SkillCommand),
-    // Compatibility spelling of `orbit clock tick`.
-    #[command(hide = true)]
-    Sweep(sweep::SweepCommand),
 }
 
 #[cfg(test)]

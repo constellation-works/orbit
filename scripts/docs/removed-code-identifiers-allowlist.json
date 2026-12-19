@@ -445,6 +445,11 @@
     "reason": "Historical review record naming the unrelated update flow test module."
   },
   {
+    "identifier": "sweep_alias_and_clock_tick_have_identical_json_output",
+    "doc": "docs/agents/records/reviews/cli-lifecycle-test-budget-2026-10-13.md",
+    "reason": "Historical test-budget review record naming the test replaced when `orbit sweep` was removed."
+  },
+  {
     "identifier": "net",
     "doc": "docs/design/auditability/2_design.md",
     "reason": "Names the crew series `net` stat (code added minus deleted), not the removed task flow report method."

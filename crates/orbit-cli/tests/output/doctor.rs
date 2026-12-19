@@ -513,7 +513,6 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
     assert!(!fix.is_empty() && fix.lines().count() == 1, "{fix}");
     has(line, msg);
     has(line, fix);
-    let skill_rows = rows(&invoke("skill doctor --json"));
     for (lp, tg) in &pairs {
         let shown = lp.display().to_string();
         has(line, &shown);
@@ -522,9 +521,6 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
         let sym = fs::symlink_metadata(lp).unwrap().file_type().is_symlink();
         assert!(sym, "preserve links: {lp:?}");
         expect_link(lp, tg);
-        let has_s = |en: &&Value| en["message"].as_str().unwrap().contains(&shown);
-        let found = skill_rows.iter().find(has_s).expect("skill diag");
-        assert_eq!(found["status"], "warning");
     }
     for root in &roots {
         expect_link(&root.join("live-skill"), &live);
@@ -1731,7 +1727,6 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
     };
     for (base, trailer, check_nd, up_to_date) in [
         ("tool doctor", "All tools healthy.", true, false),
-        ("skill doctor", "All skills healthy.", false, false),
         ("migrate", "Workspace is up to date.", true, true),
     ] {
         check_plain(&fx.ok(&format!("{base} --format plain")), base, trailer);

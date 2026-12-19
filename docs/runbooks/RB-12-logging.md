@@ -186,7 +186,7 @@ Clients needing rotation-safe resume must use the opaque snapshot cursor, URL-en
 
 ## Check routine sweep logs on macOS and Linux
 
-On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init --install-clock` redirects `orbit sweep` stdout and stderr to a separate file, not the JSONL sink:
+On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init --install-clock` redirects `orbit clock tick` stdout and stderr to a separate file, not the JSONL sink:
 
 ```text
 ~/.orbit/logs/sweep.log
@@ -194,7 +194,7 @@ On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init -
 
 Four behaviors keep it bounded on an always-on host ([ORB-00423]):
 
-- `orbit sweep` prints only fires, retries, baselines, errors and a one-line heartbeat when nothing was due; `--verbose` restores one row per routine.
+- `orbit clock tick` prints only fires, retries, baselines, errors and a one-line heartbeat when nothing was due; `--verbose` restores one row per routine.
 - Each pass rolls and prunes `sweep.log` using the same rotation machinery and fixed operational caps (100 MiB per file, 500 MiB of archives, 7 days) as `orbit.jsonl`. Archives are named `sweep.log.<UTC-timestamp>`.
 - Consecutive clock ticks refused by an older executable generation log one summary line when that generation releases its pin. The line gives UTC start, end, last refusal, refused tick count, and that the executable changed under live Orbit processes. `~/.orbit/.generation-clock-hold.json` holds the active record across tick processes.
 - A tick refused outright because a breaking migration cannot run beside live processes is not quiet. Each logs `clock tick refused by upgrade admission` with the run of refused ticks and the refusal. The same hold record keeps the latest refusal for `orbit doctor`'s `clock-unit` row.
