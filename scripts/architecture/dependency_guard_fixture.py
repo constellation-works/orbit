@@ -95,6 +95,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/claim",
     "crates/orbit-store/src/contract",
+    # [ORB-39287] The task-to-migrate guard fails closed without this root.
+    "crates/orbit-store/src/task",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",

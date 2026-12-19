@@ -3744,6 +3744,74 @@ class RelativeImportTests(unittest.TestCase):
                     (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
                 ], rejected=False, base=store)
 
+    def test_task_store_cannot_import_migrate(self):
+        # [ORB-39287] The task store sits below migrations in the orbit-store
+        # order, so `crate::migrate` is an upward edge from `task/`, direct,
+        # grouped, inline or through `super::`. Test trees stay excluded and
+        # legal downward edges (claim, boundary, Store) remain open.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("task/direct.rs", "use crate::migrate::Probe;\n"),
+            ("task/grouped.rs", "use crate::{Other, migrate::Probe};\n"),
+            ("task/inline.rs", "fn check() { crate::migrate::Probe; }\n"),
+            ("task/super_probe.rs", "use super::super::migrate::Probe;\n"),
+            ("task/inner.rs", "mod inner {\n    use super::super::super::migrate::Probe;\n}\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("task/lower.rs", "use crate::claim::Probe;\n"),
+            ("task/boundary.rs", "use crate::boundary::Probe;\n"),
+            ("task/root_store.rs", "use crate::Store;\n"),
+            ("task/comment.rs", "// use crate::migrate::Probe;\n"),
+            ("task/tests/probe.rs", "use crate::migrate::Probe;\n"),
+        ], rejected=False, base=store)
+
+    def test_lower_store_layers_cannot_import_store_or_file_facades(self):
+        # [ORB-39287] contract and both drivers sit below the store and
+        # file_store facades, so neither the owning module nor its crate-root
+        # exports (`Snapshot`, `Tx`, `FileStore`, `FileSnapshot`, `FileTx`,
+        # `AutoTaskStore`) may be named there. Contract also refuses
+        # `crate::Store`/`crate::StoreTx`; driver/sqlite defines those types,
+        # so they stay legal there.
+        store = self.root / "crates/orbit-store/src"
+        facade_sources = [
+            "use crate::store::Snapshot;\n",
+            "use crate::Snapshot;\n",
+            "use crate::Tx;\n",
+            "use crate::file_store::FileStore;\n",
+            "use crate::FileStore;\n",
+            "use crate::FileSnapshot;\n",
+            "use crate::FileTx;\n",
+            "use crate::AutoTaskStore;\n",
+        ]
+        for layer in ("contract", "driver/file", "driver/sqlite"):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/facade{index}.rs", source)
+                    for index, source in enumerate(facade_sources)
+                ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/facade_grouped.rs", "use crate::{Other, Snapshot};\n"),
+            ("contract/facade_inline.rs", "fn check() { crate::FileStore; }\n"),
+            ("contract/store_root.rs", "use crate::Store;\n"),
+            ("contract/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/file/facade_grouped.rs", "use crate::{Other, file_store::FileStore};\n"),
+            ("driver/file/facade_inline.rs", "fn check() { crate::AutoTaskStore; }\n"),
+            ("driver/sqlite/facade_grouped.rs", "use crate::{Other, store::Snapshot};\n"),
+            ("driver/sqlite/facade_inline.rs", "fn check() { crate::FileSnapshot; }\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/legal.rs", "use orbit_types::Probe;\n"),
+            ("contract/comment.rs", "// use crate::store::Snapshot;\n"),
+            ("driver/file/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/file/comment.rs", "// use crate::FileStore;\n"),
+            ("driver/sqlite/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/sqlite/store_root.rs", "use crate::Store;\n"),
+            ("driver/sqlite/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/sqlite/store_grouped.rs", "use crate::{Store, StoreTx};\n"),
+            ("driver/sqlite/store_inline.rs", "fn check() { crate::Store; }\n"),
+            ("driver/sqlite/comment.rs", "// use crate::file_store::FileStore;\n"),
+        ], rejected=False, base=store)
+
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under unit adds
         # one module. Two `super` segments there name unit::adapter,

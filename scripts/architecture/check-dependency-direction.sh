@@ -2254,6 +2254,10 @@ store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|cra
 # module.
 store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBackends|crate::TaskArtifactRepository|crate::TaskDocumentRepository|crate::TaskHistoryRepository|crate::TaskReservationRepository|crate::WorkspaceTaskBackends'
 store_boundary_names='crate::boundary|crate::TaskCommitBoundary'
+# [ORB-39287] The store and file_store facades sit at the repository tier,
+# above contract and both drivers. Each owning module and its crate-root
+# re-exports are the same upward edge from those lower layers.
+store_facade_names='crate::store|crate::Snapshot|crate::Tx|crate::file_store|crate::FileStore|crate::FileSnapshot|crate::FileTx|crate::AutoTaskStore'
 # Claim snapshots and the commit boundary / task store use Store::read, so the
 # lower Store facade must not point back to claim-, boundary- or task-owned
 # types through either the module or its crate-root exports, nor to migrations.
@@ -2272,20 +2276,22 @@ fi
 
 # [ORB-33084] Contract, both drivers and the repositories sit below the claim
 # rules, so none of them may name `crate::claim` or its crate-root exports.
-if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path ||
+if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}|crate::Store|crate::StoreTx" named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
-  echo "orbit-store contract must not import persistence implementations, the task store or the task boundary"
+  echo "orbit-store contract must not import persistence implementations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::Store|crate::StoreTx" named-path; then
-  echo "orbit-store file driver must not import SQLite, repositories, migrations, the task store or the task boundary"
+if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}|crate::Store|crate::StoreTx" named-path; then
+  echo "orbit-store file driver must not import SQLite, repositories, migrations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
-  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the task store or the task boundary"
+# Store and StoreTx are defined in driver/sqlite itself, so unlike contract
+# and driver/file it keeps naming them; the facades above still stay banned.
+if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}" named-path; then
+  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
@@ -2301,6 +2307,13 @@ fi
 
 if ! super_chains_into "$store_src" claim "${store_task_names}|crate::migrate" named-path include-tests; then
   echo "orbit-store claim rules must not import the task store or migrations"
+  fail=1
+fi
+
+# [ORB-39287] The task store sits below migrations; its test trees are
+# excluded like contract's and the drivers'.
+if ! super_chains_into "$store_src" task "crate::migrate" named-path; then
+  echo "orbit-store task store must not import migrations"
   fail=1
 fi
 
