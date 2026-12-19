@@ -550,7 +550,7 @@ orbit clock tick --json
 orbit doctor
 ```
 
-`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units calling the removed legacy `orbit sweep` alias show as stale. `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
+`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
 
 ### What `clock-unit` statuses mean
 

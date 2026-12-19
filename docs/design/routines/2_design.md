@@ -966,8 +966,10 @@ session), `dashboard` (`orbit web serve`), `child` (dispatched by a parent run),
 condition-triggered routine admits carries `routine` and the automation `consumer` that
 admitted it, with no slot ([ORB-12255], [ORB-13016]).
 
-Naming note: `orbit clock tick` is the general scheduler pass; the former `orbit sweep`
-compatibility alias has been removed. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
+Naming note: `orbit clock tick` is the general scheduler pass; the hidden `orbit sweep`
+compatibility alias remains a spelling of it, so an installed unit still invoking
+`orbit sweep` stays runnable until `orbit clock repair` rewrites it to
+`orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
