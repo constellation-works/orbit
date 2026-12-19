@@ -5,7 +5,7 @@ Contents:
 - [Decision requests](#decision-requests)
 - [Raising a decision](#raising-a-decision)
 - [Resident requests](#resident-requests)
-- [Plugin-raised requests](tool-surface-decisions-plugins.md#plugin-raised-requests)
+- [Existing plugin requests](tool-surface-decisions-plugins.md#plugin-raised-requests)
 
 ## Decision requests
 
@@ -179,7 +179,7 @@ via their broker, with `id`, an offered `answer` id and `checked` records
 containing `id` and `confirmed`. Older consensus records stay readable with
 `orbit.decision` actions `list` and `show`; nothing answers them.
 
-`orbit.decision.plugin_raise` has been removed; plugins raise decisions through
-`orbit.decision` action `raise` with a task. See
-[Plugin-raised requests](tool-surface-decisions-plugins.md) for the remaining
-apply-tool and existing-request guidance.
+`orbit.decision` action `raise` creates an ordinary decision from a question and
+options on a human-crew task. It does not create a `plugin_request` or bind a plugin
+apply tool. See [Existing plugin requests](tool-surface-decisions-plugins.md) for the
+apply and answer behavior retained for persisted `plugin_request` records.

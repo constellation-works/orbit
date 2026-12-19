@@ -172,10 +172,13 @@ above. These commands are CLI only:
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
 | `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
 
-## Decisions raised by a plugin
+## Existing plugin requests
 
-`orbit.decision.plugin_raise` has been removed. Plugins raise decisions through
-`orbit.decision` action `raise` with a task.
+Use `orbit decision raise` or `orbit.decision` action `raise` to ask an ordinary
+multiple-choice question on a human-crew task. It requires a question and options
+and creates a task decision. It does not create a `plugin_request`, invoke a
+plugin callback, or run a plugin apply tool. The guidance below applies only to
+`plugin_request` records already persisted by an earlier plugin implementation.
 
 For existing `plugin_request` entries, the operator manages host-local consent
 for the plugin's apply tool outside an agent run or plugin callback:
@@ -204,12 +207,8 @@ a top-level `decision` key carrying the request ID, answer, revision, human,
 answer surface and note. The plugin should check the revision before changing
 its object.
 
-To withdraw the open request, call the same tool with only the subject,
-`withdraw: true`, and the same `task_id` if one was supplied:
-
-```json
-{"subject": "item-42", "withdraw": true}
-```
+The current task decision raise route has no operation for creating or
+withdrawing a plugin request. Do not use it as a plugin-object callback.
 
 When a human answers, Orbit checks that the plugin and tool are still available
 and allowed at the request's recorded manifest digest. If that check fails, the
