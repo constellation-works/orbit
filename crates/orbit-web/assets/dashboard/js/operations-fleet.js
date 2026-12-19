@@ -1,4 +1,4 @@
-import { el, getHost, getServingHost } from './common.js';
+import { el, getHost, getServingHost, setRailCountText } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
 import { $, operationsState, selectedWorkspace } from './operations-shared.js';
 
@@ -25,13 +25,19 @@ export function loadFleetSnapshot({ refreshWhenStale, onPartial = null, settleMs
 
 const LIVE_DRAIN_PHASES = ["draining", "pulling", "winding_down"];
 
+// `figure` is the reading the phone bar draws beside its label. The held note
+// does not fit there, so it stays on the rail and in the accessible name.
 function railDrainWords({ phase, used, ceiling, held, liveCount }) {
-  if (liveCount) return { text: `${liveCount} live`, spoken: `${liveCount} ${liveCount === 1 ? "workspace" : "workspaces"} live` };
+  if (liveCount) {
+    const figure = `${liveCount} live`;
+    return { text: figure, figure, spoken: `${liveCount} ${liveCount === 1 ? "workspace" : "workspaces"} live` };
+  }
   const slots = used != null && ceiling > 0 ? { text: `${used}/${ceiling}`, spoken: `${used} of ${ceiling} slots in use` } : { text: "live", spoken: "" };
   const words = phase === "pulling" ? { text: "pull", spoken: "pull drain" }
     : phase === "winding_down" ? { text: "winding down", spoken: "winding down" }
     : { text: slots.text, spoken: ["draining", slots.spoken].filter(Boolean).join(", ") };
-  return held ? { text: `${words.text} · held`, spoken: `${words.spoken}, new tasks held` } : words;
+  if (!held) return { ...words, figure: words.text };
+  return { text: `${words.text} · held`, figure: words.text, spoken: `${words.spoken}, new tasks held` };
 }
 
 // The rail's Drain item says whether a drain runs, in dot and words, from any
@@ -50,9 +56,10 @@ export function paintRailDrainReading({ phase = "idle", used = null, ceiling = n
     link.removeAttribute("title");
     return;
   }
-  const { text, spoken } = railDrainWords({ phase, used, ceiling, held, liveCount });
+  const { text, figure, spoken } = railDrainWords({ phase, used, ceiling, held, liveCount });
   state.dataset.drainState = liveCount ? "draining" : phase;
-  state.replaceChildren(el("span", { class: "drain-dot", "aria-hidden": "true" }), text);
+  setRailCountText(state, text, figure);
+  state.prepend(el("span", { class: "drain-dot", "aria-hidden": "true" }));
   link.setAttribute("aria-label", `Drain: ${spoken}`);
   link.title = `Drain: ${spoken}`;
 }
