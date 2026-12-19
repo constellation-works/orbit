@@ -73,9 +73,9 @@ crates/orbit-store/src/
   migrate/task/              gains import, restore and reindex
 ```
 
-The top-level units import only earlier ones:
+The top-level units import only earlier tiers, except `store`, `file_store` and `repository`, which form one tier and may import each other:
 
-`contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`
+`contract < driver < {store, file_store, repository} < boundary < claim < task < migrate`
 
 - **`repository/task_bundle/`** reads and writes a task's bundle files and its registry
   binding. It names neither the boundary nor a claim.

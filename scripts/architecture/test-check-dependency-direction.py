@@ -3686,12 +3686,36 @@ class RelativeImportTests(unittest.TestCase):
             ("store.rs", "use crate::TaskCommitBoundary;\n", 1),
             ("store.rs", "use crate::task::TaskV2Store;\n", 1),
             ("store.rs", "use crate::TaskV2Store;\n", 1),
+            ("store.rs", "use crate::migrate::Probe;\n", 1),
+            ("store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+            ("store.rs", "fn check() { crate::migrate::Probe; }\n", 1),
         ])
         self.check_files({
             "store.rs": (
                 "use crate::contract::AuditEventInsertParams;\n"
                 "use crate::repository::audit::AuditEventRepository;\n"
-                "// crate::claim and TaskCoordination are not facade dependencies.\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
+            ),
+        }, rejected=False, base=store)
+        # The FileStore facade is in the same tier as Store and the
+        # repositories it hands out, so those imports stay legal, but it must
+        # not name boundary, claim, task or migrate owners, direct or through
+        # crate-root re-exports.
+        self.check_rejected_exact_rows(store, [
+            ("file_store.rs", "use crate::boundary::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::claim::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::task::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::migrate::Probe;\n", 1),
+            ("file_store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+        ])
+        self.check_files({
+            "file_store.rs": (
+                "use crate::driver::file::Probe;\n"
+                "use crate::repository::Probe;\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
             ),
         }, rejected=False, base=store)
 
