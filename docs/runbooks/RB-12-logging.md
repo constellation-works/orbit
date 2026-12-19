@@ -150,7 +150,7 @@ The Tasks dock's **Log** view (`#tasks?dock=log`) and the bottom status bar put 
 
 Rotation is size-based and implemented in `crates/orbit-common/src/observability/log_rotation.rs`.
 
-- Long-lived commands (`mcp serve`, `mcp listen`, `web serve` and `clock tick`) rotate at startup.
+- Long-lived commands (`mcp serve`, `mcp listen`, `web serve` and `clock tick`) rotate at startup. A legacy unit that invokes the hidden `orbit sweep` compatibility alias instead of the canonical `orbit clock tick` rotates the same way at startup.
 - Short-lived commands check the active file on their first JSONL write and rotate it only if it exceeds the per-file cap.
 - Writers recheck size and reopen after each MiB written, so long-lived producers also enforce the cap.
 - The active file is renamed to `orbit.jsonl.<UTC-timestamp>` or `orbit-agent.jsonl.<UTC-timestamp>`.
@@ -207,7 +207,7 @@ On Linux, the sweep unit logs to the journal, which rotates independently.
 
 1. Confirm that the effective active log path exists and receives a new expected event.
 2. Compare the active file and archives against the fixed per-file, total-size and age caps.
-3. Check rotation triggers: global JSONL rotation walks archives from long-lived processes (`mcp serve`, `mcp listen`, `clock tick`, `web serve`) and on first write when the active file is over budget. Sweep-log rotation runs opportunistically on each pass.
+3. Check rotation triggers: global JSONL rotation walks archives from long-lived processes (`mcp serve`, `mcp listen`, `clock tick`, `web serve`) and on first write when the active file is over budget. A legacy unit invoking the hidden `orbit sweep` alias triggers the same startup archive rotation as the canonical `orbit clock tick`. Sweep-log rotation runs opportunistically on each pass.
 4. Do not expect short-lived commands that never log, including `orbit --help`, to open the JSONL file.
 
 ## Related references
