@@ -152,7 +152,7 @@ It then reports the `plugin-enablement` check, plus a `runtime` row saying no ot
 
 | Ship mode | `review.timing` | `workflow.purpose_crews.pre_landing_review` |
 |---|---|---|
-| `pr` | `before_landing`, when at least one of `luna`, `haiku` and `muse-spark` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku` and `muse-spark` |
+| `pr` | `before_landing`, when at least one of `luna`, `haiku` and `muse-ember` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku` and `muse-ember` |
 | `pr`, with none of the three enabled | `off`, set explicitly | Empty. Init never substitutes a costlier reviewer |
 | `local` | `off`, because before-landing review needs the PR route | Not seeded |
 

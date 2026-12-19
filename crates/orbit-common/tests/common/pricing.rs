@@ -717,6 +717,7 @@ fn antigravity_basis_is_exclusive_independent_of_model_price() {
     };
     for model in [
         "gemini-4-neon-high",
+        "gemini-helium-high",
         "gemini-4-hydrogen-high",
         "gemini-3.8-flash-high",
         "gemini-4-carbon-high",
@@ -749,6 +750,16 @@ fn antigravity_basis_is_exclusive_independent_of_model_price() {
 #[test]
 fn audit_price_rows_cover_boundaries_and_rates() {
     let cases = [
+        (
+            "gemini-helium-high",
+            "2026-12-18T00:00:00Z",
+            1.5,
+            0.075,
+            1.5,
+            1.5,
+            7.5,
+            true,
+        ),
         (
             "gemini-4-hydrogen-high",
             "2026-11-20T01:59:23.481858017Z",
@@ -916,7 +927,7 @@ fn every_fleet_model_string_is_priced() {
         output: 1_000,
         ..Default::default()
     };
-    let at: DateTime<Utc> = "2026-12-16T00:00:00Z".parse().unwrap();
+    let at: DateTime<Utc> = "2026-12-19T00:00:00Z".parse().unwrap();
     for model in [
         "claude-opus-5-5",
         "claude-opus-5",
@@ -945,12 +956,14 @@ fn every_fleet_model_string_is_priced() {
         "grok-4.5",
         "grok-4.6",
         "grok-4.7",
+        "gemini-helium-high",
         "gemini-4-hydrogen-high",
         "gemini-4-neon-high",
         "gemini-4-carbon-high",
         "gemini-4-argon-high",
         "gemini-3.8-flash-high",
         "claude-opus-5-5-high",
+        "muse-ember-1.1",
     ] {
         assert!(
             derive_cost_usd(model, at, &usage, None).is_some(),

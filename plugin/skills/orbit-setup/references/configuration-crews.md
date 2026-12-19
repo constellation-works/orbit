@@ -113,8 +113,8 @@ pull-drain auth exclusions and probes, and
 
 `orbit init` writes every built-in crew (Claude: `opus`, `sonnet`, `haiku`, and
 `fable` pinned to `claude-fable-5-2`; Codex: `astra`, `sol`, `terra`, `luna`;
-Antigravity: `neon`, `hydrogen`, `carbon`; Grok: `grok`; Copilot: `copilot`;
-Muse: `muse-spark`, `muse-wonder`, `muse-wonder-full`; no built-in Gemini CLI
+Antigravity: `neon`, `helium`, `hydrogen`, `carbon`; Grok: `grok`; Copilot: `copilot`;
+Muse: `muse-ember`, `muse-spark`, `muse-wonder`, `muse-wonder-full`; no built-in Gemini CLI
 crew; the `cursor`, `pi`, and `opencode` lanes were
 [retired](providers.md#provider-identity-and-resolution)):
 - with `enabled = true` on crews whose agent CLI it detects and `enabled =
@@ -132,9 +132,9 @@ families:
 - Codex only: `luna` / `terra` / `sol` / `astra`;
 - both: `haiku, luna` / `terra, sonnet` / `sol, opus` / `fable, astra`;
 - grok joins `medium`;
-- a detected `agy` appends `hydrogen` to `medium`, `neon` to `hard`, and
+- a detected `agy` appends `helium` to `medium`, `neon` to `hard`, and
   `carbon` to `xhard` (nothing to `low`);
-- a detected `muse` appends `muse-spark`, `muse-wonder`, and `muse-wonder-full`
+- a detected `muse` appends `muse-ember`, `muse-wonder`, and `muse-wonder-full`
   to `low`, `medium`, and `hard`;
 - Copilot and other families leave them `[]`.
 
@@ -142,9 +142,9 @@ A user-authored legacy `qa` crew still loads, but init never creates it.
 
 Init also writes the `workflow.purpose_crews` pools as fixed lists filtered to
 the enabled crews: `review` from `sol, sonnet, muse-wonder, grok, opus@medium`;
-`task_pilot` from `luna@high, haiku@high, muse-spark@high`; `failure_recovery`
-from `luna, haiku, muse-spark, grok`; `auto_fix` and `pre_landing_review` from
-`luna, haiku, muse-spark`; `final_recovery` from `sol, muse-wonder,
+`task_pilot` from `luna@high, haiku@high, muse-ember@high`; `failure_recovery`
+from `luna, haiku, muse-ember, grok`; `auto_fix` and `pre_landing_review` from
+`luna, haiku, muse-ember`; `final_recovery` from `sol, muse-wonder,
 opus@medium`; `baseline_red_repair` from `terra, sonnet, muse-wonder, grok`.
 
 An empty pool is omitted, except `final_recovery`, written as `[]` (off).
