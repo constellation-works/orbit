@@ -261,7 +261,7 @@
 /* ---------------------------------------------------------------- Crews */
 .config-crew-cells {
   display: grid;
-  grid-template-columns: minmax(120px, 1.2fr) minmax(90px, 1fr) minmax(90px, 1.1fr) minmax(240px, 2fr) 70px minmax(127px, 0.15fr) 92px minmax(60px, 0.1fr) 60px;
+  grid-template-columns: minmax(104px, 1.1fr) minmax(78px, 0.85fr) minmax(82px, 1fr) minmax(148px, 1.2fr) 62px minmax(98px, 0.5fr) 80px minmax(232px, 1.9fr) 58px;
   gap: var(--space-10); align-items: baseline; padding: var(--space-10) var(--space-16);
 }
 .config-crew-head { align-items: center; border-bottom: 1px solid var(--hair); }
@@ -283,8 +283,9 @@
 .config-crew-description { color: var(--fg-mute); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* A crew's `env` entries: variable names only, never values. */
 .config-crew-env { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.config-crew-usage { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-8); min-width: 0; }
+.config-crew-usage { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4) var(--space-8); min-width: 0; }
 .config-crew-use { color: var(--fg-dim); font: var(--text-sm)/1.45 var(--font-mono); overflow-wrap: anywhere; }
+.config-crew-use[hidden] { display: none; }
 .config-crew-row.disabled .config-crew-use { color: var(--fg-disabled); }
 .config-crew-disabled {
   margin-left: var(--space-6); padding: 0 var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xs);

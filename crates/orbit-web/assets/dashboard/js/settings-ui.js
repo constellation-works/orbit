@@ -109,7 +109,7 @@ export function settingsRow({ name, value, source = null, action = null, wide = 
 
 // A key's text with a `<wbr>` after each `.` or `_`, the only places it may wrap.
 // `<wbr>` adds no characters, so a copied key is still the exact key.
-function keySegments(text) {
+export function keySegments(text) {
   return text.split(/(?<=[._])/).flatMap((part) => (/[._]$/.test(part) ? [part, el('wbr')] : [part]));
 }
 
