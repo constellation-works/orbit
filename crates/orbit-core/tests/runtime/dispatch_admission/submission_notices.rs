@@ -352,12 +352,54 @@ fn drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note() {
 /// which settles the worker and observer, so the fixture workspace is gone
 /// afterwards rather than kept for a worker still using it.
 fn a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes() {
+    type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+    struct PanicHookGuard(Option<std::sync::Arc<PanicHook>>);
+    impl Drop for PanicHookGuard {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                drop(std::panic::take_hook());
+                if let Ok(original) = std::sync::Arc::try_unwrap(previous) {
+                    std::panic::set_hook(original);
+                }
+            }
+        }
+    }
+
+    const EXPECTED_MESSAGE: &str = "Tool start with 1 slots";
     let mut started = None;
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // One slot carries no pilot note, so expecting one fails the receipt.
-        check_drain_receipt_pilot_note(AutoDrainSubmissionProfile::Tool, 1, true, &mut started);
-    }));
-    assert!(unwound.is_err(), "the wrong pilot-note expectation fails");
+    let unwound = {
+        // This table runs sequentially in an isolated `--test-threads=1` child.
+        // Filter only the intentional assertion panic so passing CI logs do
+        // not emit a spurious panic line while unexpected panics still print.
+        let previous = std::sync::Arc::new(std::panic::take_hook());
+        let fallback = std::sync::Arc::clone(&previous);
+        std::panic::set_hook(Box::new(move |info| {
+            let text = info
+                .payload()
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| info.payload().downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            if !text.contains(EXPECTED_MESSAGE) {
+                fallback(info);
+            }
+        }));
+        let _restore_hook = PanicHookGuard(Some(previous));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // One slot carries no pilot note, so expecting one fails the receipt.
+            check_drain_receipt_pilot_note(AutoDrainSubmissionProfile::Tool, 1, true, &mut started);
+        }))
+    };
+    let payload = unwound.expect_err("the wrong pilot-note expectation fails");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(
+        message.contains(EXPECTED_MESSAGE),
+        "expected wrong pilot-note assertion panic, got: {message}"
+    );
     let (root, run_id) = started.expect("the drain started before the assertion failed");
     assert!(
         !root.exists(),
