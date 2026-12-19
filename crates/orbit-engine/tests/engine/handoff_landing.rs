@@ -2028,7 +2028,7 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
         "BLOCKED with conclusive exact-head required pending must wait",
     );
     assert_eq!(waits, [5, 5]);
-    forge.assert_sent("pr.required_checks", 3, "exact");
+    forge.assert_sent("pr.required_checks", 4, "exact");
     forge.assert_sent("pr.status", 4, "exact");
     forge.assert_sent("pr.merge", 1, "exact");
     let ops = forge.ops.lock().unwrap();
@@ -2041,7 +2041,7 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
                 .expect("poll reads carry deadline")
         })
         .collect();
-    assert_eq!(dl.len(), 7);
+    assert_eq!(dl.len(), 8);
     assert!(
         dl.iter().all(|d| *d == dl[0]),
         "deadline never resets: {dl:?}"
@@ -3265,7 +3265,19 @@ fn a_transient_check_failure_respects_the_configured_retry_limit() {
 
 #[cfg(unix)]
 fn transient_non_pull_request_rerun_is_refused_without_retrying() {
-    const GH: &str = "#!/bin/sh\nset -eu\ncase \"$*\" in\n *'graphql'*) cat gh-policy.json ;;\n *'pulls/42'*) cat gh-pr.json ;;\n *'rules/branches/'*) cat gh-rules.json ;;\n *'check-runs'*) cat gh-checks.json ;;\n *'/status'*) cat gh-statuses.json ;;\n *'/actions/runs?'*) cat gh-runs.json ;;\n *'/actions/runs/1'*) cat gh-run.json ;;\n *'repos/{owner}/{repo}') cat gh-repo.json ;;\n *) exit 1 ;;\nesac\n";
+    const GH: &str = concat!(
+        "#!/bin/sh\nset -eu\ncase \"$*\" in\n",
+        " *'graphql'*) cat gh-policy.json ;;\n",
+        " *'pulls/42'*) cat gh-pr.json ;;\n",
+        " *'rules/branches/'*) cat gh-rules.json ;;\n",
+        " *'/protection'*) echo 'HTTP 404: Not Found' >&2; exit 1 ;;\n",
+        " *'check-runs'*) cat gh-checks.json ;;\n",
+        " *'/status'*) cat gh-statuses.json ;;\n",
+        " *'/actions/runs?'*) cat gh-runs.json ;;\n",
+        " *'/actions/runs/1'*) cat gh-run.json ;;\n",
+        " *'repos/{owner}/{repo}') cat gh-repo.json ;;\n",
+        " *) exit 1 ;;\nesac\n",
+    );
     for event in ["push", "workflow_dispatch"] {
         let (_sb, forge, cand, base) = forge_fixture(true, false);
         let mut failure = failed(1, 11, NETWORK_FLAKE);

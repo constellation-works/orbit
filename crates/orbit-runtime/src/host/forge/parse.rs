@@ -241,12 +241,10 @@ pub(super) fn populate_requires_status_checks(
     pull: &Value,
     blockers: &mut PullRequestBlockers,
 ) {
-    // Preserve observed checks, but do not claim a complete policy until both
-    // sources have been read successfully.
+    // Preserve observed checks, but do not claim a complete policy until every
+    // source has been read successfully. An unreadable GraphQL classic rule
+    // cannot establish the union, so it stays unknown.
     let observed_requirement = blockers.requires_status_checks.take();
-    // An unreadable classic rule cannot establish whether rulesets add checks.
-    // When classic protection is readable, rulesets still layer on top of it,
-    // so inspect them whether classic protection requires checks or not.
     if classic_branch_protection_requires_checks(pull).is_none() {
         return;
     }
@@ -256,6 +254,13 @@ pub(super) fn populate_requires_status_checks(
         .filter(|base| !base.is_empty())
     else {
         return;
+    };
+    let rest = match read_rest_classic_contexts(env, repo_root, base_branch) {
+        Ok(names) => names,
+        Err(error) => {
+            blockers.policy_read_failure = Some(error);
+            return;
+        }
     };
     let rules = task_forge_gh_request(
         env,
@@ -271,25 +276,116 @@ pub(super) fn populate_requires_status_checks(
             return;
         }
     };
-    let Some(configured) = ruleset_required_contexts(&rules) else {
+    // A truncated rules page is not an empty policy.
+    let Some(ruleset) = ruleset_required_contexts(&rules) else {
         return;
     };
-    if configured.is_empty() {
+    let mut names = classic_required_contexts(pull);
+    for name in ruleset.into_iter().chain(rest) {
+        if !names.iter().any(|existing| existing == &name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
         blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
         return;
     }
     blockers.requires_status_checks = Some(true);
-    for name in configured {
-        let reported = [
+    apply_configured_contexts(blockers, pull, &names);
+}
+
+fn read_rest_classic_contexts(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    base_branch: &str,
+) -> Result<Vec<String>, String> {
+    match task_forge_gh_request(
+        env,
+        orbit_tools::github_cli::branch_classic_protection_request(base_branch),
+        repo_root,
+        "gh api branches/protection",
+    ) {
+        Err(error) if orbit_tools::github_cli::classic_protection_absent(&error.to_string()) => {
+            Ok(Vec::new())
+        }
+        Err(error) => Err(error.to_string()),
+        Ok(stdout) => {
+            let body =
+                orbit_tools::github_cli::parse_gh_json(&stdout, "gh api branches/protection")
+                    .map_err(|error| error.to_string())?;
+            orbit_tools::github_cli::classic_protection_checks(&body)
+                .map(|checks| checks.into_iter().map(|check| check.context).collect())
+        }
+    }
+}
+
+/// Put each configured name into the blocker bucket the full head rollup
+/// supports. A name already classified because the forge marked it required
+/// stays there. A name the rollup does not report stays unreported.
+pub(super) fn apply_configured_contexts(
+    blockers: &mut PullRequestBlockers,
+    pull: &Value,
+    names: &[String],
+) {
+    let contexts = super::rollup::head_rollup(pull)
+        .map(|head| head.contexts)
+        .unwrap_or(&[]);
+    for name in names {
+        let already = [
             &blockers.failed_required_checks,
             &blockers.pending_required_checks,
             &blockers.passed_required_checks,
-            &blockers.unreported_required_checks,
         ]
         .into_iter()
-        .any(|names| names.contains(&name));
-        if !reported {
-            blockers.unreported_required_checks.push(name);
+        .any(|bucket| bucket.iter().any(|existing| existing == name));
+        if already {
+            blockers
+                .unreported_required_checks
+                .retain(|existing| existing != name);
+            continue;
         }
+        let matching: Vec<&Value> = contexts
+            .iter()
+            .filter(|context| super::rollup::check_name(context) == Some(name.as_str()))
+            .collect();
+        if matching.is_empty() {
+            push_unique(&mut blockers.unreported_required_checks, name);
+            continue;
+        }
+        blockers
+            .unreported_required_checks
+            .retain(|existing| existing != name);
+        let mut failed = false;
+        let mut pending = false;
+        let mut inconclusive = false;
+        for context in &matching {
+            match orbit_engine::classify_rollup_context(context) {
+                Some(CheckState::Failed) => failed = true,
+                Some(CheckState::Passed) => {
+                    if orbit_engine::classify_owed_rollup_context(context)
+                        != Some(CheckState::Passed)
+                    {
+                        inconclusive = true;
+                    }
+                }
+                Some(CheckState::Pending) | None => pending = true,
+            }
+        }
+        if failed {
+            push_unique(&mut blockers.failed_required_checks, name);
+        } else if pending {
+            push_unique(&mut blockers.pending_required_checks, name);
+        } else {
+            push_unique(&mut blockers.passed_required_checks, name);
+            if inconclusive {
+                push_unique(&mut blockers.inconclusive_required_checks, name);
+            }
+        }
+    }
+}
+
+fn push_unique(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|existing| existing == name) {
+        names.push(name.to_string());
     }
 }

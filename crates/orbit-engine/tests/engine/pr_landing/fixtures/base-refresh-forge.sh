@@ -279,6 +279,7 @@ case "$1 ${2:-}" in
                 size=$(git --git-dir="$remote" cat-file -s "$blob")
                 [ ! -f "$forge/source-truncated" ] || size=$((size+1))
                 printf '{"type":"file","path":"%s","sha":"%s","size":%s}\n' "$path" "$blob" "$size" ;;
+            *'/protection'*) echo 'HTTP 404: Not Found' >&2; exit 1 ;;
             *) echo "unknown api $*" >&2; exit 2 ;;
         esac ;;
     *) echo "unknown provider command $*" >&2; exit 2 ;;

@@ -3308,7 +3308,11 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                     ("PR check-wait identity".into(), 5_000),
                     ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
-                    ("PR required checks".into(), 5_000)
+                    ("PR required checks".into(), 5_000),
+                    // A mergeable head reads rules and classic protection before
+                    // it accepts the forge's answer.
+                    ("PR branch rules".into(), 5_000),
+                    ("PR branch protection".into(), 5_000)
                 ],
                 "all observations consume the original absolute completion deadline"
             );

@@ -218,6 +218,10 @@ EOF
       printf '{{"merged":true,"sha":"%s","message":"merged"}}\n' "$head_oid"
       exit 0
       ;;
+    *"/protection"*)
+      echo 'HTTP 404: Not Found' >&2
+      exit 1
+      ;;
     *"/rules/branches/"*)
       printf '[]\n'
       exit 0

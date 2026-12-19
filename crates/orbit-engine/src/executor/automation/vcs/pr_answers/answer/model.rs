@@ -274,6 +274,12 @@ impl StatusCheck {
         ))
     }
 
+    /// Whether this check run ended `CANCELLED`. A status context has no
+    /// conclusion, so it is never cancelled.
+    pub(in crate::executor::automation::vcs) fn ended_cancelled(&self) -> bool {
+        self.conclusion_token == "cancelled"
+    }
+
     /// Whether `name` answers this entry: its own name, or
     /// `<workflow> / <name>` as the forge displays a workflow's job. An empty
     /// workflow qualifies nothing.

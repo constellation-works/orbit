@@ -175,24 +175,57 @@ fn a_partial_owed_to_required_checks_holds_when_configured_check_is_absent_or_po
                             .with_note(Some(merged_report)),
                         );
 
-                    let completed = action_ok(&host, "pr_complete", &fx.complete_input());
-                    assert_eq!(completed["merge"]["merged"], true, "{case}: {completed}");
-                    assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
-                    assert_eq!(completed["completed_task_ids"], json!([]), "{case}");
-                    assert_eq!(
-                        completed["unmet_criteria_task_ids"],
-                        json!([TASK_ID]),
-                        "{case}"
-                    );
-                    let met = notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT);
-                    assert_eq!(met.len(), 1, "{case}: merged criterion still met: {met:?}");
-                    let record: Value = serde_json::from_str(&met[0]).unwrap();
-                    assert_eq!(record["criteria"].as_array().unwrap().len(), 1, "{case}");
-                    assert_eq!(record["criteria"][0]["criterion"], 1, "{case}");
-                    assert_eq!(record["criteria"][0]["owed_to"], "merged", "{case}");
-                    let held = notes(&host, UNMET_CRITERIA_HELD_EVENT);
-                    assert_eq!(held.len(), 1, "{case}: {held:?}");
-                    assert!(held[0].contains("criterion 2 partial"), "{case}: {held:?}");
+                    let outcome = action(&host, "pr_complete", &fx.complete_input());
+                    // A ruleset context missing from the rollup is pending, and an
+                    // unreadable rules read fails closed. Neither lands. Classic
+                    // GraphQL-only configuration and an unknown baseRef stay on
+                    // the previous path: REST sees no required checks, the head's
+                    // required check passed, and the owed required-checks
+                    // criterion still holds after the merge.
+                    if matches!(
+                        case,
+                        "ruleset configured check absent from merged head rollup"
+                            | "unreadable branch rules"
+                    ) {
+                        let error = outcome.expect_err(case).to_string();
+                        if case.starts_with("ruleset") {
+                            assert!(
+                                error.contains("required checks still pending: lint"),
+                                "{case}: {error}"
+                            );
+                        } else {
+                            assert!(
+                                error.contains("could not be read")
+                                    && error.contains("refusing to land"),
+                                "{case}: {error}"
+                            );
+                        }
+                        assert!(fx.merge_requests().is_empty(), "{case}");
+                        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+                        assert!(
+                            notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT).is_empty(),
+                            "{case}"
+                        );
+                    } else {
+                        let completed = outcome.expect(case);
+                        assert_eq!(completed["merge"]["merged"], true, "{case}: {completed}");
+                        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+                        assert_eq!(completed["completed_task_ids"], json!([]), "{case}");
+                        assert_eq!(
+                            completed["unmet_criteria_task_ids"],
+                            json!([TASK_ID]),
+                            "{case}"
+                        );
+                        let met = notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT);
+                        assert_eq!(met.len(), 1, "{case}: merged criterion still met: {met:?}");
+                        let record: Value = serde_json::from_str(&met[0]).unwrap();
+                        assert_eq!(record["criteria"].as_array().unwrap().len(), 1, "{case}");
+                        assert_eq!(record["criteria"][0]["criterion"], 1, "{case}");
+                        assert_eq!(record["criteria"][0]["owed_to"], "merged", "{case}");
+                        let held = notes(&host, UNMET_CRITERIA_HELD_EVENT);
+                        assert_eq!(held.len(), 1, "{case}: {held:?}");
+                        assert!(held[0].contains("criterion 2 partial"), "{case}: {held:?}");
+                    }
                 });
             }
         },

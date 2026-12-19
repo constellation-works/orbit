@@ -373,6 +373,20 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    // Landing reads rules and classic protection without a second GraphQL
+    // rollup. A policy-only GraphQL query would consume a scripted rollup
+    // fault and can be answered by a document that has no head commit.
+    if input["policy_rest_only"] == true {
+        let workspace_path = required_string(input, "workspace_path")?;
+        let base_branch = required_string(input, "base_branch")?;
+        let deadline = input_deadline(input)?;
+        return branch_check_policy(
+            process_env,
+            Path::new(workspace_path),
+            base_branch,
+            deadline,
+        );
+    }
     let (_, number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
     let include_base = input["include_base"] == true;
@@ -419,11 +433,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         "-f".to_string(),
         format!("query={query}"),
     ];
-    let deadline = if input.get("deadline_ms").is_some() {
-        Some(crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?)
-    } else {
-        None
-    };
+    let deadline = input_deadline(input)?;
     let answer = execute_gh_json(
         process_env,
         Path::new(workspace_path),
@@ -457,6 +467,59 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         )?;
     }
     Ok(result)
+}
+
+fn input_deadline(
+    input: &Value,
+) -> Result<Option<crate::executor::automation::vcs::completion_deadline::Deadline>, OrbitError> {
+    if input.get("deadline_ms").is_some() {
+        Ok(Some(
+            crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Rulesets plus classic protection for `base_branch`.
+///
+/// A 404 on protection is an empty classic source (`absent`). Any other
+/// protection or rules failure is returned so landing refuses.
+fn branch_check_policy(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+) -> Result<Value, OrbitError> {
+    let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
+    let encoded_base =
+        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let protection_args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
+    ];
+    match execute_gh_json(
+        process_env,
+        workspace,
+        &protection_args,
+        deadline,
+        "PR branch protection",
+    ) {
+        Ok(body) if body.is_object() => Ok(json!({
+            "effective_rules": rules,
+            "classic_protection": body,
+        })),
+        Ok(_) => Err(OrbitError::Execution(
+            "classic branch protection was not an object".to_string(),
+        )),
+        Err(error) if orbit_tools::github_cli::classic_protection_absent(&error.to_string()) => {
+            Ok(json!({
+                "effective_rules": rules,
+                "classic_protection": {"absent": true},
+            }))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn branch_rules(
