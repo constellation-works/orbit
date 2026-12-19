@@ -75,7 +75,7 @@ A cron or interval definition that missed several slots files one make-up task.
 |---|---|---|
 | `title` | Required | Title. |
 | `description` | Empty | Body. `--body` on the CLI. |
-| `acceptance_criteria` | None | One string per criterion. `--criterion`, repeatable. |
+| `acceptance_criteria` | None | One string per criterion. `--acceptance-criteria`, repeatable. |
 | `task_type` | `chore` | `feature`, `bug`, `refactor` or `chore`. `--type`. |
 | `tags` | None | Extra tags. `--tag`, repeatable. |
 | `required_tools` | None | Exact tool names copied onto the task. `--required-tools`. An unknown name, or one the implementing activity disallows beyond any grant, fails when the definition is saved. |
