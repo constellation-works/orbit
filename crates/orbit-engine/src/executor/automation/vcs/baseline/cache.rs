@@ -33,7 +33,11 @@ const CACHE_DIR: &str = "orbit-baseline";
 /// older cached fingerprints cannot establish that comparison.
 /// Version 12 fingerprints every named guard failure by guard name and its own
 /// diagnostics, not only the stale feature index; earlier fingerprints differ.
-pub(super) const CACHE_SCHEMA_VERSION: u32 = 12;
+/// Version 13 attributes a failed guard's mirrored stdout. A line containing
+/// `failed` or `error:` no longer drops the fingerprint when that guard's
+/// diagnostics already include it. A version 12 cache of a large `check.sh`
+/// failure stored no fingerprint and cannot establish a match.
+pub(super) const CACHE_SCHEMA_VERSION: u32 = 13;
 
 pub(in crate::executor::automation::vcs) struct CachePaths {
     pub(super) result: PathBuf,
