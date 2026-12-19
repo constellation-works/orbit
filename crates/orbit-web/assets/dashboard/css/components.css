@@ -289,12 +289,19 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
   line-height: inherit;
   cursor: copy;
 }
-/* The glyph marks the control as copy, not navigation, wherever the same
+/* A font-independent copy icon marks the control wherever the same
    mono ID is also a link elsewhere (Runs, Errors, Jobs). */
 .copy-id::after {
-  content: " \29C9";
-  opacity: 0.45;
+  content: "";
+  display: inline-block;
   font-size: 0.85em;
+  width: 1em;
+  height: 1em;
+  margin-left: 0.3em;
+  vertical-align: -0.1em;
+  background-color: currentColor;
+  mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="black" d="M5 1h8a2 2 0 0 1 2 2v8h-2V3H5V1ZM3 5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v7h7V7H3Z"/></svg>') center / contain no-repeat;
+  opacity: 0.45;
 }
 .copy-id:hover::after,
 .copy-id:focus-visible::after {
