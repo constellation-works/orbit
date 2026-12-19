@@ -17,7 +17,7 @@
 // `syncNodes`, so a poll that answers the same payload leaves the page exactly
 // as it was.
 
-import { bindTaskLink, captureWorkspaceVisit, copyText, onWorkspaceChange, el, fetchJson, isAggregateView, renderPanelPlaceholder, requestPanel, scopedHashHref, syncNodes, formatDateTime } from './common.js';
+import { bindTaskLink, captureWorkspaceVisit, copyText, onWorkspaceChange, el, fetchJson, isAggregateView, pinnedInfoHint, renderPanelPlaceholder, requestPanel, scopedHashHref, syncNodes, formatDateTime } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -245,11 +245,27 @@ function syncCodebaseControls() {
       link.setAttribute("href", scopedHashHref(buildCodebaseHash({ view: link.dataset.view })));
     }
   }
-  const purpose = $("codebase-purpose");
-  if (purpose) {
-    purpose.textContent = PURPOSES[route.view] || "";
-    purpose.hidden = !purpose.textContent;
+  syncCodebasePurposeHint();
+}
+
+function syncCodebasePurposeHint() {
+  const title = $("codebase-title");
+  if (!title) return;
+  const text = PURPOSES[route.view] || "";
+  const existing = document.getElementById("codebase-purpose-hint");
+  if (!text) {
+    existing?.remove();
+    return;
   }
+  const existingText = existing?.querySelector(".info-hint-text")?.textContent;
+  if (existing && existingText === text) {
+    if (existing.parentElement !== title) title.appendChild(existing);
+    return;
+  }
+  existing?.remove();
+  const hint = pinnedInfoHint(text, { id: "codebase-purpose-text", label: "About codebase analytics" });
+  hint.id = "codebase-purpose-hint";
+  title.appendChild(hint);
 }
 
 /// Change the selection and ask for a new hash; an invalid or unchanged
@@ -772,11 +788,15 @@ function notesNode(model) {
   if (data.rollup === "crate") {
     lines.push(["At crate grouping nearly every crate clears the minimum, so most crates turn up under several signals. Group by file or directory to find hotspots."]);
   }
+  const noteText = lines.map((parts) => parts.join("")).join("\n");
   const defects = el("a", { text: "Metrics › Defects" });
   defects.setAttribute("href", scopedHashHref("#analytics/metrics"));
   defects.addEventListener("click", (event) => followLink(event, "#analytics/metrics"));
-  lines.push(["Defect trends are on ", defects, "."]);
-  const node = el("div", { class: "codebase-notes" }, lines.map((parts) => el("p", { class: "codebase-note" }, parts)));
+  const children = [el("span", { class: "codebase-note" }, ["Defect trends are on ", defects, "."])];
+  if (noteText) {
+    children.push(pinnedInfoHint(noteText, { id: "codebase-notes-text", label: "About hotspot metrics" }));
+  }
+  const node = el("div", { class: "codebase-notes" }, children);
   return keyed(node, "notes", {
     hidden: SIGNALS.filter((signal) => !signals.includes(signal)), rejected: section(data, "rejected").rejected_with_run,
     causes, rollup: data.rollup, min: data.min_support, attribution: regressions.attribution || null, unsited: regressions.unsited || null,

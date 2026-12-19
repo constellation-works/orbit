@@ -617,10 +617,13 @@ function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = 
   // Same card chrome and title row as the per-tool panel beside it, so the
   // side-by-side pair's headers share a top edge and height (§R2).
   const panel = el("div", { class: "card card-flush audit-summary-card" });
-  panel.appendChild(el("h3", {
-    class: "card-title section-title",
-    text: `Unexpected failures by callable tool${capped ? " · capped counts" : ""}`,
-  }));
+  panel.appendChild(el("h3", { class: "card-title section-title" }, [
+    `Unexpected failures by callable tool${capped ? " · capped counts" : ""}`,
+    pinnedInfoHint("Comparable calls = successful + unexpected failed callable tool calls.", {
+      id: "unexpected-failures-hint-text",
+      label: "About unexpected failure counts",
+    }),
+  ]));
   const body = el("div", { class: "card-body tool-health-body" });
   if (capped) {
     body.appendChild(el("div", {
@@ -652,7 +655,7 @@ function renderFailuresByToolCard(rateRows, failuresRows, onCardClick, capped = 
     const failures = row.failures != null ? row.failures : (breakdown ? (breakdown.count || 0) : 0);
     const total = row.total || 0;
     const failureWord = failures === 1 ? "failure" : "failures";
-    const trendText = `${failures} unexpected ${failureWord} / ${total} comparable calls (successful + unexpected failed)`;
+    const trendText = `${failures} unexpected ${failureWord} / ${total} comparable calls`;
     body.appendChild(el("span", { class: "metric-trend", text: trendText }));
     card.appendChild(body);
 
@@ -994,15 +997,17 @@ function renderAuditSummary(data, ctx) {
     const label = data.lifecycle_diagnostic_label || "lifecycle diagnostics";
     const lifecycleTitle = `${label}${incidentScanCapped ? " · capped counts" : ""}`;
     const lifecycleCard = el("div", { class: "card card-flush audit-summary-card lifecycle-failure-card" });
-    lifecycleCard.appendChild(el("div", { class: "card-title section-title", text: lifecycleTitle }));
+    lifecycleCard.appendChild(el("div", { class: "card-title section-title" }, [
+      lifecycleTitle,
+      pinnedInfoHint("Failure-only diagnostic surfaces; excluded from callable-tool denominators and rates.", {
+        id: "lifecycle-diagnostics-hint-text",
+        label: "About lifecycle diagnostics",
+      }),
+    ]));
     const body = el("div", { class: "card-body" });
     body.appendChild(el("div", {
       class: "lifecycle-failure-counts",
       text: `${lifecycleIncidents} incidents · ${lifecycleFailures} raw events · ${Number(data.lifecycle_diagnostic_affected_run_count) || 0} affected runs`,
-    }));
-    body.appendChild(el("div", {
-      class: "metric-trend",
-      text: "Failure-only diagnostic surfaces; excluded from callable-tool denominators and rates",
     }));
     if (incidentScanCapped) {
       body.appendChild(el("div", {
