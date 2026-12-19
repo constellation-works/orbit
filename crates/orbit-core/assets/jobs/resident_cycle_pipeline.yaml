@@ -3,8 +3,12 @@
 # The `resident_due` state routine submits one run per due mandate, naming it
 # in `task_ids`. A mandate is due when its wake digest changed since its last
 # checkpoint, its heartbeat elapsed, its sweep elapsed (`sweep_minutes` with
-# no model cycle started for that long), its deadline passed or its last
-# cycle died, once its cadence floor allows a cycle and no cycle is live.
+# no model cycle started for that long), its deadline passed, its last cycle
+# died, or its latest started cycle's own non-`incomplete` checkpoint has a
+# planned `next_wake` time that has arrived. This planned wake is an independent
+# reason: clamped to the cadence floor and heartbeat, it can admit an otherwise
+# quiet mandate before the heartbeat or sweep. Admission still waits until the
+# cadence floor allows a cycle and no cycle is live.
 #
 # 1. observe takes the cycle lease for this run, writes a dead predecessor's
 #    synthesized `incomplete` checkpoint, records this cycle's grant (the
