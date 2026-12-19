@@ -1,7 +1,8 @@
 use serde_json::json;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,15 +13,124 @@ use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame};
 
 const RESPONSE: &[u8] = br#"{"schema_version":1,"ok":true,"output":{"stalled":false}}"#;
 
+/// Independent bounds on the fake broker's own waits (STD-03 §R22). A client
+/// whose caller deadline already elapsed returns before opening any socket,
+/// so a broker still blocked in `accept` has no client and no exit signal:
+/// an unbounded join there hangs the test instead of failing it.
+const PHASE_TIMEOUT: Duration = Duration::from_secs(2);
+
+const FIXTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A fake broker thread that signals the exchange phase it reached and
+/// reports completion, so the test thread can bound both waits instead of
+/// joining a thread that may still be waiting for a client that never came.
+struct BrokerFixture<T> {
+    socket: PathBuf,
+    phase: &'static str,
+    phase_rx: mpsc::Receiver<()>,
+    done_rx: mpsc::Receiver<T>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl<T: Send + 'static> BrokerFixture<T> {
+    fn spawn(
+        socket: &Path,
+        listener: UnixListener,
+        phase: &'static str,
+        behaviour: impl FnOnce(UnixListener, mpsc::Sender<()>, mpsc::Sender<T>) + Send + 'static,
+    ) -> Self {
+        let (phase_tx, phase_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || behaviour(listener, phase_tx, done_tx));
+        Self {
+            socket: socket.to_path_buf(),
+            phase,
+            phase_rx,
+            done_rx,
+            handle: Some(handle),
+        }
+    }
+
+    /// Wake a broker still blocked in `accept` with a throwaway connection;
+    /// dropping it at once gives the broker's request read an EOF, so the
+    /// broker thread can finish.
+    fn release_listener(&self) {
+        drop(UnixStream::connect(&self.socket));
+    }
+
+    /// Assert the broker reached its phase, then wait boundedly for it to
+    /// finish and join it. A missing phase means the client returned before
+    /// the exchange began (for example a pre-connect budget refusal, which
+    /// the budget assertions alone cannot tell apart from a genuine
+    /// mid-exchange expiry): release the listener and fail fast.
+    fn finish(mut self) -> T {
+        if let Err(error) = self.phase_rx.recv_timeout(PHASE_TIMEOUT) {
+            self.release_listener();
+            let _ = self.done_rx.recv_timeout(FIXTURE_TIMEOUT);
+            panic!(
+                "broker fixture never reached the {} phase ({error}); \
+                 released the listener instead of joining a broker with no client",
+                self.phase
+            );
+        }
+        match self.done_rx.recv_timeout(FIXTURE_TIMEOUT) {
+            Ok(value) => {
+                self.handle
+                    .take()
+                    .expect("broker handle")
+                    .join()
+                    .expect("broker thread");
+                value
+            }
+            Err(error) => {
+                self.release_listener();
+                panic!(
+                    "broker fixture did not finish within {FIXTURE_TIMEOUT:?} \
+                     after the {} phase ({error}); released the listener \
+                     instead of joining it unbounded",
+                    self.phase
+                )
+            }
+        }
+    }
+
+    /// End the fixture when no phase is expected: release the listener and
+    /// wait boundedly for the broker thread to finish.
+    fn release_and_finish(mut self) -> T {
+        self.release_listener();
+        match self.done_rx.recv_timeout(FIXTURE_TIMEOUT) {
+            Ok(value) => {
+                self.handle
+                    .take()
+                    .expect("broker handle")
+                    .join()
+                    .expect("broker thread");
+                value
+            }
+            Err(error) => panic!(
+                "broker fixture did not finish within {FIXTURE_TIMEOUT:?} \
+                 after the listener was released ({error})"
+            ),
+        }
+    }
+}
+
 /// A broker that reads the request frame and then closes without answering,
 /// so the client's read fails with a non-timeout I/O error.
-fn spawn_closing_broker(socket: &Path) -> thread::JoinHandle<()> {
+fn spawn_closing_broker(socket: &Path) -> BrokerFixture<()> {
     let listener = UnixListener::bind(socket).unwrap();
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let _ = read_frame(&mut stream, MAX_REQUEST_BYTES);
-        drop(stream);
-    })
+    BrokerFixture::spawn(
+        socket,
+        listener,
+        "read-request",
+        |listener, phase_tx, done_tx| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_frame(&mut stream, MAX_REQUEST_BYTES);
+            let _ = phase_tx.send(());
+            drop(stream);
+            let _ = done_tx.send(());
+        },
+    )
 }
 
 fn deadline_ms_from_now(after: Duration) -> u64 {
@@ -44,7 +154,7 @@ fn assert_a_closing_broker_is_not_budget_exhaustion(
         None,
         "cli",
     );
-    broker.join().unwrap();
+    broker.finish();
     let Err(ForwardCallError::CallerAudit(error)) = result else {
         panic!("{phase}: a broker read failure is a caller-audited refusal");
     };
@@ -89,29 +199,39 @@ fn a_response_still_arriving_at_the_deadline_is_refused() {
         .unwrap();
     let socket = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let broker = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        read_frame(&mut stream, MAX_REQUEST_BYTES).unwrap();
-        let mut frame = u32::try_from(RESPONSE.len())
-            .unwrap()
-            .to_be_bytes()
-            .to_vec();
-        frame.extend_from_slice(RESPONSE);
-        let mut sent = 0;
-        for byte in &frame {
-            if stream
-                .write_all(&[*byte])
-                .and_then(|()| stream.flush())
-                .is_err()
-            {
-                break;
+    let broker = BrokerFixture::spawn(
+        &socket,
+        listener,
+        "read-request",
+        |listener, phase_tx, done_tx| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let total = 4 + RESPONSE.len();
+            if read_frame(&mut stream, MAX_REQUEST_BYTES).is_err() {
+                let _ = done_tx.send((0, total));
+                return;
             }
-            sent += 1;
-            thread::sleep(Duration::from_millis(20));
-        }
-        let _ = stream.read(&mut [0u8; 1]);
-        (sent, frame.len())
-    });
+            let _ = phase_tx.send(());
+            let mut frame = u32::try_from(RESPONSE.len())
+                .unwrap()
+                .to_be_bytes()
+                .to_vec();
+            frame.extend_from_slice(RESPONSE);
+            let mut sent = 0;
+            for byte in &frame {
+                if stream
+                    .write_all(&[*byte])
+                    .and_then(|()| stream.flush())
+                    .is_err()
+                {
+                    break;
+                }
+                sent += 1;
+                thread::sleep(Duration::from_millis(20));
+            }
+            let _ = stream.read(&mut [0u8; 1]);
+            let _ = done_tx.send((sent, frame.len()));
+        },
+    );
     let deadline_ms = u64::try_from(
         (SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_millis(300))
             .as_millis(),
@@ -145,7 +265,9 @@ fn a_response_still_arriving_at_the_deadline_is_refused() {
         "{error}"
     );
     assert!(elapsed < Duration::from_millis(900), "{elapsed:?}");
-    let (sent, total) = broker.join().unwrap();
+    // `finish` first asserts the broker read the request, so the budget
+    // error above cannot be a pre-connect refusal that passed by timing.
+    let (sent, total) = broker.finish();
     assert!(sent < total, "the caller gave up before the frame finished");
 }
 
@@ -229,6 +351,15 @@ fn a_full_listener_queue_expires_the_connect_deadline() {
     );
     assert!(detail.contains("plugin_broker_unavailable"), "{detail}");
     assert!(!detail.contains("connect to plugin broker"), "{detail}");
+    // A refusal before the connect attempt (an already-elapsed caller
+    // deadline) returns without waiting out the connect deadline, so its
+    // elapsed time is near zero; a genuine queue expiry elapses the full
+    // 250 ms deadline sampled above. The lower bound keeps the budget
+    // assertions from passing on that pre-connect refusal.
+    assert!(
+        elapsed >= Duration::from_millis(100),
+        "connect deadline was not waited out: {elapsed:?}"
+    );
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
 }
 
@@ -248,19 +379,27 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         .unwrap();
     let socket = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let broker = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        if read_frame(&mut stream, MAX_REQUEST_BYTES).is_err() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(250));
-        let mut frame = u32::try_from(RESPONSE.len())
-            .unwrap()
-            .to_be_bytes()
-            .to_vec();
-        frame.extend_from_slice(RESPONSE);
-        let _ = stream.write_all(&frame).and_then(|()| stream.flush());
-    });
+    let broker = BrokerFixture::spawn(
+        &socket,
+        listener,
+        "read-request",
+        |listener, phase_tx, done_tx| {
+            let (mut stream, _) = listener.accept().unwrap();
+            if read_frame(&mut stream, MAX_REQUEST_BYTES).is_err() {
+                let _ = done_tx.send(());
+                return;
+            }
+            let _ = phase_tx.send(());
+            thread::sleep(Duration::from_millis(250));
+            let mut frame = u32::try_from(RESPONSE.len())
+                .unwrap()
+                .to_be_bytes()
+                .to_vec();
+            frame.extend_from_slice(RESPONSE);
+            let _ = stream.write_all(&frame).and_then(|()| stream.flush());
+            let _ = done_tx.send(());
+        },
+    );
     let deadline_ms = deadline_ms_from_now(Duration::from_millis(40));
     let started = Instant::now();
     let result = forward_call_with_status(
@@ -294,17 +433,37 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         "{error}"
     );
     assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
-    broker.join().unwrap();
+    // `finish` first asserts the broker read the request, so the budget
+    // error above cannot be a pre-connect refusal that passed by timing.
+    broker.finish();
     // Write-side expiry: the broker accepts and never reads, so a request
     // larger than the socket buffer stalls in `write_frame` until the
     // caller deadline expires.
     let write_socket = dir.path().join("broker-write-stall.sock");
     let write_listener = UnixListener::bind(&write_socket).unwrap();
-    let stalled_broker = thread::spawn(move || {
-        let (stream, _) = write_listener.accept().unwrap();
-        thread::sleep(Duration::from_millis(300));
-        drop(stream);
-    });
+    let stalled_broker = BrokerFixture::spawn(
+        &write_socket,
+        write_listener,
+        "accept",
+        |listener, phase_tx, done_tx| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = phase_tx.send(());
+            thread::sleep(Duration::from_millis(300));
+            // Count the request bytes the client managed to write into the
+            // socket buffer before its deadline expired; zero would mean
+            // the exchange never reached the write phase.
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+            let mut received = 0;
+            let mut buf = [0u8; 8192];
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => received += n,
+                }
+            }
+            let _ = done_tx.send(received);
+        },
+    );
     let write_result = forward_call_with_status(
         &write_socket,
         "github.pr.delivery",
@@ -317,7 +476,14 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         None,
         "cli",
     );
-    stalled_broker.join().unwrap();
+    // `finish` first asserts the broker accepted the client, and the byte
+    // count proves the stalled write began, so a pre-connect or
+    // pre-write budget refusal cannot pass as write-side expiry.
+    let received = stalled_broker.finish();
+    assert!(
+        received > 0,
+        "write-side expiry: broker received no request bytes"
+    );
     let Err(ForwardCallError::CallerAudit(error)) = write_result else {
         panic!("write-side caller deadline expiry is a caller-audited refusal");
     };
@@ -344,4 +510,55 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         }),
         "non-timeout failure under a caller deadline",
     );
+}
+
+/// Deterministic no-connect probe: an already-elapsed caller deadline makes
+/// the client return before opening any socket. The fake broker is still
+/// blocked in `accept` at that point and must be released and finish within
+/// a bounded wait instead of hanging an unbounded join.
+#[test]
+fn an_already_elapsed_deadline_releases_the_broker_fixture_without_a_connection() {
+    let dir = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = dir.path().join("broker-expired.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let broker = BrokerFixture::spawn(
+        &socket,
+        listener,
+        "accept",
+        |listener, phase_tx, done_tx| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = phase_tx.send(());
+            let _ = read_frame(&mut stream, MAX_REQUEST_BYTES);
+            let _ = done_tx.send(());
+        },
+    );
+    let result = forward_call_with_status(
+        &socket,
+        "github.pr.delivery",
+        json!({"number": "1", "deadline_ms": 0}),
+        Path::new("/"),
+        None,
+        "cli",
+    );
+    let Err(ForwardCallError::CallerAudit(error)) = result else {
+        panic!("already-elapsed deadline is a caller-audited refusal");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Review delivery read budget exhausted"),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("plugin_broker_unavailable"),
+        "{error}"
+    );
+    assert!(
+        matches!(broker.phase_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "the client returned before connecting, so the broker cannot have accepted"
+    );
+    broker.release_and_finish();
 }
