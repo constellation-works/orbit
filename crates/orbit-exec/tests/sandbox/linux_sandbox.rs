@@ -2209,3 +2209,26 @@ fn a_deferred_bwrap_test_reports_its_deferral_past_output_capture() {
         "the child passed one test, which executed nothing confined: {text}"
     );
 }
+
+/// A negated glob rule expands through the public `existing_glob_matches`
+/// boundary: the static prefix strips the leading `!`, so the walk searches
+/// the named directory and returns only the matched file.
+#[test]
+fn a_negated_glob_rule_expands_to_its_existing_matches() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base = temp.path().canonicalize().expect("canonical tempdir");
+    let dir = base.join("a").join("b");
+    fs::create_dir_all(&dir).expect("create dir");
+    let env_file = dir.join("token.env");
+    let sibling = dir.join("notes.txt");
+    fs::write(&env_file, "SECRET").expect("write env file");
+    fs::write(&sibling, "NOTES").expect("write sibling");
+
+    let matches =
+        existing_glob_matches(&[format!("!{}/*.env", dir.display())]).expect("expand negated rule");
+    assert_eq!(
+        matches,
+        [env_file].into_iter().collect(),
+        "a negated wildcard rule must expand from its stripped static prefix"
+    );
+}
