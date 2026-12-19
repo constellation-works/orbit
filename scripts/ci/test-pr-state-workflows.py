@@ -108,12 +108,68 @@ class ReleasePreflightOrderingTests(unittest.TestCase):
                     helpers = [i for i, step in enumerate(steps)
                                if step.get("uses", "").startswith("actions/checkout@")
                                and step.get("with", {}).get("path") == path]
-                    self.assertEqual(len(helpers), 1, path)
+                    self.assertEqual(len(helpers), 2 if path.endswith("workflow-ci") else 1, path)
                     self.assertLess(candidate[0], helpers[0], path)
-                    self.assertLess(helpers[0], preflight, path)
+                    self.assertLess(helpers[-1], preflight, path)
                     self.assertNotIn("if", steps[helpers[0]])
                 self.assertIn('./scripts/release/changelog-release-notes.sh "$version" --commit HEAD',
                               steps[preflight]["run"])
+
+
+@unittest.skipIf(yaml is None, "PyYAML is required")
+class HelperRetryTests(unittest.TestCase):
+    def assert_retry(self, steps):
+        indices = [i for i, step in enumerate(steps)
+                   if step.get("with", {}).get("path") == ".orbit/tmp/workflow-ci"]
+        self.assertEqual(len(indices), 2)
+        first, second = (steps[i] for i in indices)
+        self.assertEqual(indices[1], indices[0] + 2)
+        self.assertEqual(first.get("id"), "workflow_ci_first")
+        self.assertIs(first.get("continue-on-error"), True)
+        self.assertNotIn("if", first)
+        condition = "${{ steps.workflow_ci_first.outcome == 'failure' }}"
+        cleanup = steps[indices[0] + 1]
+        self.assertEqual(cleanup.get("if"), condition)
+        self.assertIn("shutil.rmtree(p)", cleanup.get("run", ""))
+        self.assertEqual(second.get("if"), condition)
+        self.assertNotIn("continue-on-error", second)
+        self.assertEqual(second.get("id"), "workflow_ci_retry")
+        final_cleanup = steps[indices[1] + 1]
+        self.assertEqual(final_cleanup.get("if"), "${{ always() && steps.workflow_ci_retry.outcome == 'failure' }}")
+        self.assertIn("shutil.rmtree(p)", final_cleanup.get("run", ""))
+        self.assertEqual(first["with"], second["with"])
+        for step in (first, second):
+            self.assertTrue(step.get("uses", "").startswith("actions/checkout@"))
+            self.assertIn(step.get("timeout-minutes"), (1, 2, 3, 4))
+            self.assertEqual(step["with"].get("ref"), "${{ github.sha }}")
+            self.assertIs(step["with"].get("persist-credentials"), False)
+        for step in steps[:indices[1]]:
+            self.assertNotIn("scripts/release/changelog-release-notes.sh", step.get("run", ""))
+            self.assertNotIn("scripts/release/cargo-deny.sh", step.get("run", ""))
+
+    def test_retry_contract_and_planted_violations(self):
+        for filename in ("ci.yml", "ci-macos.yml", "desktop.yml"):
+            document = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text())
+            for job in document["jobs"].values():
+                steps = job.get("steps", [])
+                indices = [i for i, step in enumerate(steps)
+                           if step.get("with", {}).get("path") == ".orbit/tmp/workflow-ci"]
+                if not indices:
+                    continue
+                with self.subTest(workflow=filename, job=job.get("name")):
+                    self.assert_retry(steps)
+                    for mutation in ("no_retry", "no_bound", "wrong_ref", "credentials", "soft_failure", "late", "no_cleanup"):
+                        mutated = copy.deepcopy(steps)
+                        a, b = indices
+                        if mutation == "no_retry": mutated.pop(b)
+                        elif mutation == "no_bound": mutated[b].pop("timeout-minutes")
+                        elif mutation == "wrong_ref": mutated[b]["with"]["ref"] = "${{ github.event.pull_request.head.sha }}"
+                        elif mutation == "credentials": mutated[b]["with"]["persist-credentials"] = True
+                        elif mutation == "soft_failure": mutated[b]["continue-on-error"] = True
+                        elif mutation == "late": mutated.insert(b, {"run": "scripts/release/changelog-release-notes.sh"})
+                        elif mutation == "no_cleanup": mutated[a + 1]["run"] = "true"
+                        with self.subTest(mutation=mutation), self.assertRaises(AssertionError):
+                            self.assert_retry(mutated)
 
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
