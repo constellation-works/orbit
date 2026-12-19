@@ -21,9 +21,20 @@ const RESPONSE_BYTES: u32 = 4 * 1024 * 1024;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(310);
 
-const DEADLINE_ELAPSED: &str = "broker exchange deadline elapsed";
-
 const BUDGET_EXHAUSTED: &str = "Review delivery read budget exhausted";
+
+/// Structured cause carried inside `io::Error` when this client's own
+/// exchange deadline expires during connect, write, or read.
+#[derive(Debug)]
+struct ExchangeDeadlineElapsed(&'static str);
+
+impl std::fmt::Display for ExchangeDeadlineElapsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for ExchangeDeadlineElapsed {}
 
 /// Which side owns the failure audit row for a broker call.
 pub enum ForwardCallError {
@@ -34,26 +45,31 @@ pub enum ForwardCallError {
 /// A broker socket whose every read and write is bounded by one exchange
 /// deadline, so partial progress cannot restart the clock. Without a deadline
 /// it defers to the socket timeouts set once up front.
-struct ExchangeStream {
+pub(super) struct ExchangeStream {
     stream: UnixStream,
     deadline: Option<Instant>,
 }
 
 impl ExchangeStream {
+    #[cfg(test)]
+    pub(super) fn new(stream: UnixStream, deadline: Option<Instant>) -> Self {
+        Self { stream, deadline }
+    }
+
     /// The time left, or a timeout error once the deadline has passed.
-    fn remaining(&self) -> io::Result<Option<Duration>> {
+    pub(super) fn remaining(&self) -> io::Result<Option<Duration>> {
         let Some(deadline) = self.deadline else {
             return Ok(None);
         };
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED));
+            return Err(exchange_deadline_elapsed());
         }
         Ok(Some(remaining))
     }
 
     /// Report a socket timeout under a deadline as the deadline elapsing.
-    fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
+    pub(super) fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
         match result {
             Ok(value) => {
                 self.remaining()?;
@@ -66,7 +82,7 @@ impl ExchangeStream {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
             {
-                Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED))
+                Err(exchange_deadline_elapsed())
             }
             Err(error) => Err(error),
         }
@@ -118,8 +134,23 @@ fn budget_exhausted() -> ForwardCallError {
     ForwardCallError::CallerAudit(unavailable(BUDGET_EXHAUSTED))
 }
 
-fn is_exchange_deadline_elapsed(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::TimedOut && error.to_string().contains(DEADLINE_ELAPSED)
+fn exchange_deadline_elapsed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        ExchangeDeadlineElapsed("broker exchange deadline elapsed"),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn exchange_deadline_elapsed_with_message(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, ExchangeDeadlineElapsed(message))
+}
+
+pub(super) fn is_exchange_deadline_elapsed(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+        && error
+            .get_ref()
+            .is_some_and(|source| source.is::<ExchangeDeadlineElapsed>())
 }
 
 /// Refuse a plugin call that has no broker to go to from inside a masked agent
@@ -349,7 +380,7 @@ pub fn forward_call_with_status(
 // Linux returns EAGAIN when a Unix listener's queue is full, without a
 // pending connection to poll. Retry with fresh nonblocking sockets until the
 // shared deadline; other platforms may report EINPROGRESS instead.
-fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
+pub(super) fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
     let Some(deadline) = deadline else {
         return UnixStream::connect(path);
     };
@@ -373,7 +404,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED));
+            return Err(exchange_deadline_elapsed());
         }
         // Linux sets close-on-exec atomically to avoid leaking the socket into children.
         #[cfg(target_os = "linux")]
@@ -405,7 +436,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
         };
         if rc == 0 {
             if Instant::now() >= deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED));
+                return Err(exchange_deadline_elapsed());
             }
             stream.set_nonblocking(false)?;
             return Ok(stream);
@@ -415,7 +446,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
             loop {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED));
+                    return Err(exchange_deadline_elapsed());
                 }
                 let mut pollfd = libc::pollfd {
                     fd,
@@ -442,7 +473,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
                     return Err(error);
                 }
                 if Instant::now() >= deadline {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, DEADLINE_ELAPSED));
+                    return Err(exchange_deadline_elapsed());
                 }
                 stream.set_nonblocking(false)?;
                 return Ok(stream);
