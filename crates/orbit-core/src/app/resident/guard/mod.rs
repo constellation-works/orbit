@@ -38,14 +38,14 @@ pub(crate) use grant::admit_resident_cycle_call;
 pub(super) use grant::{refused, require_right, resident_task_update_audit, subject_of};
 #[cfg(unix)]
 pub(crate) use scope::live_cycle_home_grant;
-pub(super) use scope::{
-    canonical_workspace_ids, grant_covers_workspace, live_cycle_home_grant_local,
-    resident_workspace_ids,
-};
 pub(crate) use scope::{
     ResidentCallAdmission, ResidentCallClass, is_live_resident_cycle_run,
     resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
     resident_workspace_is_local, resident_write_workspace,
+};
+pub(super) use scope::{
+    canonical_workspace_ids, grant_covers_workspace, live_cycle_home_grant_local,
+    resident_workspace_ids,
 };
 
 #[cfg(feature = "test-support")]

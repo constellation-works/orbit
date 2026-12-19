@@ -5,10 +5,7 @@ use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
-use super::{
-    DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
-    DecisionSubmitParams,
-};
+use super::{DecisionListProfile, DecisionListQuery, DecisionSubmitCaller, DecisionSubmitParams};
 use super::{TaskPluginApplyPort, ToolCall};
 use super::{decision_request_json, raise_plugin_decision};
 use crate::runtime::Base;

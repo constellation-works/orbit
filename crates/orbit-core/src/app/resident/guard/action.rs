@@ -364,9 +364,7 @@ pub(crate) fn action_rows(history: &[TaskHistoryEntry], cycle: &str) -> Vec<Resi
 
 /// Every action row in `history`, the latest row per key winning, in the order
 /// each key first appeared.
-fn latest_action_rows(
-    history: &[TaskHistoryEntry],
-) -> Vec<ResidentActionRow> {
+fn latest_action_rows(history: &[TaskHistoryEntry]) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
     let mut slots: HashMap<String, usize> = HashMap::new();
     for row in history

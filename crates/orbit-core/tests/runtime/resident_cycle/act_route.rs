@@ -43,8 +43,7 @@ fn council_fixture() -> Fixture {
         ),
     )
     .unwrap();
-    fx.runtime =
-        orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let activities = fx.global.join("resources/activities");
     std::fs::create_dir_all(&activities).unwrap();
     std::fs::write(activities.join("act_council_member.yaml"), MEMBER_ACTIVITY).unwrap();
@@ -186,7 +185,11 @@ fn released_as_act_council(fx: &Fixture, label: &str, act: Value) {
     let resolution = answered.resolution.as_ref().unwrap();
     assert_eq!(resolution.answered_by, ACT_COUNCIL_ACTOR, "{label}");
     let rows = &resolution.act_apply.as_ref().unwrap().rows;
-    assert_eq!(rows[0].state, DecisionActState::Applied, "{label}: {rows:?}");
+    assert_eq!(
+        rows[0].state,
+        DecisionActState::Applied,
+        "{label}: {rows:?}"
+    );
 }
 
 #[test]
@@ -296,9 +299,20 @@ fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
         .and_then(|outcome| outcome.into_decision_request())
         .unwrap()
     });
-    let rows = &answered.resolution.as_ref().unwrap().act_apply.as_ref().unwrap().rows;
+    let rows = &answered
+        .resolution
+        .as_ref()
+        .unwrap()
+        .act_apply
+        .as_ref()
+        .unwrap()
+        .rows;
     assert_eq!(rows[0].state, DecisionActState::Applied, "{rows:?}");
-    assert_eq!(store_gc_runs(), 1, "the approved invocation admitted one run");
+    assert_eq!(
+        store_gc_runs(),
+        1,
+        "the approved invocation admitted one run"
+    );
 }
 
 /// A cycle's direct store GC invocation is refused naming the act route,

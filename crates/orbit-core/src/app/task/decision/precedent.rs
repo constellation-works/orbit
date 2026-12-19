@@ -7,10 +7,9 @@ use orbit_common::fs::io::atomic_write_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    ACCEPT_FINDINGS_ANSWER_ID, DECISION_ANSWERED_EVENT,
-    DECISION_REOPENED_EVENT, DecisionGate, DecisionRequest, DecisionRequestState,
-    DecisionResolution, MODEL_ANSWER_ACTOR, PRECEDENT_ACTOR, PrecedentCitation, PrecedentSource,
-    TaskHistoryEntry, TaskStatus,
+    ACCEPT_FINDINGS_ANSWER_ID, DECISION_ANSWERED_EVENT, DECISION_REOPENED_EVENT, DecisionGate,
+    DecisionRequest, DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, PRECEDENT_ACTOR,
+    PrecedentCitation, PrecedentSource, TaskHistoryEntry, TaskStatus,
 };
 use serde_json::json;
 use std::fs;

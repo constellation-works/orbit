@@ -38,7 +38,10 @@ fn a_direct_config_set_is_refused_naming_the_act_route() {
                         }),
                     )
                     .unwrap_err();
-                assert!(error.contains("resident_act_route"), "{rights:?} {key}: {error}");
+                assert!(
+                    error.contains("resident_act_route"),
+                    "{rights:?} {key}: {error}"
+                );
                 assert!(error.contains("orbit.decision"), "{error}");
             }
         });
