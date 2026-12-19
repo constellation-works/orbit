@@ -2,7 +2,7 @@
 title: Task Pilot — Design
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-04
+updated_date: 2026-12-19
 status: Draft
 feature: task-pilot
 doc_role: design
