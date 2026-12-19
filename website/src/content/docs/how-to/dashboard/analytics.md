@@ -143,9 +143,14 @@ forecast p50, so tasks of different sizes compare on one scale: zero sits on
 the p50 line, bars above it ran over the forecast and bars below it came in
 under. A finished task counts only when both its measured actual and the
 forecast p50 are positive, so a finished task with no measured usage leaves
-no bar. The scale reaches at least half to double the p50, and farther when
-a residual runs farther, with the top labelled how far over and the bottom
-how far under. A second chart shows **Whole-backlog time to drain** only for
+no bar. The axis end is set by the bulk of the bars, not the most extreme
+one: it reaches at least half to double the p50, and otherwise the 95th
+percentile of the bars' |residual|, with the top labelled how far over and
+the bottom how far under. A bar farther than that end is striped and clipped
+at the axis end instead of stretching the scale; its true ratio is named in
+the chart heading and on hover. A hollow bar rests on a median of fewer than
+five finished tasks, so a single noisy task cannot read as a systematic
+bias; the heading counts both clipped and hollow bars. A second chart shows **Whole-backlog time to drain** only for
 settled forecasts whose whole-backlog total scored, which can take up to 90
 days. Settlement alone does not guarantee a drain bar: the drain residual is
 also null without a positive observed drain time and p50, for example when
