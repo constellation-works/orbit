@@ -157,12 +157,25 @@ scored whole-backlog total.
 
 The **Calibration** card rolls the same history into hit rates: **Task
 hours**, **Task cost**, **Task tokens**, and **Whole backlog** time to drain,
-each with its share under p50, share under p90, and scored count. Opening
-**Calibration detail** separates whole-backlog totals into **Adjusted
-whole-backlog totals** and **Pre-regression baseline**. The baseline leaves
-out unsupported regression work and is scored separately against the same
-observed totals, including regression follow-ups. When a forecast has no
-adjusted prediction, it stays unscored and only the baseline counts.
+each with its share under p50, share under p90, and scored count. When stored
+snapshots withhold whole-backlog totals because some tasks are unforecastable,
+the card also lists **Schedulable subset** (or **Subset baseline** when
+regression follow-up was withheld). Opening **Calibration detail** separates
+**Adjusted whole-backlog totals**, **Pre-regression baseline**, **Schedulable
+subset**, and **Pre-regression baseline (schedulable subset)**. The baseline
+leaves out unsupported regression work and is scored separately against the
+same observed totals, including regression follow-ups. Subset series score
+only the schedulable tasks and their filed regression fixes (never counting
+unforecastable tasks as drained) and settle at the same 90-day cutoff under
+model 9 and later; earlier models settle once the subset has no pending tasks.
+When a forecast has no adjusted prediction, it stays unscored and only the
+baseline or subset baseline counts.
+
+When no stored snapshot of the current model carries whole-backlog drain
+quantiles, **Actual vs forecast** explains why instead of promising 90-day
+settlement and shows the schedulable subset's scored count (when present). When
+a snapshot has no scorable series at all, **Stored forecasts** lists it as
+`unscorable` with the reason rather than awaiting settlement.
 
 ### Cost
 
