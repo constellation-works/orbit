@@ -51,7 +51,7 @@ pub(crate) mod raise_checkpoint {
     }
 }
 
-pub use agent::{AgentDecisionRaise, AgentDecisionRaised, raise_agent_decision_request};
+pub use agent::{AgentDecisionRaise, raise_agent_decision_request};
 pub(crate) use agent::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
     decision_human_crew,

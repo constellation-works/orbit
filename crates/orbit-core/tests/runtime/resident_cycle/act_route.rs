@@ -5,7 +5,7 @@
 
 use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
 use orbit_core::app::auto_task::auto_task_show;
-use orbit_engine::PluginBrokerHandle;
+use orbit_engine::{Dispatch, PluginBrokerHandle};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, DecisionActState, DecisionRequestState,
