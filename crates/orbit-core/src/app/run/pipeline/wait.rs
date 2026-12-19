@@ -272,8 +272,10 @@ pub fn wait_pipeline_runs(
     .map(PipelineWaitResult::from)
 }
 
-/// [`wait_pipeline_runs`], keeping each run's typed failure code. `clock`
-/// replaces the system clock; `None` uses it.
+/// [`wait_pipeline_runs`], returning the typed [`PipelineWaitReadout`]:
+/// each entry carries its display [`PipelineWaitEntry`], whose `error`
+/// text is formatted from the stored step diagnostic. `clock` replaces
+/// the system clock; `None` uses it.
 pub(crate) fn wait_pipeline_runs_readout(
     rt: &Run,
     run_ids: &[String],

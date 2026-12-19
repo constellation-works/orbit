@@ -1484,6 +1484,71 @@ fn image_input_malformed_request_is_refused_before_launch() -> Result<(), Box<dy
     Ok(())
 }
 
+/// [ORB-39196] A well-formed image request on an executor that declares no
+/// `spec.image_input` is refused before launch with `image_input_unavailable`
+/// and an available next step, never advice to wait for a retired probe.
+#[cfg(unix)]
+#[test]
+fn image_input_without_declaration_is_refused_with_a_next_step()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let marker = fixture.path().join("spawned-marker");
+    let tmp_audit = tempfile::tempdir()?;
+    let run_id = "cli-image-undeclared";
+    let (writer, store) = build_writer(tmp_audit.path(), run_id)?;
+    let fake = fake_cli(
+        "claude",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\ncat > /dev/null\necho '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{}},\"error\":null}}'\n",
+            marker.display()
+        ),
+    )?;
+    let spec = cli_agent_loop_spec(None);
+    let host = ScriptHost::new(fake.cli_path());
+    let dispatched = dispatch_v2_activity(V2DispatchInput {
+        activity_name: "cli_image_undeclared",
+        spec: &ActivityV2Spec::AgentLoop(spec),
+        fs_profile: None,
+        input: serde_json::json!({
+            "prompt": "hello",
+            "crew": "test-crew",
+            "image_input": { "images": ["diagram.png"] },
+        }),
+        audit: writer,
+        run_id,
+        host: Some(&host),
+    });
+    let display = match dispatched {
+        Ok(outcome) => {
+            return Err(format!(
+                "an undeclared image_input must be refused, got outcome {:?}",
+                outcome.message
+            )
+            .into());
+        }
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        display.contains("image_input_unavailable")
+            && display.contains("declares no `spec.image_input`")
+            && display.contains("select another crew")
+            && !display.contains("probe"),
+        "the refusal must keep its code and offer an available next step, got: {display}"
+    );
+    assert!(
+        !marker.exists(),
+        "the provider must not spawn for an undeclared image_input"
+    );
+    let events = events_snapshot(&store, run_id)?;
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.envelope.event_type == "cli.invocation.started"),
+        "no invocation may start for an undeclared image_input"
+    );
+    Ok(())
+}
+
 /// A probe run that returns the staged code is seen, a probe run that returns
 /// a different code is not seen and still succeeds, and a delivery that
 /// returns a different code fails. One crew's miss does not fail the probe.
