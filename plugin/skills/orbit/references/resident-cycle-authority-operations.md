@@ -26,10 +26,14 @@ workspace when it differs from your own.
   Using `default_input: true` with `workspace` requires an operator. To cancel
   a run, call `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
   Resident cycle and drain jobs are reserved.
-- A direct `orbit.pipeline.invoke` of `store_gc_pipeline` is refused as
-  `resident_act_route` only after the earlier live home-broker checks
-  pass: activity policy without `jobs`, the `default_input: true` floor
-  (`capability_denied`), an uncovered explicit `workspace` or
+- A direct `orbit.pipeline.invoke` of `store_gc_pipeline` from a live
+  cycle that lacks `jobs` is refused as `capability_denied` by the
+  pipeline capability, because dispatch does not forward that call to
+  the home broker.
+- When the call is forwarded, it is refused as `resident_act_route`
+  only after the earlier live home-broker checks
+  pass: the `default_input: true` floor (`capability_denied`), an
+  uncovered, unknown or ambiguous explicit `workspace` or an uncovered
   `workspaces` selector (`resident_scope_refused`), and, with
   `workspace` omitted, the deadline (`resident_right_refused`). Raise
   it as an act ([Acts](resident-cycle-authority.md#acts)).
