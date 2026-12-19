@@ -490,8 +490,11 @@ the list already holds Drain. The item links to `#tasks?dock=drain` without
 changing the host or workspace. An idle drain shows no reading; a live one shows
 a dot and words on every view at those widths: `3/5` slots in use,
 `pull`, `winding down`, `· held` while the host holds new tasks, or `2 live` under
-All workspaces. The Tasks view paints it from the drain card's reading and every
-other view from the fleet read. In All workspaces mode Drain shows the same
+All workspaces. On a phone the bar (760px and narrower) draws the reading without
+`· held`: a figure such as `10/10` or `2 live` stays whole beside the label, and a longer
+word such as `winding down` shortens with an ellipsis. `· held` stays on the rail and in the item's accessible name. The Tasks view
+paints it from the drain card's reading and every other view from the fleet read.
+In All workspaces mode Drain shows the same
 Auto-drain body with the **Auto-draining** title at the left, then the phase dot/pill,
 and a right-aligned drain-target select.
 While no task-pilot routine is enabled, the readiness read carries `task_pilot: {state: "off", unprepared: {total, tasks}}` (absent otherwise) and the Auto-drain card adds one amber note under its holds: `Task pilot off: N unprepared backlog tasks run beside other work without file locks.`, or the same sentence about tasks with no context files when none are unprepared. It adds no control. `orbit run readiness` prints the same state with the unprepared task ids.
