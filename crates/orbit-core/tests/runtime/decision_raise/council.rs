@@ -19,14 +19,12 @@ use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, ACT_COUNCIL_SEATED_EVENT, ActApproval, ActCouncil,
-    ActCouncilMember, ActCouncilState, DecisionActState, DecisionRequest, DecisionRequestState,
-    TaskComplexity, TaskHistoryEntry, TaskStatus,
+    ActCouncilMember, ActCouncilState, CouncilPanel, DecisionActState, DecisionRequest,
+    DecisionRequestState, TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::activity_job::SCRIPT_CAPABILITY_HOST;
-use orbit_types::workflow::{
-    ConsensusPanel, ExecutorDef, ExecutorType, JobRunState, RoutineDefinition,
-};
+use orbit_types::workflow::{ExecutorDef, ExecutorType, JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -957,7 +955,7 @@ fn seat_by_hand(
         approval,
         shadow: false,
         table_revision: "hand-seated".into(),
-        panel: ConsensusPanel {
+        panel: CouncilPanel {
             seats: members.iter().map(|member| member.member.clone()).collect(),
             required: ActCouncil::required_of(approval, members.len()),
             opened_at,

@@ -1,16 +1,15 @@
 //! The act council's record on an act request (operator acts §6.3, §6.4):
 //! who sat, the ballots they cast and what the council came to.
 //!
-//! A council reuses the quorum panel's ballot rules
-//! ([`ConsensusPanel`]): one ballot per member, each with `checked`, a
-//! two-hour window, and a split once the threshold is out of reach. It
-//! takes nothing else from seat consensus: no seat, lease or election.
+//! Ballots follow [`CouncilPanel`]: one per member, each with `checked`,
+//! a two-hour window, and a split once the threshold is out of reach.
+//! A council has no seat, lease or election.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::act_approval::ActApproval;
-use crate::workflow::{ConsensusBallot, ConsensusPanel};
+use super::council_ballot::{CouncilBallot, CouncilPanel};
 
 /// The writer of a council's approval and of every call it releases. An
 /// automation actor: no guard that asks for a person accepts it.
@@ -65,7 +64,7 @@ pub struct ActCouncilBallot {
     /// The council run whose broker admitted the ballot.
     pub run_id: String,
     #[serde(flatten)]
-    pub ballot: ConsensusBallot,
+    pub ballot: CouncilBallot,
 }
 
 /// Where a council stands.
@@ -107,7 +106,7 @@ pub struct ActCouncil {
     pub sat_out: Vec<String>,
     /// The members as an electorate, with the threshold counted against
     /// them and the ballots cast so far.
-    pub panel: ConsensusPanel,
+    pub panel: CouncilPanel,
     #[serde(default)]
     pub state: ActCouncilState,
     /// Why the request went to the operator, in Orbit's words.

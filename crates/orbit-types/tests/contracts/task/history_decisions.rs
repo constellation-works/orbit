@@ -1489,13 +1489,12 @@ fn fields_updated_decision_roundtrip_and_legacy_fallback() {
 #[test]
 fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
     use orbit_types::task::{
-        ConsensusResolutionSource, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
-        DecisionRequestState, DecisionResolution, decision_requests_from_history,
+        ConsensusResolutionSource, CouncilPanel, DecisionAnswer, DecisionBinding, DecisionGate,
+        DecisionRequest, DecisionRequestState, DecisionResolution, decision_requests_from_history,
     };
     use orbit_types::workflow::{
         CONSENSUS_ELECTION_TAG, CONSENSUS_PEER_ACTOR, ConsensusCallRoute, ConsensusDecision,
-        ConsensusElection, ConsensusList, ConsensusPanel, ConsensusReaderRoute,
-        ELECTION_KEPT_PROVENANCE,
+        ConsensusElection, ConsensusList, ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE,
     };
 
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-08T00:00:00Z")
@@ -1626,7 +1625,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
                 requester_family: None,
                 shadow: false,
             }),
-            panel: Some(ConsensusPanel {
+            panel: Some(CouncilPanel {
                 seats: vec!["alpha".into(), "beta".into()],
                 required: 2,
                 opened_at: now,

@@ -5,14 +5,13 @@ use orbit_common::OrbitError;
 use orbit_config::ConsensusQuorum;
 use orbit_store::ConsensusLease;
 use orbit_types::task::{
-    CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, DECISION_ANSWERED_EVENT,
-    DECISION_REOPENED_EVENT, DecisionGate, DecisionRequest, DecisionRequestState,
-    DecisionResolution, TaskHistoryEntry,
+    BallotCheck, CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, CouncilBallot, CouncilPanel,
+    DECISION_ANSWERED_EVENT, DECISION_REOPENED_EVENT, DecisionGate, DecisionRequest,
+    DecisionRequestState, DecisionResolution, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
-    CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_VERDICT_EVENT, ConsensusBallot,
-    ConsensusCallRoute, ConsensusCheck, ConsensusList, ConsensusPanel, ConsensusReaderRoute,
-    ConsensusVerdict,
+    CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_VERDICT_EVENT, ConsensusCallRoute,
+    ConsensusList, ConsensusReaderRoute, ConsensusVerdict,
 };
 use serde_json::{Value, json};
 
@@ -97,7 +96,7 @@ impl ConsensusReader<'_> {
                     ConsensusQuorum::Majority => voters.len() / 2 + 1,
                     ConsensusQuorum::All => voters.len(),
                 };
-                Some(ConsensusPanel {
+                Some(CouncilPanel {
                     seats: voters,
                     required,
                     opened_at: now,
@@ -372,7 +371,7 @@ impl ConsensusReader<'_> {
                             "a seat cannot vote for itself",
                         ));
                     }
-                    let ballot = ConsensusBallot {
+                    let ballot = CouncilBallot {
                         request_id: id.to_string(),
                         reader: seat,
                         answer_id: answer.to_string(),
@@ -393,7 +392,7 @@ impl ConsensusReader<'_> {
                     // term it records.
                     let leader = ConsensusLeader(rt);
                     return leader.with_term(|| {
-                        let ballot = ConsensusBallot {
+                        let ballot = CouncilBallot {
                             lease_term: Some(leader.term()?),
                             ..ballot
                         };
@@ -678,8 +677,8 @@ fn checked_ballot(request: &DecisionRequest, input: &Value) -> bool {
     !input["checked"].is_null() && request.consensus_election().is_some()
 }
 
-fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {
-    let checks: Vec<ConsensusCheck> =
+fn checked(input: &Value) -> Result<Vec<BallotCheck>, OrbitError> {
+    let checks: Vec<BallotCheck> =
         serde_json::from_value(input["checked"].clone()).unwrap_or_default();
     if checks.is_empty()
         || checks
@@ -741,10 +740,7 @@ fn route_ballot_cast(request: &DecisionRequest, seat: &str) -> bool {
         .is_some_and(|panel| panel.ballots.iter().any(|ballot| ballot.reader == seat))
 }
 
-pub(super) fn voting_panel(
-    request: &DecisionRequest,
-    now: DateTime<Utc>,
-) -> Option<&ConsensusPanel> {
+pub(super) fn voting_panel(request: &DecisionRequest, now: DateTime<Utc>) -> Option<&CouncilPanel> {
     let route = request.consensus_route()?;
     let panel = route.panel.as_ref()?;
     (request.state == DecisionRequestState::Open
@@ -755,8 +751,8 @@ pub(super) fn voting_panel(
 }
 
 fn ballot_history(
-    panel: &ConsensusPanel,
-    ballot: ConsensusBallot,
+    panel: &CouncilPanel,
+    ballot: CouncilBallot,
     shadow: bool,
 ) -> Vec<TaskHistoryEntry> {
     let id = &ballot.request_id;

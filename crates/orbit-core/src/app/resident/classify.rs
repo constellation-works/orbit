@@ -1,6 +1,6 @@
 //! The list a resident cycle's write lands in, logged with the write.
 
-use orbit_common::governance::consensus_policy::call_inputs;
+use orbit_common::governance::floor::call_inputs;
 use orbit_config::ConsensusSettings;
 use orbit_types::workflow::ResidentActionConsensus;
 use serde_json::Value;

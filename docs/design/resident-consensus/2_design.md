@@ -223,7 +223,7 @@ This is not a secrecy boundary. §16 lists how a seat can still learn or guess a
 
 ## 11. The floor and the operator's view
 
-**The floor is code** (`crates/orbit-common/src/governance/consensus_policy/floor.rs`, the `FLOOR` table). As built, these calls are `operator_only` whatever the lists say:
+**The floor is code** (`crates/orbit-common/src/governance/floor.rs`, the `FLOOR` table). As built, these calls are `operator_only` whatever the lists say:
 
 - granting or widening rights, default rights included: `orbit.resident.grant` and the dashboard's `resident.write`;
 - configuration changes to `consensus.*` or `acts.*`: `orbit.config.set` and the dashboard's `config.set`;

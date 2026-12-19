@@ -2,7 +2,7 @@
 //! the old value as its binding.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::consensus_policy::resident_config_floor_reason;
+use orbit_common::governance::floor::resident_config_floor_reason;
 use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use orbit_config::{ConfigRoots, load_effective_config};
 use serde_json::Value;

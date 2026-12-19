@@ -290,7 +290,7 @@ an escalation.
 | `script_grant`, `plugin_request` | `authority` | The operator, by the recorded rule that plugin-raised requests are human-only | Always |
 | `model_answer_review` | Retired | Refused `answer_not_applicable` | — |
 
-The floor in `crates/orbit-common/src/governance/consensus_policy/floor.rs` is unchanged. No
+The floor in `crates/orbit-common/src/governance/floor.rs` is unchanged. No
 list can move a floor gate.
 
 ## 6. Who fills a seat

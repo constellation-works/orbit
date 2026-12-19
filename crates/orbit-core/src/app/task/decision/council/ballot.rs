@@ -5,9 +5,9 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_VERDICTS, ActCouncilBallot,
-    ActCouncilState, DecisionGate, DecisionRequestState, TaskHistoryEntry,
+    ActCouncilState, BallotCheck, CouncilBallot, DecisionGate, DecisionRequestState,
+    TaskHistoryEntry,
 };
-use orbit_types::workflow::{ConsensusBallot, ConsensusCheck};
 use serde_json::{Value, json};
 
 use super::{ActCouncils, member_family, not_this_council};
@@ -139,7 +139,7 @@ impl ActCouncils<'_> {
                     })?;
                 let ballot = ActCouncilBallot {
                     run_id: caller.run_id.to_string(),
-                    ballot: ConsensusBallot {
+                    ballot: CouncilBallot {
                         request_id: request_id.to_string(),
                         reader: member.member.clone(),
                         answer_id: verdict.to_string(),
@@ -217,10 +217,9 @@ fn text<'a>(input: &'a Value, field: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The ballot's `checked` list, under the quorum panel's rule: a ballot
-/// without it is refused.
-fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {
-    let checks: Vec<ConsensusCheck> =
+/// The ballot's `checked` list: a ballot without one is refused.
+fn checked(input: &Value) -> Result<Vec<BallotCheck>, OrbitError> {
+    let checks: Vec<BallotCheck> =
         serde_json::from_value(input["checked"].clone()).unwrap_or_default();
     if checks.is_empty()
         || checks
