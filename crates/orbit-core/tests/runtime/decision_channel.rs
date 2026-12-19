@@ -6,6 +6,9 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use orbit_common::OrbitError;
+use orbit_core::adapter::command::{
+    ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+};
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::app::task::{
     self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
@@ -21,6 +24,7 @@ use orbit_types::task::{
     DecisionGate, DecisionRequest, DecisionRequestState, TaskComment, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate};
 use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -1008,15 +1012,15 @@ fn a_retired_consensus_request_is_offered_by_no_queue() {
         "{:?}",
         digest.expiring
     );
-    let attention = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+    let attention = execute_tool_command_dispatch_with_session_context(
         &fx.runtime,
         "orbit.attention",
         json!({}),
         None,
         None,
-        orbit_core::adapter::command::ToolEntryPoint::Mcp,
-        orbit_types::tool::ToolSessionContext {
-            effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
             ..Default::default()
         },
     )
@@ -1815,7 +1819,6 @@ crate::scenario_table!(
 fn simple_body_signature_survives_governed_submit() {
     use orbit_core::test_support::with_decision_dkim_resolver;
     use orbit_tools::ToolContext;
-    use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let fixture: Value =
         serde_json::from_str(include_str!("../fixtures/decision-simple-body.json")).unwrap();

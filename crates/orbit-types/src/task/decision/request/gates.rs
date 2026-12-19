@@ -74,12 +74,6 @@ pub enum DecisionGate {
 }
 
 impl DecisionGate {
-    /// Whether the gate is retired: resident consensus requests stay
-    /// readable, but nothing answers them, so no queue offers them as work.
-    pub fn is_retired(self) -> bool {
-        matches!(self, Self::ConsensusCall | Self::ConsensusDecision)
-    }
-
     /// The gate a stable gate name denotes, if it denotes one.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -177,5 +171,11 @@ impl DecisionGate {
                 "Grant nothing; the step keeps refusing until the script changes or an operator grants it.",
             ),
         ]
+    }
+
+    /// Whether the gate is retired: resident consensus requests stay
+    /// readable, but nothing answers them, so no queue offers them as work.
+    pub fn is_retired(&self) -> bool {
+        matches!(self, Self::ConsensusCall | Self::ConsensusDecision)
     }
 }

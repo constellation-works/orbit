@@ -4,6 +4,7 @@ Contents:
 
 - [Decision requests](#decision-requests)
 - [Raising a decision](#raising-a-decision)
+- [Resident requests](#resident-requests)
 - [Plugin-raised requests](tool-surface-decisions-plugins.md#plugin-raised-requests)
 
 ## Decision requests
