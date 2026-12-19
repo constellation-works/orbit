@@ -17,10 +17,10 @@ created_date: 2026-12-10
 Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety), then inspect claims from a [follower's pull drain](./RB-37-follower-drain.md#8-start-the-followers-pull-drain). Use this when a claim is stuck, its leaf died, or a claimed run refuses to resume.
 
 ```bash
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'
+ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'
 ```
 
-Run this on the owner. The tool is off the MCP surface and requires operator capability.
+Run this on the owner. The tool is off the MCP surface and requires operator capability. Filter to active claims with `state: "active"`, or to one task with `task_id`; an unfiltered listing also includes settled history and may be large.
 
 It reports phase, age, reservation expiry, execution machine, bound run, last event, unresolved merge intent, and landing invalidation. **Nothing in this listing reclaims, rebinds, or repairs a claim.**
 
