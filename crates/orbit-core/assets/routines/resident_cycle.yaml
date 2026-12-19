@@ -10,13 +10,18 @@
 # comments on the assignment) differs from its last checkpoint's, the
 # planned next wake (`next_wake`) from a checkpoint belonging to its
 # latest started cycle with an outcome other than `incomplete` (clamped
-# between the cadence floor and the heartbeat) came due, its heartbeat
-# elapsed, its sweep elapsed (`sweep_minutes` with no model cycle started
+# between the cadence floor and the heartbeat) came due strictly before
+# its heartbeat, its heartbeat elapsed, its sweep elapsed
+# (`sweep_minutes` with no model cycle started
 # for that long), its deadline passed or its last cycle died. When the
-# latest started cycle has no usable checkpoint — none of its own, or one
-# that ended `incomplete` — the planned time falls back to that cycle's
-# heartbeat instead of using an earlier cycle's plan. A planned wake can
-# therefore make an unchanged mandate due before its heartbeat or sweep.
+# latest started cycle has no usable checkpoint — none of its own
+# (missing or superseded), or one that ended `incomplete` — the planned
+# time falls back to that cycle's heartbeat instead of using an earlier
+# cycle's plan. Only a clamped planned wake strictly before the
+# heartbeat is an independent reason, so it can make an unchanged
+# mandate due before its heartbeat or sweep; a plan clamped to the
+# heartbeat adds no independent reason and leaves the unchanged
+# heartbeat skip eligible when its other guards pass.
 # The fallback does not suppress any other wake reason: a mandate due for
 # another reason still wakes. It is admitted once its cadence floor since
 # the last cycle start allows it and no cycle is live, one mandate per
@@ -30,8 +35,9 @@ name: __ORBIT_ROUTINE_NAME__
 description: >
   Run one bounded resident orchestrator cycle for each mandate that is due:
   something it watches changed, the planned next wake from its latest
-  started cycle came due, its heartbeat elapsed or its sweep elapsed, its
-  cadence floor allows a cycle and no cycle is live. Disabled by default;
+  started cycle came due strictly before its heartbeat, its heartbeat
+  elapsed or its sweep elapsed, its cadence floor allows a cycle and no
+  cycle is live. Disabled by default;
   set enabled to true in this versioned definition to opt this workspace in.
 enabled: false
 trigger:
