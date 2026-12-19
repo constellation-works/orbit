@@ -50,6 +50,28 @@ pub struct ResidentEffectiveAuthority {
     pub workspaces: Vec<String>,
 }
 
+/// Whether `right` is retired: `config` and `auto_task` still parse, so a
+/// mandate and its grant history that list them load, but they grant nothing,
+/// because a resident raises those writes as `orbit` acts.
+pub(crate) fn is_retired_right(right: ResidentRight) -> bool {
+    matches!(right, ResidentRight::Config | ResidentRight::AutoTask)
+}
+
+/// A warning for each retired right in `rights`.
+pub(crate) fn retired_right_warnings(rights: &[ResidentRight]) -> Vec<String> {
+    rights
+        .iter()
+        .filter(|right| is_retired_right(**right))
+        .map(|right| {
+            format!(
+                "the `{}` right grants nothing: a resident raises that write as an `orbit` act, \
+                 which the act council or the operator approves",
+                right.as_str()
+            )
+        })
+        .collect()
+}
+
 /// Why a mandate cannot fire while its workspace cycle routine is disabled.
 pub(crate) fn resident_cycle_routine_disabled_reason(routine_name: &str) -> String {
     format!(

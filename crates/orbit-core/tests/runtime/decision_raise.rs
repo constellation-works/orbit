@@ -7,7 +7,7 @@ mod act;
 #[cfg(unix)]
 mod allow_act;
 #[cfg(unix)]
-mod council;
+pub(crate) mod council;
 #[cfg(unix)]
 mod free_form_act;
 mod history;

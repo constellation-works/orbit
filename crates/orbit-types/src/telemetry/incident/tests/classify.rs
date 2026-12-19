@@ -533,16 +533,12 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
                              workspace; see `orbit decision list --all` or `orbit.decision` \
                              with action `list` and `include_closed: true` for valid \
                              request IDs";
-    let consensus_not_found =
-        "consensus_request_not_found: no decision request `req-abc` on this host";
     for surface in ["orbit.decision.show", "orbit.decision"] {
-        for refusal in [request_not_found, consensus_not_found] {
-            assert_eq!(
-                classify_failure(surface, AuditEventStatus::Failure, Some(refusal)),
-                FailureClass::Expected,
-                "a documented decision-lookup miss is expected: {surface} {refusal}"
-            );
-        }
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(request_not_found)),
+            FailureClass::Expected,
+            "a documented decision-lookup miss is expected: {surface} {request_not_found}"
+        );
     }
 
     // The refusal still leads when the dispatcher wraps the action's error.
@@ -573,21 +569,17 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
 
     // A failure that merely quotes a lookup-miss code inside another
     // failure's text is not the miss.
-    for quoted in [
-        "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
-         request_not_found: refresh worker failed",
-        "plugin tool 'locks.refresh' exited with 1: consensus_request_not_found: refresh worker failed",
-    ] {
-        assert_eq!(
-            classify_failure(
-                "orbit.decision.show",
-                AuditEventStatus::Failure,
-                Some(quoted)
-            ),
-            FailureClass::Unexpected,
-            "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
-        );
-    }
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_not_found: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
+    );
 
     // A lookup-miss code quoted only in a generic CLI stderr tail is not the
     // miss: classification sees the failure text before the tail.

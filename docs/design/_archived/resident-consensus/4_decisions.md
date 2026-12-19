@@ -2,8 +2,8 @@
 title: Resident Consensus — Decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
-status: Accepted
+updated_date: 2026-12-19
+status: Deprecated
 feature: resident-consensus
 doc_role: decisions
 type: design
@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037]
 
 # Resident Consensus — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
 No entry is recorded yet: an entry lands in the change that builds what it describes. The design is approved and its decisions are settled ([1_overview.md §4](./1_overview.md#4-decisions)). These rules in [2_design.md](./2_design.md) are standing rules, and each becomes an entry here when it is built:
 

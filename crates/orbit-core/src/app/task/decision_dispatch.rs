@@ -1,15 +1,12 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
-use orbit_types::task::{AgentDecisionOptionInput, DecisionGate};
+use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
-use super::{
-    AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
-    DecisionSubmitParams,
-};
-use super::{TaskPluginApplyPort, TaskResidentPort, ToolCall};
+use super::{DecisionListProfile, DecisionListQuery, DecisionSubmitCaller, DecisionSubmitParams};
+use super::{TaskPluginApplyPort, ToolCall};
 use super::{decision_request_json, raise_plugin_decision};
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -66,75 +63,18 @@ pub(super) fn dispatch(
             let host = input.optional_string("host")?;
             let question = input.required_string("question")?;
             let topic = input.optional_string("topic")?;
-            let tags = input.optional_string_list("tags")?;
-            let gates = input.optional_string_list("gate")?;
-            let gate = match gates.as_deref() {
-                None => "agent_request",
-                Some([gate]) => gate,
-                _ => {
-                    return Err(OrbitError::InvalidInput(
-                        "choose one gate when raising a decision".into(),
-                    ));
-                }
-            };
-            let raised = match gate {
-                "consensus_decision" => {
-                    if options.iter().any(|option| !option.acts.is_empty()) {
-                        return Err(OrbitError::InvalidInput(
-                            "a consensus_decision option cannot carry `acts`: an act is approved \
-                             by the operator, so raise it without `gate`"
-                                .into(),
-                        ));
-                    }
-                    if host.is_some() {
-                        return Err(OrbitError::InvalidInput(
-                            "a consensus_decision runs on its seated resident cycle's workspace \
-                             and does not take `host`"
-                                .into(),
-                        ));
-                    }
-                    let task_id = task_id
-                        .map(|id| id.trim().to_string())
-                        .filter(|id| !id.is_empty())
-                        .ok_or_else(|| {
-                            OrbitError::InvalidInput(
-                                "`task_id` is required when raising a consensus_decision".into(),
-                            )
-                        })?;
-                    let key = resident_action_key.ok_or_else(|| {
-                        OrbitError::PolicyDenied(
-                            "a consensus_decision requires a seated resident cycle".into(),
-                        )
-                    })?;
-                    let params = AgentDecisionRaise {
-                        task_id,
-                        question,
-                        options,
-                        topic,
-                        filer,
-                    };
-                    crate::app::port::TaskResident(runtime)
-                        .raise_consensus_as_resident(key, params, tags.unwrap_or_default())?
-                }
-                "agent_request" if tags.is_none() => super::DecisionRaiseInput {
-                    runtime,
-                    task_id,
-                    host,
-                    question,
-                    options,
-                    topic,
-                    filer,
-                    mcp_session: session_context.origin_session_id.clone(),
-                    raiser: super::ActRaiser { resident_mandate },
-                }
-                .raise()?,
-                "agent_request" => return Err(OrbitError::InvalidInput(format!(
-                    "decision tags require gate={}", DecisionGate::ConsensusDecision.as_str()
-                ))),
-                _ => return Err(OrbitError::InvalidInput(
-                    "raise accepts the agent_request or consensus_decision gate".into(),
-                )),
-            };
+            let raised = super::DecisionRaiseInput {
+                runtime,
+                task_id,
+                host,
+                question,
+                options,
+                topic,
+                filer,
+                mcp_session: session_context.origin_session_id.clone(),
+                raiser: super::ActRaiser { resident_mandate },
+            }
+            .raise()?;
             let mut value = decision_request_json(&raised.request);
             value["deduplicated"] = json!(raised.deduplicated);
             Ok(value)
@@ -175,8 +115,8 @@ pub(super) fn dispatch(
             })?;
             Ok(decision_request_json(&request))
         }
-        // The authenticated resident broker supplies a ledger key for both
-        // peer answers and qualifying final-recovery triage answers.
+        // The authenticated resident broker supplies a ledger key for a
+        // qualifying final-recovery triage answer.
         DecisionVerb::Answer => {
             let key = resident_action_key.ok_or_else(|| {
                 OrbitError::PolicyDenied(
@@ -185,11 +125,6 @@ pub(super) fn dispatch(
                         .into(),
                 )
             })?;
-            if let Some(value) = crate::app::port::TaskResident(runtime)
-                .answer_consensus_as_resident(key, input.as_value())?
-            {
-                return Ok(value);
-            }
             let actor = orbit_types::identity::require_canonical_agent_family(agent, model)?
                 .ok_or_else(|| {
                     OrbitError::CapabilityDenied(

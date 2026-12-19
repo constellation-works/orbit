@@ -1,5 +1,6 @@
-//! A resident's configuration write: one key, never one on the floor, with
-//! the old value as its binding.
+//! A bound `orbit.config.set` call: one key, never one on the resident
+//! floor, with the old value as its binding. A resident raises it as an
+//! `orbit` act; the approved act runs it here.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::floor::resident_config_floor_reason;
@@ -8,9 +9,6 @@ use orbit_config::{ConfigRoots, load_effective_config};
 use serde_json::Value;
 
 use crate::runtime::Base;
-
-/// The tool a resident with the `config` right calls.
-pub(crate) const RESIDENT_CONFIG_SET_TOOL: &str = "orbit.config.set";
 
 /// A call's key, new value and the old value it binds to.
 pub(crate) struct ResidentConfigCall {
@@ -31,12 +29,12 @@ impl ResidentConfigCall {
     }
 }
 
-/// The workspace whose configuration a resident's call reads and writes.
+/// The workspace whose configuration a call reads and writes.
 pub(crate) struct ResidentConfigCalls<'a>(pub(crate) &'a Base);
 
 impl ResidentConfigCalls<'_> {
-    /// Refuse a call before consensus can hold it or a ledger row records
-    /// it: a key on the floor, and an old value the key no longer holds.
+    /// Refuse a call before it writes: a key on the floor, and an old value
+    /// the key no longer holds.
     pub(crate) fn validate(&self, input: &Value) -> Result<ResidentConfigCall, OrbitError> {
         let call = ResidentConfigCall::parse(input)?;
         if let Some(reason) = resident_config_floor_reason(&call.key) {
@@ -47,7 +45,7 @@ impl ResidentConfigCalls<'_> {
         }
         if self.effective_value(&call.key)? != call.old_value {
             return Err(OrbitError::PolicyDenied(format!(
-                "consensus_lapsed: `{}` changed since the request named its old value",
+                "config_lapsed: `{}` changed since the request named its old value",
                 call.key
             )));
         }

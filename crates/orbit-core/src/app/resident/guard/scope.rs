@@ -7,7 +7,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::action::ResidentActionTicket;
-use super::grant::{ensure_named_workspaces_in_scope, refused, require_right};
+use super::grant::{
+    ensure_named_workspaces_in_scope, refuse_act_routed_job, refused, require_right,
+};
 use crate::app::resident::cycle::live_cycle_from_history;
 use crate::app::resident::due::cycle_grant;
 use crate::app::task;
@@ -35,6 +37,9 @@ pub(crate) enum ResidentCallClass {
     ArchiveTask,
     /// Moving a task to `review`: refused, naming the route that does it.
     Handoff,
+    /// A write a cycle raises as an `orbit` act (a configuration key, an
+    /// auto-task definition): refused, naming that route.
+    ActRoute,
     /// A write no resident cycle may make.
     Refused,
 }
@@ -50,12 +55,11 @@ pub(crate) enum ResidentCallAdmission {
     AlreadyDone(Value),
 }
 
-/// The tool, operational input, and optional consensus envelope of one call.
+/// The tool and input of one call.
 #[derive(Clone, Copy)]
-pub(in crate::app::resident) struct ResidentCall<'a> {
-    pub(in crate::app::resident) tool: &'a str,
-    pub(in crate::app::resident) input: &'a Value,
-    pub(in crate::app::resident) consensus_input: Option<&'a Value>,
+pub(super) struct ResidentCall<'a> {
+    pub(super) tool: &'a str,
+    pub(super) input: &'a Value,
 }
 
 /// Route a brokered write to the named, covered owner on this host.
@@ -76,6 +80,7 @@ pub(crate) fn resident_write_workspace(
     let in_home = !resident_workspace_ids(rt.stored(), &selector).is_disjoint(&home_ids);
     let allowed = covered_workspaces_from_grant(rt.stored(), home_ids, &grant);
     ensure_named_workspaces_in_scope(rt.stored(), &allowed, input)?;
+    refuse_act_routed_job(tool, input)?;
     require_right(&grant, tool, right)?;
     if in_home {
         return Ok(rt.clone());

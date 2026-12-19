@@ -544,6 +544,7 @@ fn derive_task_attention_items(
             let started = Instant::now();
             for request in requests.iter().filter(|request| {
                 request.gate != DecisionGate::ActRequest
+                    && !request.gate.is_retired()
                     && request.awaits_operator()
                     && !folded.contains(&request.id)
             }) {

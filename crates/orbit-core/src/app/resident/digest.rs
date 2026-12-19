@@ -2,10 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{ConsensusResolutionSource, TaskComment, TaskHistoryEntry};
-use orbit_types::workflow::{
-    CONSENSUS_PEER_ACTOR, ConsensusList, ResidentCheckpoint, ResidentComment,
-};
+use orbit_types::task::{TaskComment, TaskHistoryEntry};
+use orbit_types::workflow::{ResidentCheckpoint, ResidentComment};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -146,97 +144,6 @@ impl ResidentDigest<'_> {
             decisions,
         }))
     }
-
-    fn consensus_ledger(
-        &self,
-        start: DateTime<Utc>,
-    ) -> Result<(Vec<Value>, Vec<Value>), OrbitError> {
-        let mut settlements = Vec::new();
-        let mut disputes = Vec::new();
-        for request in task::list_decision_requests(self.0, None, None, true)? {
-            let Some(route) = request.consensus_route() else {
-                continue;
-            };
-            for dispute in request
-                .consensus_disputes()
-                .iter()
-                .filter(|dispute| dispute.at >= start)
-            {
-                disputes.push((
-                    dispute.at,
-                    json!({
-                        "request_id": dispute.request_id,
-                        "gate": request.gate,
-                        "seat": dispute.seat,
-                        "reason": dispute.reason,
-                        "ran": dispute.ran,
-                        "moved_to": dispute.route.as_ref().map(|route| route.list),
-                        "at": dispute.at,
-                    }),
-                ));
-            }
-            let Some(reader) = &route.reader else {
-                continue;
-            };
-            let tags = request
-                .consensus_decision
-                .as_ref()
-                .map(|decision| &decision.tags);
-            if let Some(panel) = &route.panel
-                && let Some(resolution) = request.resolution.as_ref()
-                && resolution.answered_by == CONSENSUS_PEER_ACTOR
-                && resolution.consensus_resolution_source()
-                    == Some(ConsensusResolutionSource::QuorumPanel)
-                && resolution.answered_at >= start
-            {
-                settlements.push((
-                    resolution.answered_at,
-                    json!({
-                        "request_id": request.id,
-                        "gate": request.gate,
-                        "list": route.list,
-                        "tags": tags,
-                        "requester": reader.requester,
-                        "requester_family": reader.requester_family,
-                        "reader": "quorum panel",
-                        "answer": resolution.answer_id,
-                        "ballots": panel.ballots,
-                        "tally": panel.tally,
-                        "at": resolution.answered_at,
-                    }),
-                ));
-            }
-            for verdict in request
-                .consensus_verdicts()
-                .iter()
-                .filter(|verdict| !verdict.shadow && verdict.at >= start)
-            {
-                let mut row = json!({
-                    "request_id": verdict.request_id,
-                    "gate": verdict.gate,
-                    "list": ConsensusList::LeaderApproval,
-                    "requester": reader.requester,
-                    "reader": verdict.reader,
-                    "reader_family": verdict.reader_family,
-                    "requester_family": reader.requester_family,
-                    "same_family": verdict.same_family,
-                    "answer": verdict.answer_id,
-                    "checked": verdict.checked,
-                    "term": verdict.term,
-                    "at": verdict.at,
-                });
-                if let Some(tags) = tags {
-                    row["tags"] = json!(tags);
-                }
-                settlements.push((verdict.at, row));
-            }
-        }
-        settlements.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let settlements: Vec<_> = settlements.into_iter().map(|(_, row)| row).collect();
-        disputes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let disputes: Vec<_> = disputes.into_iter().map(|(_, row)| row).collect();
-        Ok((settlements, disputes))
-    }
 }
 
 /// Assemble resident state, escalations, vetoable decisions and the metrics
@@ -280,7 +187,6 @@ pub fn resident_digest(rt: &Run, since: Option<&str>) -> Result<Value, OrbitErro
             .cmp(&raised_at(right))
             .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
     });
-    let (settlements, disputes) = reader.consensus_ledger(start)?;
     let metrics = super::metric::resident_metrics(rt, None, Some(since), None)?;
     let mut handoffs: Vec<_> = mandate_digests
         .iter()
@@ -301,8 +207,6 @@ pub fn resident_digest(rt: &Run, since: Option<&str>) -> Result<Value, OrbitErro
         "since": start,
         "residents": residents,
         "shift_handoffs": shift_handoffs,
-        "consensus_settlements": settlements,
-        "consensus_disputes": disputes,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
         "metrics": metrics["totals"],
@@ -372,23 +276,6 @@ fn vetoable_decisions(
                 "decision": decision.id,
                 "summary": decision.summary,
                 "class": decision.class,
-            }));
-        }
-        for decision in checkpoint
-            .consensus_decisions
-            .iter()
-            .filter(|decision| !reversed.contains(&decision.id))
-        {
-            decisions.push(json!({
-                "mandate": id,
-                "cycle": checkpoint.cycle,
-                "at": comment.at,
-                "decision": decision.id,
-                "summary": decision.summary,
-                "class": decision.class,
-                "list": ConsensusList::NoApproval,
-                "tags": decision.tags,
-                "answer": decision.answer,
             }));
         }
     }

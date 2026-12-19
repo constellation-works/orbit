@@ -48,7 +48,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 
-### Shipped (44)
+### Shipped (43)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -82,7 +82,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Operator reviews the restricted reads and network proposal (specs/restricted-access.md) | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them. | claude |
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Routines](./routines/1_overview.md) | — | claude |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
@@ -119,6 +118,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Hidden Acceptance](./_archived/hidden-acceptance/1_scope.md) |
 | [Path Leases](./_archived/path-leases/1_overview.md) |
 | [Project Learnings](./_archived/project-learnings/1_overview.md) |
+| [Resident Consensus](./_archived/resident-consensus/1_overview.md) |
 | [Ux Rules](./_archived/ux-rules/1_scope.md) |
 | [Visual Review](./_archived/visual-review/1_scope.md) |
 | [Web Terminal](./_archived/web-terminal/1_scope.md) |

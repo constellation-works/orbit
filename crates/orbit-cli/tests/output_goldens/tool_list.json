@@ -952,7 +952,7 @@
   },
   {
     "name": "orbit.config.set",
-    "description": "Set one configuration key in a workspace's config file. Needs an operator or a resident with the config right. `old_value` binds the call: it is refused as lapsed when the key changed. Residents never set consensus, seat, default-right, keeper or credential keys.",
+    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act. `old_value` binds the call: it is refused as lapsed when the key changed. Act, resident and credential keys stay the operator's.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1018,7 +1018,7 @@
       },
       {
         "name": "gate",
-        "description": "list: Filter by gate; raise: Gate (consensus_decision for a seated cycle).",
+        "description": "list: Filter by gate.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -1086,12 +1086,6 @@
         "name": "id",
         "description": "show: Decision request ID.",
         "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "tags",
-        "description": "raise: Decision tags ([] = leader).",
-        "param_type": "string_list",
         "required": false
       },
       {

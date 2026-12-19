@@ -6,7 +6,8 @@
   - [Delivery recovery](#delivery-recovery)
   - [Claim recovery](#claim-recovery)
   - [Landing](resident-cycle-authority-operations.md#landing)
-  - [Jobs, auto-tasks and config](resident-cycle-authority-operations.md#jobs-auto-tasks-and-config)
+  - [Jobs](resident-cycle-authority-operations.md#jobs)
+  - [Acts](#acts)
 
 Step 3 of the resident cycle; see [resident-cycle-act.md](resident-cycle-act.md) first.
 
@@ -34,15 +35,11 @@ friction between workspaces stays with the operator and the curation pass.
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | Start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task (with before-PR or before-landing review policy) or a review task whose pull request conflicts with its base (under any review policy, including `review.timing = off`); the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer only a final-recovery `block_triage` request's recommended option with `orbit.decision.answer`. Requires no human action, request-wide and recommended-answer risk of `routine` or `reversible`, and a recommended answer that does not archive, reject or land. |
-| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job or cancel a run; see [Jobs, auto-tasks and config](resident-cycle-authority-operations.md#jobs-auto-tasks-and-config) |
-| `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml`; see the same section |
-| `auto_task` | In a covered workspace on this host, add or update auto-task definitions; see the same section |
+| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job (other than `store_gc_pipeline`) or cancel a run; see [Jobs](resident-cycle-authority-operations.md#jobs) |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
-A brief entry with `term` is a leader request. Open its records and call
-`orbit.decision.answer` with `id`, `answer` (`approve` or `decline`), `term`,
-and `checked` (`[{id, confirmed}]`). In shadow, settlement stays with the
-operator; a requester can escalate a peer decline via `answer: "appeal"`.
+The `config` and `auto_task` rights still parse but grant nothing; `orbit.decision.answer`
+from a resident is only the `answer_triage` answer above.
 
 To accept a shortfall, pass one `accept_shortfall` entry per held criterion:
 `{"criterion": n, "reason": "…", "follow_up": "<task ID>"}`, or `"follow_up": "none"`
@@ -216,4 +213,29 @@ Anything else is refused as `resident_claim_live` or
 `resident_claim_recovery_refused` and stays with the operator: record it as
 `refused` and leave the claim alone.
 
-See [Landing, jobs, auto-tasks and config](resident-cycle-authority-operations.md) for the remaining guidance.
+### Acts
+
+A resident does not change configuration, define auto-tasks or run store GC
+itself. A direct `orbit.config.set`, `orbit.auto_task` action `add` or
+`update`, or `store_gc_pipeline` invocation is refused as
+`resident_act_route`. Raise it as an `orbit` act instead.
+
+- Call `orbit.decision` action `raise` with the call as an act in the
+  recommended option's `acts`. The raise needs no right.
+  - `orbit.config.set`: `key` as a plain dotted string, and `value` and
+    `old_value` each as JSON text such as `"main"` or `true` (`old_value` is
+    `null` when the key is unset). Read the key first: if it no longer holds
+    `old_value` when the act runs, the write is refused.
+  - `orbit.auto_task` action `add` or `update`, with the definition.
+  - `orbit.pipeline.invoke` with `job_name` `store_gc_pipeline` and
+    `input: {}`.
+- Omit `task_id` and Orbit files a holder task. Record the request ID in the
+  checkpoint and wait. Under `[acts] machine_approval = "on"` the act council
+  releases a config change or an auto-task definition at the `acts.orbit`
+  threshold; under `shadow` or `off` the operator approves it. Store GC always
+  runs on the operator's approval. Orbit runs the approved call, so never
+  repeat it.
+- The operator keeps config keys under `acts.*`, `resident.*` and credentials,
+  and any act carrying `granted_tools` or `expected_enabled`.
+
+See [Landing and jobs](resident-cycle-authority-operations.md) for the remaining guidance.

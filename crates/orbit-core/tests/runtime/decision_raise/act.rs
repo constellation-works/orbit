@@ -352,6 +352,30 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
     }
 }
 
+/// The `consensus` envelope is refused before dispatch, in warn mode too:
+/// `orbit.friction.add` records nothing for it.
+fn retired_consensus_fields_are_refused_before_any_write() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let body = "Retired envelope friction";
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.friction.add",
+        json!({"body": body, "model": "codex", "consensus": {"reason": "r", "undo": "u"}}),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("unknown field 'consensus'"), "{refused}");
+    assert!(refused.contains("orbit.decision"), "{refused}");
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.friction.list",
+        json!({}),
+    )
+    .unwrap();
+    assert!(!listed.to_string().contains(body), "{listed}");
+}
+
 fn a_raise_rejects_hidden_transport_and_invalid_task_inputs() {
     let fx = Fixture::new();
     let holder = fx.task("Withdraw the design", "dk");
@@ -785,6 +809,7 @@ crate::scenario_table!(
     a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
     a_raise_rejects_hidden_transport_and_invalid_task_inputs,
+    retired_consensus_fields_are_refused_before_any_write,
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
     the_table_decides_who_approves_and_the_floor_stays_the_operators,

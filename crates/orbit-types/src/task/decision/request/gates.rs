@@ -93,24 +93,6 @@ impl DecisionGate {
         }
     }
 
-    /// The two answers of a [`Self::ConsensusCall`] request, in presentation
-    /// order. [`DecisionRequest::new`](super::model::DecisionRequest::new)
-    /// marks both as authority-tier.
-    pub fn consensus_call_answers() -> Vec<DecisionAnswer> {
-        vec![
-            DecisionAnswer::plain(
-                CONSENSUS_CALL_APPROVE,
-                "Approve",
-                "Allow the requesting mandate to repeat this exact call once within 6 hours while its bindings hold.",
-            ),
-            DecisionAnswer::plain(
-                CONSENSUS_CALL_DECLINE,
-                "Decline",
-                "Decline this call; the resident may not execute it under this request.",
-            ),
-        ]
-    }
-
     /// Stable gate name.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -189,5 +171,11 @@ impl DecisionGate {
                 "Grant nothing; the step keeps refusing until the script changes or an operator grants it.",
             ),
         ]
+    }
+
+    /// Whether the gate is retired: resident consensus requests stay
+    /// readable, but nothing answers them, so no queue offers them as work.
+    pub fn is_retired(&self) -> bool {
+        matches!(self, Self::ConsensusCall | Self::ConsensusDecision)
     }
 }

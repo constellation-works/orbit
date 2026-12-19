@@ -446,7 +446,7 @@ enabled = false
 
 ## Control resident actions with consensus lists
 
-Consensus lists decide whether a resident write or tagged decision proceeds alone, waits for peer approval, or goes straight to the operator. See [resident consensus](../design/resident-consensus/2_design.md).
+Consensus lists decide whether a resident write or tagged decision proceeds alone, waits for peer approval, or goes straight to the operator. See [resident consensus](../design/_archived/resident-consensus/2_design.md).
 
 ```toml
 [consensus]

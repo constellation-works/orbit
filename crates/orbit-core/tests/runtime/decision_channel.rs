@@ -6,6 +6,9 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use orbit_common::OrbitError;
+use orbit_core::adapter::command::{
+    ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+};
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::app::task::{
     self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
@@ -21,6 +24,7 @@ use orbit_types::task::{
     DecisionGate, DecisionRequest, DecisionRequestState, TaskComment, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate};
 use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -946,6 +950,85 @@ fn submission_is_refused_while_the_decision_channel_is_disabled() {
     });
 }
 
+/// A stored resident consensus request routed to the operator stays
+/// readable, but nothing answers it any more, so neither the digest nor
+/// attention offers it as work, even as it nears expiry.
+fn a_retired_consensus_request_is_offered_by_no_queue() {
+    use orbit_types::workflow::{ConsensusCallRoute, ConsensusDecision, ConsensusList};
+    let fx = registered_fixture();
+    let task = fx.task();
+    let mut request = DecisionRequest::new(
+        task.clone(),
+        DecisionGate::ConsensusDecision,
+        vec![
+            decision_answer("proceed", "Proceed", "The route goes ahead."),
+            decision_answer("hold", "Hold", "Nothing changes."),
+        ],
+        DecisionBinding::ResidentAuthority { revision: 0 },
+        DecisionGate::ConsensusDecision.as_str().into(),
+        chrono::Utc::now(),
+    );
+    request.expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
+    request.consensus_decision = Some(Box::new(ConsensusDecision {
+        tags: Vec::new(),
+        cycle: "rcy-legacy".into(),
+        route: ConsensusCallRoute {
+            list: ConsensusList::OperatorOnly,
+            decided_by: "operator".into(),
+            leader_term: None,
+            to_operator: true,
+            reader: None,
+            panel: None,
+        },
+        verdicts: Vec::new(),
+        disputes: Vec::new(),
+        election: None,
+    }));
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let stored = fx
+        .requests(&task)
+        .into_iter()
+        .find(|candidate| candidate.id == request.id)
+        .expect("the stored request still reads");
+    assert_eq!(stored.state, DecisionRequestState::Open);
+    assert!(stored.awaits_operator(), "{stored:?}");
+
+    let digest = fx.digest(Fixture::plugin_caller()).unwrap();
+    assert!(
+        digest.requests.iter().all(|r| r.id != request.id),
+        "{:?}",
+        digest.requests
+    );
+    assert!(
+        digest.expiring.iter().all(|r| r.id != request.id),
+        "{:?}",
+        digest.expiring
+    );
+    let attention = execute_tool_command_dispatch_with_session_context(
+        &fx.runtime,
+        "orbit.attention",
+        json!({}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .value;
+    assert!(!attention.to_string().contains(&request.id), "{attention}");
+}
+
 fn the_digest_raises_one_proposed_approval_per_proposed_task_idempotently() {
     let fx = registered_fixture();
     let one = fx.proposed_task("First proposal");
@@ -1733,7 +1816,6 @@ crate::scenario_table!(
 fn simple_body_signature_survives_governed_submit() {
     use orbit_core::test_support::with_decision_dkim_resolver;
     use orbit_tools::ToolContext;
-    use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let fixture: Value =
         serde_json::from_str(include_str!("../fixtures/decision-simple-body.json")).unwrap();
@@ -2165,6 +2247,7 @@ fn staging_symlink_refusal() {
 
 crate::scenario_table!(
     mutable_scenarios,
+    a_retired_consensus_request_is_offered_by_no_queue,
     a_slow_decision_task_report_does_not_hold_the_channel_store_lock,
     a_registered_channel_applies_an_answer_as_the_human_with_provenance,
     every_refusal_applies_nothing,

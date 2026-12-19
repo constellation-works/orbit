@@ -239,7 +239,7 @@ With it on, `single` is the starting value, the lowest of the three kinds: the b
 they may reach are already the operator's, and only the input is new. A caller that should run
 a granted script with nobody approving needs a right, not an act: the `jobs` right lets a
 resident start a catalogue job, and a job may contain a granted script step
-([resident-consensus §12](../resident-consensus/2_design.md#12-reach-four-new-rights)).
+([resident-consensus §12](../_archived/resident-consensus/2_design.md#12-reach-four-new-rights)).
 
 **What runs.** The script step, unchanged: the snapshot of the bytes, the digest check, the
 script profile, the JSON on stdin and stdout, the capped log, and the `script_execution` entry
@@ -499,7 +499,7 @@ shows the commit.
 | | Seat consensus, as built | A council |
 |---|---|---|
 | Voters | Standing residents, one seat per workspace | One run on each crew the operator lists |
-| Has voters when | Another seat is live; a panel needs three seats (`crates/orbit-core/src/app/resident/reader.rs`) | The host can start a run |
+| Has voters when | Another seat is live; a panel needed three seats (the resident reader module, since removed) | The host can start a run |
 | Woken | At the seat's next cycle. One hour for a reader and two for a panel before the operator gets it | By a state trigger on the open request, at the next clock tick |
 | Brings | The seat's workspace context | Only what the request cites and what its read tools return |
 | Independence | Seats share a host and often a model family. Hidden behind seat names | Crews chosen for difference. Hidden behind member letters |

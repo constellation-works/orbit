@@ -2,8 +2,8 @@
 title: Resident Consensus — Vision
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
-status: Accepted
+updated_date: 2026-12-19
+status: Deprecated
 feature: resident-consensus
 doc_role: vision
 type: design
@@ -58,9 +58,9 @@ Requiring a second person for a sensitive act, hiding an author's identity from 
 
 ### Inside Orbit
 
-- **Rights and the resident guard** bound what a resident can reach ([mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md)). Consensus sits inside that bound.
-- **Decision requests** already carry options, a stale guard, an expiry and a risk tier ([human-decision-channel](../human-decision-channel/2_design.md)).
-- **Model-answered decisions were built and retired.** A consumer that predicted an answer from the human's precedent was removed on 2026-11-08 ([human-decision-channel/2_design.md §11](../human-decision-channel/2_design.md#11-precedent-answered-decisions)). Consensus differs in who answers: a second seat that reads the evidence for one exact call, not a prediction of what the human would say.
+- **Rights and the resident guard** bound what a resident can reach ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)). Consensus sits inside that bound.
+- **Decision requests** already carry options, a stale guard, an expiry and a risk tier ([human-decision-channel](../../human-decision-channel/2_design.md)).
+- **Model-answered decisions were built and retired.** A consumer that predicted an answer from the human's precedent was removed on 2026-11-08 ([human-decision-channel/2_design.md §11](../../human-decision-channel/2_design.md#11-precedent-answered-decisions)). Consensus differs in who answers: a second seat that reads the evidence for one exact call, not a prediction of what the human would say.
 
 ## 3. What May Be Distinctive
 
@@ -76,10 +76,10 @@ None of these is claimed to be new in general. Together they are what this desig
 **Orbit-internal**
 
 - [Resident consensus design](./2_design.md)
-- [Standing residents design](../standing-residents/2_design.md)
-- [Resident orchestrator design](../resident-orchestrator/2_design.md)
-- [Human decision channel design](../human-decision-channel/2_design.md)
-- [Agent families](../agent-families/4_decisions.md)
+- [Standing residents design](../../standing-residents/2_design.md)
+- [Resident orchestrator design](../../resident-orchestrator/2_design.md)
+- [Human decision channel design](../../human-decision-channel/2_design.md)
+- [Agent families](../../agent-families/4_decisions.md)
 
 **External**
 

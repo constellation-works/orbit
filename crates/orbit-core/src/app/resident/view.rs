@@ -83,10 +83,14 @@ impl ResidentView {
             .filter(|workspace| mandate.covers_workspace(workspace))
             .cloned()
             .collect();
-        ResidentEffectiveAuthority {
-            rights: authority.rights.clone(),
-            workspaces,
-        }
+        // A retired right stays in the grant history and grants nothing.
+        let rights = authority
+            .rights
+            .iter()
+            .copied()
+            .filter(|right| !super::mandate::is_retired_right(*right))
+            .collect();
+        ResidentEffectiveAuthority { rights, workspaces }
     }
 }
 

@@ -73,14 +73,6 @@ pub(crate) fn validate_resident_comment_write(
                     "resident_cycle_stale: checkpoint run does not own the live cycle".into(),
                 ));
             }
-            let decisions = super::ConsensusReader(rt).decisions_for_checkpoint(&task.id, cycle)?;
-            if checkpoint.consensus_decisions != decisions {
-                return Err(checkpoint_refused(
-                    ResidentCheckpointRefusalCode::ResidentCheckpointInvalid,
-                    Some("consensus_decisions"),
-                    "use orbit.resident.checkpoint to include the cycle's recorded consensus decisions",
-                ));
-            }
             if comments.iter().any(|comment| {
                 matches!(
                     ResidentComment::parse(&comment.message),
@@ -249,14 +241,8 @@ fn try_append_resident_checkpoint(
             };
         }
     }
-    let decisions =
-        super::ConsensusReader(rt).decisions_for_checkpoint(task_id, &checkpoint.cycle)?;
-    if decisions.is_empty() {
-        if let Some(object) = record.as_object_mut() {
-            object.remove("consensus_decisions");
-        }
-    } else {
-        record["consensus_decisions"] = json!(decisions);
+    if let Some(object) = record.as_object_mut() {
+        object.remove("consensus_decisions");
     }
     let message = serde_json::to_string(&record).map_err(|error| {
         checkpoint_refused(

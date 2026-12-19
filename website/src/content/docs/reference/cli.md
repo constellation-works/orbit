@@ -373,10 +373,11 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report resident [metrics or digest](/how-to/run-a-resident/#digest-and-metrics): interventions, escalations, and reversals. |
 
-#### Resident consensus
+#### Resident acts
 
-A resident write classified as `leader_approval`, `quorum_approval`, or
-`operator_only` is refused with `consensus_held` and opens a decision request.
-Leader readers record a verdict, quorum seats cast sealed ballots, and the
-operator settles requests while shadow is on. `no_approval` calls and
-`orbit.resident.checkpoint` are not held.
+A resident does not set a configuration key, write an auto-task definition or
+invoke store GC itself: a direct call is refused as `resident_act_route`. It
+[raises the call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
+instead. The act council releases a config change or an auto-task definition
+under `[acts] machine_approval = "on"`; store GC runs on the operator's
+approval.

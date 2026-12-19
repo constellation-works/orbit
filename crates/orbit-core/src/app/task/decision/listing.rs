@@ -185,35 +185,6 @@ struct ScannedDecisions {
     warnings: Vec<String>,
 }
 
-pub(crate) struct DecisionWakeReads<'a>(pub(crate) &'a Run);
-
-impl DecisionWakeReads<'_> {
-    /// Open requests that may address a seat, using only local records.
-    pub(crate) fn addressed_candidates(&self) -> Result<Vec<DecisionRequest>, OrbitError> {
-        let scanned = scan_decision_projections(
-            self.0,
-            &[],
-            None,
-            DecisionScan {
-                include_closed: false,
-                tolerate_corrupt: true,
-                derive: false,
-            },
-        )?;
-        Ok(scanned
-            .requests
-            .into_iter()
-            .map(|row| row.request)
-            .filter(|request| {
-                !request.addressed_seats.is_empty()
-                    || request
-                        .consensus_route()
-                        .is_some_and(|route| route.reader.is_some())
-            })
-            .collect())
-    }
-}
-
 /// Decision requests across the workspace, oldest first. Open requests
 /// only unless `include_closed`; `gate` and `task_id` narrow the list.
 /// Strict: any unreadable bundle fails the call. Listing surfaces use
