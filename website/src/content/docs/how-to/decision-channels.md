@@ -193,7 +193,9 @@ plugin and be declared mutating, `agent_callable: false`, and
 `mcp_scope: none`. Allowing it is host-local consent to run it when a human
 answers, and is pinned to the installed plugin's manifest digest. A changed
 manifest suspends the consent; inspect the upgrade and allow the tool again to
-consent to the new digest.
+consent to the new digest. That suspension is the allowlist entry's state. For
+an existing request, a manifest change can instead supersede the request at
+answer time, as described below.
 
 To prevent future answers from admitting an apply with this tool, revoke
 consent on the host:
@@ -210,9 +212,17 @@ its object.
 The current task decision raise route has no operation for creating or
 withdrawing a plugin request. Do not use it as a plugin-object callback.
 
-When a human answers, Orbit checks that the plugin and tool are still available
-and allowed at the request's recorded manifest digest. If that check fails, the
-answer is refused and the request stays open.
+When a human answers, Orbit first re-folds the request under the task lock. If
+the installed manifest digest no longer matches the digest recorded in the
+request's plugin binding, the request reads as superseded and the answer is
+refused `request_superseded`; re-allowing the tool at the new digest does not
+revive it. Only a request still open after that fold reaches apply admission,
+where Orbit checks that the plugin and tool are still available and allowed at
+the manifest digest recorded in the request's apply metadata (`plugin_apply`).
+If that admission check fails — the plugin or tool is unavailable, or consent
+is missing, revoked or suspended at the recorded digest — the answer is refused
+`plugin_unavailable`, nothing is written, and the otherwise open request stays
+open until it expires or consent is restored at the recorded digest.
 
 Otherwise Orbit records the answer and a pending apply under the task lock, then
 releases the lock and calls the plugin tool once. The apply outcome is recorded
