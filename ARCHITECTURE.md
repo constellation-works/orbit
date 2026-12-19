@@ -107,7 +107,7 @@ Edge rules the guard enforces beyond the table:
 Inside `orbit-store`, `crates/orbit-store/src/driver/file` and `crates/orbit-store/src/driver/sqlite` are private, implement one technology
 each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract`, concrete per-record repositories live in `repository`, `boundary` holds only the task commit protocol across canonical files, the registry index and host reservations, `claim` owns `TaskCoordination` execution-claim rules, and `task` exposes `TaskV2Store` and its handles.
 The `migrate` layer runs import, export, repair and layout upgrades, and each store type provides its constructors. The same
-guard enforces the acyclic order `contract < driver < store, file_store < repository < boundary < claim < task < migrate`; see [orbit-store](docs/architecture/orbit-store.md).
+guard enforces the tiered order `contract < driver < {store, file_store, repository} < boundary < claim < task < migrate`, where the facades and the repositories they hand out form one tier and may import each other; see [orbit-store](docs/architecture/orbit-store.md).
 
 ## Stability tiers
 

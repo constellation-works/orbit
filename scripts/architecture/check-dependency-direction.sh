@@ -2256,9 +2256,17 @@ store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBack
 store_boundary_names='crate::boundary|crate::TaskCommitBoundary'
 # Claim snapshots and the commit boundary / task store use Store::read, so the
 # lower Store facade must not point back to claim-, boundary- or task-owned
-# types through either the module or its crate-root exports.
-if ! super_chains_into "$store_src" store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
-  echo "orbit-store Store facade must not name claim rules, the task store or the task boundary"
+# types through either the module or its crate-root exports, nor to migrations.
+# The file facade sits in the same tier as Store and the repositories it hands
+# out, so it may import them but not claim-, boundary-, task- or migrate-owned
+# names.
+if ! super_chains_into "$store_src" store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::migrate" named-path; then
+  echo "orbit-store Store facade must not name claim rules, the task store, the task boundary or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" file_store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::migrate" named-path; then
+  echo "orbit-store FileStore facade must not name claim rules, the task store, the task boundary or migrations"
   fail=1
 fi
 
