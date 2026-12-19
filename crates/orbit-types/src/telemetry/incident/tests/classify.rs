@@ -185,11 +185,15 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
 
     // [ORB-39178] `OrbitError::CapabilityRefused` renders `destination capability
     // refused: ...`; recorded with failure status it is a denial, not a fault.
+    // [ORB-39216] It must lead the primary error (past dispatch/refusal
+    // wrappers) so paths or quoted errors stay unexpected.
+    let capability_refusal =
+        "destination capability refused: viewing shadow agreement requires the operator";
     for message in [
         "policy denied: operation is not permitted",
         "capability denied: required capability is missing",
         "permission denied: access is restricted",
-        "destination capability refused: viewing shadow agreement requires the operator",
+        capability_refusal,
     ] {
         assert_eq!(
             classify_failure(
@@ -199,6 +203,72 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
             ),
             FailureClass::Denied,
             "a genuine denial message remains denied: {message}"
+        );
+    }
+    for wrapped in [
+        format!("execution failed: {capability_refusal}"),
+        format!("v2 job dispatch: {capability_refusal}"),
+        format!("deterministic action candidate_resume failed: {capability_refusal}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             execution failed: {capability_refusal}"
+        ),
+        "Destination capability refused: viewing shadow agreement requires the operator"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Denied,
+            "a wrapped genuine destination capability refusal remains denied: {wrapped}"
+        );
+    }
+    for quoted in [
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: unit-test-inventory (exit 1): \
+         crates/example/destination capability refused.rs:1: error). logs Base verdict: none"
+            .to_string(),
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: docs-guard (exit 1): \
+         path `crates/destination capability refused.rs`: unexpected failure). \
+         logs Base verdict: none"
+            .to_string(),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: required validation 'make ci-guards' on candidate abc123 \
+             (exit 2; failed guards: docs-guard (exit 1): quoted error: {capability_refusal}). \
+             logs Base verdict: none"
+        ),
+        "execution failed: plugin tool 'guard.run' exited with 1: retry after \
+         destination capability refused: upstream error"
+            .to_string(),
+        "execution failed: deterministic action `pr_complete` refused: required validation \
+         'make ci-guards' failed: destination capability refused: quoted"
+            .to_string(),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{capability_refusal}"),
+        "destination capability refused while checking shadow agreement".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "destination capability text in a path, quote, stderr tail, or without colon stays unexpected: {quoted}"
         );
     }
 }
