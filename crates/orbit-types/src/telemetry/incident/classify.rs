@@ -75,12 +75,14 @@ const DOCTOR_SURFACE: &str = "doctor";
 /// Message fragments that mark a refusal rather than a failure. A refusal
 /// recorded with `status = failure` (some surfaces translate late) still
 /// classifies as a denial so the two populations do not blur.
-const DENIAL_MARKERS: &[&str] = &[
-    "policy denied",
-    "capability denied",
-    "permission denied",
-    "destination capability refused",
-];
+const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permission denied"];
+
+/// Wire prefix of `OrbitError::CapabilityRefused` in `orbit-common`, which
+/// renders as `destination capability refused: {message}`. Unlike
+/// `DENIAL_MARKERS`, match only at the start of the failure text (past the
+/// dispatch and refusal wrappers): the phrase quoted inside a validation
+/// diagnostic or another failure's text does not make that failure a denial.
+const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refused:";
 
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
@@ -149,7 +151,9 @@ pub fn classify_failure(
     if is_baseline_red_hold(&message) {
         return FailureClass::Expected;
     }
-    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
+    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
+        || is_destination_capability_refusal(&message)
+    {
         return FailureClass::Denied;
     }
     if EXPECTED_FAILURE_MARKERS
@@ -163,6 +167,38 @@ pub fn classify_failure(
         return FailureClass::Expected;
     }
     FailureClass::Unexpected
+}
+
+/// True when the failure is a typed `OrbitError::CapabilityRefused` as the
+/// primary error: it begins with `destination capability refused:` after
+/// stripping dispatch and action-refusal wrappers (`execution failed: `,
+/// `v2 job dispatch: `, `deterministic action <name> failed: `, and
+/// `deterministic action <name> refused: `), so the phrase quoted inside a
+/// path or another failure's text does not match.
+fn is_destination_capability_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if rest.starts_with(DESTINATION_CAPABILITY_REFUSED_PREFIX) {
+            return true;
+        }
+        let Some(tail) =
+            strip_dispatch_wrapper(rest).or_else(|| strip_action_refusal_wrapper(rest))
+        else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// The text after a `deterministic action <name> refused: ` wrapper (with or
+/// without backticks around `<name>`), or `None` when the text does not lead
+/// with one.
+fn strip_action_refusal_wrapper(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix("deterministic action ")?;
+    let (action, after_action) = rest.split_once(' ')?;
+    is_action_name(action.trim_matches('`'))
+        .then(|| after_action.strip_prefix("refused: "))
+        .flatten()
 }
 
 /// True when the message is a typed task-pilot refusal as the primary error:
