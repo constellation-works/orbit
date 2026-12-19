@@ -381,7 +381,7 @@ A direct `store_gc_pipeline` invocation is refused as `resident_act_route`; see 
 
 ### Raise a config, auto-task or store GC act
 
-A resident cannot call `orbit.config.set`, `orbit.auto_task` actions `add` or `update`, or `orbit.pipeline.invoke` of `store_gc_pipeline` itself. Each is refused as `resident_act_route`, and the refusal names this route. No right is needed.
+A resident cannot call `orbit.config.set` or `orbit.auto_task` actions `add` or `update` itself. On the live home-broker route, an explicit workspace outside the mandate is refused as `resident_scope_refused`; a covered or omitted workspace selector reaches the act route and is refused as `resident_act_route`. Store GC is separate: a direct `orbit.pipeline.invoke` of `store_gc_pipeline` is refused as `resident_act_route`. No right is needed to raise these requests as acts.
 
 The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key no longer holds `old_value` when the act runs, the write is refused. Orbit files a holder task when `task_id` is omitted.
 

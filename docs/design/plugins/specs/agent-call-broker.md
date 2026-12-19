@@ -568,16 +568,15 @@ service side regardless.
   (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
   Recovery requires `recover`, and invocation and cancellation require `jobs`. A direct
-  `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` call is refused as
-  `resident_act_route`; the `config` and `auto_task` rights grant nothing. The cycle raises
-  either write as an `orbit` act through `orbit.decision` action `raise`, and Orbit runs the
-  approved call itself, so the resident never repeats it. Auto-task definition writes do not
-  mint a task. These tools reach this routing step only when the cycle activity's tool policy
-  admits them. A named workspace
-  must resolve to one local owner workspace the grant covers on this host. One it
-  does not cover is refused with a `resident_scope_refused` message. That message reaches the
-  agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code
-  (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).
+  `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` call is never authorized
+  by the `config` or `auto_task` rights. The cycle raises either write as an `orbit` act through
+  `orbit.decision` action `raise`, and Orbit runs the approved call itself, so the resident never
+  repeats it. Auto-task definition writes do not mint a task. These tools reach this routing step
+  only when the cycle activity's tool policy admits them. A named workspace must resolve to one
+  local owner workspace the grant covers on this host. On the live home-broker route, an explicit
+  workspace outside the grant is refused as `resident_scope_refused` before act routing; a covered
+  or omitted selector reaches the act route and is refused as `resident_act_route`. Either
+  `PolicyDenied` reaches the agent as `plugin_broker_refused` (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).
 - The call runs through the same audited dispatch and tool chokepoint as an in-process call,
   with an `agent` session, the run's allowlist or deny policy, and the backend's `context`
   bound to the run's task and job run. An exec backend is confined by the §5 intersection.

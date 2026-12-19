@@ -373,9 +373,12 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 #### Resident acts
 
-A resident does not set a configuration key, write an auto-task definition or
-invoke store GC itself: a direct call is refused as `resident_act_route`. It
-[raises the call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
+A resident does not set a configuration key or write an auto-task definition
+itself. On the live home-broker route, an explicit workspace outside the
+mandate is refused as `resident_scope_refused`; a covered or omitted workspace
+selector reaches the act route and is refused as `resident_act_route`. A direct
+store GC invocation is separately refused as `resident_act_route`. The resident
+[raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
 instead. The act council releases a config change or an auto-task definition
 under `[acts] machine_approval = "on"`; store GC runs on the operator's
 approval.
