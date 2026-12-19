@@ -14,35 +14,6 @@ use regex::Regex;
 
 use super::*;
 
-/// The agent run a brokered call is made for, as the host's own dispatch
-/// record states it. Nothing here is read from the request.
-#[derive(Debug, Clone)]
-pub struct BrokeredCaller {
-    /// The run's worktree. `{{workspace}}` renders here, and the profile's
-    /// workspace-relative rules are anchored here.
-    pub worktree: PathBuf,
-    /// The filesystem profile the agent was sandboxed with, including the
-    /// absolute runtime write roots the host appended for its nested `orbit`.
-    pub fs_profile: ResolvedFsProfile,
-    /// The run's `proc.spawn` allowlist. An empty list denies every program.
-    pub proc_allowed_programs: Vec<String>,
-    /// The run's program disallow list when its activity selects program deny
-    /// mode; it then decides in place of the allowlist, as for `proc.spawn`.
-    pub proc_disallowed_programs: Option<Vec<String>>,
-}
-
-impl BrokeredCaller {
-    /// Narrow `ctx` to this caller: its worktree and its `proc.spawn`
-    /// program policy, held as an activity-scoped caller's so an empty
-    /// allowlist denies every program rather than allowing them all.
-    pub fn restrict(&self, ctx: &mut ToolContext) {
-        ctx.workspace_root = Some(self.worktree.clone());
-        ctx.proc_allowed_programs = self.proc_allowed_programs.clone();
-        ctx.proc_disallowed_programs = self.proc_disallowed_programs.clone();
-        ctx.proc_spawn_activity_scoped = true;
-    }
-}
-
 impl PluginBackendSpec {
     /// The boundary for a backend the host spawns on `caller`'s behalf: the
     /// plugin profile ∩ the caller's filesystem profile.

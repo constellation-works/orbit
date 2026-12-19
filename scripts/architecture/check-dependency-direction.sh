@@ -2630,6 +2630,15 @@ for entry in "$tools_src"/*; do
   fi
 done
 
+# [ORB-39282] `context` sits below `plugin`: the per-call ToolContext carries
+# the plugin program grants, the brokered caller and the broker call, which
+# live in context.rs, and `plugin` re-exports them. context.rs must not name
+# `plugin`, or context, tool, program_policy and plugin form one cycle again.
+if ! module_paths_into "$tools_src" context.rs plugin; then
+  echo "orbit-tools context.rs must not name plugin; a type ToolContext carries lives in context.rs"
+  fail=1
+fi
+
 # The registry builds the builtin catalog and reads MCP rules and plugin
 # bindings. Neither lower module may reach back into the registry.
 for module in mcp plugin; do

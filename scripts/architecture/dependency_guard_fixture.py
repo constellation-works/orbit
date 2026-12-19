@@ -170,8 +170,8 @@ WEB_FILES = (
     "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs",
 )
 
-# The orbit-tools guard enumerates consumers of builtin and checks mcp and
-# plugin for registry edges. All three roots are mandatory.
+# The orbit-tools guard enumerates consumers of builtin, checks mcp and
+# plugin for registry edges and context.rs for plugin edges. All are mandatory.
 TOOLS_DIRECTORIES = ("builtin", "github_auth", "mcp", "plugin")
 
 # The orbit-mcp module-direction scan: the shared name_map leaf and the error
@@ -219,6 +219,7 @@ def create_tools_paths(root: Path) -> None:
         (src / relative).mkdir(parents=True, exist_ok=True)
     _touch(src / "plugin/mcp_result.rs")
     _touch(src / "gh_budget.rs")
+    _touch(src / "context.rs")
 
 
 def create_mcp_paths(root: Path) -> None:

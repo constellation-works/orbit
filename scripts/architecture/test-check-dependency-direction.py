@@ -4283,6 +4283,25 @@ class RelativeImportTests(unittest.TestCase):
                 'const NOTE: &str = "crate::github_auth";\n',
         }, rejected=False, base=tools)
 
+    def test_tools_context_cannot_name_plugin(self):
+        # [ORB-39282] context sits below plugin: the plugin types ToolContext
+        # carries live in context.rs, so naming plugin from it re-forms the
+        # context/tool/program_policy/plugin cycle.
+        tools = self.root / "crates/orbit-tools/src"
+        self.check_rejected_exact_rows(tools, [
+            ("context.rs", source + "\n", 1) for source in (
+                "pub struct Probe { pub caller: Option<crate::plugin::BrokeredCaller> }",
+                "use super::plugin::BrokerCall;",
+                "use crate::{host, plugin::PluginProgramGrants};",
+            )
+        ])
+        self.check_files({
+            "context.rs":
+                "pub struct Probe { pub caller: Option<BrokeredCaller> }\n"
+                "// crate::plugin::BrokeredCaller\n"
+                'const NOTE: &str = "crate::plugin";\n',
+        }, rejected=False, base=tools)
+
     def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
         # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
         # result mapping, so mcp_result must not reach back into the backend,
