@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32065, ORB-32066, ORB-32067, ORB-32068, ORB-3
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Every slice is built: the would-wake log (§8), condition wakes and the 10-minute hold (§6), sweep cadence (§7), default rights (§4), seats and the shift keeper (§1, §2, §10), shift handoff (§3), and the seats dashboard (§10). Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Every slice is built: the would-wake log (§8), condition wakes and the 10-minute hold (§6), sweep cadence (§7), default rights (§4), seats and the shift keeper (§1, §2, §10), shift handoff (§3), and the seats dashboard (§10). Who may approve a resident's acts is a separate feature, [resident consensus](../_archived/resident-consensus/1_overview.md), which builds on the seat defined here.
 
 ## 1. Seats
 

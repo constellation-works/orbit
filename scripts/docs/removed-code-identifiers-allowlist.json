@@ -391,7 +391,7 @@
   },
   {
     "identifier": "evidence_ids",
-    "doc": "docs/design/resident-consensus/2_design.md",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
     "reason": "The resident consensus evidence field is independent of the retired memory evidence pack."
   },
   {
@@ -421,7 +421,7 @@
   },
   {
     "identifier": "consent",
-    "doc": "docs/design/resident-consensus/2_design.md",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
     "reason": "Names the unrelated word consent in the resident-consensus consent-time floor, not the removed application consent test helper."
   },
   {
@@ -491,7 +491,7 @@
   },
   {
     "identifier": "decline",
-    "doc": "docs/design/resident-consensus/2_design.md",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
     "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
   },
   {
@@ -848,5 +848,65 @@
     "identifier": "orbit_core::OrbitRuntime",
     "doc": "docs/design/architecture-restructure/2_design.md",
     "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
+  },
+  {
+    "identifier": "assignment",
+    "doc": "docs/design/eval-harness/2_design.md",
+    "reason": "Names the experiment arm assignment module or field, not the removed resident blind-review assignment helper."
+  },
+  {
+    "identifier": "assignment",
+    "doc": "docs/design/resident-orchestrator/2_design.md",
+    "reason": "Names the resident metrics assignment field and baseline argument, not the removed resident blind-review assignment helper."
+  },
+  {
+    "identifier": "assignment",
+    "doc": "docs/design/usage-pressure/1_overview.md",
+    "reason": "Names the drain candidate assignment module, not the removed resident blind-review assignment helper."
+  },
+  {
+    "identifier": "submission",
+    "doc": "docs/design/auditability/1_overview.md",
+    "reason": "Names the friction submission repository module, not the removed consensus dispute expiry test helper."
+  },
+  {
+    "identifier": "submission",
+    "doc": "docs/design/auditability/2_design.md",
+    "reason": "Names the friction submission projection module, not the removed consensus dispute expiry test helper."
+  },
+  {
+    "identifier": "withdraw",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-decisions-plugins.md",
+    "reason": "Names the plugin decision raise `withdraw` field, which stays; not the removed resident dispute withdrawal function."
+  },
+  {
+    "identifier": "withdraw",
+    "doc": "plugin/skills/orbit/references/tool-surface-decisions-plugins.md",
+    "reason": "Names the plugin decision raise `withdraw` field, which stays; not the removed resident dispute withdrawal function."
+  },
+  {
+    "identifier": "withdraw",
+    "doc": "docs/design/human-decision-channel/2_design.md",
+    "reason": "Names the plugin decision raise `withdraw` field, which stays; not the removed resident dispute withdrawal function."
+  },
+  {
+    "identifier": "withdraw",
+    "doc": "website/src/content/docs/how-to/decision-channels.md",
+    "reason": "Names the plugin decision raise `withdraw` field, which stays; not the removed resident dispute withdrawal function."
+  },
+  {
+    "identifier": "dispute",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design describes the removed dispute answer as history."
+  },
+  {
+    "identifier": "add_tag",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design describes the removed add_tag answer field as history."
+  },
+  {
+    "identifier": "add_tag",
+    "doc": "docs/design/human-decision-channel/specs/decision-routing.md",
+    "reason": "The decision-routing spec names the removed add_tag answer field as the precedent its pass_up answer generalises."
   }
 ]

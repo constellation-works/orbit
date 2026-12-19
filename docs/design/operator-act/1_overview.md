@@ -57,7 +57,7 @@ places today. Each binds what was approved to its exact bytes and records what r
 | Record | Holds | Built for |
 |---|---|---|
 | `plugin_apply` on a `plugin_request` ([human-decision-channel §12.4](../human-decision-channel/2_design.md#124-the-apply-step)) | One plugin tool and its pinned input | A plugin's own effect |
-| `consensus_call` ([resident-consensus §4](../resident-consensus/2_design.md#4-holds-and-requests)) | One operation, its exact input and a digest | A resident's own write, inside its rights |
+| `consensus_call` ([resident-consensus §4](../_archived/resident-consensus/2_design.md#4-holds-and-requests)) | One operation, its exact input and a digest | A resident's own write, inside its rights |
 | A plugin page action ([plugin-pages](../plugin-pages/2_design.md)) | One tool and input, confirmed once | A button on a plugin page |
 | A script grant ([script-steps](../script-steps/2_design.md)) | One script's bytes and capabilities, by digest | A script step in a job |
 

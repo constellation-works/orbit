@@ -2,10 +2,8 @@
 title: Resident Consensus — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-07
-status: Accepted
-stage: shipped
-next: "Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them."
+updated_date: 2026-12-19
+status: Deprecated
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -17,6 +15,8 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074, ORB-32076]
 
 # Resident Consensus — Overview
 
+Orbit removed resident consensus in [ORB-38938] (2026-12-19): residents now raise config set, auto-task add or update and store GC as act requests, which the act council or the operator approves ([operator act](../../operator-act/1_overview.md)). The following sections describe the former design.
+
 Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. The guard classifies and holds listed calls as `consensus_call` requests. Leader and quorum readers answer through addressed wakes, and tags route `consensus_decision` requests. A seat can dispute a peer settlement and call an election of the leader.
 
 ## 1. Motivation
@@ -27,8 +27,8 @@ Orbit has most of the parts and lacks one.
 
 | Need | Orbit today |
 |---|---|
-| A resident bounded in what it can do | The mandate's rights, checked by core on every write ([mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md)) |
-| A record of a question with options, a stale guard and an expiry | Decision requests ([human-decision-channel](../human-decision-channel/2_design.md)) |
+| A resident bounded in what it can do | The mandate's rights, checked by core on every write ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)) |
+| A record of a question with options, a stale guard and an expiry | Decision requests ([human-decision-channel](../../human-decision-channel/2_design.md)) |
 | A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
 | A log of what a resident did | The action ledger and `orbit resident digest` |
 | A resident answering a low-risk question alone | The `answer_triage` right |
@@ -42,7 +42,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 | Term | Meaning |
 |---|---|
-| Seat | A workspace's standing place for a resident ([standing-residents](../standing-residents/1_overview.md)). Consensus knows residents by seat |
+| Seat | A workspace's standing place for a resident ([standing-residents](../../standing-residents/1_overview.md)). Consensus knows residents by seat |
 | Group | The seats of one owner host |
 | List | One of `no_approval`, `leader_approval`, `quorum_approval`, `operator_only`. An operation selector or a decision tag sits in exactly one |
 | Hold | Core's refusal of a listed call, with the request that would release it |
