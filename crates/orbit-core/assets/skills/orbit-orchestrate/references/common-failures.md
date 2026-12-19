@@ -57,7 +57,7 @@ Solution:
 
 Symptoms:
 
-- A workflow fails in a deterministic step with a template error such as `missing input value for <field>`.
+- A workflow fails in a deterministic step with a template error such as `missing input value for 'input.<field>'`.
 - Explicit CLI inputs appear in the run record (`orbit run show`) but the activity ignores them.
 - The effective global or workspace job definition lacks the expected released behavior.
 
