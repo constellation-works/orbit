@@ -1,5 +1,4 @@
 use orbit_common::OrbitError;
-use orbit_common::fs::git::decode_worktree_porcelain;
 use orbit_types::task::{Task, requires_security_state_review};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
@@ -10,8 +9,8 @@ use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
-    git_command_success, git_failure_error, git_output, git_output_bytes, git_output_paths,
-    git_output_raw, git_run, git_success, git_timeout_error, normalize_base_branch,
+    git_command_success, git_failure_error, git_output, git_output_paths, git_output_raw, git_run,
+    git_success, git_timeout_error, git_worktrees, normalize_base_branch,
     resolve_worktree_start_point, timeout_recovery_error,
 };
 use crate::executor::automation::vcs::handoff::rebase_in_progress;
@@ -321,13 +320,8 @@ pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
     repo_root: &Path,
     base: &str,
 ) -> Result<Option<PathBuf>, OrbitError> {
-    let listing = git_output_bytes(
-        process_env,
-        repo_root,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
     let expected_branch = format!("refs/heads/{base}");
-    Ok(decode_worktree_porcelain(&listing)?
+    Ok(git_worktrees(process_env, repo_root)?
         .into_iter()
         .find(|record| record.branch.as_deref() == Some(OsStr::new(expected_branch.as_str())))
         .map(|record| record.path))
