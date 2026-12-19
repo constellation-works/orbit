@@ -602,17 +602,13 @@ td .rel-rate { font-size: var(--text-sm); }
 .mx-trends { gap: var(--space-16); container: trends / inline-size; }
 .mx-trend-head {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
-  gap: var(--space-8) var(--space-12); border-bottom: 1px solid var(--border);
+  gap: var(--space-8) var(--space-12);
 }
-.mx-trend-tabs { display: flex; gap: var(--space-24); max-width: 100%; overflow-x: auto; }
+.mx-trend-tabs { flex: 1 1 auto; max-width: 100%; }
 .mx-tab-short { display: none; }
 @container trends (width < 1100px) {
-  .mx-trend-tabs { gap: var(--space-12); }
   .mx-tab-long { display: none; }
   .mx-tab-short { display: inline; }
-}
-@container trends (width < 800px) {
-  .mx-trend-tabs .mx-ttab { font-size: var(--text-md); }
 }
 /* Keep the Lines changed switches available when the totals no longer fit. */
 @container stat-tiles (width < 1136px) {
@@ -624,17 +620,8 @@ td .rel-rate { font-size: var(--text-sm); }
 @container stat-tiles (width < 880px) {
   .mx-lines-row > .stat-tile:not(button), .mx-lines-row .stat-tile-figure { display: none; }
 }
-.mx-ttab {
-  flex: none;
-  appearance: none; border: 0; background: transparent; cursor: pointer;
-  min-height: 44px; padding: 0 var(--space-2);
-  border-bottom: 2px solid transparent;
-  color: var(--fg-mute); font: 600 var(--text-lg) var(--font-sans); white-space: nowrap;
-}
-.mx-trend-tabs .mx-ttab:focus-visible, .mx-lines-row .stat-tile:focus-visible,
+.mx-trend-tabs .band-tab:focus-visible, .mx-lines-row .stat-tile:focus-visible,
 .rp-card .stat-tile:focus-visible, .mx-seg-btn:has(.mx-swatch):focus-visible { outline-offset: -2px; }
-.mx-ttab:hover { color: var(--fg); }
-.mx-ttab.on { color: var(--fg); border-bottom-color: var(--accent); }
 .mx-trend-tools { display: flex; flex-wrap: wrap; gap: var(--space-8); padding-bottom: var(--space-8); }
 .mx-seg {
   display: inline-flex; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius);

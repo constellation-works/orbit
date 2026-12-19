@@ -73,7 +73,7 @@ export function initFleetView(context) {
   selectScope = context.selectScope;
   onWorkspaceChange(resetHostsView);
   window.addEventListener("scroll", () => {
-    for (const tab of document.querySelectorAll('.fleet-tabs .subtab[data-reveal]:is(:hover, :focus)')) {
+    for (const tab of document.querySelectorAll('.fleet-tabs .band-tab[data-reveal]:is(:hover, :focus)')) {
       placeTabReveal(tab);
     }
   }, true);
@@ -377,7 +377,7 @@ function tabStrip(hosts) {
     drains: drains.items.length && !drains.pending ? { text: String(drains.items.length), long: " live" } : null,
     "remote-access": null,
   };
-  const strip = el("div", { class: "subtabs fleet-tabs", role: "tablist", "aria-label": "Fleet sections" });
+  const strip = el("div", { class: "band-tabs fleet-tabs", role: "tablist", "aria-label": "Fleet sections" });
   for (const key of FLEET_TABS) {
     const count = counts[key];
     const selected = key === fleetTab;
@@ -385,7 +385,7 @@ function tabStrip(hosts) {
     // The full name, count included, whatever the strip shows at this width.
     const fullName = count ? `${TAB_LABELS[key]} ${count.text}${count.long || ""}` : TAB_LABELS[key];
     const button = el("button", {
-      type: "button", role: "tab", id: `fleet-tab-${key}`, class: `subtab${selected ? " active" : ""}`,
+      type: "button", role: "tab", id: `fleet-tab-${key}`, class: `band-tab${selected ? " active" : ""}`,
       "aria-selected": String(selected), "aria-controls": "fleet-panel", tabindex: selected ? "0" : "-1",
       "aria-label": fullName,
       "aria-description": count?.description || null,
@@ -453,7 +453,7 @@ function fitTabs(strip) {
     fit = next;
   }
   strip.dataset.fit = fit;
-  for (const tab of strip.querySelectorAll(".subtab")) {
+  for (const tab of strip.querySelectorAll(".band-tab")) {
     const hidden = [...tab.querySelectorAll(".fleet-tab-long, .fleet-tab-count")]
       .some(part => getComputedStyle(part).display === "none");
     if (hidden) tab.dataset.reveal = tab.dataset.fullName;

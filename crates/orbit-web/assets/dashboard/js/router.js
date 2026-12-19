@@ -527,7 +527,7 @@ function syncRailScrollCues() {
 // Show the same edge cue on the two dashboard tab strips that scroll
 // horizontally on narrow screens.
 function syncHorizontalTabScrollCues() {
-  for (const strip of document.querySelectorAll("#agents-roles, .fc-tabs")) {
+  for (const strip of document.querySelectorAll("#agents-roles, .band-tabs")) {
     const canScroll = strip.scrollWidth > strip.clientWidth + 1;
     strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
     strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
@@ -1267,7 +1267,7 @@ function initTabsImpl(ctx) {
     horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
   }
   document.addEventListener("scroll", (event) => {
-    if (event.target?.matches?.("#agents-roles, .fc-tabs")) syncHorizontalTabScrollCues();
+    if (event.target?.matches?.("#agents-roles, .band-tabs")) syncHorizontalTabScrollCues();
   }, { capture: true, passive: true });
   window.addEventListener("resize", syncHorizontalTabScrollCues, { passive: true });
   syncHorizontalTabScrollCues();

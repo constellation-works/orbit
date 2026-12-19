@@ -53,7 +53,7 @@ Reuse a class from `crates/orbit-web/assets/dashboard/css/components.css` instea
 - `.disclosure` — a button that reads as its cell's text (`makeDisclosure`).
 - `.copy-id` — a click-to-copy identifier that still reads as mono text.
 - `.action` — a button by weight (`.approve`, `.ship`, `.reject`, `.archive`, `.comment`, `.save`, `.cancel`, `.run-cancel`, `.preview`). `.action-error` is the refusal under it.
-- `.band`, `.band-tabs` and `.band-tab` — a header band and its raised tabs.
+- `.band`, `.band-tabs` and `.band-tab` — a header band and the shared underline in-panel tab strip (used across Metrics, Forecast, Experiments, task detail and Fleet).
 - `.card-table` — a table whose rows restack as cards on a phone.
 - `.panel-placeholder` — the per-workspace placeholder while All workspaces is selected.
 - `.info-hint` — the circled "i" (`infoHint`, and `pinnedInfoHint` for a bubble no scroll box clips).
