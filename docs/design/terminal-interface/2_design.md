@@ -2,8 +2,8 @@
 title: Terminal Interface — Design
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-11-27
-last_validated: 2026-11-27
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 feature: terminal-interface
 doc_role: design
@@ -89,7 +89,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 
 ## 9. Concerns & Honest Limitations
 
-**The specs and implementation share the main rendering path.** Full detail recovery for the audited truncated views is complete [ORB-21575]. Doctor, tool doctor, and migration inspection send non-record health/status trailers to stderr in every mode [ORB-21576]. The explicit `Silent` compatibility cases and differing basic-palette shades remain as described above. The shared fitter warns on all-fixed overflow without cutting identifiers [ORB-20485].
+**The specs and implementation share the main rendering path.** Full detail recovery for the audited truncated views is complete [ORB-21575]. Tool doctor and migration inspection send their non-record health/status notices to stderr in every mode [ORB-21576]. Workspace doctor keeps those notices on stderr in human modes; healthy or warning-only JSON and NDJSON runs leave stderr empty. A failing machine-mode run sends its count to stderr, and NDJSON adds a structured summary record to stdout while JSON keeps its check-row array. The explicit `Silent` compatibility cases and differing basic-palette shades remain as described above. The shared fitter warns on all-fixed overflow without cutting identifiers [ORB-20485].
 
 **The payload refactor was broad.** `ExecuteCore::execute` now returns `CommandOut` (`Result<CommandOutput, OrbitError>`), and `entry/finish.rs` hands the result to `output::common::render`. `CommandOutput::Silent` remains for no-record operations such as MCP and web servers, host-prerequisites-only init, and pipeline-worker execution; the renderer emits nothing for that variant. Task update and workspace init return `Payload::detail`, so their human confirmation text and JSON document are projections of the same payload rather than a separate printing path.
 
