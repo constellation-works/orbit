@@ -899,6 +899,20 @@ fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
     );
 
     let origin = push_to_origin_from_elsewhere(&fixture, "from-elsewhere.txt");
+    fs::write(linked.join("README.md"), "owner edit\n").unwrap();
+    host.add_task("T-MODERN-HOLDER-DIRTY", TaskStatus::Backlog);
+    let error = action(
+        &host,
+        "worktree_setup",
+        &setup_input(&["T-MODERN-HOLDER-DIRTY"], "jrun-modern-holder-dirty"),
+    )
+    .expect_err("the actual linked holder at the exact newline path is dirty");
+    assert_owner_base_refusal(&error, &linked, &owner, &origin);
+    assert!(host.admitted().is_empty());
+    assert_eq!(head(&linked), owner, "the dirty linked holder is not moved");
+    assert_eq!(head(&side), owner, "the decoy checkout is not moved");
+    assert_eq!(head(&fixture.repo), owner);
+    git(&linked, &["restore", "README.md"]);
     host.add_task("T-MODERN-HOLDER", TaskStatus::Backlog);
     let output = action(
         &host,
