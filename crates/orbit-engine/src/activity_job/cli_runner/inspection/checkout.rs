@@ -522,16 +522,32 @@ fn ensure_readable_ancestry(
 }
 
 /// `log` exits non-zero with one of these lines when a parent object is
-/// absent. Repository-level failures (a missing git dir, permissions, IO) use
-/// other wording and stay retryable.
+/// absent. Repository-level, permission, IO and lock failures use other wording
+/// and stay retryable, and so does a Git that a signal ended (`code` is `None`)
+/// before it could answer.
 fn incomplete_history(output: &GitCommandOutput) -> bool {
-    if output.success {
+    if output.success || output.code.is_none() {
         return false;
     }
     let stderr = output.stderr.to_ascii_lowercase();
+    if is_repository_or_io_failure(&stderr) {
+        return false;
+    }
     stderr.contains("could not read")
         || stderr.contains("failed to traverse parents")
         || stderr.contains("bad object")
+}
+
+/// Whether lowercased `stderr` reports a repository, permission, IO, access or
+/// lock failure. Git prints one of these instead of answering a question about
+/// an object, so it never proves an object is absent.
+fn is_repository_or_io_failure(stderr: &str) -> bool {
+    stderr.contains("not a git repository")
+        || stderr.contains("permission denied")
+        || stderr.contains("resource temporarily unavailable")
+        || stderr.contains("input/output error")
+        || stderr.contains("unable to access")
+        || stderr.contains(".lock")
 }
 
 fn ancestry_refusal(revision: &str, stderr: &str) -> String {
@@ -631,13 +647,7 @@ fn missing_commit(output: &GitCommandOutput) -> bool {
         return true;
     }
     let stderr = stderr.to_ascii_lowercase();
-    if stderr.contains("not a git repository")
-        || stderr.contains("permission denied")
-        || stderr.contains("resource temporarily unavailable")
-        || stderr.contains("input/output error")
-        || stderr.contains("unable to access")
-        || stderr.contains(".lock")
-    {
+    if is_repository_or_io_failure(&stderr) {
         return false;
     }
     stderr.contains("expected commit type") || stderr.contains("not a valid object name")
