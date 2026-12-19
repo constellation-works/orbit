@@ -124,6 +124,15 @@ impl SpawnedChild {
 pub(crate) fn prepare_sandbox_for_dispatch(
     sandbox: Option<&ResolvedSandbox>,
 ) -> Result<PreparedSandbox<'_>, SpawnError> {
+    prepare_sandbox_for_dispatch_with_macos_availability(sandbox, sandbox_exec_available())
+}
+
+/// `prepare_sandbox_for_dispatch` with the macOS wrapper probe supplied by
+/// the caller, so the metadata decision is testable on any host OS.
+pub(crate) fn prepare_sandbox_for_dispatch_with_macos_availability<'a>(
+    sandbox: Option<&'a ResolvedSandbox>,
+    macos_sandbox_exec_available: bool,
+) -> Result<PreparedSandbox<'a>, SpawnError> {
     match sandbox {
         Some(sandbox) if sandbox.kind == ExecutorSandboxKind::Off => Ok(PreparedSandbox {
             effective: None,
@@ -141,7 +150,7 @@ pub(crate) fn prepare_sandbox_for_dispatch(
         }
         Some(sandbox)
             if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec
-                && !sandbox_exec_available() =>
+                && !macos_sandbox_exec_available =>
         {
             let unavailable = sandbox_exec_unavailable_message();
             if !sandbox.allow_fallback {
@@ -160,6 +169,18 @@ pub(crate) fn prepare_sandbox_for_dispatch(
                     trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
                     probe_outcome: Some(unavailable),
                     write_enforcement: "write_delegated".to_string(),
+                    read_enforcement: "read_delegated".to_string(),
+                },
+            })
+        }
+        Some(sandbox) if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec => {
+            Ok(PreparedSandbox {
+                effective: Some(sandbox),
+                metadata: SandboxDispatchMetadata {
+                    backend: Some(sandbox.kind.as_str().to_string()),
+                    trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
+                    probe_outcome: None,
+                    write_enforcement: "write_enforced".to_string(),
                     read_enforcement: "read_delegated".to_string(),
                 },
             })
@@ -419,7 +440,6 @@ pub(crate) fn linux_bwrap_mask(sandbox: &ResolvedSandbox) -> Option<LinuxBwrapMa
 /// Bubblewrap: the guarantee this check carries is that an unsatisfiable grant
 /// can never reach the provider, and a test that has to spawn a real sandbox to
 /// observe it would silently skip on any host without bwrap.
-// pub(crate) widened for tests/ layout under ORB-00225; test reaches via exposed surface.
 fn reject_unsatisfiable_managed_grants(
     managed_worktree: bool,
     dropped_grants: &[UnsatisfiedWriteGrant],
@@ -455,7 +475,6 @@ fn describe_grants(grants: &[UnsatisfiedWriteGrant]) -> String {
         .join("; ")
 }
 
-// pub(crate) widened for tests/ layout under ORB-00225; test reaches via exposed surface.
 fn spawn_bare(
     program: &str,
     args: &[String],
@@ -680,13 +699,28 @@ fn probe_overriding_user_namespace_refusal() -> Option<BwrapProbeOutcome> {
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(target_os = "linux")]
 pub fn with_post_run_guard_without_user_namespace<T>(body: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
+    struct Restore(bool);
+    impl Drop for Restore {
         fn drop(&mut self) {
-            POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(false));
+            POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(self.0));
         }
     }
-    POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.set(true));
-    let _reset = Reset;
+    let _restore = Restore(POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(|flag| flag.replace(true)));
     body()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn post_run_guard_seam_restores_outer_scope_on_nested_drop() {
+        super::with_post_run_guard_without_user_namespace(|| {
+            assert!(super::post_run_guard_without_user_namespace());
+            super::with_post_run_guard_without_user_namespace(|| {
+                assert!(super::post_run_guard_without_user_namespace());
+            });
+            assert!(super::post_run_guard_without_user_namespace());
+        });
+        assert!(!super::post_run_guard_without_user_namespace());
+    }
 }

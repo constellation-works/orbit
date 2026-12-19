@@ -194,6 +194,10 @@ pub(crate) const SUPERSEDED_ROUTINE_TEMPLATES: &[(&str, &str)] = &[
         "resident_cycle",
         include_str!("../../../assets/routines/superseded/resident_cycle.2026-12-18.yaml"),
     ),
+    (
+        "resident_cycle",
+        include_str!("../../../assets/routines/superseded/resident_cycle.2026-12-19.yaml"),
+    ),
 ];
 
 // Widened to pub(crate) for test access in sibling tests/routine.rs.

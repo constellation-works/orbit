@@ -142,14 +142,21 @@ fn routine_adoption_requires_the_seeded_name_and_preserves_collisions_across_ref
     );
 }
 
-/// The v0.61.1 resident cycle, shipped disabled and since opted in by flipping
-/// only `enabled`, is a lifecycle variant of that release's template: ordinary
-/// sync refreshes it onto the current description with the opt-in, name, owner
-/// and branch kept, and the next sync has nothing left to do.
+/// Opted-in resident cycle templates are lifecycle variants of their shipped
+/// shapes: ordinary sync refreshes them onto the current template with the
+/// opt-in, name, owner and branch kept, and the next sync converges.
 #[test]
-fn opted_in_resident_cycle_from_the_prior_release_refreshes_and_then_converges() {
-    const PRIOR_TEMPLATE: &str =
-        include_str!("../../assets/routines/superseded/resident_cycle.2026-12-17.yaml");
+fn opted_in_superseded_resident_cycles_refresh_and_then_converge() {
+    for prior_template in [
+        include_str!("../../assets/routines/superseded/resident_cycle.2026-12-17.yaml"),
+        include_str!("../../assets/routines/superseded/resident_cycle.2026-12-18.yaml"),
+        include_str!("../../assets/routines/superseded/resident_cycle.2026-12-19.yaml"),
+    ] {
+        opted_in_resident_cycle_from_template_refreshes_and_converges(prior_template);
+    }
+}
+
+fn opted_in_resident_cycle_from_template_refreshes_and_converges(prior_template: &str) {
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("isolated roots");
     let (global, workspace) = seeded_host(dir.path());
@@ -168,7 +175,7 @@ fn opted_in_resident_cycle_from_the_prior_release_refreshes_and_then_converges()
 
     // What the prior release wrote, with the opt-in toggled before any sync
     // adopted it: the recorded digest is the unedited, disabled rendering.
-    let shipped = PRIOR_TEMPLATE
+    let shipped = prior_template
         .replace("__ORBIT_ROUTINE_NAME__", &name)
         .replace("__ORBIT_OWNER_MACHINE__", owner)
         .replace("__ORBIT_BASE_BRANCH__", branch);
@@ -176,7 +183,7 @@ fn opted_in_resident_cycle_from_the_prior_release_refreshes_and_then_converges()
     assert_ne!(opted_in, shipped, "fixture must flip the opt-in");
     std::fs::write(&path, &opted_in).expect("write opted-in prior resident cycle");
     provenance["renderedDigest"] = sha256_hex(shipped.as_bytes()).into();
-    provenance["templateDigest"] = sha256_hex(PRIOR_TEMPLATE.as_bytes()).into();
+    provenance["templateDigest"] = sha256_hex(prior_template.as_bytes()).into();
     std::fs::write(
         &manifest_path,
         serde_json::to_vec_pretty(&manifest).expect("serialize manifest"),
@@ -221,6 +228,41 @@ fn opted_in_resident_cycle_from_the_prior_release_refreshes_and_then_converges()
         "the next sync must converge: {again:?}"
     );
     assert_eq!(std::fs::read(&path).expect("converged bytes"), settled);
+}
+
+#[test]
+fn customized_resident_cycle_is_preserved_by_workspace_sync() {
+    let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("isolated roots");
+    let (global, workspace) = seeded_host(dir.path());
+    let path = workspace.join("routines/resident_cycle.yaml");
+    let shipped = std::fs::read_to_string(&path).expect("current resident cycle");
+    let mut customized: serde_yaml::Value =
+        serde_yaml::from_str(&shipped).expect("parse current resident cycle");
+    customized["description"] = "Operator-customized resident cycle".into();
+    let customized = serde_yaml::to_string(&customized).expect("serialize customized routine");
+    std::fs::write(&path, &customized).expect("write customized routine");
+
+    let report = reconcile_workspace_managed_artifacts(
+        &global,
+        &workspace,
+        Some(&identity()),
+        "main",
+        false,
+    )
+    .expect("sync customized routine");
+    assert!(
+        report.actions.iter().any(|action| {
+            action.kind == "routine"
+                && action.name == "resident_cycle"
+                && action.outcome == ManagedArtifactOutcome::Preserved
+        }),
+        "a genuinely customized routine must be preserved: {report:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("preserved customized routine"),
+        customized
+    );
 }
 
 fn reconciliation_preserves_concurrent_delete_opt_out() {
