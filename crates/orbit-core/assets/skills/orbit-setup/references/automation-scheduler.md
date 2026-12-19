@@ -49,9 +49,10 @@ auto-task panel disables toggle and manual mint, naming the owner machine.
 orbit routine init --install-clock
 ```
 
-Installs the per-user OS clock unit running `orbit clock tick` every minute
-(launchd on macOS, a systemd user timer on Linux), using the machine identity
-from `orbit init`; it never creates or rewrites that identity.
+Installs the per-user OS clock unit running `orbit clock tick` at the configured
+host cadence, one minute by default (launchd on macOS, a systemd user timer
+on Linux), using the machine identity from `orbit init`; it never creates or
+rewrites that identity.
 
 ```bash
 orbit clock status                  # cadence and native manager state

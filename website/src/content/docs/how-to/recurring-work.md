@@ -23,8 +23,9 @@ orbit routine init --install-clock
 ```
 
 This installs a per-user unit (launchd on macOS, a systemd user timer on
-Linux) that runs `orbit clock tick` every minute. Each tick reads the routines
-and auto-tasks of every registered owner checkout on this machine. Nothing is
+Linux) that runs `orbit clock tick` at the configured cadence, one minute by
+default. Each tick reads the routines and auto-tasks of every registered owner
+checkout on this machine. Nothing is
 scheduled until the clock runs.
 
 ```bash

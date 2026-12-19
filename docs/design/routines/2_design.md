@@ -852,7 +852,7 @@ health, or remote placement service in the v1 path.
 
 ## 3. Clock tick
 
-`orbit clock tick` is the stateless entrypoint the OS clock invokes every minute. It never bootstraps a workspace from the caller's cwd, isolates per-routine
+`orbit clock tick` is the stateless entrypoint the OS clock invokes at the configured host cadence — one minute by default. It never bootstraps a workspace from the caller's cwd, isolates per-routine
 failures, and exits non-zero on infrastructure errors such as malformed host identity,
 an unreadable registry, or an unopenable store. A valid empty local registry simply
 produces no routines and exits successfully.
