@@ -1549,13 +1549,13 @@ fn image_input_without_declaration_is_refused_with_a_next_step()
     Ok(())
 }
 
-/// A probe run that returns the staged code is seen, a probe run that returns
-/// a different code is not seen and still succeeds, and a delivery that
-/// returns a different code fails. One crew's miss does not fail the probe.
+/// A run under the legacy probe name that returns the staged code succeeds,
+/// a run under that name that returns a different code fails as
+/// `image_not_seen`, and an ordinary delivery that returns a different code
+/// also fails. The audit records the canary result either way.
 #[cfg(unix)]
 #[test]
-fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
--> Result<(), Box<dyn std::error::Error>> {
+fn canary_miss_fails_regardless_of_activity_name() -> Result<(), Box<dyn std::error::Error>> {
     let seen = dispatch_canary(
         "image_input_probe",
         "probe-seen",
@@ -1564,7 +1564,7 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
     )?;
     assert!(
         seen.success,
-        "a probe that returns the staged code succeeds: {:?}",
+        "a run that returns the staged code succeeds under the legacy name: {:?}",
         seen.message
     );
     assert_eq!(seen.canary_seen, Some(true), "returned code is seen");
@@ -1586,21 +1586,22 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
         CANARY_MISS_SCRIPT,
     )?;
     assert!(
-        miss.success,
-        "a probe miss is reported for that crew and does not fail the probe run: {:?}",
+        !miss.success,
+        "a miss under the legacy name fails closed regardless of activity name: {:?}",
         miss.message
     );
     assert_eq!(miss.canary_seen, Some(false));
     assert_eq!(miss.returned.as_deref(), Some("KT2NJ4"));
+    let message = miss.message.clone().unwrap_or_default();
     assert!(
-        miss.message.is_none(),
-        "a probe miss must not record a step failure: {:?}",
-        miss.message
+        message.contains("[image_not_seen]"),
+        "legacy-name miss stays [image_not_seen], got: {message}"
     );
     assert_eq!(miss.audit_seen, Some(false));
     assert_eq!(
-        miss.failure_code, None,
-        "a probe miss carries no failure code"
+        miss.failure_code,
+        Some(orbit_types::workflow::StepFailureCode::ImageNotSeen),
+        "a legacy-name miss carries the typed image_not_seen code"
     );
 
     let delivery = dispatch_canary(
