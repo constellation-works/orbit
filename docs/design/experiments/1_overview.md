@@ -178,7 +178,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Assignment by reproducible draw | [2_design.md](./2_design.md#assignment) | — |
 | Outcomes, metrics and analysis | [2_design.md](./2_design.md#outcomes-and-analysis) | [ORB-20646], [ORB-18364], [ORB-18383] |
 | Conclusion and promotion | [2_design.md](./2_design.md#decision-and-promotion) | — |
-| Tag instructions and crew pool draws the experiment layers on | [tag_instructions.rs](../../../crates/orbit-core/src/unit/tag_instruction.rs) | [ORB-18032] |
+| Tag instructions and crew pool draws the experiment layers on | [tag_instruction.rs](../../../crates/orbit-core/src/unit/tag_instruction.rs) | [ORB-18032] |
 | Dashboard and CLI surfaces | [2_design.md](./2_design.md#surfaces) | — |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
