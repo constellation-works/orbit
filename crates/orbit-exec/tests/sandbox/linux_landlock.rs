@@ -916,3 +916,61 @@ fn a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused() {
         );
     }
 }
+
+/// A wildcard read exclusion reached through a link walks the resolved
+/// directory as a path: a `*`, `?`, `[` or byte that is not UTF-8 in its
+/// name is itself, so the directory's match is carved and the sibling that
+/// name would match as a pattern, or that its lossy rendering would name,
+/// stays readable.
+#[test]
+fn a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let cases: [(&str, &[u8], &[u8]); 4] = [
+        ("literal star", b"star*dir", b"starXdir"),
+        ("literal question mark", b"q?dir", b"qXdir"),
+        ("literal bracket", b"br[a]dir", b"bradir"),
+        // The replacement character a lossy rendering would put in its place.
+        ("non-UTF-8 name", b"bad\xff", "bad\u{fffd}".as_bytes()),
+    ];
+    for (name, target, sibling) in cases {
+        let fixture = Fixture::new();
+        let target = fixture.root().join(OsStr::from_bytes(target));
+        let sibling = fixture.root().join(OsStr::from_bytes(sibling));
+        let link = fixture.root().join("link");
+        fs::create_dir_all(&target).expect("create target");
+        fs::create_dir_all(&sibling).expect("create sibling");
+        let matched = target.join("token.env");
+        let kept = target.join("notes.txt");
+        let sibling_file = sibling.join("token.env");
+        fs::write(&matched, "MATCHED").expect("write matched");
+        fs::write(&kept, "KEPT").expect("write kept");
+        fs::write(&sibling_file, "SIBLING").expect("write sibling");
+        symlink(&target, &link).expect("symlink target");
+
+        let boundary = LandlockBoundary {
+            read: vec![fixture.root()],
+            read_exclusions: vec![format!("{}/*.env", link.display())],
+            ..LandlockBoundary::default()
+        };
+        let grants = linux_landlock_boundary_grants(
+            &orbit_common::Env::capture(),
+            &fixture_request(&fixture),
+            &boundary,
+        )
+        .expect(name);
+        assert!(
+            !grants_read(&grants, &matched),
+            "{name}: the linked directory's match must be carved: {grants:?}"
+        );
+        assert!(
+            grants_read(&grants, &kept),
+            "{name}: an unmatched file beside it stays readable: {grants:?}"
+        );
+        assert!(
+            grants_read(&grants, &sibling_file),
+            "{name}: the sibling its name would match as a pattern stays readable: {grants:?}"
+        );
+    }
+}

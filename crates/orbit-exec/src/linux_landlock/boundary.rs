@@ -111,7 +111,7 @@ pub fn linux_landlock_boundary_grants(
     // denied tree or one above it (`$GH_CONFIG_DIR`, `$ORBIT_ROOT`). Grants
     // are a union, so they are carved here too or they would reopen it.
     let host_grants = host::host_read_grants(&environment);
-    let excluded = read_exclusion_paths(
+    let (excluded, held) = read_exclusion_paths(
         &boundary.read_exclusions,
         boundary
             .read
@@ -120,6 +120,14 @@ pub fn linux_landlock_boundary_grants(
             .chain(&boundary.write_files)
             .chain(host_grants.iter().map(|grant| &grant.path)),
     )?;
+    if !held.is_empty() {
+        tracing::warn!(
+            target: "orbit.sandbox.landlock",
+            exclusions = held.join(" ").as_str(),
+            "landlock holds these read exclusions for the paths they match at spawn; a name they \
+             match that is created afterwards is not carved out",
+        );
+    }
     // A read root strictly inside a read deny is the boundary re-allowing
     // that one tree or file: a plugin's own state under `state/plugins`, its
     // callback record, its grant witness. A write root beneath one keeps its
@@ -208,25 +216,31 @@ fn warn_if_write_overlaps_read_restriction(
 /// [ORB-20350]. A wildcard rule whose literal prefix shares no line of
 /// descent with any of those paths carves nothing, so its tree is not
 /// walked.
-fn read_exclusion_paths<'a>(
-    rules: &[String],
+///
+/// Also returns, as the caller wrote them, the wildcard rules held at spawn:
+/// the spawn-time warning names them in that spelling, never in the
+/// resolved one.
+pub(super) fn read_exclusion_paths<'a, 'r>(
+    rules: &'r [String],
     granted: impl IntoIterator<Item = &'a PathBuf>,
-) -> Result<BTreeSet<PathBuf>, OrbitError> {
+) -> Result<(BTreeSet<PathBuf>, Vec<&'r str>), OrbitError> {
     let roots: Vec<PathBuf> = granted
         .into_iter()
         .map(|root| crate::path_identity::physical_with_missing_tail(root))
         .collect();
     let mut excluded = BTreeSet::new();
     let mut wildcard = Vec::new();
+    let mut as_written = Vec::new();
     for rule in rules {
         let body = rule.strip_suffix("/**").unwrap_or(rule);
         if body.contains(['*', '?']) {
-            let (prefix, rewritten) = resolve_wildcard_exclusion(rule)?;
+            let (directory, tail) = resolve_wildcard_exclusion(rule)?;
             if roots
                 .iter()
-                .any(|root| root.starts_with(&prefix) || prefix.starts_with(root))
+                .any(|root| root.starts_with(&directory) || directory.starts_with(root))
             {
-                wildcard.push(rewritten);
+                wildcard.push((directory, tail));
+                as_written.push(rule.as_str());
             }
         } else {
             excluded.insert(crate::path_identity::physical_with_missing_tail(Path::new(
@@ -234,22 +248,22 @@ fn read_exclusion_paths<'a>(
             )));
         }
     }
-    if wildcard.is_empty() {
-        return Ok(excluded);
+    if !wildcard.is_empty() {
+        excluded.extend(crate::linux_sandbox::existing_glob_matches_beneath(
+            &wildcard,
+        )?);
     }
-    excluded.extend(crate::linux_sandbox::existing_glob_matches(&wildcard)?);
-    tracing::warn!(
-        target: "orbit.sandbox.landlock",
-        exclusions = wildcard.join(" ").as_str(),
-        "landlock holds these read exclusions for the paths they match at spawn; a name they \
-         match that is created afterwards is not carved out",
-    );
-    Ok(excluded)
+    Ok((excluded, as_written))
 }
 
-/// Split a wildcard exclusion rule into its physical literal directory prefix
-/// and the rule rewritten with that prefix, so overlap checks and
-/// `existing_glob_matches` both see the same spelling as the granted roots.
+/// Split a wildcard exclusion rule at the last `/` before its first
+/// wildcard into its physical directory and the tail from that `/` on.
+///
+/// The granted roots are physical, so the directory is resolved too: a rule
+/// written through a symbolic link names the same tree. From here the
+/// directory is a path, never glob text again, so a `*`, `?` or byte that is
+/// not UTF-8 in its resolved name is itself. Only the tail is matched as a
+/// glob, against each path below the directory.
 pub(super) fn resolve_wildcard_exclusion(rule: &str) -> Result<(PathBuf, String), OrbitError> {
     let literal = &rule[..rule.find(['*', '?']).unwrap_or(rule.len())];
     let Some(slash) = literal.rfind('/') else {
@@ -257,13 +271,12 @@ pub(super) fn resolve_wildcard_exclusion(rule: &str) -> Result<(PathBuf, String)
             "landlock read exclusion `{rule}` must contain `/` before its first wildcard"
         )));
     };
-    let raw_prefix = if slash == 0 { "/" } else { &literal[..slash] };
-    let prefix = crate::path_identity::physical_with_missing_tail(Path::new(raw_prefix));
-    let rewritten = prefix
-        .join(&rule[slash + 1..])
-        .to_string_lossy()
-        .into_owned();
-    Ok((prefix, rewritten))
+    let directory = crate::path_identity::physical_with_missing_tail(Path::new(if slash == 0 {
+        "/"
+    } else {
+        &literal[..slash]
+    }));
+    Ok((directory, rule[slash..].to_owned()))
 }
 
 /// Validate requested plugin rights before compiling grants, which can create
