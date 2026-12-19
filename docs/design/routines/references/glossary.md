@@ -1,7 +1,7 @@
 ---
 type: glossary
 summary: Vocabulary for the routines scheduler feature.
-last_validated: 2026-12-04
+last_validated: 2026-12-19
 tags: [routines, scheduler]
 created_date: 2026-07-03
 ---

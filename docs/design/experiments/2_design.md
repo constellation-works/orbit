@@ -311,9 +311,9 @@ Policy only. Experiment definitions are store records.
 | `experiments.enabled` | `false` | Off: no new assignments; running experiments keep their rows and in-flight tasks keep their arms |
 | `experiments.config_keys` | `[]` | Allowlisted config keys arms may store for compatibility; values are validated but have no per-run effect, and each key must also be on the code list |
 
-At most 3 experiments run at once in a workspace. `experiments.max_running` and
-`experiments.min_delivered_rate` set this limit and the 0.9 delivered rate until [ORB-22808]
-fixed them at those defaults.
+At most 3 experiments run at once in a workspace, and a treatment arm needs a delivered rate of
+at least 0.9. The former keys `experiments.max_running` and `experiments.min_delivered_rate` set
+these until [ORB-22808] removed them and fixed both at those defaults; they are no longer configuration.
 
 ### Surfaces
 
