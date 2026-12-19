@@ -745,6 +745,176 @@ fn attachment_changes_after_holder_observation() {
     }
 }
 
+/// Git 2.34 rejects `worktree list --porcelain -z`; the holder lookup must
+/// fall back to the line-delimited listing and still name the linked holder.
+#[cfg(unix)]
+fn legacy_git_holder_lookup_names_the_linked_holder() {
+    let (fixture, host) = Fixture::hosted();
+    let owner = commit_file(&fixture.repo, "owner-only.txt", "owner commit\n");
+    git(&fixture.repo, &["switch", "-c", "other"]);
+    let linked = fixture.root.path().join("linked-base");
+    git(&fixture.repo, &["worktree", "add", path_str(&linked), BASE]);
+    let linked = canonical(&linked);
+    let origin = push_to_origin_from_elsewhere(&fixture, "from-elsewhere.txt");
+
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .expect("a git executable on PATH");
+    let bin = fixture.root.path().join("git-z-rejecting-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let rejected = fixture.root.path().join("z-rejected");
+    let script = format!(
+        concat!(
+            "#!/bin/sh\ncase \"$*\" in ",
+            "*'worktree list --porcelain -z'*) echo rejected >> '{}'; ",
+            "echo \"error: unknown switch \\`z'\" >&2; exit 129;; esac\n",
+            "exec '{}' \"$@\"\n",
+        ),
+        rejected.display(),
+        real_git.display()
+    );
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let old_path = std::env::var_os("PATH").unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&old_path));
+    // SAFETY: `local_base_freshness_contracts` runs in an isolated `--test-threads=1`
+    // child process, so no concurrent thread reads `PATH` while updating it.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
+    host.add_task("T-LEGACY-HOLDER", TaskStatus::Backlog);
+    let result = action(
+        &host,
+        "worktree_setup",
+        &setup_input(&["T-LEGACY-HOLDER"], "jrun-legacy-holder"),
+    );
+    // SAFETY: same isolated `--test-threads=1` child process after `action` returns;
+    // no concurrent thread reads `PATH` while restoring it.
+    unsafe { std::env::set_var("PATH", old_path) };
+
+    assert!(rejected.exists(), "holder lookup must try `-z` first");
+    let error = result.expect_err("a diverged base attached elsewhere is refused");
+    assert_owner_base_refusal(&error, &linked, &owner, &origin);
+    assert!(host.admitted().is_empty(), "a refused setup admits no task");
+    assert_eq!(head(&linked), owner, "the linked checkout is not moved");
+}
+
+/// An over-limit holder listing fails closed as inconclusive and admits
+/// nothing, instead of streaming past the capture limit unbounded.
+#[cfg(unix)]
+fn over_limit_holder_listing_is_inconclusive() {
+    let (fixture, host) = Fixture::hosted();
+    let owner = head(&fixture.repo);
+    let listing = crate::git_test_support::command()
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(
+        listing.stdout.len() > 64,
+        "fixture listing unexpectedly small: {}",
+        listing.stdout.len()
+    );
+    let checkouts = registered_worktrees(&fixture.repo);
+    host.add_task("T-OVER-LIMIT-HOLDER", TaskStatus::Backlog);
+    let mut input = setup_input(&["T-OVER-LIMIT-HOLDER"], "jrun-over-limit-holder");
+    input["landing_mode"] = json!("local");
+    let over_limit = (listing.stdout.len() - 1).to_string();
+    let error = {
+        let _limit = orbit_common::test_env::scoped([(
+            "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+            Some(over_limit.as_str()),
+        )]);
+        action(&host, "worktree_setup", &input)
+            .expect_err("over-limit holder listing must fail closed")
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("worktree list")
+            && message.contains("capture limit")
+            && message.contains("inconclusive"),
+        "expected explicit inconclusive capture-limit error, got: {message}"
+    );
+    assert!(host.admitted().is_empty(), "a refused setup admits no task");
+    assert_eq!(head(&fixture.repo), owner, "the owner is not moved");
+    assert_eq!(
+        registered_worktrees(&fixture.repo),
+        checkouts,
+        "a refused setup creates no worktree"
+    );
+}
+
+/// Modern Git: the holder at a path with an embedded newline is found
+/// exactly (only the NUL-delimited listing can carry it), and a decoy
+/// worktree on a non-UTF-8 branch does not disturb the lookup.
+#[cfg(unix)]
+fn modern_git_holder_with_exact_path_and_non_utf8_branch_is_found() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (fixture, host) = Fixture::hosted();
+    let owner = head(&fixture.repo);
+    git(&fixture.repo, &["switch", "-c", "other"]);
+    let linked = fixture.root.path().join("base\ncheckout");
+    git(&fixture.repo, &["worktree", "add", path_str(&linked), BASE]);
+    let linked = canonical(&linked);
+
+    let side_branch = OsStr::from_bytes(b"side-\xff");
+    let branch = crate::git_test_support::command()
+        .arg("branch")
+        .arg(side_branch)
+        .arg("HEAD")
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(
+        branch.status.success(),
+        "git branch with non-UTF-8 bytes failed: {}",
+        String::from_utf8_lossy(&branch.stderr)
+    );
+    let side = fixture.root.path().join("side-checkout");
+    let add_side = crate::git_test_support::command()
+        .arg("worktree")
+        .arg("add")
+        .arg(&side)
+        .arg(side_branch)
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(
+        add_side.status.success(),
+        "git worktree add on a non-UTF-8 branch failed: {}",
+        String::from_utf8_lossy(&add_side.stderr)
+    );
+    let listing = crate::git_test_support::command()
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(
+        listing.stdout.windows(1).any(|b| b == [0xff]),
+        "fixture listing must contain raw non-UTF-8 branch bytes"
+    );
+
+    let origin = push_to_origin_from_elsewhere(&fixture, "from-elsewhere.txt");
+    host.add_task("T-MODERN-HOLDER", TaskStatus::Backlog);
+    let output = action(
+        &host,
+        "worktree_setup",
+        &setup_input(&["T-MODERN-HOLDER"], "jrun-modern-holder"),
+    )
+    .expect("a clean linked holder at an exact newline path admits from origin");
+    assert_eq!(output["base_sha"], origin);
+    assert_eq!(head(&Checkout::from_setup(&output).path), origin);
+    assert_eq!(head(&linked), owner, "the linked holder is not moved");
+    assert_eq!(head(&side), owner, "the decoy checkout is not moved");
+    assert_eq!(git(&fixture.repo, &["branch", "--show-current"]), "other");
+    assert_eq!(head(&fixture.repo), owner);
+    assert_eq!(host.admitted().len(), 1, "the clean holder admits the task");
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn local_base_freshness_contracts() {
@@ -753,6 +923,12 @@ fn local_base_freshness_contracts() {
         attachment_changes_after_holder_observation();
         #[cfg(unix)]
         linked_owner_with_newline_is_used_for_admission();
+        #[cfg(unix)]
+        legacy_git_holder_lookup_names_the_linked_holder();
+        #[cfg(unix)]
+        modern_git_holder_with_exact_path_and_non_utf8_branch_is_found();
+        #[cfg(unix)]
+        over_limit_holder_listing_is_inconclusive();
         equal_and_ahead_owner_bases_are_used();
         crate::git_fixture::run_scenarios(&[
             (
