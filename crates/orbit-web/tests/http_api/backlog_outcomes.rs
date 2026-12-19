@@ -1649,3 +1649,392 @@ fn blocked_task_past_every_return_observation_is_unforecastable_with_subset() {
         },
     );
 }
+
+#[test]
+fn someday_or_archived_dependency_stores_scorable_subset_series() {
+    isolated(
+        "backlog_outcomes::someday_or_archived_dependency_stores_scorable_subset_series",
+        || {
+            let fixture = Fixture::new();
+            one_hour_history(&fixture);
+            let someday = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "Deferred idea".into(),
+                    complexity: TaskComplexity::Medium,
+                    status: Some(TaskStatus::Someday),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
+            let archived_task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "Old work".into(),
+                    complexity: TaskComplexity::Medium,
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &archived_task.id, false).unwrap();
+            let archived = archived_task.id.to_string();
+            backlog_task(
+                &fixture,
+                "Blocked on someday",
+                &["file:someday.rs"],
+                &[],
+                &[&someday],
+            );
+            backlog_task(
+                &fixture,
+                "Blocked on archived",
+                &["file:archived.rs"],
+                &[],
+                &[&archived],
+            );
+            backlog_task(&fixture, "Schedulable work", &["file:free.rs"], &[], &[]);
+
+            let server = fixture.server(false);
+            let response = json_ok(server.get(ENDPOINT));
+            assert_eq!(response["stored"]["recorded"], true, "{response}");
+            assert_eq!(response["coverage"]["dependency_unforecastable"], 2);
+            assert!(
+                response["forecast"]["time_to_drain_hours"]["p50"].is_null(),
+                "{}",
+                response["forecast"]
+            );
+            let series = response["calibration"]["forecast_level"]["series"]
+                .as_array()
+                .unwrap();
+            let keys: Vec<&str> = series.iter().filter_map(|s| s["key"].as_str()).collect();
+            assert!(keys.contains(&"schedulable_subset"), "{keys:?}");
+            assert!(
+                keys.contains(&"pre_regression_baseline_schedulable_subset"),
+                "{keys:?}"
+            );
+            let row = &response["calibration"]["forecasts"][0];
+            let scorable = row["scorable_series"].as_array().unwrap();
+            assert!(
+                !scorable.is_empty(),
+                "stored snapshot with schedulable task must carry a scorable series: {row}"
+            );
+            assert!(
+                scorable.iter().any(|k| {
+                    k == "schedulable_subset" || k == "pre_regression_baseline_schedulable_subset"
+                }),
+                "{scorable:?}"
+            );
+            assert!(row["unscorable_reason"].is_null(), "{row}");
+            assert_eq!(response["calibration"]["unscorable_forecasts"], 0);
+
+            // Second canonical read serves the stored snapshot with the same scorable series.
+            let stored = json_ok(server.get(ENDPOINT));
+            assert_eq!(stored["served_from"], "stored");
+            assert_eq!(
+                stored["calibration"]["forecasts"][0]["scorable_series"],
+                row["scorable_series"]
+            );
+        },
+    );
+}
+
+#[test]
+fn schedulable_subset_scores_without_baseline_substitution_or_unforecastable_drain() {
+    isolated(
+        "backlog_outcomes::schedulable_subset_scores_without_baseline_substitution_or_unforecastable_drain",
+        || {
+            let fixture = Fixture::new();
+            let version = forecast(&fixture)["model_version"].as_u64().unwrap() as u32;
+            let at = Utc::now() - Duration::days(100);
+            let subset_task = dated_task(
+                &fixture,
+                TaskStatus::Done,
+                &[
+                    (at, TaskStatus::InProgress),
+                    (at + Duration::hours(2), TaskStatus::Done),
+                ],
+            );
+            invocation_model(
+                &fixture,
+                &subset_task,
+                at + Duration::hours(2),
+                1,
+                1.0,
+                "claude-opus-4-7",
+            );
+            let someday_dep = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "Someday blocker".into(),
+                    complexity: TaskComplexity::Medium,
+                    status: Some(TaskStatus::Someday),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
+            let archived_dep_task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "Archived blocker".into(),
+                    complexity: TaskComplexity::Medium,
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &archived_dep_task.id, false).unwrap();
+            let archived_dep = archived_dep_task.id.to_string();
+            let unknown = json!({"p50": null, "p90": null});
+            let store = |when, result: Value, tasks: Value| {
+                assert!(
+                    record_backlog_forecast(
+                        fixture.runtime.stored(),
+                        StoredBacklogForecast {
+                            workspace_id: String::new(),
+                            forecast_at: when,
+                            model_version: version,
+                            inputs_json: "{}".into(),
+                            result_json: result.to_string(),
+                            tasks_json: tasks.to_string(),
+                        },
+                        Duration::minutes(1),
+                    )
+                    .unwrap()
+                );
+            };
+            // Store oldest first so the hourly throttle admits each snapshot.
+            // Snapshot C: missing unforecastable markers refuses to score subset.
+            store(
+                at - Duration::hours(2),
+                json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "schedulable_subset": {
+                        "tasks": 1, "of": 2,
+                        "time_to_drain_hours": {"p50": 4.0, "p90": 8.0},
+                        "tokens": unknown, "usd": unknown,
+                    },
+                }),
+                json!([
+                    {"id": subset_task, "complexity": "medium", "forecast": {}},
+                    {"id": someday_dep, "complexity": "medium", "forecast": {}},
+                ]),
+            );
+            // Snapshot B: adjusted subset withheld, baseline subset present.
+            // Observed subset drain = 3h > p50 (0.5h) and > p90 (1.5h) => 0.0, 0.0.
+            store(
+                at - Duration::hours(1),
+                json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "schedulable_subset": {
+                        "tasks": 1, "of": 2,
+                        "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    },
+                    "pre_regression_baseline": {
+                        "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                        "schedulable_subset": {
+                            "tasks": 1, "of": 2,
+                            "time_to_drain_hours": {"p50": 0.5, "p90": 1.5},
+                            "tokens": {"p50": 0.0, "p90": 1_000_000.0},
+                            "usd": {"p50": 0.5, "p90": 2.0},
+                        },
+                    },
+                }),
+                json!([
+                    {
+                        "id": subset_task,
+                        "complexity": "medium",
+                        "unforecastable": null,
+                        "forecast": {}
+                    },
+                    {
+                        "id": archived_dep,
+                        "complexity": "medium",
+                        "unforecastable": "archived",
+                        "forecast": {}
+                    },
+                ]),
+            );
+            // Snapshot A: adjusted subset present, no baseline subset.
+            // Observed subset drain = 2h <= p50 (4h) and <= p90 (8h) => 1.0, 1.0.
+            store(
+                at,
+                json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "schedulable_subset": {
+                        "tasks": 1, "of": 2,
+                        "time_to_drain_hours": {"p50": 4.0, "p90": 8.0},
+                        "tokens": {"p50": 0.0, "p90": 1_000_000.0},
+                        "usd": {"p50": 0.5, "p90": 2.0},
+                    },
+                }),
+                json!([
+                    {
+                        "id": subset_task,
+                        "complexity": "medium",
+                        "unforecastable": null,
+                        "forecast": {}
+                    },
+                    {
+                        "id": someday_dep,
+                        "complexity": "medium",
+                        "unforecastable": "someday",
+                        "forecast": {}
+                    },
+                ]),
+            );
+
+            let body = forecast(&fixture);
+            let calibration = &body["calibration"];
+            let level = &calibration["forecast_level"];
+            assert_eq!(level["adjusted"]["time_to_drain_hours"]["n"], 0);
+            assert_eq!(
+                level["pre_regression_baseline"]["time_to_drain_hours"]["n"],
+                0
+            );
+            assert_eq!(
+                level["schedulable_subset"]["time_to_drain_hours"],
+                json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0}),
+                "baseline subset must not fill adjusted subset: {level}"
+            );
+            assert_eq!(
+                level["pre_regression_baseline_schedulable_subset"]["time_to_drain_hours"],
+                json!({"n": 1, "under_p50": 0.0, "under_p90": 0.0}),
+                "{level}"
+            );
+            assert_eq!(level["subset_settled"], 2);
+            assert_eq!(level["subset_not_drained"], 0);
+            assert_eq!(level["settled"], 2);
+            assert_eq!(level["not_drained"], 2);
+
+            let rows = calibration["forecasts"].as_array().unwrap();
+            let row_a = &rows[0];
+            assert_eq!(row_a["scorable_series"], json!(["schedulable_subset"]));
+            assert_eq!(row_a["scored_subset"], true);
+            assert_eq!(row_a["scored_whole"], true);
+            assert_eq!(row_a["actual"]["drained"], false);
+            assert!(row_a["actual"]["time_to_drain_hours"].is_null());
+            assert_eq!(row_a["subset_actual"]["drained"], true);
+            assert_eq!(row_a["subset_actual"]["time_to_drain_hours"], 2.0);
+            assert_eq!(row_a["subset_actual"]["tasks"], 1);
+            assert_eq!(row_a["subset_actual"]["of"], 2);
+            assert_eq!(
+                row_a["residual"]["schedulable_subset_time_to_drain_hours"],
+                json!(-0.693)
+            );
+            let row_b = &rows[1];
+            assert_eq!(
+                row_b["scorable_series"],
+                json!(["pre_regression_baseline_schedulable_subset"])
+            );
+            assert_eq!(row_b["scored_subset"], true);
+            assert_eq!(row_b["actual"]["drained"], false);
+            assert_eq!(row_b["subset_actual"]["drained"], true);
+            assert_eq!(row_b["subset_actual"]["time_to_drain_hours"], 3.0);
+            assert!(
+                row_b["residual"]["schedulable_subset_time_to_drain_hours"].is_null(),
+                "adjusted residual must not borrow baseline: {row_b}"
+            );
+            let row_c = &rows[2];
+            assert_eq!(row_c["scorable_series"], json!([]));
+            assert_eq!(row_c["scored_subset"], false);
+            assert_eq!(row_c["unscorable_reason"], "no_schedulable_quantiles");
+        },
+    );
+}
+
+#[test]
+fn unscorable_snapshots_expose_count_and_reason_without_awaiting_settlement() {
+    isolated(
+        "backlog_outcomes::unscorable_snapshots_expose_count_and_reason_without_awaiting_settlement",
+        || {
+            let fixture = Fixture::new();
+            let version = forecast(&fixture)["model_version"].as_u64().unwrap() as u32;
+            let now = Utc::now();
+            let unknown = json!({"p50": null, "p90": null});
+            let store = |when, result: Value, tasks: Value| {
+                assert!(
+                    record_backlog_forecast(
+                        fixture.runtime.stored(),
+                        StoredBacklogForecast {
+                            workspace_id: String::new(),
+                            forecast_at: when,
+                            model_version: version,
+                            inputs_json: "{}".into(),
+                            result_json: result.to_string(),
+                            tasks_json: tasks.to_string(),
+                        },
+                        Duration::minutes(1),
+                    )
+                    .unwrap()
+                );
+            };
+            // Store oldest first so the hourly throttle admits each snapshot.
+            store(
+                now - Duration::days(2),
+                json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "unavailable": {"simulation_cut": true},
+                }),
+                json!([
+                    {
+                        "id": "ORB-99998",
+                        "complexity": "medium",
+                        "unforecastable": null,
+                        "forecast": {}
+                    },
+                ]),
+            );
+            store(
+                now - Duration::days(1),
+                json!({
+                    "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    "schedulable_subset": {
+                        "tasks": 0, "of": 1,
+                        "time_to_drain_hours": unknown, "tokens": unknown, "usd": unknown,
+                    },
+                }),
+                json!([
+                    {
+                        "id": "ORB-99999",
+                        "complexity": "medium",
+                        "unforecastable": "someday",
+                        "forecast": {}
+                    },
+                ]),
+            );
+
+            let body = forecast(&fixture);
+            let calibration = &body["calibration"];
+            assert_eq!(calibration["unscorable_forecasts"], 2, "{calibration}");
+            assert_eq!(
+                calibration["unscorable_reasons"],
+                json!({"all_tasks_unforecastable": 1, "simulation_cut": 1}),
+                "{calibration}"
+            );
+            let level = &calibration["forecast_level"];
+            assert_eq!(level["unscorable_forecasts"], 2);
+            assert_eq!(
+                level["unscorable_reasons"],
+                calibration["unscorable_reasons"]
+            );
+            assert_eq!(calibration["mature_forecasts"], 0);
+            let rows = calibration["forecasts"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["unscorable_reason"], "all_tasks_unforecastable");
+            assert_eq!(rows[1]["unscorable_reason"], "simulation_cut");
+            for row in rows {
+                assert_eq!(row["scorable_series"], json!([]), "{row}");
+                assert_eq!(row["provisional"], false, "{row}");
+                assert!(row["observation_cutoff"].is_null(), "{row}");
+                assert_eq!(row["settled"], false, "{row}");
+                assert_eq!(row["scored_whole"], false, "{row}");
+                assert_eq!(row["scored_subset"], false, "{row}");
+            }
+        },
+    );
+}

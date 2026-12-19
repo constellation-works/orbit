@@ -80,10 +80,11 @@ pub(super) const ATTEMPT_USAGE_VERSION: u32 = 10;
 
 const TOTALS: [&str; 3] = ["time_to_drain_hours", "tokens", "usd"];
 
-/// The whole-forecast series calibration scores, and what each measures.
-/// The baseline series can mature from snapshots whose adjusted totals were
-/// withheld, so forecast accuracy stays measurable while they are.
-const FORECAST_SERIES: [(&str, &str); 2] = [
+/// The forecast series calibration scores, and what each measures.
+/// The baseline and subset series can mature from snapshots whose whole
+/// adjusted totals were withheld, so forecast accuracy stays measurable
+/// whenever a drain figure was shown.
+const FORECAST_SERIES: [(&str, &str); 4] = [
     (
         "adjusted",
         "regression-adjusted drain hours, tokens and USD; a snapshot that withheld them is unscored here",
@@ -91,6 +92,14 @@ const FORECAST_SERIES: [(&str, &str); 2] = [
     (
         "pre_regression_baseline",
         "drain hours, tokens and USD without simulated regression follow-up, stored whenever adjusted totals are withheld; scored against the same observed outcome, filed fixes included",
+    ),
+    (
+        "schedulable_subset",
+        "regression-adjusted drain hours, tokens and USD over the schedulable subset alone when unforecastable tasks withheld full totals; scored against only those subset tasks and their filed regression fixes, settling at the 90-day cutoff",
+    ),
+    (
+        "pre_regression_baseline_schedulable_subset",
+        "drain hours, tokens and USD over the schedulable subset without simulated regression follow-up, stored when adjusted subset totals are withheld; scored against only those subset tasks and their filed regression fixes, without substituting for adjusted totals",
     ),
 ];
 
@@ -109,6 +118,8 @@ struct StoredTask {
     forecast: Value,
     #[serde(default)]
     drain_hold: Option<Value>,
+    #[serde(default)]
+    unforecastable: Option<String>,
 }
 
 /// One task's scored forecast: when it was taken, its complexity, and per
@@ -220,9 +231,17 @@ struct VersionHits {
     task_by_complexity: BTreeMap<String, [Hits; 3]>,
     adjusted_total: [Hits; 3],
     baseline_total: [Hits; 3],
-    /// Settled forecasts, and those of them that never drained.
+    subset_total: [Hits; 3],
+    baseline_subset_total: [Hits; 3],
+    /// Settled whole forecasts, and those of them that never drained.
     settled: u64,
     not_drained: u64,
+    /// Settled schedulable-subset forecasts, and those that never drained.
+    subset_settled: u64,
+    subset_not_drained: u64,
+    /// Stored snapshots carrying no scorable series at all, by reason.
+    unscorable_forecasts: u64,
+    unscorable_reasons: BTreeMap<&'static str, u64>,
     rework: [Hits; 4],
 }
 
@@ -283,10 +302,62 @@ impl VersionHits {
             "usd": adjusted["usd"],
             "adjusted": adjusted,
             "pre_regression_baseline": total_hits(&self.baseline_total),
+            "schedulable_subset": total_hits(&self.subset_total),
+            "pre_regression_baseline_schedulable_subset": total_hits(&self.baseline_subset_total),
             "series": FORECAST_SERIES.iter().map(|(key, scores)| json!({"key": key, "scores": scores})).collect::<Vec<_>>(),
             "settled": self.settled,
             "not_drained": self.not_drained,
+            "subset_settled": self.subset_settled,
+            "subset_not_drained": self.subset_not_drained,
+            "unscorable_forecasts": self.unscorable_forecasts,
+            "unscorable_reasons": self.unscorable_reasons,
         })
+    }
+}
+
+/// Pre-model-9 settlement state accumulated while walking a cohort's tasks.
+struct LegacyCohort {
+    excluded: Excluded,
+    pending: u64,
+    done: u64,
+    abandoned: u64,
+    last_done: Option<DateTime<Utc>>,
+    tokens_total: Option<f64>,
+    usd_total: Option<f64>,
+}
+
+impl LegacyCohort {
+    fn settle(&self, forecast_at: DateTime<Utc>) -> (bool, bool, bool, Option<Value>) {
+        let settled = self.pending == 0 && self.done + self.abandoned > 0;
+        let scored = settled && self.excluded.total() == 0;
+        let drained = self.abandoned == 0;
+        let actual = settled.then(|| {
+            let drain = self
+                .last_done
+                .filter(|_| drained)
+                .map(|at| round((at - forecast_at).num_seconds().max(0) as f64 / 3600.0));
+            json!({
+                "drained": drained,
+                "time_to_drain_hours": drain,
+                "tokens": self.tokens_total.map(round),
+                "usd": self.usd_total.map(round),
+            })
+        });
+        (settled, scored, drained, actual)
+    }
+}
+
+impl Default for LegacyCohort {
+    fn default() -> Self {
+        Self {
+            excluded: Excluded::default(),
+            pending: 0,
+            done: 0,
+            abandoned: 0,
+            last_done: None,
+            tokens_total: Some(0.0),
+            usd_total: Some(0.0),
+        }
     }
 }
 
@@ -361,24 +432,115 @@ fn round(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
+/// Whether `quantiles` carries both numeric p50 and p90 for at least one metric.
+fn carries_series(quantiles: &Value) -> bool {
+    TOTALS
+        .iter()
+        .any(|key| quantiles[*key]["p50"].is_number() && quantiles[*key]["p90"].is_number())
+}
+
+/// The subset tasks recorded without an `unforecastable` marker when they form
+/// a strict non-empty subset matching any stored subset counts.
+fn valid_subset_tasks<'a>(
+    stored_tasks: &'a [StoredTask],
+    result: &Value,
+) -> Option<Vec<&'a StoredTask>> {
+    let subset_tasks: Vec<&StoredTask> = stored_tasks
+        .iter()
+        .filter(|task| task.unforecastable.is_none())
+        .collect();
+    if subset_tasks.is_empty() || subset_tasks.len() >= stored_tasks.len() {
+        return None;
+    }
+    for meta in [
+        &result["schedulable_subset"],
+        &result["pre_regression_baseline"]["schedulable_subset"],
+    ] {
+        if !meta.is_object() {
+            continue;
+        }
+        if let Some(expected) = meta["tasks"].as_u64()
+            && expected != subset_tasks.len() as u64
+        {
+            return None;
+        }
+        if let Some(expected_of) = meta["of"].as_u64()
+            && expected_of != stored_tasks.len() as u64
+        {
+            return None;
+        }
+    }
+    Some(subset_tasks)
+}
+
 /// The series whose stored quantiles `result` carries for at least one metric.
-fn scorable_forecast_series(result: &Value) -> Vec<&'static str> {
-    let carries = |quantiles: &Value| {
-        TOTALS
-            .iter()
-            .any(|key| quantiles[*key]["p50"].is_number() && quantiles[*key]["p90"].is_number())
-    };
+/// Subset series require matching stored `unforecastable` markers so a subset
+/// is never scored against the wrong task cohort.
+fn scorable_forecast_series(result: &Value, has_valid_subset: bool) -> Vec<&'static str> {
     FORECAST_SERIES
         .iter()
         .map(|(key, _)| *key)
-        .filter(|key| {
-            if *key == "adjusted" {
-                carries(result)
-            } else {
-                carries(&result[*key])
+        .filter(|key| match *key {
+            "adjusted" => carries_series(result),
+            "pre_regression_baseline" => carries_series(&result["pre_regression_baseline"]),
+            "schedulable_subset" => {
+                has_valid_subset && carries_series(&result["schedulable_subset"])
             }
+            "pre_regression_baseline_schedulable_subset" => {
+                has_valid_subset
+                    && carries_series(&result["pre_regression_baseline"]["schedulable_subset"])
+            }
+            _ => false,
         })
         .collect()
+}
+
+fn subset_quantiles_json(value: &Value) -> Option<Value> {
+    value.is_object().then(|| {
+        json!({
+            "tasks": value["tasks"],
+            "of": value["of"],
+            "time_to_drain_hours": value["time_to_drain_hours"],
+            "tokens": value["tokens"],
+            "usd": value["usd"],
+        })
+    })
+}
+
+/// Why a stored snapshot carries no scorable series at all.
+fn unscorable_snapshot_reason(result: &Value, stored_tasks: &[StoredTask]) -> &'static str {
+    if result["unavailable"]["simulation_cut"] == true {
+        "simulation_cut"
+    } else if result["unavailable"]["arrival_conflict_unknown"] == true {
+        "arrival_conflict_unknown"
+    } else if stored_tasks.is_empty() || result["tasks"].as_u64() == Some(0) {
+        "no_tasks"
+    } else if stored_tasks.iter().all(|t| t.unforecastable.is_some())
+        || result["schedulable_subset"]["tasks"].as_u64() == Some(0)
+    {
+        "all_tasks_unforecastable"
+    } else if result["unavailable"]["regression_history_missing"] == true {
+        "regression_history_missing"
+    } else if result["unavailable"]["risk_unestimated"] == true {
+        "risk_unestimated"
+    } else if result["simulation_truncated"]
+        .as_u64()
+        .is_some_and(|n| n > 0)
+    {
+        "simulation_truncated"
+    } else if result["drain_probability"].as_f64() == Some(0.0)
+        || result["not_expected_to_drain"]
+            .as_f64()
+            .is_some_and(|n| n > 0.0)
+    {
+        "not_drained_within_horizon"
+    } else if stored_tasks.iter().any(|t| t.unforecastable.is_some())
+        || result["schedulable_subset"].is_object()
+    {
+        "no_schedulable_quantiles"
+    } else {
+        "no_quantiles_stored"
+    }
 }
 
 /// Score `stored` (newest first) against the tasks' current records, their
@@ -396,6 +558,7 @@ pub(super) fn score_backlog_forecasts(
     let mut versions: BTreeMap<u32, VersionHits> = BTreeMap::new();
     let mut all_excluded = Excluded::default();
     let mut forecasts = Vec::new();
+    let mut mature_forecasts = 0usize;
     // Task-level population: per (version, task), the first not-started
     // forecast that scores it.
     let mut task_scores: BTreeMap<(u32, String), TaskScore> = BTreeMap::new();
@@ -405,43 +568,76 @@ pub(super) fn score_backlog_forecasts(
         let stored_tasks: Vec<StoredTask> =
             serde_json::from_str(&forecast.tasks_json).unwrap_or_default();
         let result = stored_quantiles(&forecast.result_json);
-        let mut excluded = Excluded::default();
-        let mut pending = 0u64;
-        let mut done = 0u64;
-        let mut abandoned = 0u64;
+        let subset_tasks = valid_subset_tasks(&stored_tasks, &result);
+        let has_valid_subset = subset_tasks.is_some();
+        let scorable_series = scorable_forecast_series(&result, has_valid_subset);
+        let unscorable_reason = if scorable_series.is_empty() {
+            let reason = unscorable_snapshot_reason(&result, &stored_tasks);
+            hits.unscorable_forecasts += 1;
+            *hits.unscorable_reasons.entry(reason).or_default() += 1;
+            Some(reason)
+        } else {
+            None
+        };
+        let mut whole_cohort = LegacyCohort::default();
+        let mut subset_cohort = LegacyCohort::default();
         let samples_abandoned = forecast.model_version >= ABANDONED_OUTCOME_VERSION;
         let attempt_usage = forecast.model_version >= ATTEMPT_USAGE_VERSION;
-        let mut last_done: Option<DateTime<Utc>> = None;
-        let mut tokens_total = Some(0.0);
-        let mut usd_total = Some(0.0);
         // Each scored task's `ln(actual / p50)` per metric, for the residual
         // series; the same actuals and quantiles the hit rates read.
         let mut task_residuals: [Vec<f64>; 3] = Default::default();
         for stored_task in &stored_tasks {
+            let in_subset = has_valid_subset && stored_task.unforecastable.is_none();
             let Some(task) = tasks.get(&stored_task.id) else {
-                excluded.missing += 1;
+                whole_cohort.excluded.missing += 1;
+                if in_subset {
+                    subset_cohort.excluded.missing += 1;
+                }
                 continue;
             };
             let ended_unfinished =
                 matches!(task.status, TaskStatus::Rejected | TaskStatus::Archived);
             if ended_unfinished && !samples_abandoned {
-                excluded.rejected += 1;
+                whole_cohort.excluded.rejected += 1;
+                if in_subset {
+                    subset_cohort.excluded.rejected += 1;
+                }
                 continue;
             }
             if complexity_bucket(task.complexity.map(|c| c.as_str())) != stored_task.complexity {
-                excluded.rescoped += 1;
+                whole_cohort.excluded.rescoped += 1;
+                if in_subset {
+                    subset_cohort.excluded.rescoped += 1;
+                }
                 continue;
             }
             if ended_unfinished {
                 // What it spent before ending counts; it never delivered,
                 // so its own hours are not scored.
-                abandoned += 1;
+                whole_cohort.abandoned += 1;
                 let used = super::forecast_usage(
                     runs.get(&stored_task.id).map_or(&[][..], Vec::as_slice),
                     Some(forecast.forecast_at),
                 );
-                tokens_total = tokens_total.zip(used.tokens).map(|(sum, one)| sum + one);
-                usd_total = usd_total.zip(used.usd).map(|(sum, one)| sum + one);
+                whole_cohort.tokens_total = whole_cohort
+                    .tokens_total
+                    .zip(used.tokens)
+                    .map(|(sum, one)| sum + one);
+                whole_cohort.usd_total = whole_cohort
+                    .usd_total
+                    .zip(used.usd)
+                    .map(|(sum, one)| sum + one);
+                if in_subset {
+                    subset_cohort.abandoned += 1;
+                    subset_cohort.tokens_total = subset_cohort
+                        .tokens_total
+                        .zip(used.tokens)
+                        .map(|(sum, one)| sum + one);
+                    subset_cohort.usd_total = subset_cohort
+                        .usd_total
+                        .zip(used.usd)
+                        .map(|(sum, one)| sum + one);
+                }
                 continue;
             }
             if task.status != TaskStatus::Done
@@ -450,24 +646,51 @@ pub(super) fn score_backlog_forecasts(
                         .get(&stored_task.id)
                         .is_some_and(|at| *at <= forecast.forecast_at + Duration::days(90)))
             {
-                pending += 1;
+                whole_cohort.pending += 1;
+                if in_subset {
+                    subset_cohort.pending += 1;
+                }
                 continue;
             }
             let task_runs = runs.get(&stored_task.id).map_or(&[][..], Vec::as_slice);
             let used = super::forecast_usage(task_runs, Some(forecast.forecast_at));
             let finished = done_at.get(&stored_task.id).copied().or(used.last_end);
-            last_done = last_done.max(finished);
+            whole_cohort.last_done = whole_cohort.last_done.max(finished);
+            if in_subset {
+                subset_cohort.last_done = subset_cohort.last_done.max(finished);
+            }
             if used.invocations == 0 {
-                excluded
-                    .no_delivery
-                    .record(task, loaded.completion_routes.get(&stored_task.id));
-                tokens_total = None;
-                usd_total = None;
+                let route = loaded.completion_routes.get(&stored_task.id);
+                whole_cohort.excluded.no_delivery.record(task, route);
+                whole_cohort.tokens_total = None;
+                whole_cohort.usd_total = None;
+                if in_subset {
+                    subset_cohort.excluded.no_delivery.record(task, route);
+                    subset_cohort.tokens_total = None;
+                    subset_cohort.usd_total = None;
+                }
                 continue;
             }
-            done += 1;
-            tokens_total = tokens_total.zip(used.tokens).map(|(sum, one)| sum + one);
-            usd_total = usd_total.zip(used.usd).map(|(sum, one)| sum + one);
+            whole_cohort.done += 1;
+            whole_cohort.tokens_total = whole_cohort
+                .tokens_total
+                .zip(used.tokens)
+                .map(|(sum, one)| sum + one);
+            whole_cohort.usd_total = whole_cohort
+                .usd_total
+                .zip(used.usd)
+                .map(|(sum, one)| sum + one);
+            if in_subset {
+                subset_cohort.done += 1;
+                subset_cohort.tokens_total = subset_cohort
+                    .tokens_total
+                    .zip(used.tokens)
+                    .map(|(sum, one)| sum + one);
+                subset_cohort.usd_total = subset_cohort
+                    .usd_total
+                    .zip(used.usd)
+                    .map(|(sum, one)| sum + one);
+            }
             let (hours, hours_key) = if attempt_usage {
                 let work = attempt_work_hours(
                     task_runs,
@@ -508,26 +731,38 @@ pub(super) fn score_backlog_forecasts(
                 );
             }
         }
-        let mut settled = pending == 0 && done + abandoned > 0;
-        let mut whole = settled && excluded.total() == 0;
-        let mut drained = abandoned == 0;
-        let mut actual = settled.then(|| {
-            let drain = last_done
-                .filter(|_| drained)
-                .map(|at| round((at - forecast.forecast_at).num_seconds().max(0) as f64 / 3600.0));
-            json!({
-                "drained": drained,
-                "time_to_drain_hours": drain,
-                "tokens": tokens_total.map(round),
-                "usd": usd_total.map(round),
-            })
-        });
         let cutoff = forecast.forecast_at + Duration::days(90);
-        let provisional = forecast.model_version >= 9 && now < cutoff;
-        if forecast.model_version >= 9 {
+        let is_unscorable = unscorable_reason.is_some();
+        let has_observation_cutoff = forecast.model_version >= 9 && !is_unscorable;
+        let provisional = has_observation_cutoff && now < cutoff;
+        if has_observation_cutoff && now >= cutoff {
+            mature_forecasts += 1;
+        }
+        let all_initial_ids: BTreeSet<&str> =
+            stored_tasks.iter().map(|task| task.id.as_str()).collect();
+        let (mut settled, mut whole, mut drained, mut actual) =
+            whole_cohort.settle(forecast.forecast_at);
+        let (mut scored_subset, mut subset_drained, mut subset_actual) = if has_valid_subset {
+            let (_, scored, drained, actual) = subset_cohort.settle(forecast.forecast_at);
+            (scored, drained, actual)
+        } else {
+            (false, false, None)
+        };
+        if is_unscorable {
+            settled = false;
+            whole = false;
+            drained = false;
+            actual = None;
+            scored_subset = false;
+            subset_drained = false;
+            subset_actual = None;
+        } else if forecast.model_version >= 9 {
             settled = !provisional;
-            whole = settled && excluded.total() == 0 && !stored_tasks.is_empty();
-            actual = settled.then(|| rework_actuals(forecast, &stored_tasks, tasks, done_at, runs));
+            whole = settled && whole_cohort.excluded.total() == 0 && !stored_tasks.is_empty();
+            let all_refs: Vec<&StoredTask> = stored_tasks.iter().collect();
+            actual = settled.then(|| {
+                rework_actuals(forecast, &all_refs, &all_initial_ids, tasks, done_at, runs)
+            });
             drained = actual
                 .as_ref()
                 .is_some_and(|value| value["drained"] == true);
@@ -541,10 +776,39 @@ pub(super) fn score_backlog_forecasts(
                     }
                 }
             }
+            if let Some(subset_refs) = &subset_tasks {
+                let subset_settled = !provisional;
+                scored_subset = subset_settled && subset_cohort.excluded.total() == 0;
+                subset_actual = subset_settled.then(|| {
+                    let mut value = rework_actuals(
+                        forecast,
+                        subset_refs,
+                        &all_initial_ids,
+                        tasks,
+                        done_at,
+                        runs,
+                    );
+                    value["tasks"] = json!(subset_refs.len());
+                    value["of"] = json!(stored_tasks.len());
+                    value
+                });
+                subset_drained = subset_actual
+                    .as_ref()
+                    .is_some_and(|value| value["drained"] == true);
+            }
+        } else if let Some(subset_refs) = &subset_tasks
+            && let Some(value) = subset_actual.as_mut()
+        {
+            value["tasks"] = json!(subset_refs.len());
+            value["of"] = json!(stored_tasks.len());
         }
         if whole {
             hits.settled += 1;
             hits.not_drained += u64::from(!drained);
+        }
+        if scored_subset {
+            hits.subset_settled += 1;
+            hits.subset_not_drained += u64::from(!subset_drained);
         }
         let mut drain_residual = None;
         if whole && let Some(actual) = &actual {
@@ -560,13 +824,34 @@ pub(super) fn score_backlog_forecasts(
                 }
             }
         }
+        let mut subset_drain_residual = None;
+        if scored_subset && let Some(actual) = &subset_actual {
+            for (index, key) in TOTALS.iter().enumerate() {
+                if let Some(value) = actual[*key].as_f64() {
+                    hits.subset_total[index].add(value, &result["schedulable_subset"][*key]);
+                    // Score the baseline subset independently, without
+                    // substituting baseline values for adjusted ones.
+                    hits.baseline_subset_total[index].add(
+                        value,
+                        &result["pre_regression_baseline"]["schedulable_subset"][*key],
+                    );
+                    if index == 0 {
+                        subset_drain_residual =
+                            log_residual(value, &result["schedulable_subset"][*key]);
+                    }
+                }
+            }
+        }
         let [hours_residuals, tokens_residuals, usd_residuals] = &mut task_residuals;
         let residual = json!({
             "hours": {"n": hours_residuals.len(), "median": median_residual(hours_residuals)},
             "tokens": {"n": tokens_residuals.len(), "median": median_residual(tokens_residuals)},
             "usd": {"n": usd_residuals.len(), "median": median_residual(usd_residuals)},
             "time_to_drain_hours": drain_residual.map(|value| (value * 1000.0).round() / 1000.0),
+            "schedulable_subset_time_to_drain_hours": subset_drain_residual
+                .map(|value| (value * 1000.0).round() / 1000.0),
         });
+        let excluded = &whole_cohort.excluded;
         all_excluded.rejected += excluded.rejected;
         all_excluded.rescoped += excluded.rescoped;
         all_excluded.missing += excluded.missing;
@@ -575,14 +860,15 @@ pub(super) fn score_backlog_forecasts(
             "forecast_at": forecast.forecast_at.to_rfc3339(),
             "model_version": forecast.model_version,
             "tasks": stored_tasks.len(),
-            "done": done,
-            "pending": pending,
-            "abandoned": abandoned,
+            "done": whole_cohort.done,
+            "pending": whole_cohort.pending,
+            "abandoned": whole_cohort.abandoned,
             "excluded": excluded.to_json(),
             "settled": settled,
             "provisional": provisional,
-            "observation_cutoff": (forecast.model_version >= 9).then(|| cutoff.to_rfc3339()),
+            "observation_cutoff": has_observation_cutoff.then(|| cutoff.to_rfc3339()),
             "scored_whole": whole,
+            "scored_subset": scored_subset,
             "forecast": {
                 "time_to_drain_hours": result["time_to_drain_hours"],
                 "tokens": result["tokens"],
@@ -593,8 +879,14 @@ pub(super) fn score_backlog_forecasts(
                 "tokens": baseline["tokens"],
                 "usd": baseline["usd"],
             })),
-            "scorable_series": scorable_forecast_series(&result),
+            "schedulable_subset": subset_quantiles_json(&result["schedulable_subset"]),
+            "pre_regression_baseline_schedulable_subset": subset_quantiles_json(
+                &result["pre_regression_baseline"]["schedulable_subset"],
+            ),
+            "scorable_series": scorable_series,
+            "unscorable_reason": unscorable_reason,
             "actual": actual,
+            "subset_actual": subset_actual,
             "residual": residual,
         }));
     }
@@ -624,7 +916,9 @@ pub(super) fn score_backlog_forecasts(
     json!({
         "model_version": current_version,
         "horizon_days": 90,
-        "mature_forecasts": stored.iter().filter(|row| row.model_version >= 9 && row.forecast_at + Duration::days(90) <= now).count(),
+        "mature_forecasts": mature_forecasts,
+        "unscorable_forecasts": current.unscorable_forecasts,
+        "unscorable_reasons": current.unscorable_reasons,
         "forecasts": forecasts,
         "task_hours_measure": task_hours_measure(current_version),
         "task_population": TASK_POPULATION,
@@ -681,13 +975,13 @@ fn repaired_in_measured_origin(
 /// original queue went empty. Initial fixes are never charged twice.
 fn rework_actuals(
     forecast: &StoredBacklogForecast,
-    initial: &[StoredTask],
+    initial: &[&StoredTask],
+    all_initial_ids: &BTreeSet<&str>,
     tasks: &HashMap<String, Task>,
     done_at: &HashMap<String, DateTime<Utc>>,
     runs: &HashMap<String, Vec<ForecastRun>>,
 ) -> Value {
     let cutoff = forecast.forecast_at + Duration::days(90);
-    let ids: BTreeSet<&str> = initial.iter().map(|task| task.id.as_str()).collect();
     // Models before 19 omit drain_hold and retain their original population.
     let drain_ids: BTreeSet<&str> = initial
         .iter()
@@ -697,7 +991,7 @@ fn rework_actuals(
     let fixes: Vec<&Task> = tasks
         .values()
         .filter(|task| {
-            !ids.contains(task.id.as_str())
+            !all_initial_ids.contains(task.id.as_str())
                 && task.created_at >= forecast.forecast_at
                 && task.created_at <= cutoff
                 && task.relations.iter().any(|link| {
