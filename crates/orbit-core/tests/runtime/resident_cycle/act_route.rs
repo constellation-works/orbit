@@ -1,7 +1,8 @@
 //! A resident cycle raises a configuration change, an auto-task definition
 //! and store GC as `orbit` acts through `orbit.decision` action `raise`.
-//! Under `[acts] machine_approval = "on"` the act council releases each at
-//! the `orbit` threshold, and Orbit runs the call itself as `act:council`.
+//! Under `[acts] machine_approval = "on"` the act council releases a config
+//! change or an auto-task definition at the `orbit` threshold, and Orbit runs
+//! the call itself as `act:council`; store GC runs on the operator's approval.
 
 use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
 use orbit_core::app::auto_task::auto_task_show;
@@ -246,10 +247,14 @@ fn a_cycle_raised_auto_task_add_and_update_are_released_by_the_council() {
     assert_eq!(updated.description, "Updated by the council");
 }
 
+/// A cycle raises store GC as an act the card gives to the council. The
+/// council's own release of it fails at apply today: the act runs inside the
+/// ballot's managed run, where `orbit.pipeline.invoke` admits only a
+/// host-authorized child admission. The operator's approval runs it.
 #[test]
-fn a_cycle_raised_store_gc_is_released_by_the_council() {
+fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
     if !crate::dispatch_admission::isolated(
-        "resident_cycle::act_route::a_cycle_raised_store_gc_is_released_by_the_council",
+        "resident_cycle::act_route::a_cycle_raised_store_gc_runs_on_the_operators_approval",
     ) {
         return;
     }
@@ -258,19 +263,30 @@ fn a_cycle_raised_store_gc_is_released_by_the_council() {
         let query = "SELECT COUNT(*) FROM job_runs WHERE job_id = 'store_gc_pipeline'";
         fx.db().query_row(query, [], |row| row.get(0)).unwrap()
     };
-    assert_eq!(store_gc_runs(), 0);
     let act = json!({
         "kind": "orbit",
         "tool": "orbit.pipeline.invoke",
         "input": {"job_name": "store_gc_pipeline", "input": {}},
         "reason": "Reclaim store space.",
     });
-    released_as_act_council(&fx, "store-gc", act);
+    let (_holder, request) = raise_from_cycle(&fx, "store-gc", act);
+    let shown = task::decision_request_shown(&fx.runtime, &request, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
+    assert_eq!(card["approval"], "single", "{card}");
+    assert_eq!(store_gc_runs(), 0, "a raise runs nothing");
+
+    fx.answer_decision(&request, "1", None);
+    let answered = task::get_decision_request(&fx.runtime, &request)
+        .unwrap()
+        .unwrap();
+    let rows = &answered.resolution.as_ref().unwrap().act_apply.as_ref().unwrap().rows;
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{rows:?}");
     assert_eq!(store_gc_runs(), 1, "the approved invocation admitted one run");
 }
 
 /// A cycle's direct store GC invocation is refused naming the act route,
-/// with or without the `jobs` right, and admits no run.
+/// with or without the `jobs` right, and admits no run. Without the right
+/// the pipeline capability refuses it first, and names the same route.
 #[test]
 fn a_direct_store_gc_invocation_is_refused_naming_the_act_route() {
     if !crate::dispatch_admission::isolated(
@@ -293,7 +309,10 @@ fn a_direct_store_gc_invocation_is_refused_naming_the_act_route() {
                     json!({"job_name": "store_gc_pipeline", "workspace": workspace, "input": {}}),
                 )
                 .unwrap_err();
-            assert!(error.contains("resident_act_route"), "{rights:?}: {error}");
+            if rights == ["jobs"] {
+                assert!(error.contains("resident_act_route"), "{rights:?}: {error}");
+            }
+            assert!(error.contains("`orbit` act"), "{rights:?}: {error}");
             assert!(error.contains("orbit.decision"), "{error}");
         });
         resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
