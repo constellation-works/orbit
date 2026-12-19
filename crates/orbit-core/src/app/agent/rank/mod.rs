@@ -28,8 +28,9 @@ mod season;
 pub use self::compute::agent_rank;
 #[cfg(test)]
 pub(crate) use self::compute::agent_rank_calibration;
-#[cfg(feature = "test-support")]
-pub use self::compute::rank;
 pub use self::query::RankQuery;
 pub use self::season::RankSeasons;
 pub(super) use self::season::agent_rank_seasons;
+
+#[cfg(feature = "test-support")]
+pub use self::compute::rank;

@@ -67,7 +67,7 @@ Names lists, in declared order, every app an app or frame module names in produc
 | `drain` | composing | `run` |
 | `notice` | composing | `task`, `automation` |
 | `resident` | composing | `task`, `run`, `automation`, `notice` |
-| `agent` | composing | `task`, `run`, `codebase` |
+| `agent` | composing | `task`, `codebase` |
 | `search` | composing | `task` |
 | `friction` | composing | `task`, `search` |
 | `experiment` | composing | `task`, `run`, `codebase`, `agent` |

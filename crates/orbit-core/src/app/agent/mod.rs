@@ -12,7 +12,7 @@
 //! The scan and the facts the dashboard slices from it (including the model
 //! ranking and its seasons) are read models: their [`Outcome`] is the model.
 //!
-//! Tier: composing. Names: task, run, codebase.
+//! Tier: composing. Names: task, codebase.
 
 mod api;
 mod attribution;
