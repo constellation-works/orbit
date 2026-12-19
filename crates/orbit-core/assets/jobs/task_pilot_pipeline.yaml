@@ -53,9 +53,15 @@
 # offline. The inspection checkout is a full-ancestry copy fetched with lazy
 # fetching disabled, so an object missing in the source (such as an unread
 # blob) fails that copy as a retryable inspection error even with a reachable
-# promisor, until a direct read in the source hydrates it. Each read-only pilot
-# receives at most five tasks and runs in an invocation-owned checkout at that
-# pinned revision.
+# promisor, until a direct read in the source hydrates it. The source must
+# already contain every ancestor of the pinned revision. When that history
+# cannot be materialized, inspection refuses to start the provider. The
+# refusal names the missing history and tells the operator to retry from a
+# complete source that contains the full history of the pin. A fetch that
+# exits 0 is not enough: Git can reject a shallow root, leave the tip checked
+# out and clean, and still be unable to traverse the pin's parents. Each
+# read-only pilot receives at most five tasks and runs in an invocation-owned
+# checkout at that pinned revision.
 # Prepare resolves an omitted base branch through the owning workspace's
 # `workflow.base_branch`; a non-empty run input remains an explicit override.
 # Any successful partition reaches apply even if another agent failed.
