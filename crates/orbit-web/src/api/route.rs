@@ -35,7 +35,7 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         // check, and what came through them since start. Read-only.
         .route("/remote-access", get(remote_access::remote_access))
         .route("/dashboard/chrome", get(dashboard_chrome::dashboard_chrome))
-        // Settings › Hosts [ORB-14451]: the serving host's host file, through
+        // Observe › Fleet [ORB-14451]: the serving host's host file, through
         // the same operations as `orbit host`.
         .route("/hosts", get(host::list_hosts).post(host::add_host))
         .route(
