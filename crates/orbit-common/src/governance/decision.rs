@@ -9,10 +9,11 @@
 //! tool-only operations inactive, so no agent session can answer a request
 //! through the public tool surface. Resident cycles reach triage answers, and
 //! act council members their ballots, through their broker. The bare CLI
-//! applies the answer in core as the human writer. Submitting is a registered channel's: `orbit.decision.submit`
-//! is a governed operation whose handler verifies the channel binding and
-//! the per-request token in core before applying through the same human
-//! funnel; agent sessions and unregistered callers are refused. The digest
+//! applies the answer in core as the human writer. Submitting is a
+//! registered channel's: `orbit.decision.submit` is a governed operation
+//! whose handler verifies the channel binding and the per-request token in
+//! core before applying through the same human funnel; agent sessions and
+//! unregistered callers are refused. The digest
 //! is the same channel's raising call: `orbit.decision.digest` is governed
 //! the same way, raises the approval requests proposed and review tasks
 //! are missing, and returns them beside the requests nearing expiry.

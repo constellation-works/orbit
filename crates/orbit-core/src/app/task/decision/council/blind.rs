@@ -127,7 +127,10 @@ fn names_identity(field: &str) -> bool {
 /// Refuse `seat_identity_in_text` when any `(field, text)` a member wrote
 /// names a configured crew, its model or provider, or a known provider. The
 /// diagnostic names the field.
-pub(super) fn refuse_identity_in_text(rt: &Host, fields: &[(&str, &str)]) -> Result<(), OrbitError> {
+pub(super) fn refuse_identity_in_text(
+    rt: &Host,
+    fields: &[(&str, &str)],
+) -> Result<(), OrbitError> {
     let config = rt.admission_crew_settings();
     let normalize = |name: &str| name.trim().to_lowercase();
     let configured = config

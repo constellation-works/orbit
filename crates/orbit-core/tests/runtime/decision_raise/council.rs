@@ -33,7 +33,8 @@ use super::Fixture;
 use super::script_act::{install_worker, only_row, settled};
 
 /// The shipped member activity, as the binary embeds it.
-pub(crate) const MEMBER_ACTIVITY: &str = include_str!("../../../assets/activities/act_council_member.yaml");
+pub(crate) const MEMBER_ACTIVITY: &str =
+    include_str!("../../../assets/activities/act_council_member.yaml");
 
 /// The crews of the fixture host: the raiser's (`sol`, the `codex` family)
 /// and three of other families.
