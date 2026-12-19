@@ -17,8 +17,18 @@
 
 import {
   el, syncNodes, fetchJson, requestPanel, panelCanRender, getWorkspaceRevision,
-  onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime,
+  onWorkspaceChange, pinnedInfoHint, renderPanelPlaceholder, isAggregateView, formatDateTime,
 } from './common.js';
+
+const RESOURCES_BLURB = "What one delivery costs on this host, minute by minute since the drain admitted it: the curves admission forecasts with. Each minute averages the deliveries still running then, so the tail reflects only long runs.";
+
+function ensureResourcesHint() {
+  const title = document.getElementById("resources-title");
+  if (!title || document.getElementById("resources-info-hint")) return;
+  const hint = pinnedInfoHint(RESOURCES_BLURB, { id: "resources-info-text", label: "About resource profiles" });
+  hint.id = "resources-info-hint";
+  title.appendChild(hint);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -268,6 +278,7 @@ function emptySection() {
 }
 
 function profileSection() {
+  ensureResourcesHint();
   const classes = workClasses(lastPayload.profiles || []);
   const workClass = selectedClass(classes);
   view.workClass = workClass;
@@ -288,7 +299,6 @@ function profileSection() {
       historyPicker(),
       unitPicker(),
     ]),
-    el("p", { class: "mx-blurb", text: "What one delivery costs on this host, minute by minute since the drain admitted it: the curves admission forecasts with. Each minute averages the deliveries still running then, so the tail reflects only long runs." }),
     seriesCards(all, hidden, workClass, u),
     charts(visible, u),
     profileTable(all, u),
@@ -554,14 +564,18 @@ function charts(visible, u) {
   if (view.hover != null && view.hover <= maxMinute) queueMicrotask(() => show(view.hover));
 
   const min = lastPayload.min_profile_deliveries;
-  const notes = el("div", { class: "mx-notes rp-notes" }, [
-    el("span", { class: "mx-note-hollow" }, [el("span", { class: "mx-pt-key", "aria-hidden": "true" }), `dimmed, hollow end = sparse: fewer than ${min} deliveries, so admission falls back to a wider profile`]),
-    el("span", { text: "each line ends at its horizon, where fewer than 1 in 10 deliveries still run" }),
+  const chartNotes = [
+    `dimmed, hollow end = sparse: fewer than ${min} deliveries, so admission falls back to a wider profile`,
+    "each line ends at its horizon, where fewer than 1 in 10 deliveries still run",
     visible.some((series) => series.capped)
-      ? el("span", { text: `a line that reaches ${lastPayload.horizon_cap_minutes} minutes ends at that cap with 1 in 10 or more deliveries still running; later minutes are not drawn` })
+      ? `a line that reaches ${lastPayload.horizon_cap_minutes} minutes ends at that cap with 1 in 10 or more deliveries still running; later minutes are not drawn`
       : null,
-    u.pct ? el("span", { text: "dashed rule = admit threshold, which bounds the whole host's forecast, not one delivery" }) : null,
+    u.pct ? "dashed rule = admit threshold, which bounds the whole host's forecast, not one delivery" : null,
+  ].filter(Boolean);
+  const notes = el("div", { class: "mx-notes rp-notes" }, [
+    el("span", { class: "mx-note-hollow" }, [el("span", { class: "mx-pt-key", "aria-hidden": "true" }), "hollow end = sparse"]),
     el("span", { text: "x = minutes since admission" }),
+    pinnedInfoHint(chartNotes.join("\n"), { id: "resources-chart-notes-text", label: "About resource profile charts" }),
   ]);
   return el("div", { class: "rp-charts" }, [frame, notes]);
 }

@@ -7,10 +7,6 @@
 #leases-panel > .body, #lease-landings-panel > .body {
   padding: var(--space-12); background: var(--bg); display: flex; flex-direction: column; gap: var(--space-10); min-width: 0;
 }
-.leases-explainer {
-  margin: 0; padding: var(--space-10) var(--space-16); border-bottom: 1px solid var(--hair);
-  color: var(--fg-dim); font-size: var(--text-sm); background: var(--bg);
-}
 .lease-summary { margin: 0; color: var(--fg-dim); font-size: var(--text-sm); }
 .lease-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); table-layout: fixed; }
 .lease-table th {
