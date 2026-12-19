@@ -216,10 +216,12 @@ Anything else is refused as `resident_claim_live` or
 
 ### Acts
 
-A resident does not change configuration, define auto-tasks or run store GC
-itself. A direct `orbit.config.set`, `orbit.auto_task` action `add` or
-`update`, or `store_gc_pipeline` invocation is refused as
-`resident_act_route`. Raise it as an `orbit` act instead.
+A resident does not change configuration or define auto-tasks itself. On the
+live home-broker route, an explicit workspace outside the mandate is refused as
+`resident_scope_refused`; a covered or omitted workspace selector reaches the
+act route and is refused as `resident_act_route`. Store GC is separate: a
+direct `store_gc_pipeline` invocation is refused as `resident_act_route`. Raise
+the requested operation as an `orbit` act instead.
 
 - Call `orbit.decision` action `raise` with the call as an act in the
   recommended option's `acts`. The raise needs no right.
