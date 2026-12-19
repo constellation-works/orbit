@@ -13,6 +13,13 @@ use crate::protocol::tool_input::{
     self, TOOL_INPUT_IDENTITY_KEYS, TOOL_INPUT_TRANSPORT_WRAPPER_KEYS,
 };
 
+/// The envelope resident consensus took on every tool call. Every operation
+/// refuses it before dispatch, one in warn mode included.
+const RETIRED_CONSENSUS_ENVELOPE: RetiredField = RetiredField::unknown_field(
+    "consensus",
+    "raise a call to approve as an `orbit` act with `orbit.decision` action `raise`",
+);
+
 /// One verb on one noun, declared once.
 ///
 /// `V` is the noun's verb enum. Keeping it typed (rather than a bare string)
@@ -239,6 +246,11 @@ impl<V: 'static> OperationSpec<V> {
             .find(|retired| object.contains_key(retired.name))
         {
             return Err(retired.refusal(self.tool_name));
+        }
+        if object.contains_key(RETIRED_CONSENSUS_ENVELOPE.name)
+            && self.is_undeclared_field(RETIRED_CONSENSUS_ENVELOPE.name)
+        {
+            return Err(RETIRED_CONSENSUS_ENVELOPE.refusal(self.tool_name));
         }
 
         // Warn mode: the tool entry reports these and the call proceeds.

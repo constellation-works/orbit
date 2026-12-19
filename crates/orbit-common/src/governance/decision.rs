@@ -199,6 +199,12 @@ const RAISE_RETIRED: &[RetiredField] = &[
     RetiredField::no_longer_accepts("tags", "raise the request without decision tags"),
 ];
 
+/// What an answer sends instead of the fields resident consensus took.
+const ANSWER_RETIRED: &[RetiredField] = &[
+    RetiredField::no_longer_accepts("term", "answer the request without a leader term"),
+    RetiredField::no_longer_accepts("add_tag", "answer the request without decision tags"),
+];
+
 const RAISE_PARAMS: &[ParamSpec] = &[
     both(
         "task_id",
@@ -289,7 +295,7 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     effect: Effect::Write,
     params: &[REQUEST_ID, ANSWER_PARAMS],
     at_least_one_of: &[],
-    retired_fields: &[],
+    retired_fields: ANSWER_RETIRED,
     unknown_fields: UnknownFields::Warn,
     additional_properties: true,
     mcp_scope: None,
