@@ -428,15 +428,19 @@ fn verify_gate_pre_merge(
                     gate.context
                 ));
             };
+            // A run that completed after the merge is no pre-merge proof;
+            // the close-skip check judges it, and GitHub stamps skipped
+            // close-event jobs with completedAt before startedAt.
+            if completed > merge.merged_at {
+                continue;
+            }
             if completed < started {
                 return GatePreMerge::Incomplete(format!(
                     "check '{}' has completedAt earlier than startedAt",
                     gate.context
                 ));
             }
-            if completed <= merge.merged_at {
-                pre_merge_runs.push((suite, run, completed));
-            }
+            pre_merge_runs.push((suite, run, completed));
         }
     }
 
@@ -803,10 +807,11 @@ fn authenticate_close_only_suite(
                 sibling.name
             )));
         };
+        // A skipped job's timestamps may come in either order; both must
+        // fall after the merge.
         if sibling.status.as_deref() != Some("COMPLETED")
             || sibling.conclusion.as_deref() != Some("SKIPPED")
-            || sib_start < ctx.merge.merged_at
-            || sib_done < sib_start
+            || sib_start.min(sib_done) < ctx.merge.merged_at
         {
             return Err(unproven(format!(
                 "post-merge check suite {suite_id} contains non-close-skip job '{}' ({})",

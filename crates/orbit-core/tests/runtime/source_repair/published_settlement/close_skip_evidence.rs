@@ -79,6 +79,34 @@ pub(super) fn scribe_1337_settles_once_across_authenticated_close_only_skips() {
     );
 }
 
+/// GitHub stamps skipped close-event jobs with completedAt before startedAt
+/// (scribe #1359); both after the merge, that is still close-only bookkeeping.
+pub(super) fn scribe_1359_settles_across_close_skips_stamped_completed_before_started() {
+    let fx = InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
+    fx.seed_1337_valid();
+    mutate_json(&fx.forge.graphql, |doc| {
+        let commit = commit_mut(doc);
+        for pointer in [
+            "/checkSuites/nodes/1/checkRuns/nodes/1",
+            "/statusCheckRollup/contexts/nodes/1",
+        ] {
+            let run = commit.pointer_mut(pointer).unwrap();
+            run["startedAt"] = json!("2026-12-18T06:37:27Z");
+            run["completedAt"] = json!("2026-12-18T06:37:17Z");
+        }
+    });
+
+    let settled = task::settle_externally_merged_tasks(&fx.runtime).unwrap();
+    assert_eq!(
+        settled.len(),
+        1,
+        "settled={settled:?} refusals={:?}",
+        fx.refusal_entries()
+    );
+    assert_eq!(settled[0].merge_commit, SCRIBE_1337_MERGE);
+    assert!(fx.refusal_entries().is_empty());
+}
+
 pub(super) fn scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps() {
     let fx = InterruptedFixture::setup(SCRIBE_1343_PR, SCRIBE_1343_MERGE, SCRIBE_1343_MERGED_AT);
     fx.seed_1343("SKIPPED", false);
@@ -250,6 +278,20 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
                 });
             }),
             &["incomplete or ambiguous", "macOS"],
+        ),
+        (
+            "pre-merge check run stamped completed before started",
+            Box::new(|fx| {
+                mutate_json(&fx.forge.graphql, |doc| {
+                    let run =
+                        &mut commit_mut(doc)["checkSuites"]["nodes"][0]["checkRuns"]["nodes"][1];
+                    run["startedAt"] = json!("2026-12-18T06:37:05Z");
+                });
+            }),
+            &[
+                "incomplete or ambiguous",
+                "completedAt earlier than startedAt",
+            ],
         ),
         (
             "straddling check run",
