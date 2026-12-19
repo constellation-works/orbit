@@ -1026,10 +1026,7 @@ fn a_retired_consensus_request_is_offered_by_no_queue() {
     )
     .unwrap()
     .value;
-    assert!(
-        !attention.to_string().contains(&request.id),
-        "{attention}"
-    );
+    assert!(!attention.to_string().contains(&request.id), "{attention}");
 }
 
 fn the_digest_raises_one_proposed_approval_per_proposed_task_idempotently() {

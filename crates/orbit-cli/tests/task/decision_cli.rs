@@ -1307,8 +1307,16 @@ fn resident_show_warns_for_retired_rights_and_leaves_them_out_of_effect() {
     let task_id = resident_mandate_fixture(&fixture);
     fixture
         .command(&[
-            "resident", "grant", &task_id, "--add", "merge", "--add", "config", "--add",
-            "auto_task", "--json",
+            "resident",
+            "grant",
+            &task_id,
+            "--add",
+            "merge",
+            "--add",
+            "config",
+            "--add",
+            "auto_task",
+            "--json",
         ])
         .env("ORBIT_OPERATOR", "1")
         .assert()
@@ -1321,7 +1329,10 @@ fn resident_show_warns_for_retired_rights_and_leaves_them_out_of_effect() {
         "{shown}"
     );
     let held = shown["authority"]["rights"].to_string();
-    assert!(held.contains("config") && held.contains("auto_task"), "{shown}");
+    assert!(
+        held.contains("config") && held.contains("auto_task"),
+        "{shown}"
+    );
     let warnings = shown["warnings"].as_array().expect("warnings");
     assert_eq!(warnings.len(), 2, "{shown}");
 
