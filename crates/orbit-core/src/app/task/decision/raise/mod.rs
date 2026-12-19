@@ -54,7 +54,7 @@ pub(crate) mod raise_checkpoint {
 pub use agent::{AgentDecisionRaise, AgentDecisionRaised, raise_agent_decision_request};
 pub(crate) use agent::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
-    decision_human_crew, normalize_decision_question,
+    decision_human_crew,
 };
 pub(super) use plugin::refresh_plugin_decision_states;
 pub(crate) use plugin::{has_open_plugin_decision, raise_plugin_decision};

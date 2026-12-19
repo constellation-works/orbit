@@ -58,7 +58,7 @@ pub(crate) use council::{
 };
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
-pub(crate) use listing::{DecisionWakeReads, decision_request_json, find_decision_request};
+pub(crate) use listing::{decision_request_json, find_decision_request};
 pub use listing::{
     decision_request_shown, get_decision_request, list_decision_requests,
     list_decision_requests_projected, open_decisions_json,
@@ -77,7 +77,7 @@ pub(crate) use query::{
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
-    decision_human_crew, normalize_decision_question,
+    decision_human_crew,
 };
 pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 

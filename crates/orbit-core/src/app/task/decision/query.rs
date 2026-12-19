@@ -6,7 +6,6 @@ use orbit_types::task::{
 };
 
 use crate::app::task;
-use crate::app::task::TaskResidentPort;
 use crate::runtime::Run;
 
 /// Where a decision read takes artifact manifests from (the manifest it has
