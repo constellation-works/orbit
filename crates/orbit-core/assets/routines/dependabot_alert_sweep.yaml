@@ -1,4 +1,4 @@
-# Disabled-by-default daily Dependabot vulnerability sweep [ORB-11124].
+# Disabled-by-default daily Dependabot vulnerability sweep.
 # The 03:25 local-time slot collides with none of the shipped routines' slots.
 # The job is also single-flight, and overlap is forbidden here.
 schemaVersion: 1

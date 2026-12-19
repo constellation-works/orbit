@@ -14,8 +14,7 @@
 # no cycle is live, one mandate per `resident_cycle_pipeline` run. A mandate
 # with no change, an unexpired heartbeat and no elapsed sweep starts nothing.
 #
-# Only this host evaluates the trigger (`owner_machine`). See
-# docs/design/resident-orchestrator/2_design.md.
+# Only this host evaluates the trigger (`owner_machine`).
 schemaVersion: 1
 name: __ORBIT_ROUTINE_NAME__
 description: >

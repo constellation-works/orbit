@@ -1,9 +1,8 @@
-# Default CI-failure sweep routine [ORB-11107]. Seeded into `.orbit/routines/`
-# on `orbit init` with the routine name resolved at seed time (see
-# `seed_default_routines`). It is evaluated by the clock of every host with an
-# owner checkout of this workspace. The versioned `enabled` switch is
-# deliberately false when seeded: turning on unattended CI-failure filing is an
-# explicit, reviewed, per-workspace decision.
+# Default CI-failure sweep routine. Seeded into `.orbit/routines/` on
+# `orbit init` with the routine name resolved at seed time. It is evaluated by
+# the clock of every host with an owner checkout of this workspace. The
+# versioned `enabled` switch is deliberately false when seeded: turning on
+# unattended CI-failure filing is an explicit, reviewed, per-workspace decision.
 #
 # This routine is a scheduling surface only. Discovery, filing, task-pilot, and
 # guarded admission live in the target job, so an operator-triggered run of
