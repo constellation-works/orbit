@@ -1005,8 +1005,9 @@ spec:
       reported here.
 
       Also hold promotion for a breaking change to a stable-tier crate, even
-      when no acceptance criterion mentions sign-off. This applies when the
-      task has the `stable-tier-breaking` tag or its description explicitly
+      when no acceptance criterion mentions sign-off, but only where the
+      workspace guide defines a stable-tier sign-off rule. This applies when
+      the task has the `stable-tier-breaking` tag or its description explicitly
       declares a breaking change to the stable tier. Treat a clear statement
       that the change is additive as an exclusion, and do not apply this hold
       to a crate identified as experimental or internal; the word "stable"
@@ -1014,22 +1015,21 @@ spec:
       conflicts with a clear additive or non-stable-tier description, do not
       hold on that tag alone. Check the task's comments for an operator-authored
       comment that explicitly approves this specific breaking change or grants
-      its owner sign-off. Confirm that the comment's `by` label identifies an
+      owner sign-off. Confirm the comment's `by` label identifies an
       operator or human author (for example, `operator`, `human`, or
       `human:<name>`); an agent, system, or task-pilot comment is not operator
       sign-off, and an operator comment that does not clearly approve this
       change is not enough. If no
       such sign-off comment exists, return a `utility_warnings` object with
-      `holds_promotion: true` naming `ARCHITECTURE.md`'s stable-tier breaking
-      change sign-off rule, citing the matching tag or description as evidence,
-      and asking an operator to record explicit owner sign-off before
-      promotion. This adds only a promotion hold; do not claim an agent can
-      record sign-off or change the existing operator promotion or resident
-      `promote_held` guards.
+      `holds_promotion: true` naming the guide's stable-tier sign-off rule and
+      its file, citing the matching tag or description as evidence, and asking
+      an operator to record explicit owner sign-off before promotion. This adds
+      only a promotion hold; do not claim an agent can record sign-off or change
+      operator promotion or resident `promote_held` guards.
     - **Unmeetable before handoff.** The implementer hands off before the
       PR exists, merges or runs CI, so a criterion cannot be met when it needs
-      one of these four shapes: (1) post-merge state, such as "agent-main CI
-      is green after it lands" or "the next scheduled run passes"; (2)
+      one of these four shapes: (1) post-merge state, such as "integration
+      branch CI is green after it lands" or "the next scheduled run passes"; (2)
       required PR checks, such as "required PR checks pass on the repair PR";
       (3) an operator act, such as a sign-off, approval or manual deploy (an
       owner or operator sign-off is the **Owner sign-off** hold above); (4)
@@ -1039,8 +1039,8 @@ spec:
       `utility_warnings` object with `holds_promotion: false` per such
       criterion: name the criterion number, quote the phrase, say which shape
       it is, and give the rewrite: move it to the reviewer or the pipeline, or
-      phrase it as the pre-handoff proxy (`make ci-guards`, the affected
-      tests, or the guide's pre-handoff checks). Do not report a criterion the
+      phrase it as the pre-handoff proxy (the guide's pre-handoff guard or
+      checks, the affected tests). Do not report a criterion the
       **Post-deploy** route types, manual dashboard QA the **Manual dashboard
       QA** rule treats as feasible, or a criterion that asks the implementer
       for a pre-handoff check only. For a task tagged `ci-failure-sweep`, the

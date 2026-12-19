@@ -19,14 +19,17 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 
 ### Stable-tier breaking changes hold promotion
 
-`ARCHITECTURE.md` requires owner sign-off for breaking changes to stable-tier
-crates. The pilot enforces that before implementation by returning a
-`utility_warnings` finding with `holds_promotion: true` when a task carries the
-`stable-tier-breaking` tag or its description explicitly declares a breaking
-change to the stable tier, even when its acceptance criteria omit sign-off.
-The finding cites the tag or description and names the stable-tier sign-off
-rule. A clear additive change and a change to an experimental or internal crate
-do not trigger this hold; the word "stable" alone is insufficient.
+A workspace's guide may require owner sign-off for breaking changes to
+stable-tier crates; Orbit's `ARCHITECTURE.md` does. Where the target
+workspace's guide defines such a rule, the pilot enforces it before
+implementation by returning a `utility_warnings` finding with
+`holds_promotion: true` when a task carries the `stable-tier-breaking` tag
+or its description explicitly declares a breaking change to the stable tier,
+even when its acceptance criteria omit sign-off. The finding cites the tag
+or description and names the guide's stable-tier sign-off rule and its file.
+A guide without such a rule gets no hold from this section. A clear additive
+change and a change to an experimental or internal crate do not trigger this
+hold; the word "stable" alone is insufficient.
 
 An existing operator-authored task comment that explicitly approves the
 specific change or grants its owner sign-off satisfies the requirement. The
