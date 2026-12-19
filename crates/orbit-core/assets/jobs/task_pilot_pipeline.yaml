@@ -47,12 +47,15 @@
 # any agent call; without one, it pins the local base branch, likewise
 # skipping the explicit base-branch refresh. On either skip-refresh route, a
 # locally present commit resolves without remote contact, but in a partial
-# clone Git may still lazily fetch objects that preparation or inspection
-# actually reads (such as an absent commit, pinned instruction blobs, or
-# inspection checkout files) from a configured promisor remote (including one
-# named other than `origin`), or fail offline. Each read-only pilot receives
-# at most five tasks and runs in an invocation-owned checkout at that pinned
-# revision.
+# clone Git may still lazily fetch objects that preparation actually reads
+# directly (such as an absent commit or pinned instruction blobs) from a
+# configured promisor remote (including one named other than `origin`), or fail
+# offline. The inspection checkout is a full-ancestry copy fetched with lazy
+# fetching disabled, so an object missing in the source (such as an unread
+# blob) fails that copy as a retryable inspection error even with a reachable
+# promisor, until a direct read in the source hydrates it. Each read-only pilot
+# receives at most five tasks and runs in an invocation-owned checkout at that
+# pinned revision.
 # Prepare resolves an omitted base branch through the owning workspace's
 # `workflow.base_branch`; a non-empty run input remains an explicit override.
 # Any successful partition reaches apply even if another agent failed.

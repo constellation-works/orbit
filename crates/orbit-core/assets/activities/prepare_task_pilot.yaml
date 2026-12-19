@@ -51,10 +51,14 @@ spec:
     branch, likewise skipping the explicit base-branch refresh. On either
     skip-refresh route, a locally present commit resolves without remote
     contact, but in a partial clone Git can still lazily fetch objects that
-    preparation or inspection actually reads (such as an absent commit,
-    pinned instruction blobs for fingerprinting, or inspection checkout files)
-    from a configured promisor remote (including one named other than
-    `origin`), or fail offline.
+    preparation actually reads directly (such as an absent commit or pinned
+    instruction blobs for fingerprinting) from a configured promisor remote
+    (including one named other than `origin`), or fail offline. Inspection
+    does not: its private checkout is a full-ancestry copy fetched from the
+    source with lazy fetching disabled, so an object still missing locally
+    (such as an unread blob) fails that copy as a retryable inspection error
+    even when the promisor is reachable. Reading those objects in the source
+    first hydrates them.
     This action never promotes or dispatches work. In automatic mode,
     `excluded` itemizes only a bounded sample of routine exclusions; the full
     breakdown is always available via `excluded_total` and

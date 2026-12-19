@@ -1,9 +1,10 @@
 //! Supplying a full `source_revision` or selecting a local base branch
 //! without `origin` skips the explicit base-branch refresh, but in a partial
-//! clone Git still lazily fetches objects that preparation or inspection
-//! actually reads from a configured promisor remote (including one named other
-//! than `origin`). A locally present commit resolves with zero fetches even
-//! when blobs it references are absent locally.
+//! clone Git still lazily fetches objects that preparation actually reads
+//! directly from a configured promisor remote (including one named other than
+//! `origin`). A locally present commit resolves with zero fetches even when
+//! blobs it references are absent locally. These checks stop at preparation;
+//! the inspection checkout's lazy-fetch-free copy is covered in `orbit-engine`.
 
 use super::*;
 
