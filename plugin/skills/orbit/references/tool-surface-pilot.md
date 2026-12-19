@@ -1,5 +1,10 @@
 # Tools: task-pilot dependencies and warnings
 
+## Contents
+
+- [Task-pilot dependencies and retries](#task-pilot-dependencies-and-retries)
+- [Pilot-warning triage](#pilot-warning-triage)
+
 ## Task-pilot dependencies and retries
 
 A task's `dependencies` may name a task in another workspace registered on
