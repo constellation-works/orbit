@@ -292,7 +292,7 @@ The gate could sit outside Orbit, in a session-coordination tool that keeps the 
 | New to Orbit | Two gates, the lease, four rights, redaction by caller | A pre-call authorizer seam, sandbox access to the outside store, the four rights | Nothing, and no effect |
 | Coupling | None | A resident's writes depend on the outside tool being up, and two stores must agree | None |
 
-The subject, the guard, the store, the wake, the queue and the log are all Orbit's. Orbit Hooks is not the missing seam: it adds guidance to tool results and is not a pre-call check ([orbit-hook](../../orbit-hook/1_overview.md)).
+The subject, the guard, the store, the wake, the queue and the log are all Orbit's. Orbit Hooks is not the missing seam: it adds guidance to tool results and is not a pre-call check ([orbit-hook](../orbit-hook/1_overview.md)).
 
 ## 15. Slices and verification
 

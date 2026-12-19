@@ -33,21 +33,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Designing (10)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
-| [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] to [ORB-24901] measurements whether to file §13 tasks 1–5 in ws_orbit-graph | claude |
-| [Eval Harness](./eval-harness/1_overview.md) | Run the replay spike ORB-38124 (build-order task 1) on dk-server-2; file tasks 2 to 5 from its verdict. Q2 is dk-server-2 and the Q7 pilot cap is $50 (2_design.md §14) | claude |
-| [Host Job Identity](./host-job-identity/1_overview.md) | The design owner reviews the draft and records approval on ORB-33904 before implementation. | daniel |
-| [Operator Command Form](./operator-command-form/1_overview.md) | Operator reviews and approves the design (ORB-33886) before any implementation is filed. | gemini |
-| [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
-| [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
-| [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
-| [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
-| [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
-
 ### Shipped (43)
 
 | Feature | Next | Lead |
@@ -96,29 +81,34 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [User Interface](./user-interface/1_overview.md) | File compact viewports phase 4, scope selects in the header at wide (no task yet) | gemini |
 | [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
-### Parked (2)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Conflict Budget](./conflict-budget/1_overview.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Performance admission](./performance-admission/1_overview.md) | Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget. | codex |
-
 ### Archived
 
 | Feature |
 | --- |
 | [Application Approvals](./_archived/application-approvals/1_overview.md) |
+| [Cloud Dispatch](./_archived/cloud-dispatch/1_overview.md) |
+| [Conflict Budget](./_archived/conflict-budget/1_overview.md) |
+| [Context Index](./_archived/context-index/1_overview.md) |
 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) |
 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) |
 | [Crew Memory](./_archived/crew-memory/1_overview.md) |
 | [Crew Performance](./_archived/crew-performance/1_scope.md) |
 | [Decision Assistance](./_archived/decision-assistance/1_scope.md) |
+| [Eval Harness](./_archived/eval-harness/1_overview.md) |
 | [Explore Brief](./_archived/explore-brief/1_scope.md) |
 | [Finding Verification](./_archived/finding-verification/1_overview.md) |
 | [Hidden Acceptance](./_archived/hidden-acceptance/1_scope.md) |
+| [Host Job Identity](./_archived/host-job-identity/1_overview.md) |
+| [Operator Command Form](./_archived/operator-command-form/1_overview.md) |
+| [Orbit Hooks](./_archived/orbit-hook/1_overview.md) |
+| [Owner Failover](./_archived/owner-failover/1_overview.md) |
 | [Path Leases](./_archived/path-leases/1_overview.md) |
+| [Performance admission](./_archived/performance-admission/1_overview.md) |
 | [Project Learnings](./_archived/project-learnings/1_overview.md) |
 | [Resident Consensus](./_archived/resident-consensus/1_overview.md) |
+| [Signal Acknowledgement](./_archived/signal-acknowledgement/1_overview.md) |
+| [Symbol Risk Index](./_archived/symbol-risk-index/1_overview.md) |
+| [Task Risk](./_archived/task-risk/1_overview.md) |
 | [Ux Rules](./_archived/ux-rules/1_scope.md) |
 | [Visual Review](./_archived/visual-review/1_scope.md) |
 | [Web Terminal](./_archived/web-terminal/1_scope.md) |

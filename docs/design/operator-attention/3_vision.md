@@ -29,7 +29,7 @@ started. The implemented attention scope is in [2_design.md](./2_design.md).
    (ORB-27754) remains in `someday`, so the new acknowledgement records and `orbit ack`
    behavior have not been implemented. The scope leaves resident write authority and the
    30-day expiry cap as open questions:
-   [signal-acknowledgement](../signal-acknowledgement/1_overview.md).
+   [signal-acknowledgement](../_archived/signal-acknowledgement/1_overview.md).
 2. **Dashboard reading the same feed.** The derivation is a pure function of a runtime and a
    filter ([2_design.md §3](./2_design.md#3-placement-in-the-code)), so a dashboard endpoint
    can call it. Open: whether the dashboard wants severity-grouped views or live updates, and

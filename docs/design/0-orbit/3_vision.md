@@ -34,7 +34,7 @@ The end of it is an engineering practice that compounds. Models will keep being 
 1. How far can review move after landing before the follow-up work it creates costs more than the queue time it saved?
 2. What is the unit of unattended coordination: a resident per workspace, a resident per mandate, or something created per incident?
 3. Where is the line between the core and a plugin? The task record and friction are core because every feature links to them. Which measurement and interpretation features belong outside?
-4. One owner host holds the store. What does Orbit promise while that host is down ([`owner-failover`](../owner-failover/1_overview.md))?
+4. One owner host holds the store. What does Orbit promise while that host is down ([`owner-failover`](../_archived/owner-failover/1_overview.md))?
 5. Which contracts freeze at 1.0: the task record, the tool surface, the state on disk ([`state-compatibility`](../state-compatibility/1_overview.md))?
 6. What stands for good work? Each measure Orbit has is partial: a regression found later, a repair, a review finding. Several are an agent's own label, and an agent's report is a claim.
 7. Can learning pay for itself? A trial spends tokens that deliver nothing, a result arrives days after a change lands, one kind of work yields few cases a month, and a model may be replaced before a trial on it ends.
@@ -48,7 +48,7 @@ The end of it is an engineering practice that compounds. Models will keep being 
 - [`resident-orchestrator`](../resident-orchestrator/1_overview.md), [`standing-residents`](../standing-residents/1_overview.md) and [`standing-drain`](../standing-drain/1_overview.md): the current work on running without a person.
 - [`operator-attention`](../operator-attention/1_overview.md) and [`human-decision-channel`](../human-decision-channel/1_overview.md): how the operator is called back.
 - [`experiments`](../experiments/1_overview.md) and [`model-ranking`](../model-ranking/1_overview.md): how Orbit measures itself.
-- [`agent-scorecards`](../agent-scorecards/1_overview.md), [`task-risk`](../task-risk/1_overview.md), [`eval-harness`](../eval-harness/1_overview.md) and [`friction`](../friction/1_overview.md): the records and measures that learning would stand on.
+- [`agent-scorecards`](../agent-scorecards/1_overview.md), [`task-risk`](../_archived/task-risk/1_overview.md), [`eval-harness`](../_archived/eval-harness/1_overview.md) and [`friction`](../friction/1_overview.md): the records and measures that learning would stand on.
 - [L12. Measure what seems obviously helpful](./references/lessons/L12-measure-what-seems-obviously-helpful.md) and [L09. A rule that keeps being broken needs a gate](./references/lessons/L09-a-rule-that-keeps-being-broken-needs-a-gate.md): what the project has already learned about tuning itself.
 
 ## Task References

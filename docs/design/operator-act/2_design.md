@@ -631,7 +631,7 @@ apply state when it next looks. Nothing wakes an interactive session.
 | `plugin_request` and its apply | Unchanged. It is the pattern this design copies |
 | `script_grant` | Unchanged. It grants; an act runs. A `script` act on a script with no current grant carries the same diff and writes the grant through the same function (§4.1) |
 | `consensus_call` | Unchanged. It holds a resident's own call, inside its rights |
-| The seat command form in [operator-command-form](../operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
+| The seat command form in [operator-command-form](../_archived/operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
 
 ## 9. Delivery
 
