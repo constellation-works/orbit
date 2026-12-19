@@ -4,7 +4,7 @@ type: design
 title: "User Interface — Design"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 last_validated: 2026-11-29
 status: Draft
 feature: user-interface
