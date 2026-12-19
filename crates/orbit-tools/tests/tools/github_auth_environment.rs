@@ -7,7 +7,9 @@ mod app_deadline_bound {
     use orbit_common::OrbitError;
     use orbit_common::env::GithubApp;
     use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
-    use orbit_tools::github_auth::app::{seed_installation_cache, with_api_base};
+    use orbit_tools::github_auth::app::{
+        seed_installation_cache, with_api_base, with_clock_advance_after_identity,
+    };
     use orbit_tools::github_cli::{LogReadBounds, RunLogRequests, read_run_log_guarded};
     use orbit_tools::github_quota::GithubCaller::Delivery;
     use orbit_tools::github_quota::{self, FixtureGh};
@@ -315,8 +317,10 @@ BCHfmiJz+zMwgBzvMH4=\n\
             80,
         );
         let started = Instant::now();
-        let res = with_api_base(api.url(), || {
-            github_quota::run_gh_request(&env, Delivery, &req)
+        let res = github_quota::with_fixed_clock(|| {
+            with_api_base(api.url(), || {
+                github_quota::run_gh_request(&env, Delivery, &req)
+            })
         })
         .unwrap();
         assert!(
@@ -332,24 +336,61 @@ BCHfmiJz+zMwgBzvMH4=\n\
         );
         assert!(gh.calls().is_empty(), "{:?}", gh.calls());
 
-        // 2) Slow first mint request + hanging second mint request (POST /access_tokens)
-        //    times out within the remaining budget without spawning gh.
+        // 2a) Budget exhausted between GET /app and POST /access_tokens skips the
+        //     second mint request and gh even when POST would succeed immediately.
         let fixture = TempDir::new().unwrap();
         let gh = FixtureGh::create(fixture.path(), false).unwrap();
         let (env, _app) = write_app_env(&fixture);
-        let api = FakeAppApi::start(
-            RouteBehavior::Delay(Duration::from_millis(40)),
-            RouteBehavior::Hold,
-            "fresh-token",
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
+        let req = orbit_tools::github_cli::gh_exec_request(
+            vec!["api".into(), "repos/acme/orbit".into()],
+            None,
+            120,
         );
+        let err = github_quota::with_fixed_clock(|| {
+            with_clock_advance_after_identity(Duration::from_millis(120), || {
+                with_api_base(api.url(), || {
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+                })
+            })
+        })
+        .expect_err("budget exhausted after GET /app must expire before POST /access_tokens");
+        assert!(
+            matches!(
+                err,
+                OrbitError::ProcessTimeout {
+                    timeout_ms: 120,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert_eq!(
+            api.requests(),
+            vec!["GET /app".to_string()],
+            "exhausted budget after GET /app must skip POST /access_tokens"
+        );
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+
+        // 2b) Partial budget consumed by GET /app (40 ms of 120 ms) + hanging
+        //     POST /access_tokens times out within the remaining 80 ms without
+        //     spawning gh, driven by the fixed clock rather than wall-clock sleep.
+        let fixture = TempDir::new().unwrap();
+        let gh = FixtureGh::create(fixture.path(), false).unwrap();
+        let (env, _app) = write_app_env(&fixture);
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Hold, "fresh-token");
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
             120,
         );
         let started = Instant::now();
-        let err = with_api_base(api.url(), || {
-            github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+        let err = github_quota::with_fixed_clock(|| {
+            with_clock_advance_after_identity(Duration::from_millis(40), || {
+                with_api_base(api.url(), || {
+                    github_quota::admit_gh_request_within_budget(&env, Delivery, &req)
+                })
+            })
         })
         .expect_err("hanging POST /access_tokens must expire caller budget");
         assert!(
