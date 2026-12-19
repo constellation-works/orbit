@@ -715,6 +715,32 @@ fn newline_segment_request_matrix() {
     ]);
 }
 
+/// A NUL written in a rule matches nothing, so no rule can spell the NUL the
+/// Linux sandbox matches a byte that is not UTF-8 text as.
+#[test]
+fn a_nul_in_a_rule_matches_nothing() {
+    run_read_cases(&[
+        Case {
+            rules: &["a\0b"],
+            path: "a\0b",
+            allowed: false,
+            note: "a NUL in a rule does not match a NUL in a path",
+        },
+        Case {
+            rules: &["**", "!a\0*"],
+            path: "a\0b",
+            allowed: true,
+            note: "a deny holding a NUL denies nothing",
+        },
+        Case {
+            rules: &["a?b"],
+            path: "a\0b",
+            allowed: true,
+            note: "? still matches the NUL a wildcard covers",
+        },
+    ]);
+}
+
 #[test]
 fn precedence_matrix() {
     // Within a profile, evaluation is last-match-wins over the rule list:

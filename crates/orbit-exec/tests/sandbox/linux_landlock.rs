@@ -1029,3 +1029,51 @@ fn a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path() {
         );
     }
 }
+
+/// A wildcard exclusion covers a name that holds a backslash, and a name that
+/// is not UTF-8. A rule that holds U+FFFD names only the file really called
+/// that, and leaves its sibling whose name is not UTF-8 readable.
+#[test]
+fn a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_apart() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let app = fixture.root().join("app");
+    fs::create_dir_all(&app).expect("create app");
+    let backslash = app.join("a\\b.env");
+    let bytes = app.join(OsStr::from_bytes(b"caf\xe9.env"));
+    let named = app.join("caf\u{fffd}.env");
+    let code = app.join("main.rs");
+    for (path, body) in [
+        (&backslash, "BACKSLASH"),
+        (&bytes, "BYTES"),
+        (&named, "NAMED"),
+        (&code, "CODE"),
+    ] {
+        fs::write(path, body).expect("write fixture file");
+    }
+    let excluding = |tail: &str| {
+        let boundary = LandlockBoundary {
+            read: vec![fixture.root()],
+            read_exclusions: vec![format!("{}/{tail}", app.display())],
+            ..LandlockBoundary::default()
+        };
+        linux_landlock_boundary_grants(
+            &orbit_common::Env::capture(),
+            &fixture_request(&fixture),
+            &boundary,
+        )
+        .expect(tail)
+    };
+
+    let every = excluding("*.env");
+    for carved in [&backslash, &bytes, &named] {
+        assert!(!grants_read(&every, carved), "{carved:?}: {every:?}");
+    }
+    assert!(grants_read(&every, &code), "{every:?}");
+
+    let one = excluding("*\u{fffd}.env");
+    assert!(!grants_read(&one, &named), "{one:?}");
+    assert!(grants_read(&one, &bytes), "{one:?}");
+}
