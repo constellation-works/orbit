@@ -837,10 +837,15 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         assert_eq!(resumed_state.final_recovery.as_ref(), Some(&recovery));
         let observed = std::fs::read_to_string(&calls).unwrap();
         assert!(observed.starts_with("pr view 17 "), "{observed}");
+        // Completion re-observes read-only: the pull request, its checks, and the base
+        // branch's rulesets and classic protection that the required-check gate reads.
         assert!(
-            observed
-                .lines()
-                .all(|line| line.starts_with("pr view 17 ") || line.starts_with("api graphql ")),
+            observed.lines().all(|line| {
+                line.starts_with("pr view 17 ")
+                    || line.starts_with("api graphql ")
+                    || line.starts_with("api repos/{owner}/{repo}/rules/branches/main")
+                    || line == "api repos/{owner}/{repo}/branches/main/protection"
+            }),
             "{observed}"
         );
     }
