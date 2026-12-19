@@ -10,6 +10,7 @@ related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-11280, ORB-11344, ORB-11695, ORB-11753, ORB-12013, ORB-12434, ORB-13631, ORB-14320, ORB-20262, ORB-20272, ORB-20980, ORB-24410, ORB-24411]
 last_validated: 2026-12-11
 created_date: 2026-07-16
+updated_date: 2026-12-19
 ---
 
 # Upgrade Orbit Safely
@@ -151,11 +152,15 @@ Migration runs before managed-asset sync because a layout migration can move the
 
 That ordering covers only the workspace `orbit update` runs in. Other registered workspaces are migrated by hand ([Verify the upgrade](#verify-the-upgrade)), and until they are, the clock still ticks at the configured cadence (60 seconds by default; `orbit clock status` shows it).
 
-Once a tick renders a sweep outcome, it exits nonzero only for that outcome's two failure flags: `no_workspace_loaded` and `deadline_exceeded` (the time budget ran out). Workspace discovery in a rendered outcome falls into three cases:
+Once a tick renders a sweep outcome, it exits nonzero only for that outcome's two failure flags: `no_workspace_loaded` and `deadline_exceeded` (the time budget ran out). Discovery records a failed **owner** checkout — the checkout that owns the workspace and runs its full routines — as a load error. A failed **replica** checkout — a follower that cannot write the owner's coordination store and runs only host-local work — only logs a warning; it never becomes a load error.
 
-- **Some workspaces open.** Each load error prints a `load error` line on stderr, the failed workspace's scheduled routines miss their runs, and the healthy workspaces still run. Load errors by themselves do not fail the tick.
-- **No workspace opens.** When discovery reports load errors but opens none, the tick prints one aggregate line instead of a line per workspace — `sweep.no_workspace_loaded: orbit <version> loaded 0/<n> workspaces; first error [<workspace>]: <message>` — and `no_workspace_loaded` makes the tick exit nonzero. So a host whose only workspace is half-migrated fails every tick this way.
-- **No workspaces are discovered.** With no discovered workspaces and no load errors, there is no `no_workspace_loaded` aggregate, and the tick can exit successfully.
+| Discovery result | What the tick prints | Tick exit |
+|---|---|---|
+| At least one owner or replica checkout opens | One `load error` line per recorded load error on stderr; the healthy checkouts still run. A failed replica outcome records none — it only logs a warning. | `0`, unless `deadline_exceeded` |
+| No checkout opens, and at least one owner checkout failed | One aggregate instead of per-workspace lines: `sweep.no_workspace_loaded: orbit <version> loaded 0/<n> workspaces; first error [<workspace>]: <message>`, where `<n>` counts failed owner checkouts only | Nonzero (`no_workspace_loaded`) |
+| No checkout opens, and no owner checkout failed — nothing was discovered, or only replica checkouts failed to open | Nothing: no aggregate and no `load error` lines for the replica failures | `0`, unless `deadline_exceeded` |
+
+An opened replica counts as loaded for the aggregate even though it runs only its host-local work, so one healthy replica suppresses `no_workspace_loaded` while an owner checkout is half-migrated. A host whose only workspace is a half-migrated owner checkout fails every tick; a host whose only workspace is a half-migrated replica does not — watch for the replica warning in the tick log instead.
 
 A failure before a sweep outcome is available is separate: the command propagates the error and exits nonzero without rendering an outcome, so neither flag applies. For example, a malformed `clock.toml` fails while the tick reads its configured options, before workspace discovery, even when the workspaces are healthy and the deadline has not run out.
 
