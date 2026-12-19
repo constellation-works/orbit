@@ -220,7 +220,7 @@ fn warn_if_write_overlaps_read_restriction(
 /// Also returns, as the caller wrote them, the wildcard rules held at spawn:
 /// the spawn-time warning names them in that spelling, never in the
 /// resolved one.
-pub(super) fn read_exclusion_paths<'a, 'r>(
+fn read_exclusion_paths<'a, 'r>(
     rules: &'r [String],
     granted: impl IntoIterator<Item = &'a PathBuf>,
 ) -> Result<(BTreeSet<PathBuf>, Vec<&'r str>), OrbitError> {
