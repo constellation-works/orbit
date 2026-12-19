@@ -1941,3 +1941,139 @@ fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains()
     let _ = stop_tx.send(());
     server.join().unwrap();
 }
+
+/// Delivery's bounded retry (`pr.status` -> `Deadline::execute` ->
+/// `run_vcs_process_within` -> `run_bound_retry_by_deadline`) evicts a
+/// replacement App token after a second HTTP 401 without a third spawn, while
+/// preserving a concurrent newer credential or a non-401 failure's cache entry.
+#[cfg(unix)]
+#[test]
+fn pr_status_bounded_retry_evicts_rejected_replacement_without_removing_other_credential() {
+    use orbit_common::env::GithubApp;
+    use orbit_tools::github_auth::app::seed_installation_cache;
+    use std::os::unix::fs::PermissionsExt;
+
+    let cases = [
+        (
+            "second 401 evicts replacement token B",
+            "gh: Bad credentials (HTTP 401)",
+            None,
+            None,
+        ),
+        (
+            "second 401 preserves concurrent credential C",
+            "gh: Bad credentials (HTTP 401)",
+            Some("token-c"),
+            Some("token-c"),
+        ),
+        (
+            "second 403 preserves replacement token B",
+            "gh: Resource not accessible by integration (HTTP 403)",
+            None,
+            Some("token-b"),
+        ),
+        (
+            "second 502 preserves replacement token B",
+            "HTTP 502: Bad Gateway",
+            None,
+            Some("token-b"),
+        ),
+    ];
+
+    for (label, second_diagnostic, swap_to_c, expected_cached) in cases {
+        let scratch = tempfile::TempDir::new().unwrap();
+        let global_dir = scratch.path().join("global");
+        let app_dir = global_dir.join("state/github-app");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let app = GithubApp {
+            client_id: "Iv1.test".into(),
+            installation_id: 99,
+            private_key: scratch.path().join("unused.pem"),
+            global_dir,
+        };
+        let cache_path = app_dir.join("installation-99.json");
+        let record_b = scratch.path().join("record-b");
+        let record_c = scratch.path().join("record-c");
+        let calls = scratch.path().join("calls");
+
+        seed_installation_cache(&app, "token-b").unwrap();
+        fs::copy(&cache_path, &record_b).unwrap();
+        if let Some(token_c) = swap_to_c {
+            seed_installation_cache(&app, token_c).unwrap();
+            fs::copy(&cache_path, &record_c).unwrap();
+        }
+        seed_installation_cache(&app, "token-a").unwrap();
+
+        let swap_c_cmd = if swap_to_c.is_some() {
+            format!("cp '{}' '{}'\n", record_c.display(), cache_path.display())
+        } else {
+            String::new()
+        };
+        let gh = scratch.path().join("gh");
+        fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                 if [ \"$GH_TOKEN\" = token-a ]; then\n\
+                   cp '{}' '{}'\n\
+                   echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                   exit 1\n\
+                 fi\n\
+                 {swap_c_cmd}\
+                 echo '{second_diagnostic}' >&2\n\
+                 exit 1\n",
+                calls.display(),
+                record_b.display(),
+                cache_path.display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let app_env = orbit_common::Env::from_vars([
+            (
+                "PATH".to_string(),
+                format!("{}:/usr/bin:/bin", scratch.path().display()),
+            ),
+            ("HOME".to_string(), scratch.path().display().to_string()),
+        ])
+        .with_github(Some(app), Some("test"));
+
+        let error = orbit_engine::test_support::with_prerequisite_clock(
+            || 1_000,
+            |_, _| {},
+            || {
+                orbit_engine::run_private_vcs_operation(
+                    &app_env,
+                    "pr.status",
+                    &json!({
+                        "workspace_path": scratch.path(),
+                        "pr": "42",
+                        "identity_only": true,
+                        "deadline_ms": 30_000_u64,
+                    }),
+                )
+            },
+        )
+        .expect_err(label);
+        assert!(
+            error.to_string().contains(second_diagnostic),
+            "{label}: expected `{second_diagnostic}`, got {error}"
+        );
+        assert_eq!(
+            fs::read_to_string(&calls).unwrap(),
+            "token-a\ntoken-b\n",
+            "{label}: must stop after two spawns"
+        );
+        let cached = fs::read_to_string(&cache_path).unwrap();
+        match expected_cached {
+            None => assert_eq!(cached, "{}", "{label}"),
+            Some(token) => assert!(
+                cached.contains(token),
+                "{label}: expected `{token}` to survive, got {cached}"
+            ),
+        }
+    }
+}
