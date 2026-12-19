@@ -262,6 +262,7 @@ fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
     ) {
         return;
     }
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let fx = council_fixture();
     let store_gc_runs = || -> i64 {
         let query = "SELECT COUNT(*) FROM job_runs WHERE job_id = 'store_gc_pipeline'";
