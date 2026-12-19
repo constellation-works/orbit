@@ -121,8 +121,8 @@ impl<'a> Command<'a, Value> {
     }
 }
 
-/// Validate a jobs-right call against the actual target before consensus can
-/// open an approval request or ledger an action.
+/// Validate a jobs-right call against the actual target before the cycle
+/// ledgers an action.
 pub(crate) fn validate_resident_job_call(
     runtime: &Host,
     tool: &str,

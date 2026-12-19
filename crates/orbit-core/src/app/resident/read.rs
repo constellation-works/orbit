@@ -592,6 +592,10 @@ fn resident_show_json(
     if let Err(error) = &view.authority {
         value["authority_error"] = json!(format!("authority_unavailable: {error}"));
     }
+    let warnings = super::mandate::retired_right_warnings(&view.effective().rights);
+    if !warnings.is_empty() {
+        value["warnings"] = json!(warnings);
+    }
     Ok(value)
 }
 

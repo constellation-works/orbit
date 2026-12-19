@@ -37,62 +37,6 @@ fn digest_text(value: &Value) -> String {
             notes,
         );
     }
-    for settlement in value["consensus_settlements"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if let Some(tally) = settlement["tally"].as_object() {
-            let tally = tally
-                .iter()
-                .map(|(answer, count)| format!("{answer}: {count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(
-                out,
-                "{} {} · {} · {} · {}",
-                text(&settlement["list"]),
-                text(&settlement["request_id"]),
-                text(&settlement["requester"]),
-                text(&settlement["answer"]),
-                tally,
-            );
-            continue;
-        }
-        let checked = settlement["checked"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|entry| format!("{} ({})", text(&entry["id"]), text(&entry["confirmed"])))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let checked = checked.split_whitespace().collect::<Vec<_>>().join(" ");
-        let _ = writeln!(
-            out,
-            "{} {} · {} → {} · term {} · checked {} · {}",
-            text(&settlement["list"]),
-            text(&settlement["request_id"]),
-            text(&settlement["requester"]),
-            text(&settlement["reader"]),
-            text(&settlement["term"]),
-            checked,
-            text(&settlement["answer"]),
-        );
-    }
-    for dispute in value["consensus_disputes"].as_array().into_iter().flatten() {
-        let outcome = match dispute["moved_to"].as_str() {
-            Some(list) => format!("moved to {list}"),
-            None => "ran; marked".to_string(),
-        };
-        let _ = writeln!(
-            out,
-            "Dispute {} by {} · {} · {}",
-            text(&dispute["request_id"]),
-            text(&dispute["seat"]),
-            outcome,
-            text(&dispute["reason"]),
-        );
-    }
     for (field, label) in [
         ("open_escalations", "Open escalations"),
         ("decisions_awaiting_veto", "Decisions awaiting veto"),

@@ -7,8 +7,7 @@ use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
-    RESIDENT_ACTION_EVENT, ResidentActionConsensus, ResidentActionPhase, ResidentActionRow,
-    ResidentCycleGrant,
+    RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow, ResidentCycleGrant,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -105,7 +104,6 @@ pub(super) fn open_resident_action(
     call: ResidentCall<'_>,
     history: &[TaskHistoryEntry],
     cross_workspace: bool,
-    consensus: Option<ResidentActionConsensus>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let (tool, input) = (call.tool, call.input);
     let digest = input_digest(tool, input);
@@ -177,7 +175,6 @@ pub(super) fn open_resident_action(
                 &call,
                 &history,
                 cross_workspace,
-                consensus.clone(),
             )?);
             Ok(())
         })?;
@@ -189,7 +186,7 @@ pub(super) fn open_resident_action(
 }
 
 /// The reply that answers a call from a row its dead cycle already finished.
-pub(in crate::app::resident) fn already_done_reply(done: &ResidentActionRow) -> Value {
+fn already_done_reply(done: &ResidentActionRow) -> Value {
     json!({
         "resident_action": "already_done",
         "key": done.key,
@@ -201,14 +198,13 @@ pub(in crate::app::resident) fn already_done_reply(done: &ResidentActionRow) -> 
 /// Number, record and ticket one admitted call. The caller holds the mandate
 /// task's write lock and passes the history it read under it, so concurrent
 /// calls get distinct keys.
-pub(in crate::app::resident) fn ledger_resident_action(
+fn ledger_resident_action(
     rt: &Run,
     task_id: &str,
     grant: &ResidentCycleGrant,
     call: &ResidentCall<'_>,
     history: &[TaskHistoryEntry],
     cross_workspace: bool,
-    consensus: Option<ResidentActionConsensus>,
 ) -> Result<ResidentActionTicket, OrbitError> {
     let (tool, input) = (call.tool, call.input);
     refuse_scalar_field_projection(tool, input)?;
@@ -228,7 +224,7 @@ pub(in crate::app::resident) fn ledger_resident_action(
         subject: subject_of(input),
         phase: ResidentActionPhase::Started,
         reference: None,
-        consensus,
+        consensus: None,
     };
     append_resident_action_row(rt.stored(), task_id, &row)?;
     Ok(ResidentActionTicket::new(
@@ -368,7 +364,7 @@ pub(crate) fn action_rows(history: &[TaskHistoryEntry], cycle: &str) -> Vec<Resi
 
 /// Every action row in `history`, the latest row per key winning, in the order
 /// each key first appeared.
-pub(in crate::app::resident) fn latest_action_rows(
+fn latest_action_rows(
     history: &[TaskHistoryEntry],
 ) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
@@ -395,7 +391,7 @@ fn digest_of(bytes: &[u8]) -> String {
 
 /// `sha256:v2:` over the call's canonical input (object keys sorted
 /// recursively, array order preserved).
-pub(in crate::app::resident) fn input_digest(tool: &str, input: &Value) -> String {
+fn input_digest(tool: &str, input: &Value) -> String {
     orbit_common::protocol::canonical_call_digest(tool, input)
 }
 

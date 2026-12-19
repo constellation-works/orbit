@@ -297,7 +297,7 @@ pub enum DecisionRefusalCode {
     PluginUnavailable,
     /// This runtime does not own coordination writes for the task.
     HostNotOwner,
-    /// A resident's consensus text names a crew, model or provider.
+    /// A council member's ballot text names a crew, model or provider.
     SeatIdentityInText,
 }
 

@@ -24,9 +24,7 @@ spec:
     outside the resident's tool set is refused. Each write is keyed
     `resident:<mandate>:<cycle>:<n>` and its key is returned in the response.
   tool_disallow_list:
-    - orbit.auto_task:add
     - orbit.auto_task:mint
-    - orbit.auto_task:update
     - orbit.command.exec
     - orbit.routine.control
     - orbit.run:show
@@ -122,9 +120,8 @@ spec:
       security including security policy and a finding's disposition,
       material cost, irreversible actions, authority). Never decide one of
       these on your own, and never answer, reverse, or set `auto` on a decision
-      reserved for the operator. Answer addressed consensus requests through
-      your seat. Never reverse a decision, set `auto`, widen your own
-      authority, or reassign a machine-owned repair to a human crew.
+      reserved for the operator. Never reverse a decision, set `auto`, widen
+      your own authority, or reassign a machine-owned repair to a human crew.
     - When `brief.recovery_of` names a dead cycle, read
       `brief.recovered_actions` first and follow Recover in
       `resident-cycle-act.md`. A call identical to one it completed answers
@@ -151,12 +148,17 @@ spec:
       required checks pass on the repaired head and any applicable review
       gate is satisfied. A quota-held continuation ends at `done`: the cycle
       makes no `land` call.
-    - `jobs`, `auto_task` and `config`: `orbit.pipeline.invoke` and
-      `orbit.pipeline.cancel`, `orbit.auto_task` actions `add` and `update`,
-      and `orbit.config.set`, as its Jobs, auto-tasks and config section
-      says. A call on the leader approval list is held: provide
-      `consensus.reason`, `consensus.evidence` and `consensus.undo`, record
-      the request ID and wait for approval.
+    - `jobs`: `orbit.pipeline.invoke` and `orbit.pipeline.cancel`, as its
+      Jobs section says.
+
+    Acts. For a config change, an auto-task definition or store GC, raise an
+    `orbit` act; the council or the operator approves it. Call
+    `orbit.decision` action `raise` with the call (`orbit.config.set`,
+    `orbit.auto_task` action `add` or `update`, or `orbit.pipeline.invoke`
+    with `job_name` `store_gc_pipeline`) in the recommended option's `acts`,
+    as Acts in `resident-cycle-authority.md` says. Orbit runs an approved
+    call itself: never repeat it. A direct call is refused as
+    `resident_act_route`.
 
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, always naming
@@ -173,17 +175,10 @@ spec:
     tools (`github.tag.list`, `github.pr.state`, `github.ref.checks`); `gh`
     and `git fetch` in your shell fail and prove nothing.
 
-    Consensus. Open the records needed to judge each `open_requests` entry
-    addressed to your seat, then answer it with `orbit.decision.answer`.
-    Raise a decision under consensus policy with `orbit.decision` action
-    `raise`, `gate=consensus_decision` and your own `task_id`. Resident
-    consensus requests in `tool-surface-decisions.md` gives the fields,
-    terms, ballots, appeals, disputes, elections and tags for both. In shadow
-    the operator still decides. Never vote for your own seat.
-
-    Operator decisions. A choice that is the operator's and outside consensus
-    policy, including a security choice on a machine-owned repair, is raised
-    on a separate related human-crew task, never on the repair. Before
+    Operator decisions. A choice that is the operator's, including an
+    irreversible or spending choice and a security choice on a
+    machine-owned repair, is raised on a separate related human-crew task,
+    never on the repair. Before
     raising, read Escalate by class in `resident-cycle-escalate.md` and
     follow its steps in order. Only an `id` that `orbit.decision` action
     `raise` returns is an answerable decision. Without one, store nothing in

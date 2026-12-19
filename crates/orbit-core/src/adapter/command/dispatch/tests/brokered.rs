@@ -850,19 +850,17 @@ fn resident_cycle_run(fixture: &Fixture, runtime: &Run, rights: &[&str]) -> Plug
     run
 }
 
+/// A cycle raises store GC as an `orbit` act: its direct invocation is
+/// refused naming that route, with or without the `jobs` right, and raises
+/// no decision request.
 #[test]
-fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
+fn brokered_resident_store_gc_is_refused_naming_the_act_route() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
-        &brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input,
+        &brokered_resident_store_gc_is_refused_naming_the_act_route,
     )) {
         return;
     }
     let fixture = Fixture::new();
-    std::fs::write(
-        fixture.workspace_root.join("config.toml"),
-        "[consensus]\nshadow = false\n",
-    )
-    .expect("consensus config");
     let jobs_dir = fixture.global_root.join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).expect("job catalog");
     std::fs::write(
@@ -875,56 +873,34 @@ fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
     .expect("store gc job");
     let runtime = fixture.runtime();
     let workspace = runtime.base().workspace_id().expect("workspace");
+    let deny_policy = || {
+        Some(orbit_types::workflow::ActivityToolDenyPolicy {
+            activity: "resident_cycle".to_string(),
+            disallow_list: vec!["orbit.command.exec".to_string()],
+        })
+    };
     let mut cycle = resident_cycle_run(&fixture, &runtime, &["jobs"]);
     cycle.workspace = Some(workspace.clone());
     cycle.allowed_tools = Vec::new();
-    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
-        activity: "resident_cycle".to_string(),
-        disallow_list: vec!["orbit.command.exec".to_string()],
-    });
+    cycle.tool_deny_policy = deny_policy();
     let serving = serve(&fixture, cycle);
     let cwd = std::env::current_dir()
         .and_then(std::fs::canonicalize)
         .expect("cwd");
-    let consensus = json!({
-        "reason": "Reclaim store space",
-        "evidence": ["store usage"],
-        "undo": "Restore from backup"
-    });
     let call = |input: Value| serving.call(request("orbit.pipeline.invoke", input, &cwd));
     let refused = call(
-        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
-        "default_input": true, "consensus": consensus}),
+        json!({"job_name": "store_gc_pipeline", "workspace": workspace, "default_input": true}),
     );
     assert_eq!(
         refused["error"]["code"], "plugin_broker_refused",
         "{refused}"
     );
-    assert!(
-        refused.to_string().contains("orbit.routine.control"),
-        "{refused}"
-    );
-    assert!(refused.to_string().contains("operator"), "{refused}");
-    let held = call(
-        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
-        "input": {}, "consensus": consensus}),
-    );
-    assert!(held.to_string().contains("consensus_held"), "{held}");
-    let requests = task::list_decision_requests(
-        &serving.runtime,
-        Some(orbit_types::task::DecisionGate::ConsensusCall),
-        None,
-        false,
-    )
-    .expect("decision requests");
-    assert_eq!(requests.len(), 1, "{requests:?}");
-    let record = requests[0].consensus_call.as_deref().expect("held call");
-    assert_eq!(record.operation, "orbit.pipeline.invoke");
-    assert_eq!(record.input["input"], json!({}));
-    assert_eq!(
-        record.route.list,
-        orbit_types::workflow::ConsensusList::LeaderApproval
-    );
+    let routed = call(json!({"job_name": "store_gc_pipeline", "workspace": workspace, "input": {}}));
+    assert!(routed.to_string().contains("resident_act_route"), "{routed}");
+    assert!(routed.to_string().contains("orbit.decision"), "{routed}");
+    let requests = task::list_decision_requests(&serving.runtime, None, None, true)
+        .expect("decision requests");
+    assert!(requests.is_empty(), "{requests:?}");
 
     for job in ["resident_cycle_pipeline", "workspace_auto_pipeline"] {
         let denied = call(json!({"job_name": job, "workspace": workspace, "input": {}}));
@@ -936,15 +912,11 @@ fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
     let outside =
         call(json!({"job_name": "store_gc_pipeline", "workspace": "outside-grant", "input": {}}));
     assert_eq!(outside["ok"], false, "{outside}");
-    assert!(!outside.to_string().contains("consensus_held"), "{outside}");
 
     let mut no_jobs = resident_cycle_run(&fixture, &runtime, &["promote"]);
     no_jobs.workspace = Some(workspace.clone());
     no_jobs.allowed_tools = Vec::new();
-    no_jobs.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
-        activity: "resident_cycle".to_string(),
-        disallow_list: vec!["orbit.command.exec".to_string()],
-    });
+    no_jobs.tool_deny_policy = deny_policy();
     let no_jobs = serve(&fixture, no_jobs);
     let denied = no_jobs.call(request(
         "orbit.pipeline.invoke",
@@ -953,10 +925,7 @@ fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
         }),
         &cwd,
     ));
-    assert!(
-        denied.to_string().contains("resident_right_refused"),
-        "{denied}"
-    );
+    assert!(denied.to_string().contains("resident_act_route"), "{denied}");
 }
 
 /// A sandboxed cycle's ship reaches the host through its broker [ORB-21968], so

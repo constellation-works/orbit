@@ -35,6 +35,9 @@ pub(crate) enum ResidentCallClass {
     ArchiveTask,
     /// Moving a task to `review`: refused, naming the route that does it.
     Handoff,
+    /// A write a cycle raises as an `orbit` act (a configuration key, an
+    /// auto-task definition): refused, naming that route.
+    ActRoute,
     /// A write no resident cycle may make.
     Refused,
 }
@@ -50,12 +53,11 @@ pub(crate) enum ResidentCallAdmission {
     AlreadyDone(Value),
 }
 
-/// The tool, operational input, and optional consensus envelope of one call.
+/// The tool and input of one call.
 #[derive(Clone, Copy)]
-pub(in crate::app::resident) struct ResidentCall<'a> {
-    pub(in crate::app::resident) tool: &'a str,
-    pub(in crate::app::resident) input: &'a Value,
-    pub(in crate::app::resident) consensus_input: Option<&'a Value>,
+pub(super) struct ResidentCall<'a> {
+    pub(super) tool: &'a str,
+    pub(super) input: &'a Value,
 }
 
 /// Route a brokered write to the named, covered owner on this host.

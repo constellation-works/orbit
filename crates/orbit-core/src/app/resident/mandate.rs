@@ -50,6 +50,23 @@ pub struct ResidentEffectiveAuthority {
     pub workspaces: Vec<String>,
 }
 
+/// A warning for each held right that grants nothing since resident
+/// consensus was removed: `config` and `auto_task` still parse, so a mandate
+/// that lists them loads, but a resident raises those writes as `orbit` acts.
+pub(crate) fn retired_right_warnings(rights: &[ResidentRight]) -> Vec<String> {
+    rights
+        .iter()
+        .filter(|right| matches!(right, ResidentRight::Config | ResidentRight::AutoTask))
+        .map(|right| {
+            format!(
+                "the `{}` right grants nothing: a resident raises that write as an `orbit` act, \
+                 which the act council or the operator approves",
+                right.as_str()
+            )
+        })
+        .collect()
+}
+
 /// Why a mandate cannot fire while its workspace cycle routine is disabled.
 pub(crate) fn resident_cycle_routine_disabled_reason(routine_name: &str) -> String {
     format!(

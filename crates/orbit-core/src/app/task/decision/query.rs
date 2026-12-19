@@ -258,7 +258,6 @@ fn task_decision_requests_with_audit(
     let mut requests =
         orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
     super::raise::refresh_plugin_decision_states(rt.stored(), &mut requests)?;
-    crate::app::port::TaskResident(rt).refresh_consensus_call_states(&mut requests)?;
     if !derive {
         super::handoff_landing::strip_stored_landing_answers(&mut requests);
         return Ok(requests);

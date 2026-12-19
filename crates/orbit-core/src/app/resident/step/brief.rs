@@ -163,9 +163,6 @@ pub(super) fn resident_brief(
     let mut open_requests =
         resident_open_requests(rt, task_id, mandate, real.last().copied(), &comments)?;
     let mut request_times = resident_request_times(task_id, &comments);
-    if let Some(seat) = &mandate.seat {
-        crate::app::resident::ConsensusReader(rt).add_to_brief(seat, &mut open_requests)?;
-    }
     let mut shift_handoff = None;
     if mandate.seat.is_some() {
         let assignment = task::get_task(rt.stored(), task_id)?;
@@ -327,7 +324,6 @@ pub(super) fn resident_brief(
     if let Some(shift_handoff) = shift_handoff {
         brief["shift_handoff"] = shift_handoff;
     }
-    crate::app::resident::BlindSeats(rt.host()).project_consensus(&mut brief);
     Ok(brief)
 }
 

@@ -733,12 +733,6 @@ impl DecisionRequest {
         }
     }
 
-    /// Attach the held resident call metadata for a `consensus_call` request.
-    pub fn with_consensus_call(mut self, call: ConsensusCallRequest) -> Self {
-        self.consensus_call = Some(Box::new(call));
-        self
-    }
-
     /// Attach the pinned metadata for a plugin request.
     pub fn with_plugin_apply(mut self, apply: PluginApply) -> Self {
         self.plugin_apply = Some(Box::new(apply));

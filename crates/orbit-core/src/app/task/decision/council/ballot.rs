@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use super::{ActCouncils, member_family, not_this_council};
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
-use crate::app::task::TaskResidentPort;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
 
@@ -63,7 +62,7 @@ impl ActCouncils<'_> {
             fields.push(("checked", check.id.as_str()));
             fields.push(("checked", check.confirmed.as_str()));
         }
-        crate::app::port::TaskResident(rt).refuse_identity_in_text(&fields)?;
+        super::blind::refuse_identity_in_text(rt.host(), &fields)?;
         let (task_id, _) =
             find_decision_request(rt, request_id, None, false)?.ok_or_else(|| {
                 OrbitError::decision_refused(

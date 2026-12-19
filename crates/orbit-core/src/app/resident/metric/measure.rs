@@ -554,17 +554,7 @@ fn measure_reversals(
         }
         let window_end = at + Duration::days(window::REVERSAL_WINDOW_DAYS);
         let mut counted_decisions = BTreeSet::new();
-        for id in checkpoint
-            .decisions
-            .iter()
-            .map(|decision| &decision.id)
-            .chain(
-                checkpoint
-                    .consensus_decisions
-                    .iter()
-                    .map(|decision| &decision.id),
-            )
-        {
+        for id in checkpoint.decisions.iter().map(|decision| &decision.id) {
             if !counted_decisions.insert(id) {
                 continue;
             }

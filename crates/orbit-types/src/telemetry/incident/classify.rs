@@ -50,8 +50,7 @@ const TASK_PILOT_REFUSAL_CODES: &[&str] = &[
 /// execution wrappers the job dispatcher adds): a code quoted inside another
 /// failure's text, such as a plugin's stderr, does not make that failure a
 /// documented lookup miss.
-const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] =
-    &["request_not_found", "consensus_request_not_found"];
+const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] = &["request_not_found"];
 
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).
 const DOCTOR_SURFACE: &str = "doctor";
