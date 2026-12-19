@@ -83,14 +83,11 @@ pub(crate) use submit::{
     submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger, submit_shipped_keyed_run,
 };
 pub use submit::{submit_job_run, submit_pipeline_run, submit_ship_run, submit_workspace_auto_run};
-#[cfg(test)]
-pub(crate) use wait::PipelineWaitClock;
 pub use wait::wait_pipeline_runs;
+#[cfg(test)]
+pub(crate) use wait::{PipelineWaitClock, wait_pipeline_runs_readout};
 pub use wait::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
-pub(crate) use wait::{
-    normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout,
-    wait_pipeline_runs_readout,
-};
+pub(crate) use wait::{normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout};
 pub(crate) use worker::command::mark_process_as_pipeline_worker_binary;
 pub(crate) use worker::command::workspace_auto_run_input;
 #[cfg(test)]

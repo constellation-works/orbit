@@ -228,35 +228,7 @@ Every image-input invocation is first given a canary: a generated PNG of a rando
 
 - A delivery result without the code, or with another code, is refused as `[image_not_seen]`. This is a retryable step failure that also records the step failure code `image_not_seen`.
 - Only Orbit's own canary check records that code. An agent that declares `image_not_seen` itself does not.
-- The image-input probe records the same miss for that crew, and the probe run still completes. One crew does not fail the probe batch.
 - Each check emits an `activity.image_canary_checked` audit event with the crew, mode and `seen`.
-
-### Visual hold
-
-A crew whose newest two or more canary checks all missed is reported as held. The hold lasts until 30 minutes after its last miss. It doubles with each further consecutive miss, up to 24 hours, like a [provider failure hold](07-crew-recovery.md#provider-failure-holds). Its next passing check clears it.
-
-The hold is read from the audit events, so it covers probes and deliveries alike.
-
-### Probe every crew
-
-`orbit agents vision-probe` runs the canary for every enabled crew outside any delivery, one `image_input_probe_pipeline` run each. It prints one row per crew: executor, model, mode, result and any visual hold.
-
-| Result | Meaning |
-|---|---|
-| `seen` | The agent returned the code |
-| `image_not_seen` | The crew finished without the code. Its probe run still completes |
-| `no_image_input` | The executor declares no `image_input` |
-| `vision_off` | The crew sets `vision = false` |
-| `no_cli_runtime` | The crew has no CLI runtime |
-| `failed` | The run failed, or its canary check cannot be found |
-| `timeout` | The run did not settle in time |
-
-Each row uses only that run's canary check. If a settled run's check cannot be found, its row is `failed` with an explanatory detail, even if the run succeeded. Another run's check cannot supply the result.
-
-- `--crew <name>` (repeatable) probes only those crews. It fails before launching anything when a named crew cannot take images.
-- `--timeout-seconds` bounds the wait (default 900).
-- Declare `image_input` on an executor only after its probe passes.
-- Set `vision = false` on a crew whose model keeps returning `image_not_seen` on a lane that passes for others.
 
 ## How audit names the agent
 

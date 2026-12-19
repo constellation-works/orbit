@@ -56,7 +56,7 @@ refuses to start when the list covers one.
 
 `final_recovery`, `step_failure_recovery`, `pr_conflict_recovery`,
 `agent_review_repair`, `review_reconciliation_review`, `task_pilot`,
-`image_input_probe`, `resident_cycle` and `triage_escalation` drop that
+`resident_cycle` and `triage_escalation` drop that
 requirement from the requested tools and record a note; the tool stays
 uncallable. Other activities keep the refusal. Required tools never replace the
 list or bypass runtime capability, policy, filesystem, subprocess or

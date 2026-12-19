@@ -9,8 +9,6 @@
 - [orbit gc runs](#orbit-gc-runs)
 - [orbit gc journal](#orbit-gc-journal)
 - [orbit ps](#orbit-ps)
-- [orbit agents rank](#orbit-agents-rank)
-- [orbit agents vision-probe](#orbit-agents-vision-probe)
 - [orbit mcp init](#orbit-mcp-init)
 - [orbit mcp listen](#orbit-mcp-listen)
 - [orbit run concurrency](#orbit-run-concurrency)
@@ -81,31 +79,6 @@ under its authority, such as a sandboxed one, is not listed. A partial list is n
 as the whole: when something could not be read, or when this command runs inside an
 Orbit-managed activity, where pids are not host pids, the result says it is incomplete and why
 (`complete` and `reasons` with --json).
-
-### `orbit agents rank`
-
-One row per model, its crews and effort levels pooled. Each measure (escaped regressions, review
-outcome, implementer CI failures, implementer-fault final recoveries, crew-caused rework,
-tool-call errors) is compared with what the fleet achieves on the same task tiers, divided by
-the season's noise scale, weighted, and shrunk toward the other eligible models. Measures Orbit
-does not record yet are shown as unmeasured and leave the weights.
-
-The ranked window (--window, 30 days) ends --settle-lag (14 days) before --until, so late
-escaped regressions have arrived; --live ends it at --until instead and is provisional. A model
-needs at least 30 implemented tasks and at least one assessed tier with at least 5 tasks to be
-ranked, and the board needs three such models. A ranked model spanning exactly one assessed tier
-is flagged 'single tier: <tier>'.
-
-Models whose scores are not distinguishable share a band. Within each band, models are ordered
-by descending score; exact score ties are ordered by lowest tier-adjusted cost, then model name.
-
-### `orbit agents vision-probe`
-
-Runs one canary per crew outside any delivery: a generated PNG of a random six-character code is
-staged for the crew's executor through its spec.image_input declaration, and the agent must
-return the code. Prints one row per crew: its executor, the declared mode, and the result (seen,
-image_not_seen, no_image_input, vision_off, no_cli_runtime, failed or timeout), plus any visual
-hold two consecutive misses placed on it.
 
 ### `orbit mcp init`
 
