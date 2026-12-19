@@ -724,3 +724,57 @@ fn notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected()
         "a notice-validation code quoted in a CLI stderr tail stays unexpected"
     );
 }
+
+#[test]
+fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() {
+    // A decision request that was already answered or superseded renders as
+    // `{code}: {message}` (`DecisionRefusalCode::RequestSuperseded`).
+    let superseded = "request_superseded: decision request `dr-abc` was already answered by \
+                      human; nothing was applied";
+    for surface in ["task.mutation", "orbit.decision"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(superseded)),
+            FailureClass::Expected,
+            "a superseded decision answer is a documented refusal: {surface} {superseded}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `decision_answer` failed: \
+         execution failed: {superseded}"
+    );
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched superseded-answer refusal is expected even when its audit row has failure status"
+    );
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_superseded: decision request `dr-abc` was already answered by human; \
+                  refresh worker failed";
+    assert_eq!(
+        classify_failure("task.mutation", AuditEventStatus::Failure, Some(quoted)),
+        FailureClass::Unexpected,
+        "a quoted superseded code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{superseded}");
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a superseded code quoted in a CLI stderr tail stays unexpected"
+    );
+}
