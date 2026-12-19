@@ -970,6 +970,7 @@ function runsNode(group) {
     const runIds = incidentRunIds(incident);
     const tasks = Array.isArray(incident.task_ids) ? incident.task_ids.filter(Boolean) : [];
     const item = el("li", { class: "incident-run" }, [
+      incident.incident_id ? makeCopyButton(incident.incident_id, { class: "mono", description: "Copy incident ID" }) : null,
       el("span", { class: "incident-run-links" }, runIds.length ? joined(runIds.map(id => runLink(id, workspaceId))) : ["no run recorded"]),
       el("span", { class: "incident-run-meta", text: `${eventCountLabel(incident.event_count)} · ${formatAge(incident.last_ts)} ago`, title: formatDateTime(incident.last_ts) }),
       tasks.length ? el("span", { class: "incident-run-tasks" }, joined(tasks.map(id => taskLink(id, workspaceId)))) : null,
