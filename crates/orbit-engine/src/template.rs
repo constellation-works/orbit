@@ -166,9 +166,13 @@ fn resolve_input_path(
 ) -> Result<String, OrbitError> {
     let namespace = token.split('.').next().unwrap_or(token);
     let mut current = input.ok_or_else(|| {
-        OrbitError::InvalidInput(format!(
-            "{namespace} template namespace requires an object input for '{token}'"
-        ))
+        if namespace == "item" {
+            OrbitError::InvalidInput(format!("no item is bound for template token '{token}'"))
+        } else {
+            OrbitError::InvalidInput(format!(
+                "{namespace} template namespace requires an object input for '{token}'"
+            ))
+        }
     })?;
     for segment in path {
         current = current.get(segment).ok_or_else(|| {
