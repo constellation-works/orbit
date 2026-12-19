@@ -55,8 +55,10 @@ pub(super) fn copy_template(source: &Path, destination: &Path) {
 }
 
 pub(super) fn configure_child(command: &mut Command, home: &Path, sandbox: &Path) {
-    // Engine VCS children clear GIT_* variables but retain HOME. Both layers
-    // must enforce the policy, including calls through the real provider.
+    // Engine VCS children drop GIT_DIR and GIT_CONFIG* (keeping an exact
+    // GIT_CONFIG_NOSYSTEM=1), keep other GIT_* variables and retain HOME. Both
+    // layers must enforce the policy, including calls through the real
+    // provider.
     fs::write(home.join(".gitconfig"), ISOLATED_GIT_CONFIG).unwrap();
     command
         .env("GIT_ALLOW_PROTOCOL", "file")
