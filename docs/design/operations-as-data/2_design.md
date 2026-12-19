@@ -248,7 +248,7 @@ What each addition is for:
   out, so `parse_input` treats it as undeclared, and the noun's CLI `prepare`
   table consumes it before the call. Auto-task's `--cron`, `--every-minutes`
   and `--deliveries-landed` compose `schedule`; `--title`, `--body`,
-  `--criterion` and the other template flags compose `template` (`add`) or
+  `--acceptance-criteria` and the other template flags compose `template` (`add`) or
   `template_patch` (`update`); `--waive-batch` and `--waiver-reason` compose
   `waive_batch`; `list`'s `--enabled` and `--disabled` filter the response.
   A parameter with neither binding is a hidden wire field: `update`'s

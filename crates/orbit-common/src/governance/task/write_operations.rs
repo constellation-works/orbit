@@ -212,7 +212,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 "acceptance_criteria",
                 ParamType::StringList,
                 "Criteria.",
-                CliArgKind::flag("acceptance-criteria"),
+                CliArgKind::flag_with_aliases("acceptance-criteria", &["criterion"], None),
                 "Acceptance criteria. Repeat the flag for multiple criteria",
             )),
             both(
@@ -494,7 +494,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "acceptance_criteria",
                 ParamType::StringList,
                 "New criteria.",
-                CliArgKind::flag("acceptance-criteria"),
+                CliArgKind::flag_with_aliases("acceptance-criteria", &["criterion"], None),
                 "Replacement acceptance criteria. Repeat the flag for multiple criteria",
             )),
             preserve_empty(both(
