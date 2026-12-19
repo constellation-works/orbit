@@ -162,13 +162,13 @@ spec:
        evidence; verify claims in code. Then review correctness, error paths,
        tests, docs and the workspace guide's standards. For a hard timing
        criterion, apply Hard timing claims before choosing the verdict.
-    5. Root `CHANGELOG.md` (AGENTS.md, RELEASING.md): only a release-preparation
-       task tagged `release` and titled `Prepare v<X.Y.Z> release` in the manifest
-       or task envelope may touch it; a selector or incidental mention does not
-       authorize it. Any other change to it is an open finding: do not fix or
-       remove it, return `reject`, and say it must be removed or handled by an
-       authorized release-preparation task. Review an authorized release change
-       against RELEASING.md's checklist and style rules.
+    5. Root `CHANGELOG.md`: follow any changelog/release policy in the
+       target workspace's own guide (`AGENTS.md`/`CLAUDE.md`, or linked
+       release docs). When it forbids a change, only an authorized task
+       may touch it; a selector or incidental mention does not authorize
+       it. A forbidden change is an open finding: do not fix or remove
+       it, return `reject`, and say it must be removed or handled by an
+       authorized task. Review authorized changes against that policy.
     6. Record each finding with a stable `id`, `severity`, `summary` and `paths`.
        Before rating any finding, read the Severity rubric in the installed
        Orbit skill's `references/task-fields-review.md`; follow its five grades,
@@ -176,9 +176,9 @@ spec:
        Fix every concrete correctness, test or documentation defect inside the
        accepted intent: disposition `repaired`, every changed path in `paths`,
        what changed in `change`. Leave open: requirement changes, new dependency
-       edges, substantial redesign, non-release `CHANGELOG.md` edits, and anything
-       you are unsure about. There is no second review round; an open finding
-       rejects the candidate.
+       edges, substantial redesign, `CHANGELOG.md` edits the workspace guide
+       forbids, and anything you are unsure about. There is no second review
+       round; an open finding rejects the candidate.
     7. Validate the final worktree (see Validation records). Each
        `required_validation_commands` entry not in `host_validation`, and the
        validation the workspace guide requires, needs a passing `required`
