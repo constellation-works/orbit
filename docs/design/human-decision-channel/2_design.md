@@ -1366,8 +1366,13 @@ and the allowlist entry against the manifest digest the request recorded: a tool
 absent from the allowlist (including when `apply-tools.json` does not exist yet) is
 refused `plugin_unavailable`, per §12.9's invalid-or-unconsented row: the allowlist's
 internal `caller_not_allowed` is mapped to it there. An entry whose recorded digest
-differs from the installed manifest's is refused `plugin_unavailable`, the
-revoked-or-suspended code. A preset is refused when any key at any depth names
+differs from the request's recorded `plugin_apply.manifest_digest` is refused
+`plugin_unavailable`, the revoked-or-suspended code. These admission checks run only
+for a request the fold still derives as `Open`: an installed manifest that no longer
+matches the `PluginObject` binding digest supersedes the request
+(`request_superseded`, §12.9) before apply admission, whereas a missing or suspended
+allowlist entry at admission refuses `plugin_unavailable` and leaves the otherwise
+open request open. A preset is refused when any key at any depth names
 `apply_tool` or `apply-tool`, in singular or plural.
 
 ### 12.6 Auto-answer policy: human-only (`authority` tier)
@@ -1473,13 +1478,13 @@ All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kind/refusal.rs`)
 | Case | When | Code / outcome | Written | Request after |
 |---|---|---|---|---|
 | Stale revision | The plugin's object changed after the persisted request (for example, its state or artifact digest moved) | Plugin's own code, outcome `failed` | `decision_answered` + `decision_applied` | Answered, apply `failed`; Orbit does not retry |
-| Stale task | Holder or named task closed, an earlier writer recorded a newer revision, or the manifest digest changed | `request_superseded` | Nothing (token rules as §5) | Superseded |
+| Stale task | Holder or named task closed, an earlier writer recorded a newer revision, or the installed manifest digest no longer matches the digest recorded in the `PluginObject` binding (derived `Superseded` by the fold, before apply admission) | `request_superseded` | Nothing (token rules as §5) | Superseded |
 | Plugin disabled | Plugin removed, disabled on the host or in the workspace, or apply tool revoked or suspended (§12.5) | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
 | Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
 | Host mismatch | Answer on a replica, for any gate and any id. Answer on a claimed worker whose owner lookup identifies a plugin request | `host_not_owner` | Nothing | Unchanged |
 | Claimed-worker lookup not a plugin | Answer on a claimed worker when the owner lookup finds no plugin request: another gate, an unknown id, or a lookup that fails | `PolicyDenied` (the ordinary write refusal) | Nothing | Unchanged |
-| Invalid or unconsented apply tool | At answer time, the stored `apply.tool` is outside the plugin's namespace or not declared by it, is `agent_callable: true`, is not mutating (read-only), has `mcp_scope != none`, has no allowlist entry on this host (never allowed, or revoked), or is pinned to another manifest digest (§12.5). Every such check, whatever its internal code, runs in phase 1 under the task lock (§12.4) and is reported as `plugin_unavailable` | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
-| No apply metadata | The stored request names no apply tool (it has no `apply` block). Refused before any plugin or allowlist check | `answer_not_applicable` | Nothing | Open |
+| Invalid or unconsented apply tool | At apply admission, when the request is still `Open` after the fold, the stored `plugin_apply.tool` is outside the plugin's namespace or not declared by it, is `agent_callable: true`, is not mutating (read-only), has `mcp_scope != none`, has no allowlist entry on this host (never allowed, or revoked), or its allowlist entry is pinned to a different manifest digest than the request's recorded `plugin_apply.manifest_digest` (suspended consent, §12.5). Every such check, whatever its internal code, runs in phase 1 under the task lock (§12.4) and is reported as `plugin_unavailable` | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
+| No apply metadata | An otherwise answerable persisted request reaches apply admission and its stored `plugin_apply` is absent. The absence check is first inside apply admission, before any plugin-installed or allowlist check there; it runs only after the under-lock fold has found the request `Open` with an allowed answer, so a superseded (including binding-digest), expired, answered or not-allowed request is refused earlier and never reaches it | `answer_not_applicable` | Nothing | Open |
 | Agent or automation answer | Any non-human answerer, including `precedent`. The human-only entry points (CLI and channel submission) refuse it before the request or its apply tool is checked | `caller_not_allowed` | Nothing | Open |
 
 ### 12.10 Current plugin boundary

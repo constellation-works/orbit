@@ -29,7 +29,9 @@ records the plugin's manifest digest, the operator and the time.
 When a plugin upgrade changes the manifest digest, the entry is suspended:
 `list` shows it as `suspended` until the operator allows the tool again.
 `revoke` takes effect immediately. A workspace preset can never declare or grant
-an allowlist entry.
+an allowlist entry. Suspension here is the entry's state against the installed
+digest; whether an existing request is superseded is judged separately at answer
+time (below).
 
 Read an existing request and its `plugin_apply` metadata with `orbit.decision`
 action `list` or `show`. `orbit attention` folds a task-form request onto an
@@ -42,11 +44,20 @@ operator session or `orbit.decision.submit`. Precedent and automation writers
 are refused. Answering applies in two steps: first the final answer is recorded,
 with an `apply` block in state `pending`.
 
+Answering first re-folds the request: if the installed manifest digest no longer
+matches the digest recorded in its plugin binding, the request is superseded and
+the answer is refused `request_superseded` before apply admission; re-allowing at
+the new digest does not revive it. Only a request still open then reaches apply
+admission.
+
 If the plugin is no longer installed and enabled, is turned off in this
-workspace, or its apply tool is revoked or suspended, the answer is refused
-`plugin_unavailable` and nothing is written. On a host that does not own the
-task it is refused `host_not_owner`. Then the apply tool runs once, with the
-operator's authority bounded by the plugin's grants.
+workspace, or its apply tool has no current consent there — never allowed, revoked,
+or suspended because the allowlist entry is pinned to a different digest than the
+request recorded — the answer is refused `plugin_unavailable`, nothing is written,
+and the otherwise open request stays open.
+
+On a host that does not own the task it is refused `host_not_owner`. Then the
+apply tool runs once, with the operator's authority bounded by the plugin's grants.
 
 Its input is the pinned `input` plus a reserved `decision` object: `request_id`,
 `answer`, `revision`, `answered_by`, `via` and `note`. The plugin re-checks
