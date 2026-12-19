@@ -607,6 +607,11 @@ impl RuntimeAttention<'_> {
             if diagnostics.is_empty() {
                 continue;
             }
+            let claims_input = json!({
+                "workspace": self.workspace.id,
+                "task_id": claim.task_id,
+                "state": "active",
+            });
             let next = AttentionNext {
                 // Operator-only, except for a resident cycle holding
                 // `recover` once the reservation expired with no live run.
@@ -631,8 +636,11 @@ impl RuntimeAttention<'_> {
                 also: vec![AttentionNext {
                     summary: "Inspect current claims and their observed phases".into(),
                     tool: Some("orbit.drain.claims".into()),
-                    input: Some(json!({"workspace": self.workspace.id})),
-                    command: format!("orbit --workspace '{}' drain claims", self.workspace.id),
+                    input: Some(claims_input.clone()),
+                    command: format!(
+                        "ORBIT_OPERATOR=1 orbit --workspace '{}' tool run orbit.drain.claims --input '{}'",
+                        self.workspace.id, claims_input
+                    ),
                     needs: vec![],
                     also: vec![],
                 }],
