@@ -1,17 +1,4 @@
-use serde::{Deserialize, Serialize};
-
 use super::*;
-
-/// Program consent stored in the host-owned plugin witness.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginProgramGrants {
-    /// Declared program name to the last granted canonical executable.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub programs: BTreeMap<String, PathBuf>,
-    /// Declared bare name to the absolute link selected on the enabling PATH.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub followed_programs: BTreeMap<String, PathBuf>,
-}
 
 /// Host persistence for followed grants. The runtime serializes refreshes
 /// with lifecycle changes and audits each new target before publishing it.

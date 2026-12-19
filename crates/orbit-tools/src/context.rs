@@ -1,8 +1,13 @@
 //! Per-call tool context and the caller, binding, and grant types it carries.
 
 use orbit_policy::PolicyEngine;
+use orbit_types::policy::ResolvedFsProfile;
+use serde::{Deserialize, Serialize};
+use std::any::{Any, TypeId};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::fs_audit::FsAuditLogger;
 use super::host::{OrbitToolHost, ReservationOwnerContext};
@@ -73,7 +78,18 @@ pub struct WitnessedProgramGrant {
     pub plugin: String,
     /// Declared program name → the canonical path recorded at consent, or why
     /// the host could not verify the grant for this call.
-    pub programs: Result<crate::plugin::PluginProgramGrants, String>,
+    pub programs: Result<PluginProgramGrants, String>,
+}
+
+/// Program consent stored in the host-owned plugin witness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginProgramGrants {
+    /// Declared program name to the last granted canonical executable.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub programs: BTreeMap<String, PathBuf>,
+    /// Declared bare name to the absolute link selected on the enabling PATH.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub followed_programs: BTreeMap<String, PathBuf>,
 }
 
 /// The wall-clock budget a managed activity grants `proc.spawn`.
@@ -168,12 +184,11 @@ pub struct ToolContext {
     pub run_binding_invocation: Option<orbit_types::workflow::BoundRunInvocation>,
     /// Set only by a run's plugin broker, for a call it executes on a
     /// sandboxed agent's behalf: a plugin backend is then confined by the
-    /// plugin profile narrowed to this caller
-    /// ([`crate::plugin::PluginBackendSpec::brokered_sandbox_profile`]). Tool input
-    /// cannot set it.
-    pub brokered_caller: Option<crate::plugin::BrokeredCaller>,
+    /// plugin profile narrowed to this caller (the plugin backend spec's
+    /// brokered sandbox profile). Tool input cannot set it.
+    pub brokered_caller: Option<BrokeredCaller>,
     /// Session ownership and cancellation for a host-brokered call.
-    pub broker_call: Option<crate::plugin::BrokerCall>,
+    pub broker_call: Option<BrokerCall>,
     /// The human answer a plugin decision request's apply call runs under.
     /// Set only by the host's apply step; tool input cannot set it. A plugin
     /// backend spawned for the call records it in its callback session.
@@ -224,4 +239,84 @@ impl std::fmt::Debug for ToolContext {
             .field("has_orbit_host", &self.orbit_host.is_some())
             .finish()
     }
+}
+
+/// The agent run a brokered call is made for, as the host's own dispatch
+/// record states it. Nothing here is read from the request.
+#[derive(Debug, Clone)]
+pub struct BrokeredCaller {
+    /// The run's worktree. `{{workspace}}` renders here, and the profile's
+    /// workspace-relative rules are anchored here.
+    pub worktree: PathBuf,
+    /// The filesystem profile the agent was sandboxed with, including the
+    /// absolute runtime write roots the host appended for its nested `orbit`.
+    pub fs_profile: ResolvedFsProfile,
+    /// The run's `proc.spawn` allowlist. An empty list denies every program.
+    pub proc_allowed_programs: Vec<String>,
+    /// The run's program disallow list when its activity selects program deny
+    /// mode; it then decides in place of the allowlist, as for `proc.spawn`.
+    pub proc_disallowed_programs: Option<Vec<String>>,
+}
+
+impl BrokeredCaller {
+    /// Narrow `ctx` to this caller: its worktree and its `proc.spawn`
+    /// program policy, held as an activity-scoped caller's so an empty
+    /// allowlist denies every program rather than allowing them all.
+    pub fn restrict(&self, ctx: &mut ToolContext) {
+        ctx.workspace_root = Some(self.worktree.clone());
+        ctx.proc_allowed_programs = self.proc_allowed_programs.clone();
+        ctx.proc_disallowed_programs = self.proc_disallowed_programs.clone();
+        ctx.proc_spawn_activity_scoped = true;
+    }
+}
+
+/// MCP children owned by one broker, separate even from another invocation
+/// with identical workspace and tool policy. Dropping the pool reclaims them.
+///
+/// Entries are stored type-erased so the per-call context does not name the
+/// plugin backend; the plugin module keeps the typed lookup.
+#[derive(Default)]
+pub struct BrokerSessions {
+    entries: Mutex<BTreeMap<(TypeId, usize), Box<dyn Any + Send + Sync>>>,
+}
+
+impl BrokerSessions {
+    /// This broker's copy of `original`, made by `scope` on first use and
+    /// reused by every later call through the same pool.
+    pub(crate) fn scoped<T: Send + Sync + 'static>(
+        &self,
+        original: &Arc<T>,
+        scope: impl FnOnce(&T) -> T,
+    ) -> Arc<T> {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (TypeId::of::<T>(), Arc::as_ptr(original) as usize);
+        if let Some(entry) = entries
+            .get(&key)
+            .and_then(|entry| entry.downcast_ref::<ScopedEntry<T>>())
+        {
+            return Arc::clone(&entry.scoped);
+        }
+        let scoped = Arc::new(scope(original));
+        entries.insert(
+            key,
+            Box::new(ScopedEntry {
+                _original: Arc::clone(original),
+                scoped: Arc::clone(&scoped),
+            }),
+        );
+        scoped
+    }
+}
+
+struct ScopedEntry<T> {
+    // Retain the original so its address cannot be recycled as another key.
+    _original: Arc<T>,
+    scoped: Arc<T>,
+}
+
+/// Host-owned call lifetime; neither component can be supplied on the wire.
+#[derive(Clone)]
+pub struct BrokerCall {
+    pub sessions: Arc<BrokerSessions>,
+    pub cancelled: Arc<AtomicBool>,
 }

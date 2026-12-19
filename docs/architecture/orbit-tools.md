@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-tools: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-09
+last_validated: 2026-12-19
 tags: [architecture, orbit-tools]
 created_date: 2026-11-08
 ---
@@ -36,7 +36,10 @@ Shared mechanisms live in crate-root leaf modules:
 The dependency guard limits references to `builtin` to `registry`, the
 crate-root exports and the documented `github_cli` re-exports. The
 `host` module owns `OrbitToolHost` and `ReservationOwnerContext`.
-`tool` defines `Tool` and `context` defines `ToolContext`.
+`tool` defines `Tool` and `context` defines `ToolContext`. `context` sits
+below `plugin`: the plugin types a `ToolContext` carries are defined in
+`context`, and the dependency guard refuses any `plugin` path from
+`context.rs`.
 
 ## Dependencies
 
@@ -56,7 +59,7 @@ Design intent: [docs/design/granted-tools/](../../docs/design/granted-tools/) â€
 
 - `artifact_materialize`: Local task-artifact materialization shared by spoke connectors and `orbit.task.artifact.put`; imports `context`, `orbit-common`, and `orbit-types` (never `builtin`).
 - `builtin`: Built-in tool implementations (`github`, `orbit`, `proc`) registered into `ToolRegistry`; imports crate-root leaves, `orbit-common`, `orbit-exec`, and `orbit-types`.
-- `context`: Per-call `ToolContext`, caller identity, binding, and grant types; imports `fs_audit`, `host`, `plugin`, `orbit-common`, `orbit-policy`, and `orbit-types` (never `builtin`).
+- `context`: Per-call `ToolContext`, caller identity, binding, and grant types, including the plugin types the context carries (`PluginProgramGrants`, `BrokeredCaller`, `BrokerCall` and its type-erased `BrokerSessions` pool); imports `fs_audit`, `host`, `orbit-common`, `orbit-policy`, and `orbit-types` (never `plugin` or `builtin`).
 - `data_root`: Orbit data root resolution (`ORBIT_ROOT`, else the machine-global `~/.orbit`) shared by the quota store and the GitHub log cache; imports `orbit-common` only (never `builtin`).
 - `external`: User-defined external executable tool adapter (`ExternalTool`); imports `program_policy`, `timeouts`, `tool`, `context`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
 - `family`: Multi-action `ToolFamily` dispatch wrapper over registered operations; imports `artifact_materialize`, `context`, `tool`, `orbit-common`, and `orbit-types` (never `builtin`).
@@ -69,7 +72,7 @@ Design intent: [docs/design/granted-tools/](../../docs/design/granted-tools/) â€
 - `github_run_log_cache`: GitHub run-log cache directory path and legacy unredacted cache cleanup; imports `std` only (never `builtin`).
 - `host`: the `OrbitToolHost`, `OwnerCoordinator` and `DrainOwnerTransport` traits and the `ReservationOwnerContext` they pass: the surface builtins call instead of respawning the CLI; imports `orbit-common`, `orbit-types`, and `serde_json` only (never `builtin`).
 - `mcp`: Canonical MCP annotations, workspace-echo rules, and toolset membership for tools; imports `task_guarded_selectors`, `tool`, `orbit-common`, and `orbit-types` (never `registry` or `builtin`).
-- `plugin`: Plugin manifest v2 loading, schema resolution, namespace checks, and exec/MCP tool execution; imports `context`, `github_run_log_cache`, `host`, `program_policy`, `timeouts`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `registry` or `builtin`).
+- `plugin`: Plugin manifest v2 loading, schema resolution, namespace checks, and exec/MCP tool execution; re-exports the plugin types `context` defines under their `plugin::` paths and keeps the `McpBackend` lookup into a `BrokerSessions` pool private; imports `context`, `github_run_log_cache`, `host`, `program_policy`, `timeouts`, `tool`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `registry` or `builtin`).
 - `program_policy`: Activity program allowlist enforcement shared by `proc.spawn`, external tools, and plugins; imports `context` and `orbit-common` (never `builtin`).
 - `registry`: Central `ToolRegistry`, availability state, and canonical MCP tool definition catalog; imports `builtin`, `family`, `mcp`, `plugin`, `tool_suggestions`, `orbit-common`, and `orbit-types`.
 - `task_guarded_selectors`: Guarded-write selector keys shared by task tools and MCP workspace-echo rules; imports no internal modules.

@@ -23,13 +23,12 @@ mod source;
 mod tool;
 
 pub use backend::{
-    BrokeredCaller, DECISION_CHANNEL_STORE_DIR, DeliveredPluginSecret, DroppedFsRoot,
-    ORBIT_PRODUCT_MARKER, PLUGIN_GRANT_WITNESS_DIR, PLUGIN_SECRET_STORE_DIR,
-    PLUGIN_TIMEOUT_CEILING_MS, PluginBackendSpec, PluginConfigSection, PluginProgramGrantStore,
-    PluginProgramGrants, PluginProgramStatus, PluginSandboxProfile, PluginSecretDelivery,
-    PluginSecretRotation, PluginSecretSource, ProgramGrantStore, RenderedFsRoots,
-    mark_resolution_drift, orbit_product_markers_above_roots, program_statuses, render_fs_roots,
-    resolve_declared_programs, resolve_program_with_link,
+    DECISION_CHANNEL_STORE_DIR, DeliveredPluginSecret, DroppedFsRoot, ORBIT_PRODUCT_MARKER,
+    PLUGIN_GRANT_WITNESS_DIR, PLUGIN_SECRET_STORE_DIR, PLUGIN_TIMEOUT_CEILING_MS,
+    PluginBackendSpec, PluginConfigSection, PluginProgramGrantStore, PluginProgramStatus,
+    PluginSandboxProfile, PluginSecretDelivery, PluginSecretRotation, PluginSecretSource,
+    ProgramGrantStore, RenderedFsRoots, mark_resolution_drift, orbit_product_markers_above_roots,
+    program_statuses, render_fs_roots, resolve_declared_programs, resolve_program_with_link,
 };
 pub use build::{
     PLUGIN_BUILD_DENIED_ENV, PLUGIN_BUILD_DENIED_ENV_PREFIXES, PLUGIN_BUILD_DIR_PREFIX,
@@ -39,6 +38,9 @@ pub use build::{
     is_live_plugin_build_dir, plan_plugin_build, plugin_artifact_digest, plugin_build_environment,
     prebuilt_outputs_present, run_plugin_build,
 };
+// Shims: these live in `crate::context`, below `plugin`, so the per-call
+// context never names this module.
+pub use crate::context::{BrokerCall, BrokerSessions, BrokeredCaller, PluginProgramGrants};
 pub use callback::{
     CallbackResolution, HostRouteOutcome, ORBIT_PLUGIN_CALLBACK_ENV, ORBIT_PLUGIN_CALLBACK_FD_ENV,
     ORBIT_PLUGIN_ENV, PluginCallbackIdentity, PluginCallbackSession, forward_host_routed_callback,
@@ -49,7 +51,6 @@ pub use callback::{
 pub use envelope::{
     parse_response, take_delivered_plugin_secret_names, take_plugin_secret_updates, validate_output,
 };
-pub use lifecycle::{BrokerCall, BrokerSessions};
 pub use loader::{
     FIRST_PARTY_MANIFEST_DIGESTS, LoadedPlugin, LoadedPluginPage, LoadedPluginTestFile,
     MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_NAME_BYTES,
