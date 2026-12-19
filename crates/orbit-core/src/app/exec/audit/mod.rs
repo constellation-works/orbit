@@ -32,7 +32,10 @@ pub(in crate::app) use invocation::StreamAudit;
 pub(super) use invocation::{AuditGuard, DeferredAudit, enter_deferral, take_deferred};
 pub(crate) use role::audit_role_label;
 pub(crate) use scope::mark_tool_audit_recorded;
-pub use scope::{AuditWriteFailure, CommandMeta, InvocationAuditScope, take_tool_audit_recorded};
+pub use scope::{
+    AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+    take_tool_audit_recorded,
+};
 
 /// The writer an app supplies for a session's command: it records the
 /// command's one row once the outcome is known.

@@ -10,8 +10,8 @@ use super::compatibility::{
     reject_retired_backend_overrides, removed_keys_present,
 };
 use super::crew::{
-    IgnoredCrewProperty, crews_from_raw, crews_from_raw_filtered, explain_human_crew_reference,
-    human_crews_from_raw, reject_human_crew_name_collisions,
+    IgnoredCrewProperty, InvalidCrewModel, crews_from_raw, crews_from_raw_filtered,
+    explain_human_crew_reference, human_crews_from_raw, reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use crate::config_document;
@@ -120,6 +120,9 @@ pub struct ResolvedConfig {
     pub tasks_id_start: Option<u32>,
     /// Optional crew tunables ignored at admission (warn-and-unset).
     pub ignored_crew_properties: Vec<IgnoredCrewProperty>,
+    /// Required crew models rejected by their provider at admission
+    /// (warn-on-load; refused on `config set` and dispatch of that crew).
+    pub invalid_crew_models: Vec<InvalidCrewModel>,
     /// `[plugins.<ns>]` sections, one JSON object per namespace. Admitted
     /// structurally here; the plugin's own JSON Schema is applied by the layer
     /// that knows which plugins are installed (design §1).
@@ -174,6 +177,7 @@ impl ResolvedConfig {
             operation: OperationPolicy::built_in(),
             tasks_id_start,
             ignored_crew_properties: Vec::new(),
+            invalid_crew_models: Vec::new(),
             plugins: BTreeMap::new(),
             plugin_enablement: BTreeMap::new(),
             tag_instructions: crate::TagInstructionSettings::default(),
@@ -310,8 +314,10 @@ impl ResolvedConfig {
             env.orbit_backend().and_then(std::ffi::OsStr::to_str),
         )?;
         let human_crews = human_crews_from_raw(parsed.crews.as_ref(), config_path)?;
-        let (crews, ignored_crew_properties) =
+        let (crews, crew_diagnostics) =
             crews_from_raw(parsed.crews.as_ref(), config_path, crew_field_path)?;
+        let ignored_crew_properties = crew_diagnostics.ignored_properties;
+        let invalid_crew_models = crew_diagnostics.invalid_models;
         reject_human_crew_name_collisions(&crews, &human_crews)?;
         let env_default = env
             .constellation_default_provider()
@@ -398,6 +404,7 @@ impl ResolvedConfig {
             operation,
             tasks_id_start,
             ignored_crew_properties,
+            invalid_crew_models,
             plugins,
             plugin_enablement,
             tag_instructions,
@@ -454,7 +461,7 @@ impl ResolvedConfig {
         let parsed = council_document
             .try_into::<RawRuntimeConfig>()
             .map_err(|err| config_document::invalid_runtime_config(global_path, err))?;
-        let (crews, _ignored) = crews_from_raw_filtered(
+        let (crews, _diagnostics) = crews_from_raw_filtered(
             parsed.crews.as_ref(),
             global_path,
             &|_, _| global_path.to_path_buf(),

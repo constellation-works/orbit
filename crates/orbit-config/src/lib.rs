@@ -235,17 +235,15 @@ pub fn load_machine_web_settings(global_root: &Path) -> Result<MachineWebSetting
     }
 }
 
-/// Validate the effective (workspace-over-global) `config.toml` without
-/// exposing the internal [`ResolvedConfig`] shape. Used by the workspace
-/// doctor in `orbit-cmd` [ORB-10016].
-/// Store-database path resolved from the layered config. Used by the
-/// runtime-less `orbit migrate --dry-run` inspection in `orbit-cmd`
-/// [ORB-10016].
+/// Global audit-store database path derived from the roots without loading or
+/// validating `config.toml`, so callers recording config refusals or running
+/// runtime-less inspection (`orbit migrate --dry-run`) still reach `orbit.db`
+/// when configuration fails admission [ORB-10016].
 pub fn resolved_audit_db_path(
-    env: &orbit_common::Env,
+    _env: &orbit_common::Env,
     roots: &ConfigRoots,
 ) -> Result<PathBuf, OrbitError> {
-    Ok(ResolvedConfig::load(env, roots)?.persistence.audit_db)
+    Ok(PersistenceConfig::default_for_roots(roots.global(), roots.workspace()).audit_db)
 }
 
 #[cfg(test)]

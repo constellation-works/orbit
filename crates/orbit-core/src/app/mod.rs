@@ -52,7 +52,9 @@ pub mod update;
 pub mod workspace;
 
 pub use exec::{DashboardOrigin, Session, dashboard_access};
-pub use invocation::{AuditWriteFailure, CommandMeta, InvocationAuditScope};
+pub use invocation::{
+    AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
