@@ -766,7 +766,6 @@
         "driver/sqlite/host/schema/tests/ledger/registry.rs::legacy_admission_only_rows_reopen_and_sticky_rows_stay",
         "driver/sqlite/host/schema/tests/ledger/registry.rs::store_schema_prefix_goldens",
         "driver/sqlite/host/schema/tests/ledger/registry.rs::task_registry_schema_prefix_goldens",
-        "driver/sqlite/host/schema/tests/path_leases.rs::remove_path_leases_drops_notices_and_leaves_reservation_rows",
         "driver/sqlite/host/tests/read_pool.rs::a_retiring_reader_still_counts_against_the_ceiling",
         "migrate/layout/tests/layout.rs::failed_migration_keeps_the_marker_at_the_last_applied_version",
         "migrate/task/tests/archive.rs::packing_failure_preserves_destination_and_cleans_staging_file",
