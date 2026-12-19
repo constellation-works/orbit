@@ -488,12 +488,21 @@ The rail's **Drain** item sits under Tasks only at 1315px and narrower, where th
 dock stands in for the list. Above 1315px it is hidden, because the dock beside
 the list already holds Drain. The item links to `#tasks?dock=drain` without
 changing the host or workspace. An idle drain shows no reading; a live one shows
-a dot and words on every view at those widths: `3/5` slots in use,
-`pull`, `winding down`, `· held` while the host holds new tasks, or `2 live` under
-All workspaces. On a phone the bar (760px and narrower) draws the reading without
-`· held`: a figure such as `10/10` or `2 live` stays whole beside the label, and a longer
-word such as `winding down` shortens with an ellipsis. `· held` stays on the rail and in the item's accessible name. The Tasks view
-paints it from the drain card's reading and every other view from the fleet read.
+a dot and words on every view except Observe › Fleet at those widths:
+`3/5` slots in use, `pull`, `winding down`, `· held` while the host holds new
+tasks, or `2 live` under All workspaces. On Observe › Fleet the reading is
+suppressed — `#rail-drain-state` is hidden while the Fleet pane is active —
+although the Drain link and its
+accessible name remain (for example `Drain: 2 workspaces live` under All
+workspaces). On a phone the bar (760px and narrower) keeps `· held` whenever
+the label and complete held reading fit inside the Drain slot without clipping
+or shrinking the label (for example `10/10 · held` at 760px). When the complete
+reading does not fit (for example `10/10 · held` at 375px), it drops `· held`
+so a figure such as `10/10` or `2 live` stays whole beside the label, and a
+longer word such as `winding down` shortens with an ellipsis; `· held` stays on
+the rail and in the item's accessible name and tooltip. The Tasks view
+paints it from the drain card's reading and every other view that shows it
+from the fleet read.
 In All workspaces mode Drain shows the same
 Auto-drain body with the **Auto-draining** title at the left, then the phase dot/pill,
 and a right-aligned drain-target select.

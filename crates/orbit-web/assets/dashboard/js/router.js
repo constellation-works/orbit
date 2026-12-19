@@ -25,6 +25,7 @@ import { countViewsHashSuffix } from './metrics-running.js';
 import { initBackgroundNotifications, setDashboardTitle, startDashboardPolling } from './polling.js';
 import { topicOf } from './config-topics.js';
 import { closeRailOverlay, isRailIconMode, isRailOverlayOpen, isScopeInHeader, onRailModeChange, syncRailTabAttributes } from './rail-toggle.js';
+import { fitRailDrainReading } from './operations-fleet.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -995,6 +996,7 @@ export function syncDockNavigation() {
     $("tasks-main").classList.contains("dock-route") && $("side-dock").dataset.mode === "drain";
   tasks.setAttribute("aria-current", onTasks && !onDrain ? "page" : "false");
   drain.setAttribute("aria-current", onDrain ? "page" : "false");
+  fitRailDrainReading();
 }
 
 function syncPhoneMoreSelection() {
