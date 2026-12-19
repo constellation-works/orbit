@@ -12,25 +12,19 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
-use orbit_common::governance::operation::ToolOnlyRegistration;
 use serde_json::Value;
 
 use super::operation::GuardedModes;
 use crate::ToolContext;
 
 impl GuardedModes for DecisionVerb {
-    fn tool_only_registration(self) -> Option<ToolOnlyRegistration> {
-        (self == Self::PluginRaise).then_some(ToolOnlyRegistration::Active)
-    }
-
     fn preempt(self, _ctx: &ToolContext, _input: &Value) -> Option<Result<Value, OrbitError>> {
         match self {
             Self::List
             | Self::Show
             | Self::Raise
             | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise => None,
+            | Self::Digest => None,
             Self::Answer => Some(Err(OrbitError::PolicyDenied(
                 "answering a decision request is the operator's: use `orbit decision answer` or the dashboard".into(),
             ))),

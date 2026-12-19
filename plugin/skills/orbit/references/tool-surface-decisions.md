@@ -179,4 +179,7 @@ via their broker, with `id`, an offered `answer` id and `checked` records
 containing `id` and `confirmed`. Older consensus records stay readable with
 `orbit.decision` actions `list` and `show`; nothing answers them.
 
-See [Plugin-raised requests](tool-surface-decisions-plugins.md) for the remaining guidance.
+`orbit.decision.plugin_raise` has been removed; plugins raise decisions through
+`orbit.decision` action `raise` with a task. See
+[Plugin-raised requests](tool-surface-decisions-plugins.md) for the remaining
+apply-tool and existing-request guidance.

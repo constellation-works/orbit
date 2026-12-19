@@ -29,7 +29,6 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "orbit.command.exec",
     "orbit.config.set",
     "orbit.decision.digest",
-    "orbit.decision.plugin_raise",
     "orbit.decision.submit",
     "orbit.decision:raise",
     "orbit.drain.claim.bind",

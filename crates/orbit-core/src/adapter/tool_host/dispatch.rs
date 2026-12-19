@@ -424,10 +424,8 @@ fn execute_admitted(
         )
         .map(automation::Outcome::into_value),
         OrbitBuiltinAction::Decision(verb) => {
-            if matches!(
-                verb,
-                DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-            ) && let Some(run_id) = task_scope.run_id.as_deref()
+            if matches!(verb, DecisionVerb::Submit | DecisionVerb::Raise)
+                && let Some(run_id) = task_scope.run_id.as_deref()
             {
                 run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
@@ -435,14 +433,9 @@ fn execute_admitted(
                 core,
                 session_context,
                 (agent_for_audit.as_deref(), model_for_audit.as_deref()),
-                matches!(
-                    verb,
-                    DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-                )
-                .then(|| MutationAudit {
+                matches!(verb, DecisionVerb::Submit | DecisionVerb::Raise).then(|| MutationAudit {
                     verb: match verb {
                         DecisionVerb::Submit => "decision_submit",
-                        DecisionVerb::PluginRaise => "decision_plugin_raise",
                         _ => "decision_raise",
                     },
                     detail: json!({"tool": "orbit.decision"}),

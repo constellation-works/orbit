@@ -57,4 +57,4 @@ pub(crate) use agent::{
     decision_human_crew,
 };
 pub(super) use plugin::refresh_plugin_decision_states;
-pub(crate) use plugin::{has_open_plugin_decision, raise_plugin_decision};
+pub(crate) use plugin::{has_open_plugin_decision, is_plugin_decision_holder};

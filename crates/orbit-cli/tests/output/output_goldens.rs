@@ -93,7 +93,6 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.command.exec", Placement::Advertised),
     ("orbit.config.set", Placement::Advertised),
     ("orbit.decision.digest", Placement::Advertised),
-    ("orbit.decision.plugin_raise", Placement::Unadvertised),
     ("orbit.decision.submit", Placement::Advertised),
     ("orbit.drain.claim.bind", Placement::Unadvertised),
     ("orbit.drain.claim.effort", Placement::Unadvertised),
@@ -727,7 +726,7 @@ fn authorization_matrix_matches_live_registry() {
             );
             let is_callback = matches!(
                 operation.id,
-                "orbit.decision.submit" | "orbit.decision.digest" | "orbit.decision.plugin_raise"
+                "orbit.decision.submit" | "orbit.decision.digest"
             );
             let is_read = registry.execution_kind(operation.id)
                 == Some(orbit_tools::ToolExecutionKind::ReadOnly);
