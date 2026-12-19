@@ -116,13 +116,23 @@ fn collect_command_help(command: &Command, path: &str, offenders: &mut Vec<Strin
     ];
     for text in texts.into_iter().flatten() {
         let text = text.to_string();
+        let mut in_examples = false;
         for paragraph in text.split("\n\n") {
             if paragraph.trim_start().starts_with("Examples:") {
-                break;
+                in_examples = true;
+                continue;
             }
+            if in_examples
+                && paragraph
+                    .lines()
+                    .all(|line| line.is_empty() || line.starts_with(' '))
+            {
+                continue;
+            }
+            in_examples = false;
             let normalized = paragraph.split_whitespace().collect::<Vec<_>>().join(" ");
             let len = normalized.chars().count();
-            if len > 300
+            if len > MAX_LONG_HELP_PARAGRAPH_CHARS
                 && (len > 400 || !COMMAND_HELP_ALLOWLIST.contains(&(path, normalized.as_str())))
             {
                 offenders.push(format!("{len:>4} {path}: {normalized}"));
@@ -193,6 +203,30 @@ fn every_long_help_argument_paragraph_is_bounded() {
         offenders.is_empty(),
         "long help paragraphs over {MAX_LONG_HELP_PARAGRAPH_CHARS} chars:\n{}",
         offenders.join("\n")
+    );
+
+    // Regression: prose paragraphs following an Examples: block (including after
+    // indented example continuations) must be measured while example lines are skipped.
+    let over_limit = "x".repeat(MAX_LONG_HELP_PARAGRAPH_CHARS + 1);
+    let after_help =
+        format!("Examples:\n  orbit demo run\n\n  orbit demo run --extra\n\n{over_limit}\n");
+    let command = Command::new("demo").after_help(after_help);
+    let mut probe = Vec::new();
+    collect_command_help(&command, "orbit demo", &mut probe);
+    assert_eq!(
+        probe.len(),
+        1,
+        "expected prose after Examples: to fail: {probe:?}"
+    );
+    assert!(probe[0].starts_with(" 301 orbit demo:"), "{probe:?}");
+
+    let example_only = format!("Examples:\n  orbit demo {}\n", "y".repeat(320));
+    let command = Command::new("demo").after_help(example_only);
+    let mut probe = Vec::new();
+    collect_command_help(&command, "orbit demo", &mut probe);
+    assert!(
+        probe.is_empty(),
+        "example lines should be skipped: {probe:?}"
     );
 }
 

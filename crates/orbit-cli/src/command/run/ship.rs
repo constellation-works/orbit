@@ -45,13 +45,9 @@ impl ShipMode {
         "  orbit run ship T123 --base main\n  orbit run ship T123 --allow-crew sol\n",
         "  orbit run ship T123 --complete\n  orbit run ship T123 --ignore-dependency-delivery\n",
         "  orbit run ship T123 --review before-landing\n\n",
-        "Named tasks ship even when a drain would wait on them (a pending scheduled start, ",
-        "unassessed complexity, no context files, or context locks another in-flight task holds); ",
-        "task history records which readiness gates and lock holders it overrode. ",
-        "Shipment is asynchronous: prints the run ID and returns before the work completes. ",
-        "Follow it with `orbit run show <RUN_ID>`. ",
-        "Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.\n\n",
-        "Details: the installed orbit skill reference `cli-command-details.md`.",
+        "Named tasks override drain readiness gates and lock waits; task history records what was overridden. ",
+        "Shipment is asynchronous: prints the run ID and returns. Inspect with `orbit run show <RUN_ID>`.\n\n",
+        "Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.",
     )
 )]
 pub struct ShipCommand {
