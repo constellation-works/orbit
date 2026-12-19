@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::{GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT, run_git_bytes_within};
+use super::{GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT, git_stderr_detail, run_git_bytes_within};
 use crate::OrbitError;
 
 /// One entry decoded from `git worktree list --porcelain -z`.
@@ -146,7 +146,7 @@ pub fn list_worktrees(
                 "git {} failed in '{}': {}",
                 args.join(" "),
                 workspace.display(),
-                String::from_utf8_lossy(&output.stderr).trim()
+                git_stderr_detail(&output.stderr, output.status.code())
             )))
         }
     })

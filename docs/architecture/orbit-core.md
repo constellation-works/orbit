@@ -67,7 +67,6 @@ Names lists, in declared order, every app an app or frame module names in produc
 | `drain` | composing | `run` |
 | `notice` | composing | `task`, `automation` |
 | `resident` | composing | `task`, `run`, `automation`, `notice` |
-| `consensus_policy` | composing | `resident` |
 | `agent` | composing | `task`, `run`, `codebase` |
 | `search` | composing | `task` |
 | `friction` | composing | `task`, `search` |
@@ -86,7 +85,7 @@ Names lists, in declared order, every app an app or frame module names in produc
 
 ## Main modules and types
 
-`unit` (admission, backlog_forecast, change_watch, crew_pool, distributed, executor, friction, host_label, landing, managed_asset, pull_drain, routine_sweep_lock, seeding_policy, statistics, store_opener, sweep_filing, tag_instruction, workspace_auto), `migrate` (`task_bundle`, `tool_name`), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `consensus_policy`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core/mod.rs`), `bootstrap`, `runtime` (layer exports in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`unit` (admission, backlog_forecast, change_watch, crew_pool, distributed, executor, friction, host_label, landing, managed_asset, pull_drain, routine_sweep_lock, seeding_policy, statistics, store_opener, sweep_filing, tag_instruction, workspace_auto), `migrate` (`task_bundle`, `tool_name`), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core/mod.rs`), `bootstrap`, `runtime` (layer exports in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 
@@ -96,7 +95,7 @@ Names lists, in declared order, every app an app or frame module names in produc
 
 ## Core, apps and the chokepoint
 
-The entry every surface uses ([design §2, §3](../design/architecture-restructure/2_design.md)). `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `consensus_policy`, `doctor`, `experiment`, `friction`, `gc`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool` and `workspace` use this entry.
+The entry every surface uses ([design §2, §3](../design/architecture-restructure/2_design.md)). `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `experiment`, `friction`, `gc`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool` and `workspace` use this entry.
 
 - **`Core`** (`orbit_core::Core`) is an opaque workspace handle. The CLI receives it through `ExecuteCore` and the dashboard through `WsCore`. The registry attaches facts to `composition::Opening` before the first command. A command arm borrows `Base` directly or requests `Stored`, `Host` or `Run` through a fallible accessor. Each successful open is shared across requests. `core_for_request` changes the session while keeping the workspace. Nested tool calls reuse the supplied run and its owner route. A catalog can request just the stores, and routines and workers can request a full run.
 - **`app/<subject>/`** is one app: `mod.rs` holds `Command`, `Outcome`, the private `App` implementation and public `exec(&core, command)`, whose signature returns shared `orbit_core::Error` (spelled `crate::Error` by the task and remote-command entries). The implementation's associated `App::Error` may be app-specific but must convert into that shared type; `app/exec/` converts it at the entry. The task and remote-command apps both use `crate::Error` for `App::Error` and return it from their public `exec`. Each verb's flow is a private child module that takes the lowest layer it reaches: `&Base`, `&Stored`, `&Host` or `&Run`. `app::friction::Command` has one variant per `FrictionVerb`; its fields stay named and typed as the verb's spec in `orbit-common` declares, and that spec stays the contract every surface shares. A sibling may call only what `mod.rs` re-exports.

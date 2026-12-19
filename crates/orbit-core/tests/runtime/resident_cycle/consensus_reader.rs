@@ -839,11 +839,8 @@ fn exercise_reader(shadow: bool) {
         assert_eq!(held(&fx, &requester_run, &call), id);
         record_operator_answer(&fx, &requester, &id, "approve");
         record_operator_answer(&fx, &requester, &second, "decline");
-        let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
-        use orbit_core::app::consensus_policy::{self, Command, Outcome};
-        let Outcome::Stats(stats) = consensus_policy::exec(&core, Command::Stats).unwrap() else {
-            panic!("expected agreement statistics");
-        };
+        let operator = fixture_operator(&fx);
+        let stats = resident::consensus_reader_stats_for_test(&operator).unwrap();
         assert_eq!(
             stats["same_family"],
             json!({"matched": 1, "total": 1, "share": 1.0})
@@ -1025,13 +1022,8 @@ fn exercise_lease_transitions() {
     let lease = store.consensus_lease().unwrap().unwrap();
     assert_eq!(lease.mandate, next);
     assert_eq!(lease.term, 3);
-    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
-    use orbit_core::app::consensus_policy::{self, Command, Outcome};
-    let Outcome::LeaderNamed(named) =
-        consensus_policy::exec(&core, Command::Lead(home_seat)).unwrap()
-    else {
-        panic!("expected a named leader");
-    };
+    let operator = fixture_operator(&fx);
+    let named = resident::name_consensus_leader_for_test(&operator, &home_seat).unwrap();
     assert_eq!(named.mandate, home);
     assert_eq!(named.term, 4);
 }

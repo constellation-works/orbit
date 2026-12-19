@@ -40,6 +40,32 @@ const PLUGIN_ENABLE: &str = "enabling a plugin";
 
 const RESIDENT_CHANGE: &str = "changing the resident configuration";
 
+const TOOL_GRANTS: &str = "granting tools to a task or auto-task";
+
+const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_enabled";
+
+/// Fields whose presence in an `orbit` act keeps the call with the operator
+/// under any `[acts]` table, matching the tool chokepoint's presence rules.
+/// Empty lists, empty strings, `false` and `null` all count: an empty
+/// `granted_tools` clears a grant, and `expected_enabled` stays operator-only
+/// whatever its value.
+const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
+    ("orbit.task.add", "granted_tools", TOOL_GRANTS),
+    ("orbit.task.update", "granted_tools", TOOL_GRANTS),
+    ("orbit.auto_task.add", "granted_tools", TOOL_GRANTS),
+    ("orbit.auto_task.update", "granted_tools", TOOL_GRANTS),
+    (
+        "orbit.auto_task.add",
+        "expected_enabled",
+        AUTO_TASK_EXPECTED_ENABLED,
+    ),
+    (
+        "orbit.auto_task.update",
+        "expected_enabled",
+        AUTO_TASK_EXPECTED_ENABLED,
+    ),
+];
+
 /// Settings that name seats, rights or the keeper: a resident never sets them.
 const RESIDENT_FLOOR_KEYS: &[&str] = &["resident.seats", "resident.default_rights"];
 
@@ -180,15 +206,44 @@ pub fn floor_reason(operation: &str, inputs: &BTreeMap<String, String>) -> Optio
         .map(|rule| rule.reason)
 }
 
+fn act_present_floor_reason(
+    operation: &str,
+    has_field: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    ACT_PRESENT_FLOOR
+        .iter()
+        .find(|(op, field, _)| *op == operation && has_field(field))
+        .map(|(_, _, reason)| *reason)
+}
+
+/// Why an act calling `operation` with raw JSON `input` must be approved by
+/// the operator whatever the approval table says (operator acts §5, rule 1),
+/// if it must. Unlike [`act_floor_reason`], this also checks non-scalar
+/// fields (such as `granted_tools` arrays, including empty lists, and nulls)
+/// that [`call_inputs`] drops.
+pub fn act_call_floor_reason(operation: &str, input: &Value) -> Option<&'static str> {
+    if let Some(fields) = input.as_object()
+        && let Some(reason) =
+            act_present_floor_reason(operation, |field| fields.contains_key(field))
+    {
+        return Some(reason);
+    }
+    act_floor_reason(operation, &call_inputs(operation, input))
+}
+
 /// Why an act calling `operation` with these canonical inputs must be
 /// approved by the operator whatever the approval table says (operator acts
-/// §5, rule 1), if it must: the consensus floor, and a setting the resident
-/// configuration floor keeps or any `resident.*` key.
+/// §5, rule 1), if it must: the consensus floor, a presence-keyed tool-grant
+/// or `expected_enabled` field, and a setting the resident configuration floor
+/// keeps or any `resident.*` key.
 pub fn act_floor_reason(
     operation: &str,
     inputs: &BTreeMap<String, String>,
 ) -> Option<&'static str> {
     if let Some(reason) = floor_reason(operation, inputs) {
+        return Some(reason);
+    }
+    if let Some(reason) = act_present_floor_reason(operation, |field| inputs.contains_key(field)) {
         return Some(reason);
     }
     if operation != CONFIG_SET_TOOL && operation != DASHBOARD_CONFIG_SET.id {

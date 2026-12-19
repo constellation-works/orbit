@@ -2,9 +2,11 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
+#[cfg(feature = "test-support")]
+use orbit_types::task::DECISION_WITHDRAWN_EVENT;
 use orbit_types::task::{
-    ConsensusResolutionSource, DECISION_WITHDRAWN_EVENT, DecisionAnswer, DecisionBinding,
-    DecisionGate, DecisionRequest, DecisionRequestState, TaskHistoryEntry,
+    ConsensusResolutionSource, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    DecisionRequestState, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     CONSENSUS_DISPUTE_EVENT, CONSENSUS_ELECTION_COOLDOWN_HOURS, CONSENSUS_ELECTION_TAG,
@@ -17,6 +19,7 @@ use super::ConsensusLeader;
 use super::guard::refused;
 use super::reader::ConsensusReader;
 use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
+#[cfg(feature = "test-support")]
 use crate::runtime::Run;
 
 /// The answer a seat gives to dispute a peer settlement.
@@ -214,6 +217,7 @@ impl ConsensusReader<'_> {
     /// Every open election with the workspace and task that own it, read
     /// without a lock. Operator naming locks each owning task before it
     /// withdraws any of them.
+    #[cfg(feature = "test-support")]
     pub(super) fn open_elections(&self) -> Result<Vec<OpenElection>, OrbitError> {
         let mut open = Vec::new();
         for election in self.elections()? {
@@ -305,12 +309,14 @@ impl ConsensusReader<'_> {
 }
 
 /// An open election and the workspace and task that own it.
+#[cfg(feature = "test-support")]
 pub(super) struct OpenElection {
     pub(super) id: String,
     pub(super) owner: Run,
     pub(super) task_id: String,
 }
 
+#[cfg(feature = "test-support")]
 impl OpenElection {
     /// Withdraw the election, as the operator naming a leader does. The
     /// caller holds the owning task's write lock. A ballot that settled it

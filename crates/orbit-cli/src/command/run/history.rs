@@ -120,7 +120,7 @@ pub(crate) fn run_history_payload(
     incidents: bool,
     failures: bool,
 ) -> CommandOut {
-    let include_job_id = params.job_id.is_none();
+    let job_filtered = params.job_id.is_some();
     let task_filtered = params.task_id.is_some();
     let state_filtered = params.state.is_some() || !params.states.is_empty();
     let history = exec(core, Command::history(params, read, failures))?.value;
@@ -177,9 +177,9 @@ pub(crate) fn run_history_payload(
         // single run tree when it is several [ORB-12111].
         Column::new("ROLE").fixed(),
     ];
-    if include_job_id {
-        columns.push(Column::new("JOB_ID").fixed());
-    }
+    // JOB_ID stays in place under a `-j` filter, like TASK and STATE: plain
+    // output is read positionally, so a filtered column must not vanish.
+    columns.push(Column::new("JOB_ID").fixed().filtered(job_filtered));
     // `orbit run show <run_id>` prints a run's untruncated error message.
     columns.extend([
         // Identity and timing stay visible even when a task filter makes them uniform.
@@ -212,9 +212,7 @@ pub(crate) fn run_history_payload(
                 state.and_then(|state| state.trigger.as_ref()),
             )),
         ];
-        if include_job_id {
-            row.push(Cell::new(&run.job_id));
-        }
+        row.push(Cell::new(&run.job_id));
         row.extend([
             Cell::new(job_run_task_ids(run).join(", ")),
             Cell::new(run.attempt.to_string()),

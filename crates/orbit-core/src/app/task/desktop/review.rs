@@ -13,6 +13,15 @@ use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
+/// The evidence forms a verdict accepts, spelled as a captain writes them. Both
+/// evidence refusals repeat this list, so a refused entry can be corrected from
+/// the message alone.
+const ACCEPTED_EVIDENCE: &str = concat!(
+    "Accepted evidence: `execution_summary` when the execution summary is non-empty; ",
+    "an artifact path exactly as `orbit task show` lists it, with no `artifact:` prefix; ",
+    "an external reference URL; the linked pull request URL; or the task's current run ID.",
+);
+
 /// The pull request a desktop review binds to, read from the provider by its
 /// exact identity.
 pub(super) struct DesktopPullRequest {
@@ -51,7 +60,17 @@ pub(super) fn desktop_validate_verdict(
     }
     bounded_text(&verdict.rationale, true)?;
     if task.job_run_id != verdict.expected_run_id {
-        return Err(invalid("reviewed run binding changed"));
+        let message = match task.job_run_id.as_deref() {
+            Some(run) => format!(
+                "reviewed run binding changed: expected_run_id must be the current run {run}"
+            ),
+            None => concat!(
+                "reviewed run binding changed: the task has no current run, ",
+                "so expected_run_id must be null",
+            )
+            .to_string(),
+        };
+        return Err(invalid(&message));
     }
     criteria(&task.acceptance_criteria)?;
     if verdict.criteria.len() != task.acceptance_criteria.len()
@@ -75,24 +94,53 @@ pub(super) fn desktop_validate_verdict(
     };
     for e in &verdict.evidence {
         if !known(e) {
-            return Err(invalid(
-                "review evidence must reference current summary, run, artifact or external reference",
-            ));
+            return Err(invalid(&format!(
+                "review evidence must reference current summary, run, artifact or external reference: rejected {}. {ACCEPTED_EVIDENCE}",
+                quoted(e)
+            )));
         }
     }
-    for (expected, actual) in task.acceptance_criteria.iter().zip(&verdict.criteria) {
-        if &actual.criterion != expected
-            || actual.evidence.is_empty()
-            || actual.evidence.len() > 100
-            || actual.evidence.iter().any(|e| !known(e))
-            || (verdict.decision == DesktopReviewDecision::Accept && !actual.met)
-        {
-            return Err(invalid(
-                "criterion outcome is missing, unmet, or references unavailable evidence",
-            ));
+    for (index, (expected, actual)) in task
+        .acceptance_criteria
+        .iter()
+        .zip(&verdict.criteria)
+        .enumerate()
+    {
+        let criterion = format!("acceptance criterion {} {}", index + 1, quoted(expected));
+        if &actual.criterion != expected {
+            return Err(invalid(&format!(
+                "the verdict's outcome for {criterion} names different criterion text"
+            )));
+        }
+        if actual.evidence.is_empty() || actual.evidence.len() > 100 {
+            return Err(invalid(&format!(
+                "{criterion} must cite between 1 and 100 evidence entries"
+            )));
+        }
+        if let Some(entry) = actual.evidence.iter().find(|e| !known(e)) {
+            return Err(invalid(&format!(
+                "{criterion} cites unavailable evidence {}. {ACCEPTED_EVIDENCE}",
+                quoted(entry)
+            )));
+        }
+        if verdict.decision == DesktopReviewDecision::Accept && !actual.met {
+            return Err(invalid(&format!(
+                "{criterion} is unmet, and an accepted verdict needs every criterion met"
+            )));
         }
     }
     Ok(())
+}
+
+/// A refused value as a refusal quotes it. Cut short, so one long entry cannot
+/// flood the message.
+fn quoted(value: &str) -> String {
+    const LIMIT: usize = 120;
+    let mut shown: String = value.chars().take(LIMIT).collect();
+    if value.chars().count() > LIMIT {
+        shown.push('…');
+    }
+    format!("{shown:?}")
 }
 
 pub(super) fn desktop_observe_pr_head(

@@ -8,6 +8,7 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod acceptance_criteria_flag_cli;
 // The entry's directory is a Unix absolute path.
 #[cfg(unix)]
 mod act_check_cli;
