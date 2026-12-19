@@ -39,7 +39,6 @@ unconditional requirements from the flat parameter metadata.
 | `orbit run events` | `SUMMARY` | `orbit run trace <run_id>`, `orbit run logs <run_id>` |
 | `orbit run show` (step summary) | `TARGET`, `ERROR MESSAGE` | `orbit run show <run_id> -s <step>` |
 | `orbit routine list` | `SOURCE` | `orbit routine show <name>` |
-| `orbit skill list` | `SUMMARY` | `orbit skill show <id>` |
 | `orbit friction list` | `TAGS`, `TITLE` | `orbit friction show <id>` |
 | `orbit search` | `ID/PATH`, `TITLE/SUMMARY` | per hit kind: `orbit task show`, `orbit friction show` |
 | `orbit codebase analytics` | `PATH`, `PATHS`, `RANKINGS` | `orbit codebase show <path>` (rankings, counts and the tasks behind each); `--json` for coupled pairs and the regression cross-tabs |
@@ -50,14 +49,13 @@ unconditional requirements from the flat parameter metadata.
 |-----------|--------------------|----------------------------|
 | `orbit doctor` | `DETAILS` | `orbit doctor --check <check>` |
 | `orbit tool doctor` | `DETAILS` | `orbit tool doctor <name>` |
-| `orbit skill doctor` | `DETAILS` | `orbit skill doctor <id>` |
 | `orbit tool show <name>` (parameters) | `DESCRIPTION` | `orbit tool show <name> --parameter <parameter>` |
 
-Each selector uses the exact name printed in the list (CHECK, TOOL, SKILL or
+Each selector uses the exact name printed in the list (CHECK, TOOL or
 parameter NAME). It prints a labeled detail record with the full message or
 description, including embedded newlines; terminal width never cuts it. An
 unknown selector fails explicitly. JSON returns the selected record as an
-object (skill detail groups all diagnostics for that skill in `findings`);
+object;
 unselected lists retain their existing complete arrays and plain rows.
 Workspace doctor detail includes remediation and retains the selected check's
 failure exit status. `--check` cannot combine with `--problems` or repair flags.

@@ -360,23 +360,6 @@ impl Commands {
                 }
                 operation
             }
-            Commands::Sweep(_) => {
-                let mut operation = CommandOperation::new(
-                    RuntimeNeed::Forbidden,
-                    Some(admin_meta(
-                        "clock",
-                        Some("tick"),
-                        Some("clock"),
-                        Some("host"),
-                    )),
-                    None,
-                    dispatch_sweep,
-                );
-                operation.rotates_jsonl_on_start = true;
-                operation.is_clock_tick = true;
-                operation.participant_role = orbit_common::fs::generation::ParticipantRole::Clock;
-                operation
-            }
             Commands::Routine(command) => {
                 use crate::command::routine::RoutineSubcommand;
                 // The two governed verbs open a runtime so the routine app's
@@ -843,21 +826,13 @@ impl Commands {
             }
             Commands::Skill(command) => {
                 use crate::command::skill::SkillSubcommand;
-                let (subcommand, target_id) = match &command.command {
-                    SkillSubcommand::List(_) => ("list", None),
-                    SkillSubcommand::Show(args) => ("show", Some(args.name.as_str())),
-                    SkillSubcommand::Doctor(_) => ("doctor", None),
-                    SkillSubcommand::Link(_) => ("link", None),
-                    SkillSubcommand::Unlink(_) => ("unlink", None),
+                let subcommand = match &command.command {
+                    SkillSubcommand::Link(_) => "link",
+                    SkillSubcommand::Unlink(_) => "unlink",
                 };
                 CommandOperation::new(
                     RuntimeNeed::Required,
-                    Some(admin_meta(
-                        "skill",
-                        Some(subcommand),
-                        Some("skill"),
-                        target_id,
-                    )),
+                    Some(admin_meta("skill", Some(subcommand), Some("skill"), None)),
                     None,
                     core_dispatch!(Skill),
                 )

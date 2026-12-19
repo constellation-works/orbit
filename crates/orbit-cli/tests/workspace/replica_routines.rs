@@ -1010,7 +1010,7 @@ fn zero_worktree_gc_age_floor(home: &Path) {
     fs::write(&path, updated).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
-/// `orbit sweep --format json` folds auto-tasks into `reports` (`kind:
+/// `orbit clock tick --format json` folds auto-tasks into `reports` (`kind:
 /// auto_task`) and counts mints in `minted`. A replica is never evaluated.
 fn assert_no_replica_auto_task(fired: &Value) {
     let reports = fired["reports"]
@@ -1088,7 +1088,7 @@ fn rewrite_older_than_hours_floor(content: &str) -> String {
 }
 
 fn sweep(cwd: &Path, home: &Path) -> Value {
-    run_json(cwd, home, &["sweep", "--format", "json"])
+    run_json(cwd, home, &["clock", "tick", "--format", "json"])
 }
 
 fn routine_report<'a>(outcome: &'a Value, routine: &str) -> Option<&'a Value> {

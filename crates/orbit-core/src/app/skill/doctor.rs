@@ -1,87 +1,12 @@
 use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
-use crate::runtime::Host;
-use crate::skill_catalog::{LoadedSkill, SkillCatalogDoctorStatus};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkillDoctorStatus {
-    Ok,
-    Warning,
-    Error,
-}
-
-#[derive(Debug, Clone)]
-pub struct SkillDoctorResult {
-    pub skill_name: String,
-    pub status: SkillDoctorStatus,
-    pub message: String,
-}
-
-pub(super) fn list_file_skills(rt: &Host) -> Result<Vec<LoadedSkill>, OrbitError> {
-    rt.skill_catalog().read().skill().list()
-}
-
-pub(super) fn show_file_skill(rt: &Host, name: &str) -> Result<LoadedSkill, OrbitError> {
-    rt.skill_catalog().read().skill().get(name)
-}
-
-pub(super) fn doctor_file_skills(rt: &Host) -> Result<Vec<SkillDoctorResult>, OrbitError> {
-    let rows = rt.skill_catalog().read().skill().doctor()?;
-    let mut results: Vec<SkillDoctorResult> = rows
-        .into_iter()
-        .map(|row| SkillDoctorResult {
-            skill_name: row.skill_id,
-            status: match row.status {
-                SkillCatalogDoctorStatus::Ok => SkillDoctorStatus::Ok,
-                SkillCatalogDoctorStatus::Warning => SkillDoctorStatus::Warning,
-                SkillCatalogDoctorStatus::Error => SkillDoctorStatus::Error,
-            },
-            message: row.message,
-        })
-        .collect();
-    let global_root = rt.base().global_root();
-    if let Some(discovery_base) = global_root.parent() {
-        results.extend(doctor_client_skill_links(&skill_link_roots(
-            discovery_base,
-        ))?);
-    }
-    Ok(results)
-}
-
 /// The client skill-discovery directories under `base_root`.
 pub(crate) fn skill_link_roots(base_root: &Path) -> Vec<PathBuf> {
     [".agents", ".claude"]
         .into_iter()
         .map(|dir| base_root.join(dir).join("skills"))
         .collect()
-}
-
-/// Report dangling/orphaned client skill symlinks under the agent
-/// discovery directories beside the selected global root.
-///
-/// Catalog doctor only walks seeded skill trees. Client CLIs discover
-/// skills through these link dirs, so a leftover after a default-set
-/// shrink is invisible unless this pass inspects them.
-pub(crate) fn doctor_client_skill_links(
-    skills_links_dirs: &[PathBuf],
-) -> Result<Vec<SkillDoctorResult>, OrbitError> {
-    Ok(dangling_client_skill_links(skills_links_dirs)?
-        .into_iter()
-        .map(|path| SkillDoctorResult {
-            skill_name: path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("?")
-                .to_string(),
-            status: SkillDoctorStatus::Warning,
-            message: format!(
-                "dangling skill link at {} (target missing). {}",
-                path.display(),
-                skill_link_remediation(&path),
-            ),
-        })
-        .collect())
 }
 
 pub(crate) fn skill_link_remediation(path: &Path) -> String {

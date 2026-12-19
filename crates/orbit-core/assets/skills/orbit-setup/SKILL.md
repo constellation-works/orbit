@@ -88,7 +88,7 @@ Open a file only when its condition holds; each stands alone.
 | Upgrade, resource sync, persistent MCP clients during upgrades, database and layout migrations, offline SQLite permission repair | [maintenance-upgrades](references/maintenance-upgrades.md) |
 | Deploy a local build pinned to a source commit; reclaim what deploys leave behind | [maintenance-local-deploys](references/maintenance-local-deploys.md) |
 | Workspace removal or teardown, source-remote rebinding, re-pointing this host at a moved checkout (`workspace rebind --path`) | [maintenance-removal-and-rebind](references/maintenance-removal-and-rebind.md) |
-| Installed skill catalog or user-level skill links (`orbit skill list`, `show`, `doctor`, `link`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
+| User-level core skill links (`orbit skill link`, `unlink`) and skill health (`orbit doctor`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
 | Retired features and their leftover keys, commands, toolset names, MCP tool names or task inputs: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
 | Deprecated keys that are translated, ignored or fixed; verify the cleanup with `orbit doctor` | [maintenance-deprecated-keys](references/maintenance-deprecated-keys.md) |
 | Retired `workflow.agent_corpus` config and its legacy pilot audits: remove it and verify cleanup | [corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |

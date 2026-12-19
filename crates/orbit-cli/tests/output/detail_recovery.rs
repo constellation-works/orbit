@@ -109,71 +109,43 @@ fn truncated_doctor_messages_have_full_single_record_details() {
         "register missing tool",
     );
     std::fs::rename(&executable, executable.with_extension("saved")).unwrap();
-    for directory in [".agents/skills", ".claude/skills"] {
-        let links = workspace.home.join(directory);
-        std::fs::create_dir_all(&links).unwrap();
-        std::os::unix::fs::symlink(
-            workspace.home.join("missing-target"),
-            links.join("detail-skill"),
-        )
+    let (domain, key, name) = ("tool", "tool_name", "detail.fixture");
+    let json = workspace.run(&[domain, "doctor", "--json"], "doctor JSON");
+    let rows: Value = serde_json::from_slice(&json.stdout).unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row[key] == name)
         .unwrap();
-    }
-    for (domain, key, name) in [
-        ("tool", "tool_name", "detail.fixture"),
-        ("skill", "skill_id", "detail-skill"),
-    ] {
-        let json = workspace.run(&[domain, "doctor", "--json"], "doctor JSON");
-        let rows: Value = serde_json::from_slice(&json.stdout).unwrap();
-        let row = rows
-            .as_array()
+    let message = row["message"].as_str().unwrap();
+    assert!(message.len() > 65, "long diagnostic: {message}");
+    let list =
+        run_cli_on_terminal_at_width(&workspace, &[domain, "doctor", "--format", "table"], "65");
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(!stdout.contains(message), "fixture must truncate: {stdout}");
+    assert_eq!(
+        stdout.lines().filter(|line| line.starts_with(name)).count(),
+        rows.as_array()
             .unwrap()
             .iter()
-            .find(|row| row[key] == name)
-            .unwrap();
-        let message = row["message"].as_str().unwrap();
-        assert!(message.len() > 65, "long diagnostic: {message}");
-        let list = run_cli_on_terminal_at_width(
-            &workspace,
-            &[domain, "doctor", "--format", "table"],
-            "65",
-        );
-        let stdout = String::from_utf8_lossy(&list.stdout);
-        assert!(!stdout.contains(message), "fixture must truncate: {stdout}");
-        assert_eq!(
-            stdout.lines().filter(|line| line.starts_with(name)).count(),
-            rows.as_array()
-                .unwrap()
-                .iter()
-                .filter(|row| row[key] == name)
-                .count(),
-            "one line per diagnostic: {stdout}"
-        );
-        let detail = run_cli_on_terminal_at_width(&workspace, &[domain, "doctor", name], "65");
-        assert!(String::from_utf8_lossy(&detail.stdout).contains(message));
-        let plain = workspace.run(&[domain, "doctor", "--format", "plain"], "doctor plain");
-        assert!(String::from_utf8_lossy(&plain.stdout).contains(message));
-        let selected = workspace.run(&[domain, "doctor", name, "--json"], "single doctor JSON");
-        let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
-        if domain == "skill" {
-            let findings = selected["findings"].as_array().unwrap();
-            assert_eq!(findings.len(), 2, "both client link findings survive");
-            for finding in findings {
-                assert!(
-                    String::from_utf8_lossy(&detail.stdout)
-                        .contains(finding["message"].as_str().unwrap())
-                );
-            }
-            assert!(findings.contains(row));
-        } else {
-            assert_eq!(&selected, row);
-        }
-        assert!(
-            !workspace
-                .run_raw(&[domain, "doctor", "absent-record"])
-                .status
-                .success()
-        );
-    }
+            .filter(|row| row[key] == name)
+            .count(),
+        "one line per diagnostic: {stdout}"
+    );
+    let detail = run_cli_on_terminal_at_width(&workspace, &[domain, "doctor", name], "65");
+    assert!(String::from_utf8_lossy(&detail.stdout).contains(message));
+    let plain = workspace.run(&[domain, "doctor", "--format", "plain"], "doctor plain");
+    assert!(String::from_utf8_lossy(&plain.stdout).contains(message));
+    let selected = workspace.run(&[domain, "doctor", name, "--json"], "single doctor JSON");
+    let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
+    assert_eq!(&selected, row);
+    assert!(
+        !workspace
+            .run_raw(&[domain, "doctor", "absent-record"])
+            .status
+            .success()
+    );
 }
 
 #[cfg(unix)]

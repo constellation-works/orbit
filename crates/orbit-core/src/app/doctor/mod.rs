@@ -6,8 +6,8 @@
 //! chokepoint in `app/exec.rs`, which writes the one invocation row the
 //! command line recorded for it before.
 //!
-//! Complements the narrower `orbit skill doctor` / `orbit tool doctor`
-//! surfaces with whole-workspace checks: config validity, store database
+//! Complements the narrower `orbit tool doctor` surface with whole-workspace
+//! checks: config validity, store database
 //! integrity and schema-ledger version, free disk space on the volume
 //! holding `.orbit`, search-index coverage, leftover lock
 //! files from crashed holders, orphaned `running`/`pending` job runs, task

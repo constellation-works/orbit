@@ -1,4 +1,4 @@
-//! The stateless scheduler tick shared by `orbit clock tick` and `orbit sweep`.
+//! The stateless scheduler tick invoked by `orbit clock tick`.
 
 use clap::Args;
 use orbit_cmd::registry_routines::{run_sweep, run_sweep_at};

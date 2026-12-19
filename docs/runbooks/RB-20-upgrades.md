@@ -153,7 +153,7 @@ Migration runs before managed-asset sync because a layout migration can move the
 
 `install.sh` runs the same `orbit clock repair` after it installs the binary, so a host that moves between install locations (Homebrew or `cargo install` to `~/.orbit/bin`) does not need `orbit update` to notice.
 
-A binary installed by a package manager that runs neither — `brew upgrade`, `cargo install` — still needs one `orbit clock repair` by hand; `orbit doctor`'s `clock-unit` row and a hand-run `orbit sweep` both name it.
+A binary installed by a package manager that runs neither — `brew upgrade`, `cargo install` — still needs one `orbit clock repair` by hand; `orbit doctor`'s `clock-unit` row and a hand-run `orbit clock tick` both name it.
 
 Everything before the swap fails with nothing changed. After the swap the command never reports success on an incomplete upgrade.
 

@@ -77,7 +77,7 @@
 //! Entry points run it. Each `orbit run auto` admission pass settles from
 //! one listing of the most recently merged PRs, and reads the forge only when
 //! a candidate task has a PR to match. Each scheduler clock tick
-//! (`orbit clock tick` / `orbit sweep`) runs the same owner pass for every
+//! (`orbit clock tick`) runs the same owner pass for every
 //! registered, active owner workspace, so a merged task settles with no drain
 //! running. `orbit task settle-merged <id>` reads the task's own PRs one by
 //! one, so a merge older than that listing settles too.
