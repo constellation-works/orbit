@@ -1260,7 +1260,6 @@ fn public_commands_appear_in_grouped_help() {
     fs::create_dir_all(&work).expect("fixture work");
     for flag in ["-h", "--help"] {
         for (args, group, names) in [
-            (&[][..], "Advanced", &["consensus"][..]),
             (&[][..], "Observe", &["attention", "ps"][..]),
             (&["run"][..], "Audits", &["settlements-hydrate"][..]),
         ] {

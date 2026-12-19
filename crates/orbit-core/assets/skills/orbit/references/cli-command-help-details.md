@@ -13,7 +13,6 @@
 - [orbit agents vision-probe](#orbit-agents-vision-probe)
 - [orbit mcp init](#orbit-mcp-init)
 - [orbit mcp listen](#orbit-mcp-listen)
-- [orbit consensus](#orbit-consensus)
 - [orbit run concurrency](#orbit-run-concurrency)
 - [orbit task settle-merged](#orbit-task-settle-merged)
 - [orbit workspace readiness](#orbit-workspace-readiness)
@@ -126,15 +125,6 @@ is read. It binds loopback unless a wider bind is asked for explicitly.
 A remote TCP peer has no local user id and is refused; reach the listener through an SSH tunnel
 as this user. HTTP requests, including those sent by browser pages, are closed before their
 bodies can be dispatched as MCP messages.
-
-### `orbit consensus`
-
-Orbit checks the mandate's rights before classifying a write. A write in leader_approval,
-quorum_approval or operator_only returns consensus_held and opens a decision request. Leader
-readers record a verdict. Quorum seats cast sealed ballots. The operator settles requests while
-shadow is on. no_approval calls and orbit.resident.checkpoint proceed without a consensus hold.
-In config.toml, [consensus.tools] overrides the shipped lists and [consensus.decisions] assigns
-decision tags.
 
 ### `orbit run concurrency`
 

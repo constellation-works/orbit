@@ -8,7 +8,7 @@
 //! `invocation.rs`; `exec/audit/scope.rs` settles that row after rendering
 //! and writes the row of an invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
-//! `config`, `consensus_policy`, `doctor`, `drain`,
+//! `config`, `doctor`, `drain`,
 //! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
 //! `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`,
 //! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
@@ -25,7 +25,6 @@ pub mod auto_task;
 pub mod automation;
 pub mod codebase;
 pub mod config;
-pub mod consensus_policy;
 pub mod doctor;
 pub mod drain;
 pub(crate) mod exec;

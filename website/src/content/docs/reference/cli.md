@@ -372,10 +372,6 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Control when a resident fires. `pause` and `resume` accept a seat name; other actions need the task ID. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report resident [metrics or digest](/how-to/run-a-resident/#digest-and-metrics): interventions, escalations, and reversals. |
-| `orbit consensus show` | Print the [consensus list](#resident-consensus) each resident write lands in, marking each line `default` or `override` from `[consensus.tools]` and `[consensus.decisions]` in `config.toml`. |
-| `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. Reads are never classified: text says `only reads, never classified`; JSON has `list: null` and `decided_by: "read"`. |
-| `orbit consensus lead <seat>` | Name the leader for a seat's active shift and end any open election. |
-| `orbit consensus stats` | Show reader agreement with operator answers in shadow mode. |
 
 #### Resident consensus
 
