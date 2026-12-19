@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod classic_protection;
 mod common;
 pub mod dependabot_alerts;
 mod diagnostic;

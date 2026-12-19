@@ -727,6 +727,9 @@ elif a[:2] == ['pr','merge']:
     sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
+elif any(x.endswith('/protection') for x in a):
+    sys.stderr.write('gh: Branch not protected (HTTP 404)\n')
+    sys.exit(1)
 elif any('/rules/branches/' in x for x in a):
     out = []
 elif 'graphql' in a:

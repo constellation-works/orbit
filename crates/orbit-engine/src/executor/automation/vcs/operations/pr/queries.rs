@@ -5,7 +5,9 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
-use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::process::{
+    execute_with_transient_retry, execute_with_transient_retry_accepting,
+};
 
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
@@ -373,6 +375,20 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    // Landing reads rules and classic protection without a second GraphQL
+    // rollup. A policy-only GraphQL query would consume a scripted rollup
+    // fault and can be answered by a document that has no head commit.
+    if input["policy_rest_only"] == true {
+        let workspace_path = required_string(input, "workspace_path")?;
+        let base_branch = required_string(input, "base_branch")?;
+        let deadline = input_deadline(input)?;
+        return branch_check_policy(
+            process_env,
+            Path::new(workspace_path),
+            base_branch,
+            deadline,
+        );
+    }
     let (_, number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
     let include_base = input["include_base"] == true;
@@ -419,11 +435,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         "-f".to_string(),
         format!("query={query}"),
     ];
-    let deadline = if input.get("deadline_ms").is_some() {
-        Some(crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?)
-    } else {
-        None
-    };
+    let deadline = input_deadline(input)?;
     let answer = execute_gh_json(
         process_env,
         Path::new(workspace_path),
@@ -457,6 +469,82 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         )?;
     }
     Ok(result)
+}
+
+fn input_deadline(
+    input: &Value,
+) -> Result<Option<crate::executor::automation::vcs::completion_deadline::Deadline>, OrbitError> {
+    if input.get("deadline_ms").is_some() {
+        Ok(Some(
+            crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Rulesets plus classic protection for `base_branch`.
+///
+/// GitHub's 404 answer to the protection read is an empty classic source
+/// (`absent`); the status is read from the answer, never searched for in
+/// its text. Any other protection or rules failure is returned so landing
+/// refuses.
+fn branch_check_policy(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+) -> Result<Value, OrbitError> {
+    let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
+    let protection = classic_protection(process_env, workspace, base_branch, deadline)?;
+    Ok(json!({
+        "effective_rules": rules,
+        "classic_protection": protection,
+    }))
+}
+
+/// The classic protection document for `base_branch`, or `{"absent": true}`
+/// when GitHub answers the read with 404.
+fn classic_protection(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+) -> Result<Value, OrbitError> {
+    const LABEL: &str = "PR branch protection";
+    let encoded_base =
+        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
+    ];
+    let absent = orbit_tools::github_cli::classic_protection_absent;
+    let result = match deadline {
+        Some(deadline) => {
+            deadline.execute_accepting(process_env, "gh", args, workspace, LABEL, absent)?
+        }
+        None => execute_with_transient_retry_accepting(
+            process_env,
+            "gh",
+            &args,
+            Some(workspace),
+            DEFAULT_TIMEOUT_MS,
+            LABEL,
+            absent,
+        )?,
+    };
+    if !result.success {
+        return Ok(json!({"absent": true}));
+    }
+    match serde_json::from_str::<Value>(&result.stdout) {
+        Ok(body) if body.is_object() => Ok(body),
+        Ok(_) => Err(OrbitError::Execution(
+            "classic branch protection was not an object".to_string(),
+        )),
+        Err(error) => Err(OrbitError::Execution(format!(
+            "private automation VCS {LABEL} returned invalid JSON: {error}"
+        ))),
+    }
 }
 
 fn branch_rules(

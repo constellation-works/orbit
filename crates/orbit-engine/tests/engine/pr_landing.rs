@@ -17,6 +17,7 @@ mod check_annotations;
 mod checkout;
 mod ci_rerun;
 mod completion_observation;
+mod configured_gate;
 mod conventions;
 mod draft_handoff;
 mod flaky;
@@ -1746,7 +1747,17 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
             expected.extend(["pr view", "api graphql"]);
         }
         expected.extend(["repo view", "api graphql", MERGE_CALL, "pr view"]);
-        assert_eq!(fx.forge_calls()[published..], expected, "{case}");
+        // Each mergeable observation reads rules and classic protection
+        // immediately after the GraphQL required-check query, before repo view.
+        let mut with_policy = Vec::new();
+        for (index, call) in expected.iter().enumerate() {
+            with_policy.push(*call);
+            if *call == "api graphql" && expected.get(index + 1) == Some(&"repo view") {
+                with_policy.push("api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100");
+                with_policy.push("api repos/{owner}/{repo}/branches/agent-main/protection");
+            }
+        }
+        assert_eq!(fx.forge_calls()[published..], with_policy, "{case}");
         let merge = &completed["merge"];
         let landed = fx.remote_tip(BASE);
         let concurrent = fx.remote_parent(&landed);

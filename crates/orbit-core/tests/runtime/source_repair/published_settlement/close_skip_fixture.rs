@@ -631,6 +631,10 @@ case "$1 $2" in
     ;;
   'api repos/'*)
     case "$2" in
+      *'/protection'*)
+        echo 'gh: Branch not protected (HTTP 404)' >&2
+        exit 1
+        ;;
       *'/rules/branches/'*)
         if [ -f '{rules_fail}' ]; then
           echo 'gh: branch rules unavailable (HTTP 500)' >&2

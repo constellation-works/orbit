@@ -119,6 +119,20 @@ impl Deadline {
         workspace: &Path,
         label: &str,
     ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
+        self.execute_accepting(process_env, program, args, workspace, label, |_| false)
+    }
+
+    /// [`Self::execute`], returning a failed read unchanged when `accept`
+    /// recognizes it as an answer rather than a failure.
+    pub(super) fn execute_accepting(
+        self,
+        process_env: &dyn VcsEnvironment,
+        program: &str,
+        args: Vec<String>,
+        workspace: &Path,
+        label: &str,
+        accept: impl Fn(&orbit_exec::ExecutionResult) -> bool,
+    ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
         let timeout = self.remaining()?;
         let result = process::run_vcs_process_within(
             process_env,
@@ -134,7 +148,9 @@ impl Deadline {
         if result.timed_out && (timeout < DEFAULT_TIMEOUT_MS || self.remaining().is_err()) {
             return Err(expired());
         }
-        let result = if program == "gh" {
+        let result = if !result.success && accept(&result) {
+            result
+        } else if program == "gh" {
             process::succeeded_read(result, label)?
         } else {
             process::succeeded(result, label)?

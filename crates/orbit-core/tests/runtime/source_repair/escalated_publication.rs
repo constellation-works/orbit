@@ -236,7 +236,7 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n'api repos/'*) echo '[]' ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) echo '[]' ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             rollup.display()
         ),
@@ -846,7 +846,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),
@@ -931,7 +931,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),
@@ -1026,7 +1026,7 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             graphql.display(),
             rules.display(),

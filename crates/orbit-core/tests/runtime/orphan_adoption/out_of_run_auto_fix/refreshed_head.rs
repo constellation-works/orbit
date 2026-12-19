@@ -204,6 +204,7 @@ case "$*" in
  'repo view'*) echo '{"nameWithOwner":"owner/repository"}' ;;
  'api graphql'*isRequired*) cat checks.json ;;
  'api graphql'*) echo '{"data":{"repository":{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{"baseRefName":"main","baseRef":{"branchProtectionRule":null}}}}}' ;;
+ 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
  'api repos/'*'/rules/branches/'*) echo '[]' ;;
  'api repos/'*'/merge'*) printf '%s\n' "$@" > merge-request; cat merge-result.json ;;
  *) exit 99 ;;

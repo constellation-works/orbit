@@ -58,6 +58,15 @@ enum UnreportedWait {
     /// [ORB-34907] The provider reports the head mergeable, but a hosted
     /// check the review owed it has not reported an explicit success.
     OwedHosted(Vec<String>),
+    /// The base requires no status checks, so every check the head reported
+    /// is required for this landing. These are still running.
+    ChecksWithoutBranchRule {
+        names: Vec<String>,
+        base: String,
+    },
+    /// The status read reported these checks and the newer head-bound read
+    /// omitted them, so neither read was judged.
+    InconsistentEvidence(Vec<String>),
 }
 
 /// Required checks a freshly published head has not reported yet, tracked
@@ -91,6 +100,9 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// Observation captured with `cached_required_checks`; diagnostic
     /// only, restored (marked reused) when the cache answers a poll.
     cached_required_observation: Value,
+    /// The mergeable-head policy gate refused. Owner landing must not rerun
+    /// or refresh the base out of that refusal.
+    configured_policy_refusal: bool,
 }
 
 impl UnreportedChecks {
@@ -106,7 +118,13 @@ impl UnreportedChecks {
             failed_workflow_runs: Vec::new(),
             cached_required_checks: None,
             cached_required_observation: json!({"state":"not_collected"}),
+            configured_policy_refusal: false,
         }
+    }
+
+    /// Whether the mergeable-head policy gate refused.
+    pub(in crate::executor::automation::vcs) fn refuses_configured_policy(&self) -> bool {
+        self.configured_policy_refusal
     }
 
     /// [ORB-23812] Whether the last observation of a BLOCKED head found
@@ -271,7 +289,49 @@ impl UnreportedChecks {
                  success: {})",
                 names.join(", ")
             ),
+            UnreportedWait::ChecksWithoutBranchRule { names, base } => format!(
+                " (checks still pending: {}; {})",
+                names.join(", "),
+                super::configured_gate::base_requires_none(base)
+            ),
+            UnreportedWait::InconsistentEvidence(names) => format!(
+                " (check evidence disagreed between reads of the same head: {})",
+                names.join(", ")
+            ),
         }
+    }
+
+    /// Record required checks the configured union still has in flight.
+    pub(in crate::executor::automation::vcs) fn note_configured_pending(
+        &mut self,
+        names: Vec<String>,
+    ) {
+        self.last = UnreportedWait::Pending(names);
+    }
+
+    /// Record head checks still running when the base requires none.
+    pub(in crate::executor::automation::vcs) fn note_unrequired_base_pending(
+        &mut self,
+        names: Vec<String>,
+        base: &str,
+    ) {
+        self.last = UnreportedWait::ChecksWithoutBranchRule {
+            names,
+            base: base.to_string(),
+        };
+    }
+
+    /// Record checks the status read reported and the head-bound read omitted.
+    pub(in crate::executor::automation::vcs) fn note_inconsistent_evidence(
+        &mut self,
+        names: Vec<String>,
+    ) {
+        self.last = UnreportedWait::InconsistentEvidence(names);
+    }
+
+    /// The mergeable-head policy gate refused this observation.
+    pub(in crate::executor::automation::vcs) fn refuse_configured_policy(&mut self) {
+        self.configured_policy_refusal = true;
     }
 }
 
@@ -285,6 +345,17 @@ pub(in crate::executor::automation::vcs) struct CheckWaitRefusal {
 }
 
 impl CheckWaitRefusal {
+    /// A provider read failed before a verdict. A delivery refusal on `error`
+    /// stays that refusal.
+    pub(in crate::executor::automation::vcs) fn from_cause(error: OrbitError) -> Self {
+        let reason = error.to_string();
+        Self {
+            reason,
+            cause: Some(Box::new(error)),
+            refusal: None,
+        }
+    }
+
     /// The error `wrap` renders from the reason, carrying the class of the
     /// failed provider read behind it.
     pub(in crate::executor::automation::vcs) fn into_error(
@@ -387,6 +458,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     deadline_ms: Option<u64>,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
     unreported.last = UnreportedWait::None;
+    unreported.configured_policy_refusal = false;
     unreported.no_required_check_run = false;
     unreported.head_workflow_present = false;
     unreported.failed_workflow_runs.clear();
@@ -545,7 +617,15 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
         return Ok(PrMergeState::Blocked(reason.into()));
     }
     if matches!(state, PrMergeState::Mergeable) {
-        return Ok(state);
+        return super::configured_gate::enforce(
+            host,
+            workspace,
+            pr,
+            status,
+            &required,
+            unreported,
+            deadline_ms,
+        );
     }
     // A failed check keeps its existing recovery or stop.
     if checks

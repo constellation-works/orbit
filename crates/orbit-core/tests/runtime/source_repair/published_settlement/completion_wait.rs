@@ -285,7 +285,7 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
     let script = std::fs::read_to_string(&gh).unwrap().replace(
         " 'pr close')",
         &format!(
-            " 'api graphql') cat '{}';;\n 'api repos/'*) echo '[]';;\n 'pr close')",
+            " 'api graphql') cat '{}';;\n 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1;;\n 'api repos/'*) echo '[]';;\n 'pr close')",
             checks.display()
         ),
     );

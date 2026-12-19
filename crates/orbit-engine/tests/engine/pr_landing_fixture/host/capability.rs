@@ -139,6 +139,14 @@ impl_test_host! {
                     before_merge();
                 }
             }
+            // A scripted branch-policy answer stands in for the provider's
+            // rules and protection reads; the head-bound read stays real.
+            if operation == "pr.required_checks"
+                && input["policy_rest_only"] == true
+                && let Some(answer) = locked(&self.scripted).get("pr.branch_policy").cloned()
+            {
+                return Ok(answer);
+            }
             if operation == "ci.commit_jobs"
                 && let Some(answer) = locked(&self.scripted).get(operation).cloned()
             {

@@ -218,6 +218,10 @@ EOF
       printf '{{"merged":true,"sha":"%s","message":"merged"}}\n' "$head_oid"
       exit 0
       ;;
+    *"/protection"*)
+      echo 'gh: Branch not protected (HTTP 404)' >&2
+      exit 1
+      ;;
     *"/rules/branches/"*)
       printf '[]\n'
       exit 0

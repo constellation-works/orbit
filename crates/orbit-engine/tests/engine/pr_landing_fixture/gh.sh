@@ -46,6 +46,71 @@ check() {
             fi ;;
     esac
 }
+# Checks and legacy statuses the infrastructure fixture reports after a rerun.
+# A single Protected (rust) success keeps the historical rollup text.
+infra_recovered_rollup() {
+    python3 - "$forge" <<'PY'
+import json, sys
+forge = sys.argv[1]
+parts = []
+def load(name):
+    try:
+        with open(f"{forge}/{name}", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return {}
+for run in load("infra-checks-after").get("check_runs") or []:
+    name = run.get("name")
+    status = str(run.get("status") or "").upper()
+    conclusion = str(run.get("conclusion") or "").upper()
+    if isinstance(name, str) and name.strip() and status == "COMPLETED" and conclusion == "SUCCESS":
+        parts.append({"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": "SUCCESS"})
+for row in load("infra-statuses-after").get("statuses") or []:
+    context = row.get("context")
+    state = str(row.get("state") or "").upper()
+    if isinstance(context, str) and context.strip() and state == "SUCCESS":
+        parts.append({"__typename": "StatusContext", "context": context, "state": "SUCCESS"})
+if len(parts) == 1 and parts[0].get("name") == "Protected (rust)":
+    sys.stdout.write('{"__typename":"CheckRun","name":"Protected (rust)","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"SUCCESS"}')
+else:
+    sys.stdout.write(",".join(json.dumps(part, separators=(",", ":")) for part in parts))
+PY
+}
+# The infrastructure fixture's head-bound check read. It reports the checks
+# the last status read reported, none of them required, each check run with
+# the app `infra-checks-after` names for it.
+infra_head_bound_rollup() {
+    python3 - "$forge" <<'PY'
+import json, sys
+forge = sys.argv[1]
+def load(name, default):
+    try:
+        with open(f"{forge}/{name}", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return default
+policy = load("infra-rollup-policy", {})
+try:
+    with open(f"{forge}/last-status-rollup", encoding="utf-8") as handle:
+        status = json.loads("[" + handle.read() + "]")
+except (OSError, json.JSONDecodeError):
+    status = None
+if status is not None:
+    apps = {run.get("name"): (run.get("app") or {}).get("id")
+            for run in load("infra-checks-after", {}).get("check_runs") or []}
+    nodes = []
+    for check in status:
+        node = {key: value for key, value in check.items() if key != "workflowName"}
+        node["isRequired"] = False
+        if check.get("__typename") != "StatusContext":
+            app = apps.get(check.get("name"))
+            node["checkSuite"] = {"app": None if app is None else {"databaseId": app}, "workflowRun": None}
+        nodes.append(node)
+    commit = policy["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]
+    commit["statusCheckRollup"] = {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}
+print(json.dumps(policy))
+PY
+}
 status() {
     # 1 when this `pr view` asked for isDraft. A draft fixture refuses to
     # answer otherwise, so dropping the field fails the regression.
@@ -166,7 +231,11 @@ status() {
             rollup='{"__typename":"CheckRun","name":"Read state","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"FAILURE"}'
             if [ -f "$forge/rerun-applied" ]; then
                 case "$(cat "$forge/infrastructure")" in
-                    positive|merge|lost|moved|deleted|legacy_success|rules_unpinned) merge_state=CLEAN; rollup='{"__typename":"CheckRun","name":"Protected (rust)","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"SUCCESS"}' ;;
+                    positive|merge|lost|moved|deleted|legacy_success|rules_unpinned)
+                        merge_state=CLEAN
+                        rollup=$(infra_recovered_rollup)
+                        [ -n "$rollup" ] || rollup='{"__typename":"CheckRun","name":"Protected (rust)","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"SUCCESS"}'
+                        ;;
                     clean_missing|legacy_substitute) merge_state=CLEAN; rollup=$(check success) ;;
                 esac
             fi ;;
@@ -180,8 +249,18 @@ status() {
         dirty_failure) merge_state=DIRTY; rollup=$(check failure) ;;
         closed) state=CLOSED; merge_state=CLEAN; rollup=$(check success) ;;
         contradictory) merged_at='"2026-10-05T12:47:15Z"'; merge_state=CLEAN; rollup=$(check success) ;;
+        policy)
+            merge_state=$(cat "$forge/policy-merge-state" 2>/dev/null || echo CLEAN)
+            phase=$(( $(cat "$forge/policy-phase" 2>/dev/null || echo 0) + 1 ))
+            printf '%s\n' "$phase" > "$forge/policy-phase"
+            rollup=$(sed -n "${phase}p" "$forge/policy-rollups")
+            [ -n "$rollup" ] || rollup=$(tail -n 1 "$forge/policy-rollups")
+            [ "$rollup" != EMPTY ] || rollup=''
+            ;;
         *) echo "fake gh: unknown check state '$observed'" >&2; exit 2 ;;
     esac
+    # The head-bound read of this same observation reports the same checks.
+    printf '%s' "$rollup" > "$forge/last-status-rollup"
     if [ -f "$forge/review-decision" ]; then review=$(cat "$forge/review-decision"); fi
     # [ORB-16342] An explicit draft whose merge state is not DRAFT. The file
     # names that merge state. Ready pull requests omit it and report false.
@@ -613,7 +692,7 @@ if [ -f "$forge/infrastructure" ]; then
     case "$1 ${2:-}" in
         "api graphql")
             case "$*" in
-                *statusCheckRollup*) cat "$forge/infra-rollup-policy"; exit ;;
+                *statusCheckRollup*) infra_head_bound_rollup; exit ;;
                 *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
             esac ;;
         "api repos/{owner}/{repo}") cat "$forge/infra-repo"; exit ;;
@@ -699,6 +778,7 @@ if [ -f "$forge/gates" ]; then
             esac ;;
         "api "*)
             case "$2" in
+                *'/branches/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
                 *'/rules/branches/'*) echo '[]'; exit ;;
                 *'/check-runs?'*)
                     if [ "$observed" = unreported ] || [ "$observed" = unreported_null ]; then echo '{"total_count":0,"check_runs":[]}'; exit; fi
@@ -819,6 +899,16 @@ PYVIEW
                 if [ -f "$forge/required-policy" ]; then cat "$forge/required-policy"; exit; fi
                 rollup=$(check "$observed")
                 case "$observed" in
+                    policy)
+                        # `policy-required-rollups` lets the head-bound read
+                        # report a newer observation than the status read.
+                        rollups="$forge/policy-rollups"
+                        [ ! -f "$forge/policy-required-rollups" ] || rollups="$forge/policy-required-rollups"
+                        phase=$(cat "$forge/policy-phase" 2>/dev/null || echo 1)
+                        rollup=$(sed -n "${phase}p" "$rollups")
+                        [ -n "$rollup" ] || rollup=$(tail -n 1 "$rollups")
+                        [ "$rollup" != EMPTY ] || rollup=''
+                        ;;
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
                     *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
                 esac
@@ -845,6 +935,17 @@ PYVIEW
         allowed=true
         [ ! -f "$forge/merge-methods-disallowed" ] || allowed=false
         printf '{"data":{"repository":{"autoMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":%s,"squashMergeAllowed":%s,"pullRequest":{"baseRefName":"%s","baseRef":{"branchProtectionRule":{"requiresLinearHistory":true}}}}}}\n' "$allowed" "$allowed" "$(cat "$forge/pr-base")" ;;
+    "api repos/{owner}/{repo}/branches/"*"/protection")
+        if [ -f "$forge/classic-protection-error" ]; then
+            cat "$forge/classic-protection-error" >&2
+            exit 1
+        fi
+        if [ -f "$forge/classic-protection" ]; then
+            cat "$forge/classic-protection"
+            exit
+        fi
+        echo 'gh: Branch not protected (HTTP 404)' >&2
+        exit 1 ;;
     "api repos/{owner}/{repo}/rules/branches/"*)
         if [ -f "$forge/required-rules-error" ]; then
             cat "$forge/required-rules-error" >&2

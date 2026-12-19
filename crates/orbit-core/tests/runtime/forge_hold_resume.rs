@@ -35,6 +35,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 use tracing_subscriber::prelude::*;
 
+/// The one rulesets read the completion gate may send for the `main` base.
+const RULES_READ: &str = "api repos/{owner}/{repo}/rules/branches/main?per_page=100";
+
+/// The one classic-protection read the completion gate may send for `main`.
+const PROTECTION_READ: &str = "api repos/{owner}/{repo}/branches/main/protection";
+
 struct RunEvents {
     run_id: String,
     count: Arc<AtomicUsize>,
@@ -736,9 +742,22 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') echo '{required_checks}' ;;\n*) exit 1 ;;\nesac\n",
-            calls.display(),
-            status.display(),
+            concat!(
+                "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{calls}'\n",
+                "case \"$*\" in\n",
+                "'{rules}') echo '[]'; exit ;;\n",
+                "'{protection}')\n",
+                "  echo '{{\"message\":\"Branch not protected\",\"status\":\"404\"}}'\n",
+                "  echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n",
+                "esac\n",
+                "case \"$1 $2\" in\n'pr view') cat '{status}' ;;\n",
+                "'api graphql') echo '{required_checks}' ;;\n*) exit 1 ;;\nesac\n",
+            ),
+            calls = calls.display(),
+            status = status.display(),
+            rules = RULES_READ,
+            protection = PROTECTION_READ,
+            required_checks = required_checks,
         ),
     )
     .unwrap();
@@ -837,10 +856,15 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         assert_eq!(resumed_state.final_recovery.as_ref(), Some(&recovery));
         let observed = std::fs::read_to_string(&calls).unwrap();
         assert!(observed.starts_with("pr view 17 "), "{observed}");
+        // Completion re-observes read-only: the pull request, its checks, and the base
+        // branch's rulesets and classic protection that the required-check gate reads.
         assert!(
-            observed
-                .lines()
-                .all(|line| line.starts_with("pr view 17 ") || line.starts_with("api graphql ")),
+            observed.lines().all(|line| {
+                line.starts_with("pr view 17 ")
+                    || line.starts_with("api graphql ")
+                    || line == RULES_READ
+                    || line == PROTECTION_READ
+            }),
             "{observed}"
         );
     }
