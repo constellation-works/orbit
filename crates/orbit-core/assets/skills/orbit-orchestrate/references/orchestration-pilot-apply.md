@@ -13,12 +13,17 @@ string. Prepare treats omitted or empty as the registered workspace base branch,
 else `workflow.base_branch`, and pins one `source_revision`, preserving primary
 HEAD, index, dirty and untracked files.
 
-A supplied non-empty `source_revision` (a full commit ID) resolves directly
-with no origin fetch. Without a supplied revision and with an `origin` remote,
-prepare fetches that landing branch from origin and pins the commit that run's
-own fetch read, reported as `origin/<base>`; a remote failure stops manual
-preparation without a pinned source. Without an origin remote it resolves
-`refs/heads/<base>` locally with no fetch.
+A supplied non-empty `source_revision` (a full commit ID) resolves directly,
+skipping the explicit base-branch refresh from `origin`. In a partial clone
+Git fetches missing objects from its promisor remote on demand, so a supplied
+commit not stored locally can still contact `origin` (or fail offline); a
+commit whose objects are all stored locally resolves without remote contact.
+
+Without a supplied revision and with an `origin` remote, prepare fetches that
+landing branch from origin and pins the commit that run's own fetch read,
+reported as `origin/<base>`; a remote failure stops manual preparation without
+a pinned source. Without an origin remote it resolves `refs/heads/<base>`
+locally with no fetch.
 
 The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
 best-effort, so it may differ from that pin or be absent. The prepared
