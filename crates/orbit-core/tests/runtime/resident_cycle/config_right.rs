@@ -22,12 +22,10 @@ fn a_direct_config_set_is_refused_naming_the_act_route() {
             .len()
     };
     let before = requests();
-    for rights in [&[][..], &["config"][..]] {
+    for rights in [&["promote"][..], &["config"][..]] {
         let mandate = fx.mandate(&watched);
-        if !rights.is_empty() {
-            fx.grant(&mandate, rights);
-        }
-        let run = fx.cycle_run(&mandate, &format!("resident-config-{}", rights.len()));
+        fx.grant(&mandate, rights);
+        let run = fx.cycle_run(&mandate, &format!("resident-config-{}", rights[0]));
         fx.begin_cycle(&run, Utc::now());
         fx.as_brokered_cycle(&mandate, &run, || {
             for key in ["workflow.default_crew", "resident.seats"] {

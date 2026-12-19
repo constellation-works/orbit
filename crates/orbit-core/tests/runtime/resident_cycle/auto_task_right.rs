@@ -42,12 +42,10 @@ fn a_direct_auto_task_write_is_refused_naming_the_act_route() {
     };
     let before = requests();
 
-    for rights in [&[][..], &["auto_task"][..]] {
+    for rights in [&["promote"][..], &["auto_task"][..]] {
         let mandate = fx.mandate(&watched);
-        if !rights.is_empty() {
-            fx.grant(&mandate, rights);
-        }
-        let run = fx.cycle_run(&mandate, &format!("auto-task-shipped-{}", rights.len()));
+        fx.grant(&mandate, rights);
+        let run = fx.cycle_run(&mandate, &format!("auto-task-shipped-{}", rights[0]));
         fx.begin_cycle(&run, Utc::now());
         let policy = fx.shipped_cycle_policy(&run);
         assert!(

@@ -258,3 +258,37 @@ fn a_cycle_raised_store_gc_is_released_by_the_council() {
     released_as_act_council(&fx, "store-gc", act);
     assert_eq!(store_gc_runs(), 1, "the approved invocation admitted one run");
 }
+
+/// A cycle's direct store GC invocation is refused naming the act route,
+/// with or without the `jobs` right, and admits no run.
+#[test]
+fn a_direct_store_gc_invocation_is_refused_naming_the_act_route() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::act_route::a_direct_store_gc_invocation_is_refused_naming_the_act_route",
+    ) {
+        return;
+    }
+    let fx = council_fixture();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
+    let watched = fx.task("Store subject");
+    for rights in [&["promote"][..], &["jobs"][..]] {
+        let mandate = fx.mandate(&watched);
+        fx.grant(&mandate, rights);
+        let run = fx.cycle_run(&mandate, &format!("store-gc-direct-{}", rights[0]));
+        fx.begin_cycle(&run, Utc::now());
+        fx.as_brokered_cycle(&mandate, &run, || {
+            let error = fx
+                .agent_call(
+                    "orbit.pipeline.invoke",
+                    json!({"job_name": "store_gc_pipeline", "workspace": workspace, "input": {}}),
+                )
+                .unwrap_err();
+            assert!(error.contains("resident_act_route"), "{rights:?}: {error}");
+            assert!(error.contains("orbit.decision"), "{error}");
+        });
+        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    }
+    let query = "SELECT COUNT(*) FROM job_runs WHERE job_id = 'store_gc_pipeline'";
+    let runs: i64 = fx.db().query_row(query, [], |row| row.get(0)).unwrap();
+    assert_eq!(runs, 0, "a refused invocation admits no run");
+}
