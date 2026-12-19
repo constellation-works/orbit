@@ -1,0 +1,260 @@
+//! A resident cycle raises a configuration change, an auto-task definition
+//! and store GC as `orbit` acts through `orbit.decision` action `raise`.
+//! Under `[acts] machine_approval = "on"` the act council releases each at
+//! the `orbit` threshold, and Orbit runs the call itself as `act:council`.
+
+use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
+use orbit_core::app::auto_task::auto_task_show;
+use orbit_engine::PluginBrokerHandle;
+use orbit_tools::ReservationOwnerContext;
+use orbit_types::task::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, DecisionActState, DecisionRequestState,
+};
+use orbit_types::tool::McpTransport;
+
+use super::*;
+use crate::decision_raise::council::{MEMBER_ACTIVITY, Seat, inspecting_executor, member_broker};
+
+/// The council's one member: `gem`, of another family than the raiser.
+const GEM: Seat = ("gemini", "test");
+
+/// A fixture whose host table gives `orbit` acts to a council of `gem` at
+/// the `single` threshold, with the shipped member activity and store GC job.
+fn council_fixture() -> Fixture {
+    let fx = fixture();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "{CONFIG}\n[acts]\ncouncil = [\"gem\"]\nmachine_approval = \"on\"\n\
+             orbit = \"single\"\n"
+        ),
+    )
+    .unwrap();
+    let activities = fx.global.join("resources/activities");
+    std::fs::create_dir_all(&activities).unwrap();
+    std::fs::write(activities.join("act_council_member.yaml"), MEMBER_ACTIVITY).unwrap();
+    let jobs = fx.global.join("resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(
+        jobs.join("store_gc_pipeline.yaml"),
+        include_str!("../../../assets/jobs/store_gc_pipeline.yaml"),
+    )
+    .unwrap();
+    fx.runtime
+        .stored()
+        .upsert_executor_def(&inspecting_executor("gemini"))
+        .unwrap();
+    fx
+}
+
+/// Raise `act` from a live brokered cycle on a human-crew holder. Returns
+/// the holder and the request.
+fn raise_from_cycle(fx: &Fixture, label: &str, act: Value) -> (String, String) {
+    let watched = fx.task("Act subject");
+    let mandate = fx.mandate(&watched);
+    let holder = fx.dk_task("Resident act", "Hold the resident's act", "Answered");
+    let run = fx.cycle_run(&mandate, &format!("act-route-{label}"));
+    fx.begin_cycle(&run, Utc::now());
+    let raised = fx.as_brokered_cycle(&mandate, &run, || {
+        fx.agent_call(
+            "orbit.decision.raise",
+            json!({
+                "task_id": holder,
+                "question": format!("Run the {label} act?"),
+                "options": [
+                    {
+                        "label": "Run it",
+                        "consequence": "Orbit makes the call.",
+                        "recommended": true,
+                        "acts": [act],
+                    },
+                    {"label": "Leave it", "consequence": "Nothing changes."},
+                ],
+                "model": "codex",
+            }),
+        )
+    });
+    let raised = raised.unwrap_or_else(|error| panic!("{label}: {error}"));
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    (holder, raised["id"].as_str().unwrap().to_string())
+}
+
+/// Seat a council on `holder`'s request and cast `gem`'s approving ballot
+/// through its member broker. Returns the ballot's reply.
+fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> Value {
+    let admitted = fx
+        .jobs
+        .insert_automation_job_run(ACT_COUNCIL_JOB, json!({"task_ids": [holder]}), key)
+        .unwrap();
+    let KeyedJobRunAdmission::Admitted(run) = admitted else {
+        panic!("a fresh run key admits its run");
+    };
+    let run = run.run_id;
+    let seated = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .run_deterministic(
+            "act_council_seat",
+            &json!({}),
+            &json!({"task_ids": [holder], "workspace_path": fx.repo, "base_branch": "main"}),
+            ToolContext {
+                reservation_owner: Some(ReservationOwnerContext {
+                    owner_run_id: run.clone(),
+                    owner_metadata: None,
+                }),
+                ..ToolContext::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(seated["seated"], true, "{seated}");
+    assert_eq!(seated["approval"], "single", "{seated}");
+
+    let host = [
+        ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+        ("ORBIT_RUN_ID", Some(run.as_str())),
+    ];
+    let broker = fx.with_tool_env(&host, || {
+        let env = orbit_common::Env::capture();
+        let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
+        member_broker(&rt, &run, GEM)
+    });
+    let socket = broker.socket_path().to_str().unwrap().to_string();
+    let member = [
+        ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+        ("ORBIT_SESSION_ID", Some(run.as_str())),
+        ("ORBIT_PLUGIN_BROKER", Some(socket.as_str())),
+    ];
+    let ballot = json!({
+        "id": request,
+        "answer": "approve",
+        "checked": [{"id": request, "confirmed": "The stored call matches the card."}],
+        "note": "Read the request and the records it names.",
+    });
+    fx.with_tool_env(&member, || {
+        let (tool, input) = orbit_types::tool::tool_family_call("orbit.decision.answer", ballot);
+        let env = orbit_common::Env::capture();
+        let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone());
+        dispatch::execute_tool_command_dispatch_with_session_context_and_env(
+            &rt,
+            &env,
+            ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Cli,
+                session_context: ToolSessionContext {
+                    transport: Some(McpTransport::Local),
+                    ..Default::default()
+                },
+            },
+        )
+        .map(|outcome| outcome.value)
+        .unwrap()
+    })
+}
+
+/// Raise `act` from a cycle, check the card gives it to the council, release
+/// it by the council and check the request was answered as `act:council`
+/// with the act applied.
+fn released_as_act_council(fx: &Fixture, label: &str, act: Value) {
+    let (holder, request) = raise_from_cycle(fx, label, act);
+    let shown = task::decision_request_shown(&fx.runtime, &request, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
+    assert_eq!(card["approval"], "single", "{label}: {card}");
+
+    let ballot = approve_by_council(fx, &holder, &request, &format!("council-{label}"));
+    assert_eq!(ballot["council"], "approved", "{label}: {ballot}");
+    assert_eq!(ballot["request_state"], "answered", "{label}: {ballot}");
+    let answered = task::get_decision_request(&fx.runtime, &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered, "{label}");
+    let resolution = answered.resolution.as_ref().unwrap();
+    assert_eq!(resolution.answered_by, ACT_COUNCIL_ACTOR, "{label}");
+    let rows = &resolution.act_apply.as_ref().unwrap().rows;
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{label}: {rows:?}");
+}
+
+#[test]
+fn a_cycle_raised_config_set_is_released_by_the_council() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::act_route::a_cycle_raised_config_set_is_released_by_the_council",
+    ) {
+        return;
+    }
+    let fx = council_fixture();
+    let act = json!({
+        "kind": "orbit",
+        "tool": "orbit.config.set",
+        "input": {"key": "workflow.default_crew", "value": "\"gem\"", "old_value": "\"sol\""},
+        "reason": "Route new work to the free crew.",
+    });
+    released_as_act_council(&fx, "config", act);
+    let written = std::fs::read_to_string(fx.repo.join(".orbit/config.toml")).unwrap();
+    assert!(written.contains("default_crew = \"gem\""), "{written}");
+}
+
+#[test]
+fn a_cycle_raised_auto_task_add_and_update_are_released_by_the_council() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::act_route::a_cycle_raised_auto_task_add_and_update_are_released_by_the_council",
+    ) {
+        return;
+    }
+    let fx = council_fixture();
+    let add = json!({
+        "kind": "orbit",
+        "tool": "orbit.auto_task",
+        "input": {
+            "action": "add",
+            "name": "resident-chore",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Recurring work"},
+            "description": "Added by the council",
+        },
+        "reason": "Keep the recurring work filed.",
+    });
+    released_as_act_council(&fx, "auto-task-add", add);
+    let added = auto_task_show(fx.runtime.base(), "resident-chore")
+        .unwrap()
+        .expect("the approved add applied");
+    assert_eq!(added.description, "Added by the council");
+
+    let update = json!({
+        "kind": "orbit",
+        "tool": "orbit.auto_task",
+        "input": {
+            "action": "update",
+            "name": "resident-chore",
+            "description": "Updated by the council",
+        },
+        "reason": "Say what the chore is for.",
+    });
+    released_as_act_council(&fx, "auto-task-update", update);
+    let updated = auto_task_show(fx.runtime.base(), "resident-chore")
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.description, "Updated by the council");
+}
+
+#[test]
+fn a_cycle_raised_store_gc_is_released_by_the_council() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::act_route::a_cycle_raised_store_gc_is_released_by_the_council",
+    ) {
+        return;
+    }
+    let fx = council_fixture();
+    let store_gc_runs = || -> i64 {
+        let query = "SELECT COUNT(*) FROM job_runs WHERE job_id = 'store_gc_pipeline'";
+        fx.db().query_row(query, [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(store_gc_runs(), 0);
+    let act = json!({
+        "kind": "orbit",
+        "tool": "orbit.pipeline.invoke",
+        "input": {"job_name": "store_gc_pipeline", "input": {}},
+        "reason": "Reclaim store space.",
+    });
+    released_as_act_council(&fx, "store-gc", act);
+    assert_eq!(store_gc_runs(), 1, "the approved invocation admitted one run");
+}

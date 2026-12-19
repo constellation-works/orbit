@@ -11,19 +11,14 @@ mod answer_triage;
 mod archive_superseded;
 mod assignment_lifecycle;
 mod attention_read;
+#[cfg(unix)]
+mod act_route;
 mod auto_task_right;
 #[cfg(unix)]
 mod brokered_review_attention;
 mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
-#[cfg(unix)]
-mod consensus_dispute;
-#[cfg(unix)]
-mod consensus_dispute_expiry;
-mod consensus_hold;
-#[cfg(unix)]
-mod consensus_reader;
 mod control_admission;
 mod cycle_tools;
 mod deadline_expiry;
@@ -70,10 +65,11 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.gem]\nprovider = \"gemini\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
-const TOOL_ENV: [&str; 9] = [
+const TOOL_ENV: [&str; 10] = [
     "ORBIT_PLUGIN_BROKER",
     "ORBIT_MANAGED_RUN_CONTEXT",
     "ORBIT_RUN_ID",
+    "ORBIT_SESSION_ID",
     "ORBIT_TASK_ID",
     "ORBIT_ACTIVE_TASK_ID",
     "ORBIT_AGENT_NAME",

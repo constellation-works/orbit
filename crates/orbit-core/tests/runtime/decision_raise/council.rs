@@ -33,7 +33,7 @@ use super::Fixture;
 use super::script_act::{install_worker, only_row, settled};
 
 /// The shipped member activity, as the binary embeds it.
-const MEMBER_ACTIVITY: &str = include_str!("../../../assets/activities/act_council_member.yaml");
+pub(crate) const MEMBER_ACTIVITY: &str = include_str!("../../../assets/activities/act_council_member.yaml");
 
 /// The crews of the fixture host: the raiser's (`sol`, the `codex` family)
 /// and three of other families.
@@ -70,7 +70,7 @@ const CALLER_ENV: [&str; 12] = [
 ];
 
 /// A member's provider and model, as its run's broker authenticates them.
-type Seat = (&'static str, &'static str);
+pub(crate) type Seat = (&'static str, &'static str);
 
 type Outcome = Result<Value, String>;
 
@@ -348,7 +348,7 @@ impl Council {
 
 /// An executor of `provider` that declares the inspection arguments the
 /// shipped one lacks.
-fn inspecting_executor(provider: &str) -> ExecutorDef {
+pub(crate) fn inspecting_executor(provider: &str) -> ExecutorDef {
     ExecutorDef {
         name: provider.to_string(),
         executor_type: ExecutorType::DirectAgent,
@@ -396,7 +396,7 @@ fn rejects(task: &str) -> Value {
 /// The broker of one member invocation of `run`, as a dispatch of the
 /// shipped member activity builds it: the activity's tool list, and no
 /// `job_run_id`, because a member reads a pinned source inspection.
-fn member_broker(
+pub(crate) fn member_broker(
     runtime: &Run,
     run: &str,
     (provider, model): Seat,
