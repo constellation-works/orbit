@@ -648,6 +648,20 @@ pub fn run_git_bytes_within(
     })
 }
 
+/// Git's diagnostic for a failed command: its trimmed stderr when non-empty,
+/// otherwise the exit code, or the terminating signal when `code` is `None`.
+pub fn git_stderr_detail(stderr: &[u8], code: Option<i32>) -> String {
+    let detail = String::from_utf8_lossy(stderr);
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        return detail.to_string();
+    }
+    match code {
+        Some(code) => format!("git exited {code} with no stderr"),
+        None => "git was terminated by a signal".to_string(),
+    }
+}
+
 /// Ask Git whether `ancestor` is an ancestor of `descendant` in `repo`.
 ///
 /// Spawn and timeout failures propagate as [`run_git`] reports them. Each
