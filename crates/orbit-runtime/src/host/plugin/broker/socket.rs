@@ -41,30 +41,6 @@ pub(crate) struct RunSocketDir {
     socket: PathBuf,
 }
 
-/// Why a sweep left a run directory in place.
-#[derive(Debug)]
-enum Kept {
-    /// No owner record yet: the directory is being created right now.
-    NoOwnerRecord,
-    /// The owner record is not a regular file of this user holding exactly
-    /// `<pid> <starttime>` and a newline.
-    BadOwnerRecord,
-    /// Whether the recorded owner still runs could not be established.
-    OwnerUnknown { pid: u32 },
-    /// The owner is gone, but the directory or something in it is not what
-    /// Orbit creates.
-    NotOurs,
-    /// The owner is gone and removing the directory failed.
-    Failed(io::Error),
-}
-
-/// One of the two names Orbit creates in a run directory.
-#[derive(Clone, Copy)]
-enum Name {
-    Owner,
-    Socket,
-}
-
 impl RunSocketDir {
     /// Create a fresh run directory under `global_root`.
     ///
@@ -109,6 +85,30 @@ impl RunSocketDir {
     pub(crate) fn remove(&self) -> io::Result<()> {
         remove_run_dir(&self.dir)
     }
+}
+
+/// Why a sweep left a run directory in place.
+#[derive(Debug)]
+enum Kept {
+    /// No owner record yet: the directory is being created right now.
+    NoOwnerRecord,
+    /// The owner record is not a regular file of this user holding exactly
+    /// `<pid> <starttime>` and a newline.
+    BadOwnerRecord,
+    /// Whether the recorded owner still runs could not be established.
+    OwnerUnknown { pid: u32 },
+    /// The owner is gone, but the directory or something in it is not what
+    /// Orbit creates.
+    NotOurs,
+    /// The owner is gone and removing the directory failed.
+    Failed(io::Error),
+}
+
+/// One of the two names Orbit creates in a run directory.
+#[derive(Clone, Copy)]
+enum Name {
+    Owner,
+    Socket,
 }
 
 /// Remove run directories whose owning host process is gone.
