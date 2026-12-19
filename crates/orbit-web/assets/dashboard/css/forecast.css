@@ -42,13 +42,7 @@
 .fc-refresh:disabled { opacity: 0.5; cursor: default; }
 .fc-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Tabs: an underline strip, wider targets than the Cost band tabs need. */
-.band-tabs.fc-tabs { margin: 0; padding: 0; gap: var(--space-4); }
-.fc-tabs .band-tab {
-  min-height: 44px; padding: 0 var(--space-14); margin: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-  color: var(--fg-dim); font: 500 var(--text-base) var(--font-sans);
-}
-.fc-tabs .band-tab.active { background: transparent; border-bottom: 2px solid var(--accent); box-shadow: none; color: var(--fg); }
+/* Tabs: uses base .band-tabs / .band-tab from components.css. */
 .fc-tab-count {
   padding: var(--space-2) var(--space-8); border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--warn-fg); font-size: var(--text-sm);
 }

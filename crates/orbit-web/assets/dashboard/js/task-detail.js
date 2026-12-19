@@ -530,9 +530,9 @@ function buildDetailTabs(task, detail, tabs, context) {
   for (const tab of tabs) {
     const countText = formatTabCountText(tab.count, tab.showZeroCount);
     const accessibleLabel = formatTabAccessibleLabel(tab.label, countText);
-    const countEl = el("span", { class: "detail-tab-count", text: countText });
+    const countEl = el("span", { class: "band-tab-count detail-tab-count", text: countText });
     const button = el("button", {
-      class: "detail-tab",
+      class: "band-tab detail-tab",
       type: "button",
       role: "tab",
       id: `${base}-tab-${tab.name}`,

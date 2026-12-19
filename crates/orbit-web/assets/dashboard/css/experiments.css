@@ -72,13 +72,8 @@
 .ex-outcome-withheld .ex-outcome-label, .ex-outcome-inconclusive .ex-outcome-label { color: var(--warn-fg); }
 .ex-outcome-abandoned .ex-outcome-label { color: var(--fg-mute); }
 
-/* Tabs: the same underline strip as Analytics › Forecast. */
-.band-tabs.ex-tabs { margin: calc(-1 * var(--space-8)) 0 calc(-1 * var(--space-4)); padding: 0; gap: var(--space-4); }
-.ex-tabs .band-tab {
-  min-height: 44px; padding: 0 var(--space-14); margin: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-  color: var(--fg-dim); font: 500 var(--text-base) var(--font-sans);
-}
-.ex-tabs .band-tab.active { background: transparent; border-bottom: 2px solid var(--accent); box-shadow: none; color: var(--fg); }
+/* Tabs: uses base .band-tabs / .band-tab from components.css. */
+.band-tabs.ex-tabs { margin: calc(-1 * var(--space-8)) 0 calc(-1 * var(--space-4)); }
 
 /* Health: a chip per warning, its message behind the icon. Text and icon, never color alone. */
 .ex-warnings { display: flex; flex-wrap: wrap; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
