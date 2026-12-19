@@ -25,6 +25,7 @@ use close_skip_evidence::{
     existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
     scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1359_settles_across_close_skips_stamped_completed_before_started,
 };
 use completion_wait::{
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
@@ -532,6 +533,7 @@ crate::scenario_table!(
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
     scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
+    scribe_1359_settles_across_close_skips_stamped_completed_before_started,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
     existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
