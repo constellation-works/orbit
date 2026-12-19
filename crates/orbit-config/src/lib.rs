@@ -98,7 +98,6 @@
 mod act_allow;
 mod alias;
 mod completion_hold;
-mod consensus_policy;
 mod crew;
 mod crew_defaults;
 mod document;
@@ -138,7 +137,6 @@ pub use act_allow::{
     AllowBy, NotPlain, read_plain_words, read_shell_words,
 };
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
-pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,

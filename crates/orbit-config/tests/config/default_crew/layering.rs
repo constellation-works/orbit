@@ -1,11 +1,10 @@
 //! Workspace-over-global layering.
 
-use orbit_common::OrbitError;
-use orbit_common::governance::consensus_policy::ConsensusList;
 use orbit_config::{
-    ConfigRoots, ConfigScope, ConfigSnapshot, ConfigStore, ConsensusQuorum, ResolvedConfig,
+    ConfigRoots, ConfigSnapshot, ResolvedConfig, admit_settable_config_key,
+    unknown_config_keys_present,
 };
-use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 
 use super::default_crew_write_config;
@@ -93,218 +92,112 @@ model = "workspace-model"
 }
 
 #[test]
-fn workspace_consensus_override_moves_selector_and_tag_without_wiping_other_entries() {
-    let global = tempdir().expect("global tempdir");
-    let workspace = tempdir().expect("workspace tempdir");
+fn retired_consensus_table_and_keys_warn_and_change_nothing() {
+    let env = orbit_common::Env::capture();
+    let baseline_global = tempdir().expect("baseline global tempdir");
+    let baseline_workspace = tempdir().expect("baseline workspace tempdir");
     default_crew_write_config(
-        global.path(),
-        r#"
+        baseline_global.path(),
+        "[workflow]\nbase_branch = \"main\"\n",
+    );
+    default_crew_write_config(
+        baseline_workspace.path(),
+        "[decision_channel]\nenabled = true\n",
+    );
+    let baseline = ResolvedConfig::load(
+        &env,
+        &ConfigRoots::new(baseline_global.path(), baseline_workspace.path()),
+    )
+    .expect("baseline config loads");
+
+    let cases = [
+        (
+            "full consensus table with previously refused duplicate and election entries",
+            r#"
+[workflow]
+base_branch = "main"
+
 [consensus]
 quorum = "all"
 leader = ["seat-a", "seat-b"]
 shadow = false
 
 [consensus.tools]
-no_approval = ["config.set key=consensus.quorum"]
-leader_approval = ["orbit.task.update status=done", "orbit.task.add"]
-quorum_approval = ["orbit.pipeline.invoke job_name=worktree_gc_pipeline"]
+leader_approval = ["orbit.task.update id=1 status=done"]
+quorum_approval = ["orbit.task.update status=done id=1"]
 
 [consensus.decisions]
-quorum_approval = ["spend", "irreversible"]
-leader_approval = ["design"]
-"#,
-    );
-    default_crew_write_config(
-        workspace.path(),
-        r#"
-[consensus.tools]
-quorum_approval = ["orbit.task.update status=done"]
-leader_approval = ["orbit.notice.post"]
-operator_only = ["config.set key=consensus.quorum"]
-
-[consensus.decisions]
-operator_only = ["spend"]
-"#,
-    );
-
-    let env = orbit_common::Env::capture();
-    let config = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
-        .expect("layered consensus config loads");
-
-    assert_eq!(config.consensus.quorum(), ConsensusQuorum::All);
-    assert_eq!(config.consensus.leader(), ["seat-a", "seat-b"]);
-    assert!(!config.consensus.shadow());
-    assert!(
-        config.consensus.warnings().is_empty(),
-        "workspace override to operator_only clears global weaker floor warning: {:?}",
-        config.consensus.warnings()
-    );
-
-    let table = config.consensus.table();
-    let done_inputs = BTreeMap::from([("status".to_string(), "done".to_string())]);
-    assert_eq!(
-        table.classify("orbit.task.update", &done_inputs).list,
-        Some(ConsensusList::QuorumApproval)
-    );
-    assert_eq!(
-        table.classify("orbit.task.add", &BTreeMap::new()).list,
-        Some(ConsensusList::LeaderApproval)
-    );
-    assert_eq!(
-        table.classify("orbit.notice.post", &BTreeMap::new()).list,
-        Some(ConsensusList::LeaderApproval)
-    );
-    let gc_inputs = BTreeMap::from([("job_name".to_string(), "worktree_gc_pipeline".to_string())]);
-    assert_eq!(
-        table.classify("orbit.pipeline.invoke", &gc_inputs).list,
-        Some(ConsensusList::QuorumApproval)
-    );
-
-    assert_eq!(
-        config.consensus.decisions(),
-        &BTreeMap::from([
-            ("design".to_string(), ConsensusList::LeaderApproval),
-            ("irreversible".to_string(), ConsensusList::QuorumApproval),
-            ("spend".to_string(), ConsensusList::OperatorOnly),
-        ])
-    );
-
-    let store = ConfigStore::open(
-        &env,
-        ConfigScope::Workspace,
-        workspace.path().join("config.toml"),
-    )
-    .expect("open workspace store");
-    store
-        .validate_workspace_with_global(global.path())
-        .expect("staged workspace validation matches layered load");
-}
-
-#[test]
-fn consensus_single_file_duplicate_selector_or_tag_is_refused() {
-    let cases = [
-        (
-            "duplicate selector across lists in global",
-            true,
-            r#"
-[consensus.tools]
-leader_approval = ["orbit.task.update status=done id=1"]
-quorum_approval = ["orbit.task.update id=1 status=done"]
-"#,
-            "",
-            "orbit.task.update id=1 status=done",
-        ),
-        (
-            "duplicate selector in the same list in workspace",
-            false,
-            r#"
-[consensus.tools]
-leader_approval = ["orbit.task.add"]
+quorum_approval = ["election"]
 "#,
             r#"
+[decision_channel]
+enabled = true
+
 [consensus.tools]
 quorum_approval = ["orbit.task.add", "orbit.task.add"]
-"#,
-            "orbit.task.add",
-        ),
-        (
-            "duplicate decision tag across lists in workspace",
-            false,
-            r#"
-[consensus.decisions]
-leader_approval = ["spend"]
-"#,
-            r#"
-[consensus.decisions]
-quorum_approval = ["Spend"]
-operator_only = [" spend "]
-"#,
-            "spend",
-        ),
-    ];
 
-    let env = orbit_common::Env::capture();
-    for (label, expect_global_path, global_body, workspace_body, expected_entry) in cases {
-        let global = tempdir().expect("global tempdir");
-        let workspace = tempdir().expect("workspace tempdir");
-        default_crew_write_config(global.path(), global_body);
-        default_crew_write_config(workspace.path(), workspace_body);
-
-        let error = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
-            .expect_err(label);
-        let OrbitError::InvalidInput(message) = error else {
-            panic!("{label}: expected InvalidInput, got {error}");
-        };
-        assert!(
-            message.contains(expected_entry),
-            "{label}: error `{message}` should name `{expected_entry}`"
-        );
-        let expected_path = if expect_global_path {
-            global.path().join("config.toml")
-        } else {
-            workspace.path().join("config.toml")
-        };
-        let expected_file = crate::redact_home_dir(&expected_path.display().to_string());
-        assert!(
-            message.contains(&expected_file),
-            "{label}: error `{message}` should name `{expected_file}`"
-        );
-    }
-}
-
-#[test]
-fn consensus_built_in_election_tag_is_refused_in_either_layer() {
-    let cases = [
-        (
-            "built-in election tag in global, matched case-insensitively",
-            true,
-            r#"
-[consensus.decisions]
-quorum_approval = [" Election "]
-"#,
-            "",
-            "consensus.decisions.quorum_approval",
-        ),
-        (
-            "built-in election tag in workspace beside a valid global",
-            false,
-            r#"
-[consensus.decisions]
-leader_approval = ["spend"]
-"#,
-            r#"
 [consensus.decisions]
 operator_only = ["election"]
 "#,
-            "consensus.decisions.operator_only",
+        ),
+        (
+            "dotted consensus key",
+            "[workflow]\nbase_branch = \"main\"\n",
+            "consensus.quorum = \"all\"\n\n[decision_channel]\nenabled = true\n",
         ),
     ];
 
-    let env = orbit_common::Env::capture();
-    for (label, expect_global_path, global_body, workspace_body, expected_key) in cases {
+    for (label, global_body, workspace_body) in cases {
         let global = tempdir().expect("global tempdir");
         let workspace = tempdir().expect("workspace tempdir");
         default_crew_write_config(global.path(), global_body);
         default_crew_write_config(workspace.path(), workspace_body);
 
-        let error = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
-            .expect_err(label);
-        let OrbitError::InvalidInput(message) = error else {
-            panic!("{label}: expected InvalidInput, got {error}");
-        };
+        let doc: toml::Value = toml::from_str(workspace_body).expect("parse workspace toml");
         assert!(
-            message.contains(expected_key) && message.contains("`election`"),
-            "{label}: error `{message}` should name `{expected_key}` and `election`"
+            unknown_config_keys_present(&doc).is_empty(),
+            "{label}: consensus must not be reported as unknown"
         );
-        let expected_path = if expect_global_path {
-            global.path().join("config.toml")
-        } else {
-            workspace.path().join("config.toml")
-        };
-        let expected_file = crate::redact_home_dir(&expected_path.display().to_string());
+
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(crate::Capture(buffer.clone()))
+            .with_ansi(false)
+            .finish();
+        let config = tracing::subscriber::with_default(subscriber, || {
+            ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        })
+        .unwrap_or_else(|error| panic!("{label}: config should load, got {error}"));
+        let logs = String::from_utf8(buffer.lock().expect("capture").clone()).expect("utf-8 logs");
+
         assert!(
-            message.contains(&expected_file),
-            "{label}: error `{message}` should name `{expected_file}`"
+            logs.lines().any(|line| line.contains("consensus")
+                && line.contains("config key is deprecated")
+                && line.contains("ignored: resident consensus has been removed")),
+            "{label}: expected deprecation warning in logs:\n{logs}"
+        );
+        assert!(
+            !logs.lines().any(|line| line.contains("unknown config key")),
+            "{label}: consensus must not warn as unknown:\n{logs}"
+        );
+        assert_eq!(
+            config.snapshot.decision_channel_enabled, baseline.snapshot.decision_channel_enabled,
+            "{label}: decision_channel.enabled unchanged"
+        );
+        assert_eq!(
+            config.workflow_base_branch, baseline.workflow_base_branch,
+            "{label}: base_branch unchanged"
         );
     }
+
+    let table_err =
+        admit_settable_config_key("consensus").expect_err("retired consensus table not settable");
+    assert!(
+        table_err
+            .to_string()
+            .contains("ignored: resident consensus has been removed"),
+        "{table_err}"
+    );
+    admit_settable_config_key("consensus.quorum")
+        .expect_err("removed consensus.quorum key not settable");
 }

@@ -40,7 +40,7 @@ For an ordinary key, a workspace value overrides the global one, and built-in de
 | [Execution](config/10-execution.md) | `[execution]`: agent environment and provider credentials |
 | [Review and completion](config/11-review.md) | `[review]`, `[operation]` and completion holds |
 | [Delivery](config/12-delivery.md) | `[pr]`, `[commit]` and `[branch]` templates |
-| [Operations](config/13-operations.md) | Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus |
+| [Operations](config/13-operations.md) | Housekeeping, failing-job warnings, fixed limits and the security sweep |
 | [Host health](config/29-host-health.md) | Weekly `host-health` auto-task: schedule, collection, service discovery, findings and artifacts |
 | [Extensions](config/14-extensions.md) | Experiments, workspace seeding and plugins |
 | [Validation and errors](config/15-validation.md) | Load errors and how to fix them |

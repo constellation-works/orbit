@@ -181,12 +181,6 @@ impl Base {
         self.settings().operation()
     }
 
-    /// `[consensus]` as admitted: the operator's overrides of the resident
-    /// consensus lists and their load warnings.
-    pub fn consensus_settings(&self) -> &orbit_config::ConsensusSettings {
-        self.settings().consensus()
-    }
-
     /// `workflow.task_types` as admitted: the ordered task types type pools
     /// route by and the implementer scorecard's by-type lens.
     pub fn task_types(&self) -> &[orbit_config::TaskTypeDefinition] {

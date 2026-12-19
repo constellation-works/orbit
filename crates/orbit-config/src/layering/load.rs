@@ -12,7 +12,6 @@ use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 use crate::ConfigRoots;
 use crate::alias::translate_deprecated_keys;
 use crate::config_document;
-use crate::consensus_policy::{ConsensusLayer, ConsensusSettings};
 use crate::crew_pools::{TYPE_COMPLEXITY_CREWS_KEY, reject_unpoolable_crew_names_in_document};
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
@@ -287,7 +286,6 @@ fn load_layered_resolved_with_staged(
             .path
             .unwrap_or_else(|| config_path.to_path_buf())
     };
-    let consensus = resolve_consensus_layers(global.as_ref(), workspace.as_ref())?;
     // The host reads `[acts]` from the global file alone, so the council must
     // resolve against the global crews here too: a crew only the workspace
     // defines would admit now and fail every host-side read. Scope the global
@@ -323,7 +321,6 @@ fn load_layered_resolved_with_staged(
         persistence,
         LayeredInputs {
             global_memory_high_percent,
-            consensus,
             acts_crews: acts_crews.as_ref(),
             acts_human_crews: acts_human_crews.as_ref(),
         },
@@ -376,27 +373,6 @@ fn translate_layers(
         translate_deprecated_keys(&mut global.value, None, &global.path)?;
     }
     Ok(())
-}
-
-/// Resolve `[consensus]` per layer so each file validates duplicates
-/// independently and a workspace selector or decision-tag assignment overrides
-/// the global list for that entry without wiping unrelated entries.
-fn resolve_consensus_layers(
-    global: Option<&ConfigDocument>,
-    workspace: Option<&ConfigDocument>,
-) -> Result<ConsensusSettings, OrbitError> {
-    let global_layer = global
-        .map(|document| ConsensusLayer::from_document(&document.value, &document.path))
-        .transpose()?
-        .unwrap_or_default();
-    let workspace_layer = workspace
-        .map(|document| ConsensusLayer::from_document(&document.value, &document.path))
-        .transpose()?
-        .unwrap_or_default();
-    Ok(ConsensusSettings::from_layers([
-        global_layer,
-        workspace_layer,
-    ]))
 }
 
 /// Resolve the review preferences from the exact layers rather than the
