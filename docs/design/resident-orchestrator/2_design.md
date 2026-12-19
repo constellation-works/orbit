@@ -574,10 +574,13 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   line changes every cycle and would wake the mandate at its floor.
 - Cross-workspace writes through another workspace's MCP server are limited to `orbit.friction`
   action `update` and the brokered writes of rights that name a covered workspace:
-  `orbit.task.recover` action `resume_delivery` (`recover`), `orbit.pipeline.invoke` and
-  `orbit.pipeline.cancel` (`jobs`), `orbit.config.set` (`config`) and `orbit.auto_task.add` and
-  `orbit.auto_task.update` (`auto_task`). The guard verifies the live cycle and that the target is
-  covered before the write; every other such write is refused as `resident_scope_refused`.
+  `orbit.task.recover` action `resume_delivery` (`recover`), and `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` (`jobs`). Direct calls to `orbit.config.set`, `orbit.auto_task.add`
+  and `orbit.auto_task.update` are refused as `resident_act_route` regardless of the target
+  workspace; the `config` and `auto_task` rights grant nothing. The cycle raises a configuration
+  or auto-task definition write as an `orbit` act, and Orbit runs the approved call itself. For
+  brokered writes with a covered-workspace target, the guard verifies the live cycle and that the
+  target is covered before the write; an uncovered target is refused as `resident_scope_refused`.
   `orbit.friction` action `update` in a covered workspace on the same host
   records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to`
   or `move` are refused as `resident_tool_refused`.
