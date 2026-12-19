@@ -643,6 +643,9 @@ pub(in crate::executor::automation::vcs) fn run_required_command<H: HostEnvironm
     let first_failure = infrastructure_failure
         .as_ref()
         .and_then(|_| first_failure_cause(&format!("{}\n{}", outcome.stdout, outcome.stderr)));
+    // Fingerprints use the complete streams. `capture` below may insert
+    // `[stdout truncated: …]` markers into the stored log; those markers are
+    // not part of this input.
     let guard_report = (!passed)
         .then(|| GuardReport::parse(command, &outcome.stdout, &outcome.stderr))
         .flatten();
