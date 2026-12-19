@@ -2297,7 +2297,7 @@ fn an_ordered_write_exception_tells_a_non_utf8_name_from_its_sibling() {
         linux_bwrap_write_grant_diagnostic(&resolved, &named).expect("diagnose named"),
         None
     );
-    let deny_rule = format!("`{}/*.env`", workspace.display());
+    let deny_rule = format!("`!{}/*.env`", workspace.display());
 
     // The non-UTF-8 sibling stays denied. The refusal names it with its byte
     // escaped and offers no exception, since the only literal would name
