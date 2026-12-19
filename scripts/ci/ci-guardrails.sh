@@ -312,6 +312,11 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
         # The live core guard needs only its owning fixture for this allowlist.
         # Keep the QA and unsplit routes conservative.
         run_dashboard_fixture=true
+      elif [[ "$path" == scripts/test-guards/unit-test-baseline.json && ( "$separate_qa" == true || "$qa_only" == true ) ]]; then
+        # Only the always-run unit-test inventory check reads this baseline, and
+        # no self-test does, so it selects none. The hosted core and QA routes
+        # skip the self-tests for it alone; unsplit --guards stays conservative.
+        :
       elif is_self_test_input "$path"; then
         run_self_tests=true
         # Only the hosted core route selects per self-test; it needs every input.
