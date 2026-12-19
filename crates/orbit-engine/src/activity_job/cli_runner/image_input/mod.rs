@@ -184,7 +184,8 @@ pub(super) fn admit_image_input(
         unavailable(
             provider,
             "it declares no `spec.image_input`, so its crews cannot take images; declare one \
-             on the executor once its canary probe passes, or select another crew",
+             on the executor definition if its CLI can present staged images to the model, \
+             or select another crew",
         )
     })?;
     let staged = images.len().saturating_add(1);

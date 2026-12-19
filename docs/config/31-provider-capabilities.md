@@ -183,7 +183,7 @@ spec:
 | **codex** | `attach_args` with `--image {path}` | PNG, JPEG, WebP |
 | **muse** | `attach_args` with `--image {path}` | PNG |
 
-Each is declared only because its lane passed the canary probe below. The gemini, antigravity, grok and copilot executors declare none.
+The shipped claude, codex and muse executors declare it as shown above; the gemini, antigravity, grok and copilot executors declare none. Each delivery still proves its images arrived with the per-invocation canary under [The canary](#the-canary).
 
 ### Declare it on an executor
 
