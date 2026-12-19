@@ -87,7 +87,10 @@ pub enum MacosNetworkAccess {
 ///   paths still lose under SBPL's last-match-wins evaluation, then re-allows
 ///   the confined provider's own credential store if it lives in one of those
 ///   locations, and only then emits the activity's own negated `read` rules —
-///   so a policy-authored `denyRead` outranks the provider carve-out;
+///   so a policy-authored `denyRead` outranks the provider carve-out. Each
+///   read deny also denies `file-write-unlink` on the same filter, so a
+///   read-denied entry cannot be moved out of its deny; it can then be
+///   neither deleted nor replaced by a rename (see `emit_read_deny`);
 /// - allows the syscall classes agent CLIs rely on (process, signal, mach,
 ///   ipc, sysctl, iokit) and unrestricted network — agents call out to
 ///   provider APIs;
@@ -114,7 +117,10 @@ pub enum MacosNetworkAccess {
 ///   `emit_denied_ancestor_pins`.
 ///
 /// Callers must resolve workspace-relative globs to absolute paths before
-/// invoking this function — a relative `subpath` is meaningless to the kernel.
+/// invoking this function — a relative `subpath` is meaningless to the kernel,
+/// so a relative read deny or modify rule fails the compile with
+/// [`OrbitError::InvalidInput`]. A positive read rule emits no clause, since
+/// reads are broadly allowed, so a relative one changes nothing.
 /// Each filter resolves the literal prefix of its absolute rule to the path
 /// Seatbelt sees; wildcard suffixes stay dynamic for future files.
 pub fn compile_macos_sandbox_profile(
@@ -327,7 +333,7 @@ fn compile_macos_sandbox_profile_with_env(
         if let Some(deny_path) = rule.strip_prefix('!') {
             out.push_str(&format!(
                 "(deny file-write* {})\n",
-                super::sbpl_filter::sbpl_filter_for_deny_rule(deny_path)
+                super::sbpl_filter::sbpl_filter_for_deny_rule(deny_path)?
             ));
             continue;
         }
@@ -348,10 +354,10 @@ fn compile_macos_sandbox_profile_with_env(
     emit_provider_credential_read_reallow(provider, home, &mut out);
     for rule in &rules.read {
         if let Some(deny_path) = rule.strip_prefix('!') {
-            out.push_str(&format!(
-                "(deny file-read* {})\n",
-                super::sbpl_filter::sbpl_filter_for_deny_rule(deny_path)
-            ));
+            emit_read_deny(
+                &super::sbpl_filter::sbpl_filter_for_deny_rule(deny_path)?,
+                &mut out,
+            );
         }
     }
 
@@ -502,9 +508,11 @@ fn emit_default_credential_read_denies(
 /// Each existing match is therefore expanded at compile time and its writable
 /// ancestors up to the anchor are pinned too, so a subdirectory holding a
 /// `.env` cannot be moved out of `**/.env`'s reach and back. A name created
-/// after compile gets no pins. Negated `read` rules pin the same ancestors, so a read-denied
-/// match cannot be carried out of its read deny either; the match itself is
-/// not pinned, as that would also deny writing it.
+/// after compile gets no pins. Negated `read` rules pin the same ancestors, so
+/// a read-denied match cannot be carried out of its read deny either. The
+/// match itself is not pinned: that would also deny writing it, and a rename
+/// out of it or a swap would still get through. The `file-write-unlink` deny
+/// beside its read deny holds it instead (see `emit_read_deny`).
 fn emit_denied_ancestor_pins(
     rules: &ResolvedFsProfile,
     out: &mut String,
@@ -514,7 +522,7 @@ fn emit_denied_ancestor_pins(
         .iter()
         .filter(|rule| !rule.starts_with('!'))
         .map(|rule| super::sbpl_filter::rule_anchor(rule))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let is_writable = |entry: &Path| {
         writable
             .iter()
@@ -542,7 +550,7 @@ fn emit_denied_ancestor_pins(
     let mut globs_by_search_root: std::collections::BTreeMap<PathBuf, Vec<usize>> =
         std::collections::BTreeMap::new();
     for (denied, denies_write) in denies {
-        let (root, matched) = super::sbpl_filter::rule_anchor(denied);
+        let (root, matched) = super::sbpl_filter::rule_anchor(denied)?;
         for entry in root.ancestors().skip(usize::from(matched)) {
             if is_writable(entry) && std::fs::symlink_metadata(entry).is_ok() {
                 pins.insert(entry.to_path_buf());
@@ -701,20 +709,42 @@ fn emit_cargo_download_cache_write_allows(cargo_home: &Path, out: &mut String) {
     }
 }
 
-fn emit_read_deny_subpath(path: &str, out: &mut String) {
+/// Deny reads of every path `filter` matches, and deny unlinking each of them.
+///
+/// Seatbelt checks a rename against the moved entry's own name only. Under a
+/// read deny alone, a child that may write the surrounding tree can rename a
+/// denied entry, move a file or directory out of it, or swap it with a
+/// readable sibling by `renameatx_np` (`RENAME_SWAP`), and read it at the new
+/// name. `file-write-unlink` is the operation each of those moves needs on
+/// its source, so denying it holds every matched entry at its name, while
+/// appending to a denied file or creating a name inside a denied directory
+/// keeps the answer of the write rules. A `file-write*` deny on the entry
+/// would stop only the first move and would also deny writing it.
+///
+/// The cost: a read-denied entry cannot be deleted, nor replaced by renaming
+/// another file onto it, so an editor that saves a read-denied `.env` by
+/// rename fails. The clause sits with the read denies, after every write
+/// allow, so last-match-wins makes it outrank them.
+fn emit_read_deny(filter: &str, out: &mut String) {
     out.push_str(&format!(
-        "(deny file-read* (subpath \"{}\"))\n",
-        super::sbpl_filter::sbpl_escape(path)
+        "(deny file-read* {filter})\n(deny file-write-unlink {filter})\n"
     ));
+}
+
+fn emit_read_deny_subpath(path: &str, out: &mut String) {
+    emit_read_deny(
+        &format!("(subpath \"{}\")", super::sbpl_filter::sbpl_escape(path)),
+        out,
+    );
 }
 
 /// Deny reads of exactly one path. Used for a credential *file* that sits
 /// beside granted siblings, where `subpath` would be the wrong shape.
 fn emit_read_deny_literal(path: &str, out: &mut String) {
-    out.push_str(&format!(
-        "(deny file-read* (literal \"{}\"))\n",
-        super::sbpl_filter::sbpl_escape(path)
-    ));
+    emit_read_deny(
+        &format!("(literal \"{}\")", super::sbpl_filter::sbpl_escape(path)),
+        out,
+    );
 }
 
 fn emit_subpath_mask(path: &str, out: &mut String) {
@@ -803,6 +833,14 @@ pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
 /// Their ancestors inside a denied tree receive only literal metadata reads,
 /// so path resolution can traverse them without listing the tree or reading
 /// sibling content.
+///
+/// Each denied tree also denies `file-write-unlink`, as every compiled read
+/// deny does, so an entry in it cannot be renamed, moved out or swapped and
+/// then read where a write grant or host scratch covers it. A re-allowed
+/// readable tree is left out of that deny: it is readable at any name, and a
+/// plugin that may write its own state keeps deleting and replacing files
+/// there.
+///
 /// Resolve each path physically before emitting it: Seatbelt matches the
 /// kernel's `/private/var` path even when a caller supplied `/var`.
 pub fn append_macos_read_boundary(
@@ -815,16 +853,32 @@ pub fn append_macos_read_boundary(
         .iter()
         .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
-    for path in &denied {
-        profile.push_str(&format!(
-            "(deny file-read* (subpath \"{}\"))\n",
-            super::sbpl_filter::sbpl_escape(&path.display().to_string())
-        ));
-    }
     let readable_trees: Vec<PathBuf> = readable_subpaths
         .iter()
         .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
+    let subpath = |path: &Path| {
+        format!(
+            "(subpath \"{}\")",
+            super::sbpl_filter::sbpl_escape(&path.display().to_string())
+        )
+    };
+    for path in &denied {
+        let kept: Vec<String> = readable_trees
+            .iter()
+            .filter(|tree| tree.starts_with(path))
+            .map(|tree| format!(" (require-not {})", subpath(tree)))
+            .collect();
+        if kept.is_empty() {
+            emit_read_deny(&subpath(path), profile);
+        } else {
+            profile.push_str(&format!(
+                "(deny file-read* {0})\n(deny file-write-unlink (require-all {0}{1}))\n",
+                subpath(path),
+                kept.concat()
+            ));
+        }
+    }
     let readable_leaves: Vec<PathBuf> = readable_files
         .iter()
         .map(|path| crate::path_identity::physical_with_missing_tail(path))
