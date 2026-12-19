@@ -393,6 +393,23 @@ pub struct ProcessStartKey {
     pub starttime: u64,
 }
 
+/// Whether a pid names a process, and which one.
+///
+/// A caller that removes something because its owner is gone acts on
+/// [`ProcessPresence::Gone`] alone: a process that could not be described may
+/// still be running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessPresence {
+    /// The kernel has no process with this pid.
+    Gone,
+    /// A process has this pid, with this start key. It may be a later process
+    /// than the one a caller remembers.
+    Running(ProcessStartKey),
+    /// A process may have this pid: it could not be described, or the pid is
+    /// not one a process can have.
+    Unknown,
+}
+
 /// One live process in a worker's tree, named so a reused pid is not the
 /// process sampled last time.
 ///
@@ -665,23 +682,6 @@ impl SessionTree {
 /// The start key for `pid`, when the kernel still describes that process.
 pub fn process_start_key(pid: u32) -> Option<ProcessStartKey> {
     inspect_process(pid).map(|(starttime, _ppid)| ProcessStartKey { pid, starttime })
-}
-
-/// Whether a pid names a process, and which one.
-///
-/// A caller that removes something because its owner is gone acts on
-/// [`ProcessPresence::Gone`] alone: a process that could not be described may
-/// still be running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessPresence {
-    /// The kernel has no process with this pid.
-    Gone,
-    /// A process has this pid, with this start key. It may be a later process
-    /// than the one a caller remembers.
-    Running(ProcessStartKey),
-    /// A process may have this pid: it could not be described, or the pid is
-    /// not one a process can have.
-    Unknown,
 }
 
 /// Whether `pid` names a process now, and which.

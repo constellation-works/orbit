@@ -41,6 +41,30 @@ pub(crate) struct RunSocketDir {
     socket: PathBuf,
 }
 
+/// Why a sweep left a run directory in place.
+#[derive(Debug)]
+enum Kept {
+    /// No owner record yet: the directory is being created right now.
+    NoOwnerRecord,
+    /// The owner record is not a regular file of this user holding exactly
+    /// `<pid> <starttime>` and a newline.
+    BadOwnerRecord,
+    /// Whether the recorded owner still runs could not be established.
+    OwnerUnknown { pid: u32 },
+    /// The owner is gone, but the directory or something in it is not what
+    /// Orbit creates.
+    NotOurs,
+    /// The owner is gone and removing the directory failed.
+    Failed(io::Error),
+}
+
+/// One of the two names Orbit creates in a run directory.
+#[derive(Clone, Copy)]
+enum Name {
+    Owner,
+    Socket,
+}
+
 impl RunSocketDir {
     /// Create a fresh run directory under `global_root`.
     ///
@@ -114,23 +138,6 @@ pub fn sweep_orphaned(global_root: &Path) {
     }
 }
 
-/// Why a sweep left a run directory in place.
-#[derive(Debug)]
-enum Kept {
-    /// No owner record yet: the directory is being created right now.
-    NoOwnerRecord,
-    /// The owner record is not a regular file of this user holding exactly
-    /// `<pid> <starttime>` and a newline.
-    BadOwnerRecord,
-    /// Whether the recorded owner still runs could not be established.
-    OwnerUnknown { pid: u32 },
-    /// The owner is gone, but the directory or something in it is not what
-    /// Orbit creates.
-    NotOurs,
-    /// The owner is gone and removing the directory failed.
-    Failed(io::Error),
-}
-
 fn sweep_orphaned_in(broker_root: &Path) {
     let Ok(entries) = fs::read_dir(broker_root) else {
         return;
@@ -195,13 +202,6 @@ fn sweep_one(dir: &Path, metadata: &fs::Metadata) -> Result<bool, Kept> {
     }
     remove_run_dir(dir).map_err(Kept::Failed)?;
     Ok(true)
-}
-
-/// One of the two names Orbit creates in a run directory.
-#[derive(Clone, Copy)]
-enum Name {
-    Owner,
-    Socket,
 }
 
 /// Whether `metadata` is what Orbit creates under `name`: this user's, and a
