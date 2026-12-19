@@ -342,3 +342,101 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
         "a refused requirement is not stored"
     );
 }
+
+#[test]
+fn parent_warning_distinguishes_missing_from_unreadable() {
+    if !enter_isolated_child(
+        module_path!(),
+        "parent_warning_distinguishes_missing_from_unreadable",
+    ) {
+        return;
+    }
+    let (_root, runtime) = test_runtime();
+    let parent = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Parent".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let add_child = |parent_id: &str| {
+        task::add_task_screened(
+            &runtime,
+            TaskAddParams {
+                parent_id: Some(parent_id.into()),
+                title: "Child".into(),
+                ..Default::default()
+            },
+            &task::TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .expect("child creation")
+        .warnings
+    };
+    let missing = add_child("ZZZZZ-99999");
+    assert!(
+        missing
+            .iter()
+            .any(|warning| warning.contains("was not found")),
+        "{missing:?}"
+    );
+    let path = runtime
+        .base()
+        .global_root()
+        .join("tasks/workspaces")
+        .join(runtime.base().workspace_id().unwrap())
+        .join(parent.id.as_str())
+        .join("task.yaml");
+    std::fs::write(path, ": [invalid parent envelope").unwrap();
+    let error = task::get_task(runtime.stored(), &parent.id)
+        .unwrap_err()
+        .to_string();
+    let unreadable = add_child(&parent.id);
+    assert!(
+        unreadable
+            .iter()
+            .any(|warning| warning.contains("could not be read") && warning.contains(&error)),
+        "{unreadable:?}"
+    );
+    assert!(
+        !unreadable
+            .iter()
+            .any(|warning| warning.contains("was not found")),
+        "{unreadable:?}"
+    );
+}
+
+#[test]
+fn canonical_complexity_names_are_case_insensitive() {
+    if !enter_isolated_child(
+        module_path!(),
+        "canonical_complexity_names_are_case_insensitive",
+    ) {
+        return;
+    }
+    let (_root, runtime) = test_runtime();
+    for (raw, expected) in [
+        (" LOW ", "low"),
+        ("Medium", "medium"),
+        ("HARD", "hard"),
+        ("XHard", "xhard"),
+        ("EaSy", "low"),
+    ] {
+        let result = crate::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.add",
+            serde_json::json!({
+                "title": format!("Complexity {raw}"),
+                "description": "Assess the work",
+                "complexity": raw,
+                "acceptance_criteria": ["Done"],
+                "workspace": runtime.base().paths().repo_root.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
+        assert_eq!(result["complexity"], expected, "{result}");
+    }
+}

@@ -139,6 +139,7 @@ pub(crate) fn list_blob_paths_at(
     let mut paths = Vec::new();
     for entry in subtree.iter() {
         if entry.kind() == Some(git2::ObjectType::Blob)
+            && matches!(entry.filemode(), 0o100644 | 0o100755)
             && let Ok(name) = std::str::from_utf8(entry.name_bytes())
         {
             paths.push(format!("{dir}/{name}"));
