@@ -131,9 +131,8 @@ spec:
       `resident_action_in_doubt`. That call was never started: check the
       subject's state before calling the tool again.
 
-    Right-gated acts. Before the first call under a right in this cycle, read
-    what `resident-cycle-authority.md` says about that right and meet its
-    conditions.
+    Right-gated acts. Before the first call under a right this cycle, read
+    what `resident-cycle-authority.md` says about it and meet its conditions.
     - `recover`: `orbit.task.recover` action `resume_delivery`, one attempt
       per cycle, as its Delivery recovery section says. It serves a blocked
       task's exact stopped failed or held run, a `review` task whose stopped
@@ -165,9 +164,9 @@ spec:
     `capability_denied` by the pipeline capability: dispatch does not
     forward it to the home broker. When forwarded, it reaches
     `resident_act_route` only after the `default_input: true` floor
-    (`capability_denied`) and, with `workspace` omitted, an uncovered
-    `workspaces` selector (`resident_scope_refused`) or passed mandate
-    deadline (`resident_right_refused`).
+    (`capability_denied`) and an uncovered, unknown or ambiguous `workspace`
+    or `workspaces` selector (`resident_scope_refused`) or, with `workspace`
+    omitted, a passed mandate deadline (`resident_right_refused`).
 
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, always naming
@@ -177,8 +176,8 @@ spec:
     through operator-only observation routes such as
     `orbit.workflow.run.show`, `orbit.workflow.run.observe`,
     `orbit.workflow.run.list`, or the `orbit.run` actions `show`, `observe`
-    and `list`. If the status read is refused, note the refusal and its code
-    in this cycle's notes, and do not retry it another way.
+    and `list`. If the status read is refused, note the refusal code in the
+    cycle notes, and do not retry it another way.
 
     Forge reads. Read GitHub only through the host-credentialed `github.*`
     tools (`github.tag.list`, `github.pr.state`, `github.ref.checks`); `gh`

@@ -382,9 +382,8 @@ store GC invocation from a live cycle that lacks `jobs` is refused as
 forward that call to the home broker. When the call is forwarded, it is
 separately refused as `resident_act_route` only after the earlier live
 home-broker checks pass: the `default_input: true` input floor
-(`capability_denied`), and an uncovered workspace selector (an explicit
-`workspace` outside the mandate, or unknown or ambiguous, or a `workspaces`
-selector when `workspace` is omitted), refused as `resident_scope_refused`;
+(`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or
+`workspaces` selector, refused as `resident_scope_refused`;
 with `workspace` omitted, the mandate deadline also refuses it as
 `resident_right_refused` before the act route.
 The resident [raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
