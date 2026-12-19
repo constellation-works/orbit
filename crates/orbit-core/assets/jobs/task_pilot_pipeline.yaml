@@ -39,7 +39,9 @@
 # races after valid preparation retain the apply/supersession behavior below.
 # Preparation never promotes or dispatches a task. In a Git workspace it pins
 # one source revision without changing primary HEAD, index, or working files.
-# A supplied source_revision is pinned as given, skipping the explicit
+# A supplied source_revision must be a full hexadecimal object ID that resolves
+# to a commit; preparation pins the canonical commit ID (an annotated-tag object
+# ID peels to its commit) and passes it to inspection, skipping the explicit
 # base-branch refresh from `origin`. Otherwise, with an `origin` remote,
 # preparation fetches the base branch and an unfetchable origin fails before
 # any agent call; without one, it pins the local base branch, likewise

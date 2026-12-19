@@ -413,7 +413,7 @@ pub(crate) fn resolve_source_snapshot(
         if !is_commit_id(revision) {
             return Err(DispatchError::action_failed(
                 action,
-                "source_revision must be a full commit ID",
+                "source_revision must be a full hexadecimal object ID that resolves to a commit",
             ));
         }
         let resolved = rev_parse_commit(action, workspace_root, revision)?;

@@ -1003,8 +1003,11 @@ orbit run job task_pilot_pipeline --input base_branch=agent-main \
   --input source_revision=<FULL_COMMIT_ID>
 ```
 
-`source_revision` must be a full commit ID available in the workspace's Git
-object store. It pins that exact commit independently of the branch head.
+`source_revision` must be a full hexadecimal object ID available in the
+workspace's Git object store and resolving to a commit; names and abbreviated
+IDs are refused. An annotated-tag object ID peels to its commit, and an
+uppercase ID resolves to lowercase. Preparation pins the resulting canonical
+commit ID independently of the branch head and passes it to inspection.
 
 A burst of *N* same-crew eligible tasks still yields one run with ⌈N/5⌉ pilot
 partitions and up to five concurrent workers instead of *N* serial runs;
