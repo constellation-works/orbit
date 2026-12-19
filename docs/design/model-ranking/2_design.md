@@ -2,7 +2,7 @@
 title: Model Ranking — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-06
+updated_date: 2026-12-19
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -324,22 +324,31 @@ change starts a new season (§4.2).
 
 ## 6. Surfaces
 
-- **CLI:** `orbit agents rank [--window 30d] [--until <ts>] [--settle-lag 14d]
-  [--execution managed|all] [--live] [--json]`.
-- **API:** `GET /api/agents/rank`, with the same parameters. The payload carries the
-  following, so every number on the page can be recomputed:
+- **API:** `GET /api/agents/rank`, accepting query parameters `workspace`
+  (registered workspace ID; required when the host has no configured default,
+  otherwise HTTP 400, and recommended whenever a host may default to another
+  workspace), `window` (default `30d`, time window only), `until` (RFC 3339
+  instant or duration ago; default now), `settle_lag` (default `14d`),
+  `execution` (`managed`, `all` or `interactive`; default `managed`) and `live`
+  (`true`/`false`; default `false`). The payload carries the following, so
+  every number on the page can be recomputed:
   - per row: score, interval, band, cost ratio, per-measure actual, expected, residual and
     contribution, units, eligibility and the effort split;
   - per board: the season's scales and weights, and whether the board is qualified.
-- **Dashboard:** Analytics › Agents opens on a **Rank** tab ([ORB-23303]). Its summary strip reports
+- **Dashboard:** Analytics › Agents opens on a **Rank** tab ([ORB-23303]), which requests
+  `GET /api/agents/rank` for the workspace selected in the UI. Its summary strip reports
   **Ranked**, **Tasks scored**, **Not scored**, and **Measures live**. The refined rank table
   groups eligible models by rank and shows the score, p10–p90 interval, cost per task, task
   count, and landed rate; a row's chevron opens its per-measure breakdown. Ineligible models
   appear in a **Not ranked** disclosure. The value chart has a tier switch
   ([user interface §5c](../user-interface/2_design.md#5c-analytics--agents)).
-- **Snapshots:** a weekly routine freezes the settled ranking, with its inputs, as a task
-  artifact. The weekly MVP note and the public analytics site read the frozen snapshot,
-  never a live query.
+- **Historical CLI:** R2 ([ORB-23302]) originally shipped `orbit agents rank` and
+  `orbit agents rank calibrate`; both were removed in [ORB-38959]. The dashboard Rank tab
+  and `GET /api/agents/rank` are the current read surfaces, and there is no active ranking
+  write command.
+- **Snapshots (planned, not built):** a weekly routine freezes the settled ranking, with its
+  inputs, as a task artifact. The weekly MVP note and the public analytics site read the
+  frozen snapshot, never a live query.
 
 ### 6.1 As built (R2)
 
@@ -357,14 +366,19 @@ change starts a new season (§4.2).
   denominator, and review outcome leaves a model's denominator while the model has fewer than
   30 reviewed deliveries. A measure whose calibrated scale is zero reports `no_scale` and leaves the
   denominator too.
-- **Seasons.** `orbit agents rank calibrate [--window] [--until] [--settle-lag]
-  [--execution]` calibrates the settled window and appends a season to
-  `.orbit/state/agents/rank-seasons.json`: its number, the definition version, the
-  calibration window, `n_ref`, the draws, and each measure's scale, unfloored estimate,
-  floor and weekly estimates. The board uses the newest season of the current definition
-  version; a definition change bumps the version, so older seasons stay on file unused.
-  Before the first calibration the scales are estimated from the ranked window and the
-  payload says `scales_source: "window_estimate"`.
+- **Seasons (read-only today; historical writer removed).** In R2 ([ORB-23302]),
+  `orbit agents rank calibrate [--window] [--until] [--settle-lag] [--execution]` calibrated
+  the settled window and appended a season to `.orbit/state/agents/rank-seasons.json`: its
+  number, the definition version, the calibration window, `n_ref`, the draws, and each
+  measure's scale, unfloored estimate, floor and weekly estimates. That CLI writer was
+  removed in [ORB-38959], and reading `.orbit/state/agents/rank-seasons.json` is now
+  read-only. Existing seasons calibrated under the current measure definition remain
+  readable: the board picks the newest compatible season (`RankSeasons::current`) and
+  reports `scales_source: "season"` with that season object. Seasons calibrated under an
+  older definition version stay on file unused. When no compatible season exists on file —
+  whether storage is absent, empty, or holds only older definition versions — the board
+  estimates scales from the ranked window and reports `scales_source: "window_estimate"`
+  with `season: null`.
 - **Resampling** uses a fixed seed, so the same facts give the same scales, intervals and
   bands. The interval and paired probabilities resample eligible models only; the
   leave-one-out mean is recomputed in every draw.
@@ -398,7 +412,7 @@ change starts a new season (§4.2).
 | Phase | Work | Exit |
 |---|---|---|
 | R1 | Record CI failures by cause (§5.1) and recovery fault (§5.2); [ORB-23277] lands. Built: [ORB-23300], [ORB-23301], [ORB-23277] | Each new record type covers at least 80% of the events in a 14-day sample. Not yet shown |
-| R2 | Compute the ranking, CLI and API; calibrate season-0 scales. Built: [ORB-23302] | It reproduces the scorecard's expectations to within rounding on the shared terms |
+| R2 | Compute the ranking, CLI and API; calibrate season-0 scales. Built: [ORB-23302] (CLI and calibrate writer later removed in [ORB-38959]) | It reproduces the scorecard's expectations to within rounding on the shared terms |
 | R3 | Replay 8–12 settled weeks, adding one component at a time: model pooling, then each new measure, then noise scaling, then two-sided shrinkage. Built: [ORB-23304] (readout only) | A readout of what moves the result; weights stable under ±50% perturbation, or the readout widens the bands |
 | R4 | Run in shadow beside the scorecard and the MVP for 4 weeks, publishing both. No open task: [ORB-23305] (freeze code) was rejected 2026-11-09 | Daniel adopts or amends |
 | R5 | The MVP note and the public site switch to the frozen ranking | — |
@@ -428,7 +442,8 @@ change starts a new season (§4.2).
 - [ORB-23838] — requires minimum support for implementer review terms
 - [ORB-21789] — size-adjusted escaped regressions for implementers
 - [ORB-17779] — same-task-mix expectations on the implementer scorecard
-- [ORB-23302] — R2: computes the ranking, `orbit agents rank` and `GET /api/agents/rank`
+- [ORB-23302] — R2: computes the ranking, `orbit agents rank` and `GET /api/agents/rank` (CLI and calibrate writer later removed in [ORB-38959])
+- [ORB-38959] — removes the `orbit agents rank` and `orbit agents rank calibrate` CLI commands while keeping `GET /api/agents/rank` and read-only season loading
 - [ORB-23304] — R3: season-0 candidate scales, component replay, coverage and weight sensitivity
 - [ORB-23839] — adopts the 95% tie-band threshold
 - [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
