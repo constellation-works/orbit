@@ -1,7 +1,6 @@
-//! Audit events for task reservations and path leases.
+//! Audit events for task reservations.
 
 use orbit_common::OrbitError;
-use orbit_common::security::redaction::{redact_all, redact_all_json};
 use orbit_store::contract::{
     ExpiredTaskReservation, ReleasedTaskReservation, TaskReservationReleaseReason,
 };
@@ -74,54 +73,6 @@ pub(super) fn record_task_lock_audit_event(
             workspace_id: Some(&workspace_id),
             status,
             payload,
-        },
-    )
-}
-
-/// One audit event per lease that lazy expiry ended during a lease
-/// operation, attributed to the tool whose call observed it.
-pub(super) fn emit_expired_lease_events(
-    runtime: &Stored,
-    tool_name: &str,
-    expired_leases: &[ExpiredTaskReservation],
-) -> Result<(), OrbitError> {
-    for expired in expired_leases {
-        record_lease_audit_event(
-            runtime,
-            "lease.expired",
-            tool_name,
-            Some(expired.reservation_id.as_str()),
-            AuditEventStatus::Success,
-            json!({
-                "lease_id": expired.reservation_id,
-                "expired_at": expired.expired_at,
-            }),
-        )?;
-    }
-    Ok(())
-}
-
-pub(super) fn record_lease_audit_event(
-    runtime: &Stored,
-    command: &str,
-    tool_name: &str,
-    lease_id: Option<&str>,
-    status: AuditEventStatus,
-    payload: Value,
-) -> Result<(), OrbitError> {
-    let workspace_id = runtime.base().workspace_id()?;
-    let lease_id = lease_id.map(redact_all);
-    record_coordination_audit_event(
-        runtime,
-        CoordinationAuditEvent {
-            command,
-            tool_name,
-            target_type: "lease",
-            target_id: lease_id.as_deref(),
-            task_id: None,
-            workspace_id: Some(&workspace_id),
-            status,
-            payload: redact_all_json(payload),
         },
     )
 }

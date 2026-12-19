@@ -3,9 +3,6 @@
     "orbit-agent": {
       "test_function_paths": []
     },
-    "orbit-auth": {
-      "test_function_paths": []
-    },
     "orbit-automation": {
       "test_function_paths": [
         "auto_tasks/scheduler/tests/scheduler.rs::checkpoint_write_failure_records_mint_evidence_and_retry_reconciles",

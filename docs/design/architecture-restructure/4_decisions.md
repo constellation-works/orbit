@@ -2,7 +2,7 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-17
+updated_date: 2026-12-18
 last_validated: 2026-12-14
 status: Accepted
 feature: architecture-restructure
@@ -140,7 +140,7 @@ The five files stay. Each gets the same layout, one ordered schema list and the 
 
 ### Consequences
 
-- `rusqlite` is a dependency of `orbit-store`, `orbit-search`, `orbit-auth` and `orbit-common` only.
+- `rusqlite` is a dependency of `orbit-store`, `orbit-search` and `orbit-common` only.
 - Cost: one write transaction still holds per file, not across files.
 
 ## Existing tables keep their plural names

@@ -517,14 +517,12 @@ paths = [
   "crates/orbit-common/src/migration/**",
   "crates/orbit-core/src/bootstrap/task_migration.rs",
   "crates/orbit-search/src/lexical/migration.rs",
-  "crates/orbit-auth/src/store/schema.rs",
 ]
 
 # Sandbox and credential code.
 [[completion.hold]]
 name = "sandbox-and-credentials"
 paths = [
-  "crates/orbit-auth/**",
   "crates/orbit-exec/src/sandbox.rs",
   "crates/orbit-exec/src/linux_sandbox/**",
   "crates/orbit-exec/src/linux_landlock/**",

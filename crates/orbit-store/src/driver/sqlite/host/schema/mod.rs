@@ -1031,6 +1031,15 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: job_run_steps::apply_job_run_step_held_cause,
     },
+    // Path leases were removed: their notice table goes with them.
+    // Breaking: an older binary writes `lease_notices` when a task
+    // reservation or commit overlaps a lease, and reads it for lease answers.
+    Migration {
+        version: 115,
+        name: "remove_path_leases",
+        compat: MigrationCompatibility::Breaking,
+        apply: lease_notices::apply_remove_path_leases,
+    },
 ];
 
 #[cfg(test)]

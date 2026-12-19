@@ -5,9 +5,7 @@
 
 use rusqlite::Connection;
 
-use crate::repository::task_reservation::rows::{
-    HOLDS_PATHS, LEASE_ROWS, TASK_RESERVATION_ROWS, reservation_scope_clause,
-};
+use crate::repository::task_reservation::rows::{TASK_RESERVATION_ROWS, reservation_scope_clause};
 use crate::{Store, TaskReservationScope};
 
 #[test]
@@ -42,9 +40,7 @@ fn active_reservation_statements_seek_an_index() {
 fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
     let files = TaskReservationScope::Files;
     let claim = TaskReservationScope::WorkspaceClaim;
-    let holds = HOLDS_PATHS;
     let tasks = TASK_RESERVATION_ROWS;
-    let leases = LEASE_ROWS;
     vec![
         (
             "expire task reservations",
@@ -61,23 +57,6 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
             format!(
                 "UPDATE task_reservations SET released_at = ?3
                  WHERE {{clause}} AND {tasks} AND released_at IS NULL AND expires_at <= ?3"
-            ),
-        ),
-        (
-            "expire leases",
-            files,
-            format!(
-                "SELECT reservation_id, expires_at FROM task_reservations
-                 WHERE {{clause}} AND {leases} AND released_at IS NULL AND expires_at <= ?3
-                 ORDER BY expires_at ASC, reservation_id ASC"
-            ),
-        ),
-        (
-            "expire leases write",
-            files,
-            format!(
-                "UPDATE task_reservations SET released_at = ?3
-                 WHERE {{clause}} AND {leases} AND released_at IS NULL AND expires_at <= ?3"
             ),
         ),
         (
@@ -99,8 +78,8 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
             "visit reservation conflicts",
             files,
             format!(
-                "SELECT reservation_id, files_json, kind FROM task_reservations
-                 WHERE {{clause}} AND {holds} AND released_at IS NULL AND expires_at > ?3
+                "SELECT reservation_id, files_json FROM task_reservations
+                 WHERE {{clause}} AND {tasks} AND released_at IS NULL AND expires_at > ?3
                  ORDER BY created_at ASC, reservation_id ASC"
             ),
         ),
@@ -126,7 +105,7 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
             files,
             format!(
                 "SELECT reservation_id FROM task_reservations
-                 WHERE {{clause}} AND {holds} AND released_at IS NULL AND expires_at > ?3
+                 WHERE {{clause}} AND {tasks} AND released_at IS NULL AND expires_at > ?3
                  ORDER BY created_at ASC, reservation_id ASC"
             ),
         ),
@@ -135,7 +114,7 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
             files,
             format!(
                 "SELECT reservation_id FROM task_reservations
-                 WHERE {{clause}} AND {holds} AND reservation_id = ?4
+                 WHERE {{clause}} AND {tasks} AND reservation_id = ?4
                    AND released_at IS NULL AND expires_at > ?3"
             ),
         ),
@@ -153,59 +132,6 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
             "UPDATE task_reservations SET released_at = ?4
              WHERE {clause} AND owner_run_id = ?3 AND released_at IS NULL"
                 .to_string(),
-        ),
-        (
-            "renew lease",
-            files,
-            format!(
-                "UPDATE task_reservations SET expires_at = ?4
-                 WHERE {{clause}} AND {leases} AND reservation_id = ?3
-                   AND released_at IS NULL AND expires_at > ?5"
-            ),
-        ),
-        (
-            "release lease",
-            files,
-            format!(
-                "UPDATE task_reservations SET released_at = ?4
-                 WHERE {{clause}} AND {leases} AND reservation_id = ?3 AND released_at IS NULL"
-            ),
-        ),
-        (
-            "active leases",
-            files,
-            format!(
-                "SELECT reservation_id FROM task_reservations
-                 WHERE {{clause}} AND {leases} AND released_at IS NULL AND expires_at > ?3
-                 ORDER BY created_at ASC, reservation_id ASC"
-            ),
-        ),
-        (
-            "active principal leases",
-            files,
-            format!(
-                "SELECT COUNT(*) FROM task_reservations
-                 WHERE {{clause}} AND {leases} AND principal = ?3
-                   AND released_at IS NULL AND expires_at > ?4"
-            ),
-        ),
-        (
-            "lease queue",
-            files,
-            format!(
-                "SELECT reservation_id FROM task_reservations
-                 WHERE {{clause}} AND {leases} AND released_at IS NULL AND expires_at > ?3
-                   AND queue_kind IS NOT NULL AND queued_files_json IS NOT NULL"
-            ),
-        ),
-        (
-            "lease overlap notices",
-            files,
-            format!(
-                "SELECT reservation_id FROM task_reservations
-                 WHERE {{clause}} AND {leases} AND released_at IS NULL AND expires_at > ?3
-                   AND reservation_id != ?4 ORDER BY reservation_id"
-            ),
         ),
         (
             "release workspace claim",

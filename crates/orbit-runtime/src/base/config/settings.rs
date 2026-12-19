@@ -74,7 +74,7 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
 
-/// Workspace path filters, context-lock modes, generated paths and lease policy.
+/// Workspace path filters, context-lock modes and generated paths.
 pub(crate) struct PathPolicySettings {
     pub(crate) unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths,
     pub(crate) footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
@@ -84,7 +84,6 @@ pub(crate) struct PathPolicySettings {
     pub(crate) diff_test_paths: orbit_common::fs::path_filter::PathFilter,
     pub(crate) diff_non_code_paths: orbit_common::fs::path_filter::PathFilter,
     pub(crate) diff_non_reviewable_paths: orbit_common::fs::path_filter::PathFilter,
-    pub(crate) lease_policy: crate::base::config::lease_policy::LeasePolicy,
 }
 
 #[derive(Clone)]
@@ -216,9 +215,6 @@ pub struct OrbitRuntimeSettings {
     decision_channel_notice_after: Option<u64>,
     /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
     resident_shortfall_deferral_warn_cycles: u32,
-    /// The fixed lease policy (path leases disabled) [ORB-22808]: whether
-    /// path leases are accepted and the per-class guards a request is held to.
-    lease_policy: crate::base::config::lease_policy::LeasePolicy,
     /// `experiments.*`: the workspace's experiment policy.
     experiments: orbit_config::ExperimentSettings,
     /// Admitted `machine.labels`: the capability labels this host carries,
@@ -293,7 +289,6 @@ impl OrbitRuntimeSettings {
             decision_channel_notice_after: delivery.decision_channel_notice_after,
             resident_shortfall_deferral_warn_cycles: delivery
                 .resident_shortfall_deferral_warn_cycles,
-            lease_policy: path_policy.lease_policy,
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
         }
@@ -351,10 +346,6 @@ impl OrbitRuntimeSettings {
 
     pub(crate) fn decision_channel_enabled(&self) -> bool {
         self.decision_channel_enabled
-    }
-
-    pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
-        &self.lease_policy
     }
 
     pub(crate) fn experiments(&self) -> &orbit_config::ExperimentSettings {

@@ -23,7 +23,6 @@ use crate::repository::incident::IncidentRepository;
 use crate::repository::invocation::InvocationRepository;
 use crate::repository::job_run::JobRunRepository;
 use crate::repository::landed_diff::LandedDiffRepository;
-use crate::repository::lease_notice::LeaseNoticeRepository;
 use crate::repository::local_pull::LocalPullRepository;
 use crate::repository::notice::NoticeRepository;
 use crate::repository::plugin::PluginRepository;
@@ -140,11 +139,6 @@ impl Snapshot<'_> {
     /// Read-only access to workspace drain intents in this snapshot.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_snapshot(self)
-    }
-
-    /// Read-only access to lease notices in this snapshot.
-    pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
-        LeaseNoticeRepository::for_snapshot(self)
     }
 
     /// Read-only access to experiment records in this snapshot.
@@ -312,11 +306,6 @@ impl Tx<'_> {
     /// Read-write access to workspace drain intents inside this transaction.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_tx(self)
-    }
-
-    /// Read-write access to lease notices inside this transaction.
-    pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
-        LeaseNoticeRepository::for_tx(self)
     }
 
     /// Read-write access to experiment records inside this transaction.

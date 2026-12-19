@@ -2,7 +2,7 @@
 title: Fleet Notices — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-10
+updated_date: 2026-12-18
 last_validated: 2026-12-10
 status: Draft
 stage: shipped
@@ -13,7 +13,7 @@ type: design
 summary: "Fleet notices: short-lived, scoped, authored coordination notes (warn, incident, maintenance, info) held by the owner, reached through an opt-in notice MCP toolset and quoted into agent briefs as untrusted data"
 tags: [fleet-notices, federated-mcp, operator-attention]
 paths: ["crates/orbit-common/src/governance/**", "crates/orbit-core/src/app/notice/**", "crates/orbit-types/src/record/notice.rs", "crates/orbit-store/src/repository/notice.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-cli/src/command/notice/**", "crates/orbit-cli/src/output/notice.rs", "crates/orbit-store/src/driver/sqlite/host/schema/notices.rs", "crates/orbit-types/src/tool/mcp_toolset.rs", "crates/orbit-core/src/adapter/engine_host/actions/task_context.rs", "crates/orbit-mcp/src/federated/**", "crates/orbit-cli/src/command/host_route/**", "crates/orbit-core/src/app/routine/sweep/tick.rs"]
-related_features: [operator-attention, federated-mcp, mid-run-steering, distributed-drain, path-leases, human-decision-channel]
+related_features: [operator-attention, federated-mcp, mid-run-steering, distributed-drain, human-decision-channel]
 related_artifacts: [ORB-21207, ORB-21208, ORB-21164, ORB-21211, ORB-21214, ORB-21215, ORB-34703]
 ---
 
@@ -47,8 +47,7 @@ to coordinate. Two situations from 2026-11-02 motivate the feature:
   operator's own messages, which agents on other hosts never see.
 
 Existing records do not fit. A task is work with a lifecycle and a crew; a friction record is a
-retrospective problem report; a decision request asks a human a question; a lease notice is an
-event on one path lease. None is "a fact everyone should know, for a while, in this scope". The
+retrospective problem report, and a decision request asks a human a question. None is "a fact everyone should know, for a while, in this scope". The
 operator's direction (2026-11-02) was that this belongs in Orbit as an optional MCP feature,
 `--toolset notice`, rather than in a constellation-specific board ([4_decisions.md](./4_decisions.md)).
 

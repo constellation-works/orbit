@@ -80,7 +80,7 @@ Fixture self-tests run only when one of their inputs changes:
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
-- `docs/agents/records/qa/path-leases-listener-sudo.md` and `docs/standards/`;
+- `docs/standards/`;
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;

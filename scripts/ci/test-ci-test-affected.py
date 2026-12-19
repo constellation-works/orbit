@@ -507,7 +507,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
                         paths.write_text(relative + "\n")
                         original = self.metadata.read_text()
                         metadata = json.loads(original)
-                        for name in ("orbit-auth", "orbit-exec", "orbit-policy", "orbit-store"):
+                        for name in ("orbit-exec", "orbit-policy", "orbit-store"):
                             metadata["workspace_members"].append(name)
                             metadata["packages"].append(dict(
                                 id=name, name=name, manifest_path=str(self.root / "crates" / name / "Cargo.toml"),

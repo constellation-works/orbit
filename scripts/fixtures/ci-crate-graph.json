@@ -5,17 +5,12 @@
       "orbit-common",
       "orbit-types"
     ],
-    "orbit-auth": [
-      "orbit-common",
-      "orbit-types"
-    ],
     "orbit-automation": [
       "orbit-common",
       "orbit-store",
       "orbit-types"
     ],
     "orbit-cli": [
-      "orbit-auth",
       "orbit-cmd",
       "orbit-common",
       "orbit-config",
@@ -117,7 +112,6 @@
     ],
     "orbit-types": [],
     "orbit-web": [
-      "orbit-auth",
       "orbit-cmd",
       "orbit-common",
       "orbit-config",

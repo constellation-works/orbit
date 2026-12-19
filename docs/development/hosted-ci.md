@@ -149,7 +149,7 @@ The registration guard fails on a missing declaration (see [Declared self-test i
 Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
-- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
@@ -201,7 +201,7 @@ A run qualifies as `docs` only when every changed path is Markdown outside `crat
 
 - Markdown under `crates/` is compiled in as assets, and `plugin/` is the generated skill mirror.
 - Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` leaves the docs-only lane (derived automatically by `ci-change-scope.sh`), including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`.
-- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
+- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
 
 `docs/runbooks/RB-15-release.md` alone selects `full` because no crate changed. Alongside an eligible crate change, it reads as plain Markdown in `ci-test-affected.py` and narrows to `affected:<crate>,...` for those crates (see [Choose tests on a pull request](#choose-tests-on-a-pull-request)).
 
@@ -239,7 +239,6 @@ It selects the changed crates, their transitive reverse workspace dependents, an
 |---|---|
 | `orbit-exec` | Sandbox and Bubblewrap boundary; its presence also admits shard 1's Linux sandbox and Landlock gates |
 | `orbit-policy` | Authorization policy evaluation |
-| `orbit-auth` | Authentication and authorization checks |
 | `orbit-store` | Store migrations (every failing migration test in the 2026-10-28 to 10-31 CI history lived here) |
 
 The partition guard also runs on every test build. Other failures in that 2026-10-28 to 10-31 history were in `orbit-engine`, `orbit-mcp`, `orbit-cli`, and `orbit-web`, which the reverse-dependency walk selects for any change they can observe.
@@ -581,7 +580,7 @@ Against pre-edit base `48db7fbfc9d0d3245c55e91efb8af6ba5fde7be8` under matching 
 - **Narrowed `FILE_READERS` skill escalation:** non-delivery-holds skill edits (e.g., `crates/orbit-core/assets/skills/orbit/SKILL.md`) drop from `full` (`20` crates, `53` test binaries, `5,261` tests) to `affected:8` (`8` crates, `26` test binaries, `3,425` tests, `0` feature anchors; `-60.0%` crates / `-50.9%` binaries / `-34.9%` tests), while both `run-debugging-delivery-holds.md` copies still select `orbit-types` (`full`).
 - **`[profile.ci]` long-test priority scheduling:** all `41` live unprioritized cohort `>= 12 s` + Partition-6 tail tests (`10.70–50.07 s` hosted) now run with `priority = 100`.
 
-Every required check, `ALWAYS_RUN` crate (`orbit-auth`, `orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, and exact-once 13-partition proof (`5,261` tests) stays enabled with no retries, sleeps, hidden skips, or weakened assertions.
+Every required check, `ALWAYS_RUN` crate (`orbit-exec`, `orbit-policy`, `orbit-store`), shard-1 capability/sandbox gate, and exact-once 13-partition proof (`5,261` tests) stays enabled with no retries, sleeps, hidden skips, or weakened assertions.
 
 Local measurements are diagnostic only and do **not** certify hosted `400 s` p90 compliance. After merge (and once an executed protected-branch push populates the `v3` workspace cache and 20 completed `pull_request` `ci.yml` runs carry the merged revision), the operator runs:
 

@@ -2,7 +2,7 @@
 title: Process Inventory — Design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-07
+updated_date: 2026-12-18
 last_validated: 2026-12-07
 status: Draft
 feature: process-inventory
@@ -96,19 +96,12 @@ read found, not a proof that there is no other.
 |---|---|---|---|
 | Dashboard HTTP | TCP, loopback only | `crates/orbit-web/src/serve.rs` | the dashboard process |
 | Dashboard private forwarding | Unix socket, owner only; operator dashboards only | `crates/orbit-web/src/forward_socket.rs` | the dashboard process |
-| Lease intake, **disabled** | Unix socket; not bound at baseline | `crates/orbit-web/src/lease/intake/socket.rs`, reached only through `bind_lease_intake` in `serve.rs`, which returns before binding | the dashboard process, if re-enabled |
 | MCP over TCP | TCP | `crates/orbit-mcp/src/listener.rs` | the `mcp listen` process |
 | Plugin broker, one per run | Unix socket | `crates/orbit-runtime/src/host/plugin/broker/mod.rs` | threads in the process that runs the activity |
 | Tunnel to a registered host | TCP, loopback | `crates/orbit-web/src/ssh_tunnel.rs` | an `ssh` child of the dashboard, or of `orbit web connect` |
 | Client side of a private forward | Unix socket in a private directory, one per forwarded connection | `crates/orbit-web/src/forward_socket.rs` | an `ssh` child of the dashboard |
 
-Six rows are active. The lease intake row is disabled scaffolding: the
-`LEASE_INTAKE_PEER_USER` constant is `None`
-([`serve.rs:45-48`](../../../crates/orbit-web/src/serve.rs)), so `bind_lease_intake`
-returns before binding (`serve.rs:445-455`). The `lease.intake.peer_user` key is listed as
-retired and ignored ([`key.rs:289-298`](../../../crates/orbit-config/src/registry/key.rs)).
-The Unix intake implementation is kept but inactive. Its owner in §5 and its handover step
-in §4 apply only if it is re-enabled.
+All six rows are active.
 
 Some of this is already known in memory: the dashboard keeps its bound TCP address and
 serves its private socket path through the host API. What is missing is one durable
@@ -158,7 +151,7 @@ to the machine, not to a workspace.
 CREATE TABLE process_endpoints (
     kind            TEXT NOT NULL,   -- tcp | unix
     address         TEXT NOT NULL,   -- "127.0.0.1:7878" or a socket path
-    purpose         TEXT NOT NULL,   -- dashboard | forward | lease-intake | mcp | broker | tunnel
+    purpose         TEXT NOT NULL,   -- dashboard | forward | mcp | broker | tunnel
     registration    TEXT NOT NULL,   -- the owner's participant record name, "<pid>-<nonce>"
     authority_root  TEXT NOT NULL,   -- where that record lives
     bind_id         TEXT NOT NULL,   -- fresh unique token for this listener bind
@@ -388,8 +381,7 @@ and by a bind writer whose own write is rejected (step 2).
    does not apply, because A is `retired`. A's retirement
    delete still matches only A's `a10` row identity, so it leaves B's active `b11` row intact. Thus stale lower-order work cannot displace
    a newer active TCP claim.
-5. **Re-exec.** The dashboard's handover closes its listener, removes the lease intake
-   socket if one is bound (none is at baseline) and stops its tunnel children before it
+5. **Re-exec.** The dashboard's handover closes its listener and stops its tunnel children before it
    execs the new image. The new image records its own binds, which draw a later `bind_seq` and so replace by address. A
    row the old image failed to retire is keyed to the old registration and is removed once
    that registration is gone.
@@ -416,7 +408,7 @@ machine. Neither is a recorded need.
 
 | Listener | Owner registration | Extra fields |
 |---|---|---|
-| Dashboard HTTP, private forwarding socket (lease intake socket only if re-enabled) | the `dashboard` participant | — |
+| Dashboard HTTP, private forwarding socket | the `dashboard` participant | — |
 | MCP over TCP | the `mcp listen` participant | — |
 | Plugin broker socket | the participant whose threads serve it | `run_id` |
 | Tunnel to a registered host | the `dashboard` participant, or the `orbit web connect` command | `holder_pid`, `holder_pidns`, `holder_start` of the `ssh` child |

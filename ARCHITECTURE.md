@@ -36,7 +36,7 @@ Application   orbit-core
 Runtime       orbit-runtime
 Domain        orbit-engine · orbit-automation · orbit-agent · orbit-tools · orbit-store
               orbit-search · orbit-registry · orbit-config · orbit-clock
-Kernel        orbit-exec · orbit-policy · orbit-auth
+Kernel        orbit-exec · orbit-policy
 Foundation    orbit-common · orbit-types
 ```
 
@@ -53,7 +53,6 @@ its serde shapes are persisted contracts.
 | [`orbit-config`](docs/architecture/orbit-config.md) | internal | `config.toml` schema admission, workspace-over-global layering (ordinary keys override per key; replace-only security keys do not inherit from global once a workspace policy layer exists; `[machine]` is global-only), provenance, resolved views, atomic edits, and seeding over explicit roots. | common, types |
 | [`orbit-policy`](docs/architecture/orbit-policy.md) | internal | Filesystem-profile policy resolution and deny-read/deny-modify path evaluation. | common, types |
 | [`orbit-exec`](docs/architecture/orbit-exec.md) | internal | Sandboxed and supervised subprocess execution, capture, timeouts, and build/browser-kit environments. | common, types (dev: exec) |
-| [`orbit-auth`](docs/architecture/orbit-auth.md) | internal | Lease-listener credentials (`orbl_` tokens, scopes, token store, client-address checks, and request rate limiting). | common, types |
 | [`orbit-search`](docs/architecture/orbit-search.md) | internal | SQLite FTS5 lexical indexing and BM25 retrieval over synchronously maintained task chunks. | common, types |
 | [`orbit-store`](docs/architecture/orbit-store.md) | stable | Record contracts, private file and SQLite drivers, concrete repositories, one-shot migrations, and store composition. | common, types (dev: store) |
 | [`orbit-registry`](docs/architecture/orbit-registry.md) | internal | Machine identity, logical workspace catalog, local checkout/publication bindings, and registered remote hosts. | common, config, types |
@@ -66,7 +65,7 @@ its serde shapes are persisted contracts.
 | [`orbit-mcp`](docs/architecture/orbit-mcp.md) | internal | Model Context Protocol transport over rmcp (stdio, TCP listener, SSH proxy, federated mux, toolsets, and presentation). | common, registry, tools, types (dev: mcp) |
 | [`orbit-core`](docs/architecture/orbit-core.md) | internal | Apps, shared units, protocol adapters, workspace bootstrap, and composition over `orbit-runtime`. | automation, clock, common, config, engine, exec, registry, runtime, search, store, tools, types (dev: core, policy) |
 | [`orbit-cmd`](docs/architecture/orbit-cmd.md) | internal | Shared command composition layer joining Core runtimes to machine-local Registry state for CLI and dashboard surfaces. | common, config, core, mcp, registry, runtime, store, tools, types |
-| [`orbit-web`](docs/architecture/orbit-web.md) | internal | Axum HTTP API, embedded dashboard assets, SSH tunnel connect/forwarding, and lease-intake transport. | auth, cmd, common, config, core, registry, types (dev: web) |
+| [`orbit-web`](docs/architecture/orbit-web.md) | internal | Axum HTTP API, embedded dashboard assets, and SSH tunnel connect/forwarding. | cmd, common, config, core, registry, types (dev: web) |
 | [`orbit-cli`](docs/architecture/orbit-cli.md) | internal | Clap binary entry point (`orbit`), command dispatch, plugin CLI groups, audit middleware, and output formatting. | cmd, common, config, core, mcp, registry, types, web (dev: exec, tools) |
 
 `desktop/` is the Tauri shell, a separate Cargo workspace outside this graph that depends on
@@ -80,8 +79,6 @@ Edge rules the guard enforces beyond the table:
 - **Core → Policy is dev-only.** Shipped code reaches policy through `orbit-runtime` and
   `orbit-tools`; a normal, build or target-normal `orbit-core` → `orbit-policy` edge fails the
   guard.
-- **CLI has no `orbit-auth` edge**, normal or dev; credential code reaches the binary only
-  through `orbit-web`.
 - **Surfaces reach a workspace only through `orbit-core`'s apps.** `orbit-core` exports
   `app`, `Core` and `Error` and nothing else, and `orbit-cli` and `orbit-web` have no edge,
   normal or dev, to `orbit-runtime`, `orbit-store` or `orbit-engine`, so a surface that names
@@ -90,8 +87,8 @@ Edge rules the guard enforces beyond the table:
 - **Composition names the kernel.** `orbit-cmd` → `orbit-runtime` exists because `orbit-cmd`
   implements the kernel's workspace-catalog trait and resolves roots before a workspace opens.
 - **Other dev-edges** (CLI → Exec/Tools) exist for the sandbox broker integration test.
-- **`rusqlite` in production** (`[dependencies]`) is confined to `orbit-store`, `orbit-search`,
-  `orbit-auth` and `orbit-common`; other crates may list it in `[dev-dependencies]` only.
+- **`rusqlite` in production** (`[dependencies]`) is confined to `orbit-store`, `orbit-search`
+  and `orbit-common`; other crates may list it in `[dev-dependencies]` only.
 - **Internal layer and app chains.** `orbit-runtime` enforces `base < stored < host < run` with no
   other top-level module in `crates/orbit-runtime/src`; `orbit-core` enforces the declared total
   order and declared app-to-app names in [`docs/architecture/orbit-core.md`](docs/architecture/orbit-core.md#app-order)

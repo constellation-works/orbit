@@ -251,12 +251,6 @@ impl Base {
         self.settings().resource_throttle()
     }
 
-    /// Whether this runtime accepts path lease operations at all; `false`
-    /// outside lease machinery tests [ORB-22808].
-    pub fn leases_enabled(&self) -> bool {
-        self.lease_policy().enabled()
-    }
-
     /// Why required validation may not find the user's toolchain on this
     /// host, for drain submission and `orbit doctor` [ORB-13987]. `None` when
     /// no required commands are configured or the environment resolved
@@ -305,12 +299,6 @@ impl Base {
 }
 
 impl Base {
-    /// The lease policy this runtime opened with: whether path leases are
-    /// accepted and the per-class guards a request is held to.
-    pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
-        self.settings().lease_policy()
-    }
-
     /// Whether `[decision_channel] enabled` raises decision requests for
     /// work held on a human decision (default `false`).
     pub fn decision_channel_enabled(&self) -> bool {

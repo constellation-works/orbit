@@ -2,7 +2,7 @@
 title: "Context Index — Overview"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 last_validated: 2026-11-15
 status: Draft
 stage: designing
@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: "An inverted index, built in the orbit-graph plugin, from the words of landed tasks to the symbols and files their merged diffs changed, queried with a new task's wording to predict its context_files, and shipped only if a time-split evaluation beats BM25 over code"
 tags: [context-index, plugins, evaluation, task-pilot, context-files]
-related_features: [plugins, task-pilot, agent-scorecards, symbol-risk-index, routines, path-leases]
+related_features: [plugins, task-pilot, agent-scorecards, symbol-risk-index, routines]
 related_artifacts: [ORB-24844, ORB-24851, ORB-24861, ORB-24864]
 ---
 
@@ -26,7 +26,7 @@ The first version is built from words only. It uses no tags and no task type (`f
 
 ## 1. Motivation
 
-A task's `context_files` do three jobs at once: they are the lock footprint a drain schedules around, the size that task risk and effort read before a diff exists, and the implementer's starting reading list. Today they are produced by exploration. The task pilot is a read-only agent run that searches the checkout for each task (up to 1,800 seconds per partition, [task_pilot.yaml](../../../crates/orbit-core/assets/activities/task_pilot.yaml)), and the implementer explores again before its first edit. The result is still incomplete: measured on ws_orbit, pilot footprints cover 59–69% of the files the landed commit changed, at 82–87% precision ([path-leases overview](../path-leases/1_overview.md)).
+A task's `context_files` do three jobs at once: they are the lock footprint a drain schedules around, the size that task risk and effort read before a diff exists, and the implementer's starting reading list. Today they are produced by exploration. The task pilot is a read-only agent run that searches the checkout for each task (up to 1,800 seconds per partition, [task_pilot.yaml](../../../crates/orbit-core/assets/activities/task_pilot.yaml)), and the implementer explores again before its first edit. The result is still incomplete: measured on ws_orbit, pilot footprints cover 59–69% of the files the landed commit changed, at 82–87% precision ([path-leases overview](../_archived/path-leases/1_overview.md)).
 
 Daniel's request (2026-11-14) is to predict the footprint from the task's wording, and to try a plain inverted index over task history before any trained model: words from title, description and acceptance criteria; postings to context ids with a `tasks` count; a window of the last n tasks refreshed by a weekly routine; interned ids instead of full paths; and a boost for symbol matches over path matches.
 

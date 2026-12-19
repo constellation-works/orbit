@@ -31,7 +31,7 @@
   },
   {
     "identifier": "codebase_task_facts",
-    "doc": "docs/design/path-leases/2_design.md",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
     "reason": "Names the SQLite table codebase_task_facts (retained as store schema v96), not the removed CodebaseFactsStoreBackend::codebase_task_facts trait method."
   },
   {
@@ -848,5 +848,955 @@
     "identifier": "orbit_core::OrbitRuntime",
     "doc": "docs/design/architecture-restructure/2_design.md",
     "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
+  },
+  {
+    "identifier": "KeyedLimiter",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeaseBackend",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeaseCaller",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeaseCallerToken",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeaseIntakeClient",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeasePolicy",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "LeaseTokenGrant",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/mid-run-steering.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/orchestration-drain-keeper.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/walkthroughs.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-adopting.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-deleting.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-managing.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/automation-routines.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/automation-scheduler.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/automation-task-pilot.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/browser-checks.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-crews.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-experiments.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-layers.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-mid-run-steering.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-review.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-standing-drain.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-diagnose.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/plugins-decision-channels.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/plugins-install.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/publication-bind.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/workspace-tuning-crews.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/attention-kinds-hosts.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-capability-operations.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-registry.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/agents/records/qa/mcp-apps-probe.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/agents/records/qa/mcp-tool-evidence.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/03-workflow.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/06-crews.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/11-review.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/13-operations.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/14-extensions.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/20-provider-limits.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/22-workflow-concurrency.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/24-workflow-budgets-and-pilot.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/config/README.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/application-approvals/4_decisions.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/crew-ladder/1_scope.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/decision-assistance/specs/precedent-decisions.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/explore-brief/1_scope.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/hidden-acceptance/1_scope.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/_archived/web-terminal/1_scope.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/activity-job/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/agent-families/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/auto-tasks/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/auto-tasks/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/automation-triggers/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/automation-triggers/references/operations.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/automation-triggers/specs/unprepared-admission.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/cloud-dispatch/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/condition-triggers/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/context-index/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/eval-harness/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/experiments/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/experiments/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/fleet-notices/specs/notice-delivery.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/human-decision-channel/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/human-decision-channel/specs/decision-routing.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/mid-run-steering/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/mid-run-steering/specs/implementer-comment-hook.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/mid-run-steering/specs/steering-delivery.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/operator-attention/specs/attention-item.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/orbit-core/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/orbit-hook/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/plugins/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/plugins/specs/install-time-build.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/review-gate/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/review-gate/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/routines/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/routines/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/standing-drain/1_overview.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/standing-drain/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/standing-residents/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/symbol-risk-index/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/development/testing.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-05-compiler-cache.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-10-health-checks.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-14-qa-full-sweep.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-19-task-publication.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-20-upgrades.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-40-replica-cleanup.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-41-standing-drain.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "docs/runbooks/RB-42-host-shutdown-and-pressure.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-orchestrate/references/mid-run-steering.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-orchestrate/references/orchestration-drain-keeper.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-orchestrate/references/walkthroughs.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-adopting.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-deleting.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-managing.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/automation-routines.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/automation-scheduler.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/automation-task-pilot.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/browser-checks.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-crews.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-experiments.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-layers.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-mid-run-steering.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-review.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/configuration-standing-drain.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-diagnose.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/plugins-decision-channels.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/plugins-install.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/publication-bind.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit-setup/references/workspace-tuning-crews.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit/references/attention-kinds-hosts.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit/references/tool-surface-capability-operations.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "plugin/skills/orbit/references/tool-surface-registry.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/concepts/activities-jobs.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/concepts/scheduling.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/dashboard/analytics.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/dashboard/automation.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/experiments.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/plugins.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/recurring-work.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/run-a-resident.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/standing-drain.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/how-to/task-publication.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/auto-task-yaml.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/cli.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/job-yaml.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/resident-mandates.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/routine-yaml.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "enabled",
+    "doc": "website/src/content/docs/reference/scheduling-yaml.md",
+    "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
+  },
+  {
+    "identifier": "expand",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "expand_lease",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "insert_lease",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "intake",
+    "doc": "docs/design/_archived/path-leases/1_overview.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "intake",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "intake",
+    "doc": "docs/design/_archived/path-leases/4_decisions.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "lease_id",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "lease_id",
+    "doc": "docs/design/auditability/1_overview.md",
+    "reason": "Names the audit event's leased-run `lease_id` field, which stays, not the removed lease test helper function."
+  },
+  {
+    "identifier": "lease_id",
+    "doc": "docs/design/auditability/2_design.md",
+    "reason": "Names the audit event's leased-run `lease_id` field, which stays, not the removed lease test helper function."
+  },
+  {
+    "identifier": "lease_id",
+    "doc": "docs/design/auditability/specs/event-schema.md",
+    "reason": "Names the audit event's leased-run `lease_id` field, which stays, not the removed lease test helper function."
+  },
+  {
+    "identifier": "lease_id",
+    "doc": "docs/runbooks/RB-01-audit-trail.md",
+    "reason": "Names the audit event's leased-run `lease_id` field, which stays, not the removed lease test helper function."
+  },
+  {
+    "identifier": "lease_notices",
+    "doc": "docs/design/_archived/path-leases/1_overview.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "lease_notices",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "lease_router",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "max_priority",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "notices",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/plugins-decision-channels.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/resident-cycle-checkpoint.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-decisions.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-notices.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/agents/dashboard-map.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/agents/test-and-qa-rules.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/_archived/visual-review/2_design.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/fleet-notices/2_design.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/fleet-notices/references/glossary.md",
+    "reason": "Names the removed feature's `orbit.lease.notices` operation in a not-to-be-confused-with glossary entry."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/fleet-notices/specs/notice-delivery.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/fleet-notices/specs/notice-tools.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/human-decision-channel/2_design.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/resident-orchestrator/specs/manager-channel.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/terminal-interface/specs/output-modes.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/development/deferred-sandbox-validation.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "docs/development/validation-evidence.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "plugin/skills/orbit-setup/references/plugins-decision-channels.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "plugin/skills/orbit/references/resident-cycle-checkpoint.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "plugin/skills/orbit/references/tool-surface-decisions.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "plugin/skills/orbit/references/tool-surface-notices.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "website/src/content/docs/how-to/dashboard.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "notices",
+    "doc": "website/src/content/docs/how-to/decision-channels.md",
+    "reason": "Names an unrelated `notices` field, module, anchor or operation (fleet, decision or validation notices), not the removed lease `notices` operation."
+  },
+  {
+    "identifier": "orbit_web::lease_intake",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "orbit_web::lease_listener",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "orbit_web::lease_router",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "queue_position",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "renew",
+    "doc": "docs/design/_archived/path-leases/2_design.md",
+    "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
   }
 ]
