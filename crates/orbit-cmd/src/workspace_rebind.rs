@@ -337,9 +337,16 @@ fn reject_managed_worktrees(
 ) -> Result<(), OrbitError> {
     // `list_worktrees` prefers `--porcelain -z` and falls back to the
     // line-delimited listing on Git without `-z` (< 2.36), refusing
-    // ambiguous legacy output. Any failure keeps the same refusal.
-    let records = list_worktrees(env, target).map_err(|_| {
-        refused("cannot inspect Git worktrees; resolve the Git error before rebinding")
+    // ambiguous legacy output. A timeout keeps its own error class;
+    // every other failure refuses with the underlying cause attached.
+    let records = list_worktrees(env, target).map_err(|error| {
+        if error.is_timeout() {
+            error
+        } else {
+            refused(format!(
+                "cannot inspect Git worktrees; resolve the Git error before rebinding: {error}"
+            ))
+        }
     })?;
     let old_managed = old.orbit_dir.join("state/worktrees");
     let new_managed = target.join(".orbit/state/worktrees");
