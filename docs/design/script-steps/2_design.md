@@ -744,9 +744,11 @@ to another machine would run code where nobody approved it.
   kept output files would drop `script_output_sets` on its next rewrite of the run
   state, and would read a `script_branch` checkpoint as the branch's own output.
   Skipping the empty fields does not protect a run once a set exists. So this binary
-  fences such writers instead of trusting them to retain the fields. A workspace it
-  opens is at workspace layout version 8 (`script-output-set-checkpoints`, a breaking
-  migration with no file change). A binary below layout 8 refuses to open the
+  fences such writers instead of trusting them to retain the fields. The fence is
+  the workspace layout version 8 migration (`script-output-set-checkpoints`, a
+  breaking migration with no file change); later layout versions have been added
+  since, and this binary opens workspaces at layout version 13
+  (`SUPPORTED_LAYOUT_VERSION`). A binary below layout 8 refuses to open the
   workspace and names the migration. Upgrade admission compares layout ledgers, not
   executable digests, so neither side joins beside the other. While an older
   participant such as a configured stdio MCP server is live, this binary refuses
@@ -798,8 +800,9 @@ set (§4 Files out).
   is one. Revocation is available through `orbit script revoke <name>` on the CLI.
   Answering a `script_grant` request from the dashboard's decision surface also takes
   an operator session. The run view shows `script_execution`.
-- **MCP.** `orbit.script.list` and `orbit.script.show` are read-only and grantable to
-  agents. Grant and revoke are operator-only (§2).
+- **MCP.** There are no script MCP tools: `orbit script list|show` are CLI reads,
+  and grant and revoke stay operator-only on the CLI, dashboard and decision
+  routes (§2).
 
 ### 9. orbit-office requirements
 

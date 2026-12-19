@@ -117,7 +117,7 @@ spend**, from the same provider-limit observations that gating reads.
 
 ```toml
 [workflow]
-crew_selection = "usage_pressure"   # "static" (default until rollout) | "usage_pressure"
+crew_selection = "usage_pressure"   # "static" (default) | "usage_pressure"
 ```
 
 [ORB-22808] fixed `cap` at 8 and `strength` at 1 and removed their keys
