@@ -16,7 +16,7 @@ scheduled work needs a host clock and enabled definitions.
 ## The chain
 
 ```text
-OS clock unit (every minute)
+OS clock unit (host cadence, one minute by default)
   └── orbit clock tick                  stateless: what is due on this host?
         ├── routine (.orbit/routines/*.yaml) → job:<name> → normal run
         └── auto-task (.orbit/auto_tasks/*.yaml) → normal task
