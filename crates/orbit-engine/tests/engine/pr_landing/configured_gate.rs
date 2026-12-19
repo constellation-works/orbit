@@ -1,0 +1,481 @@
+//! Landing on a mergeable head waits for the union of repository rulesets and
+//! classic branch protection. When that union is empty and the forge marks no
+//! check required, every check on the head is required. A head with no checks
+//! still lands. These cases drive `pr_complete` through the substitute forge.
+
+use super::*;
+
+const UBUNTU: &str = "ci (ubuntu-latest)";
+
+const MACOS: &str = "ci (macos-latest)";
+
+fn run(name: &str, status: &str, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "isRequired": false,
+    })
+}
+
+fn rollup(checks: &[Value]) -> String {
+    if checks.is_empty() {
+        return "EMPTY".to_string();
+    }
+    checks
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn rules(contexts: &[&str]) -> String {
+    let checks: Vec<Value> = contexts
+        .iter()
+        .map(|context| json!({"context": context}))
+        .collect();
+    json!([{
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": checks}
+    }])
+    .to_string()
+}
+
+fn classic(contexts: &[&str]) -> String {
+    let checks: Vec<Value> = contexts
+        .iter()
+        .map(|context| json!({"context": context, "app_id": Value::Null}))
+        .collect();
+    json!({
+        "enforce_admins": {"enabled": false},
+        "required_status_checks": {
+            "strict": false,
+            "contexts": contexts,
+            "checks": checks,
+        }
+    })
+    .to_string()
+}
+
+/// `rollups` is one status observation per line. The last repeats.
+fn plant(fx: &Fixture, rollups: &[String], rules_body: Option<&str>, protection: Option<&str>) {
+    let script = vec!["policy"; rollups.len().max(1)];
+    fx.script_checks(&script);
+    fx.write_forge("policy-rollups", format!("{}\n", rollups.join("\n")));
+    fx.write_forge("policy-merge-state", "CLEAN");
+    if let Some(body) = rules_body {
+        fx.write_forge("required-rules", body);
+    }
+    if let Some(body) = protection {
+        fx.write_forge("classic-protection", body);
+    }
+}
+
+fn finish(fx: &Fixture, host: &DeliveryHost, max_wait: u64) -> Res<Value> {
+    let mut input = fx.complete_ungated_input();
+    input["max_wait_seconds"] = json!(max_wait);
+    action(host, "pr_complete", &input)
+}
+
+fn expect_landed(fx: &Fixture, host: &DeliveryHost, completed: &Value, case: &str) {
+    assert_eq!(completed["merge"]["merged"], true, "{case}: {completed}");
+    assert_landed_exactly(fx, host, &fx.candidate, case);
+    assert!(
+        !completed.to_string().contains("requires no status checks"),
+        "{case}: a configured or empty head must not claim the base requires none: {completed}"
+    );
+}
+
+fn expect_refusal(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    error: &OrbitError,
+    needles: &[&str],
+    case: &str,
+) {
+    let message = error.to_string();
+    for needle in needles {
+        assert!(
+            message.contains(needle),
+            "{case}: missing {needle:?} in {message}"
+        );
+    }
+    assert_nothing_landed(fx, host, TaskStatus::Review, case);
+}
+
+fn opened(sandbox: &Path) -> (Fixture, DeliveryHost) {
+    let (fx, host) = fx_host(sandbox);
+    open_for_completion(&fx, &host);
+    (fx, host)
+}
+
+#[test]
+fn ruleset_only_lands_when_the_check_passes_and_refuses_when_it_fails() {
+    isolated(
+        "configured_gate::ruleset_only_lands_when_the_check_passes_and_refuses_when_it_fails",
+        |sandbox| {
+            let rules_body = rules(&["lint"]);
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[run("lint", "COMPLETED", "SUCCESS")])],
+                Some(&rules_body),
+                None,
+            );
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("pass: {error}"));
+            expect_landed(&fx, &host, &completed, "ruleset pass");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[run("lint", "COMPLETED", "FAILURE")])],
+                Some(&rules_body),
+                None,
+            );
+            let error = finish(&fx, &host, 30).expect_err("ruleset failure");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["required check 'lint' failed"],
+                "ruleset failure",
+            );
+            assert!(
+                !error.to_string().contains("requires no status checks"),
+                "{error}"
+            );
+        },
+    );
+}
+
+#[test]
+fn classic_protection_is_required_even_when_admins_are_not_enforced() {
+    isolated(
+        "configured_gate::classic_protection_is_required_even_when_admins_are_not_enforced",
+        |sandbox| {
+            let protection = classic(&[UBUNTU, MACOS]);
+            let passed = rollup(&[
+                run(UBUNTU, "COMPLETED", "SUCCESS"),
+                run(MACOS, "COMPLETED", "SUCCESS"),
+            ]);
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("pass: {error}"));
+            expect_landed(&fx, &host, &completed, "classic pass");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run(UBUNTU, "COMPLETED", "FAILURE"),
+                    run(MACOS, "COMPLETED", "SUCCESS"),
+                ])],
+                None,
+                Some(&protection),
+            );
+            let error = finish(&fx, &host, 30).expect_err("classic failure");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[&format!("required check '{UBUNTU}' failed")],
+                "classic failure",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run(UBUNTU, "COMPLETED", "CANCELLED"),
+                    run(MACOS, "COMPLETED", "SUCCESS"),
+                ])],
+                None,
+                Some(&protection),
+            );
+            let error = finish(&fx, &host, 30).expect_err("classic cancelled");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[&format!("required check '{UBUNTU}' was cancelled")],
+                "classic cancelled",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[
+                    rollup(&[
+                        run(UBUNTU, "IN_PROGRESS", ""),
+                        run(MACOS, "COMPLETED", "SUCCESS"),
+                    ]),
+                    passed,
+                ],
+                None,
+                Some(&protection),
+            );
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("wait: {error}"));
+            assert!(
+                completed["merge"]["waited_seconds"].as_u64().unwrap_or(0) > 0,
+                "classic pending must be waited out: {completed}"
+            );
+            expect_landed(&fx, &host, &completed, "classic waited");
+        },
+    );
+}
+
+#[test]
+fn ruleset_and_classic_checks_are_both_required() {
+    isolated(
+        "configured_gate::ruleset_and_classic_checks_are_both_required",
+        |sandbox| {
+            let rules_body = rules(&["lint"]);
+            let protection = classic(&[UBUNTU]);
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("lint", "COMPLETED", "SUCCESS"),
+                    run(UBUNTU, "COMPLETED", "SUCCESS"),
+                ])],
+                Some(&rules_body),
+                Some(&protection),
+            );
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("both: {error}"));
+            expect_landed(&fx, &host, &completed, "both pass");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("lint", "COMPLETED", "FAILURE"),
+                    run(UBUNTU, "COMPLETED", "SUCCESS"),
+                ])],
+                Some(&rules_body),
+                Some(&protection),
+            );
+            let error = finish(&fx, &host, 30).expect_err("ruleset half");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["required check 'lint' failed"],
+                "ruleset half",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("lint", "COMPLETED", "SUCCESS"),
+                    run(UBUNTU, "IN_PROGRESS", ""),
+                ])],
+                Some(&rules_body),
+                Some(&protection),
+            );
+            let error = finish(&fx, &host, 1).expect_err("classic still pending");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "timed out",
+                    &format!("required checks still pending: {UBUNTU}"),
+                ],
+                "classic still pending",
+            );
+            assert!(
+                !error.to_string().contains("requires no status checks"),
+                "{error}"
+            );
+        },
+    );
+}
+
+#[test]
+fn an_unrequired_base_waits_for_every_reported_check_and_lands_a_head_with_none() {
+    isolated(
+        "configured_gate::an_unrequired_base_waits_for_every_reported_check_and_lands_a_head_with_none",
+        |sandbox| {
+            let sentence = "the base branch 'agent-main' requires no status checks";
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &["EMPTY".to_string()], None, None);
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("empty: {error}"));
+            expect_landed(&fx, &host, &completed, "no checks");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[
+                    rollup(&[run("evidence", "IN_PROGRESS", "")]),
+                    rollup(&[run("evidence", "COMPLETED", "SUCCESS")]),
+                ],
+                None,
+                None,
+            );
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("wait: {error}"));
+            assert!(
+                completed["merge"]["waited_seconds"].as_u64().unwrap_or(0) > 0,
+                "an unrequired base still waits for the head: {completed}"
+            );
+            expect_landed(&fx, &host, &completed, "unrequired waited");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("evidence", "COMPLETED", "FAILURE"),
+                    run("ci/msrv", "COMPLETED", "CANCELLED"),
+                ])],
+                None,
+                None,
+            );
+            let error = finish(&fx, &host, 30).expect_err("failed and cancelled");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["'ci/msrv' was cancelled", "'evidence' failed", sentence],
+                "failed and cancelled",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("evidence", "COMPLETED", "FAILURE"),
+                    run("ci/msrv", "IN_PROGRESS", ""),
+                ])],
+                None,
+                None,
+            );
+            let error = finish(&fx, &host, 30).expect_err("failed beside pending");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["'evidence' failed", sentence],
+                "failed beside pending",
+            );
+            assert!(
+                !error.to_string().contains("ci/msrv"),
+                "a failure refuses without waiting out the pending check: {error}"
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("evidence", "COMPLETED", "SKIPPED"),
+                    run("ci/msrv", "COMPLETED", "NEUTRAL"),
+                ])],
+                None,
+                None,
+            );
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("skipped: {error}"));
+            expect_landed(&fx, &host, &completed, "skipped and neutral");
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run("ci/msrv", "IN_PROGRESS", ""),
+                    run("evidence", "IN_PROGRESS", ""),
+                ])],
+                None,
+                None,
+            );
+            let error = finish(&fx, &host, 1).expect_err("pending at the deadline");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "timed out",
+                    "checks still pending: ci/msrv, evidence",
+                    sentence,
+                ],
+                "pending at the deadline",
+            );
+        },
+    );
+}
+
+#[test]
+fn an_unreadable_protection_or_rules_read_refuses_landing() {
+    isolated(
+        "configured_gate::an_unreadable_protection_or_rules_read_refuses_landing",
+        |sandbox| {
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[run("evidence", "COMPLETED", "SUCCESS")])],
+                None,
+                None,
+            );
+            fx.write_forge("classic-protection-error", "HTTP 500: unavailable\n");
+            let error = finish(&fx, &host, 30).expect_err("protection");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "required-check policy for 'agent-main' could not be read",
+                    "refusing to land",
+                ],
+                "protection 500",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[run("evidence", "COMPLETED", "SUCCESS")])],
+                None,
+                None,
+            );
+            fx.write_forge("required-rules-error", "HTTP 500: rules unavailable\n");
+            let error = finish(&fx, &host, 30).expect_err("rules");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "required-check policy for 'agent-main' could not be read",
+                    "refusing to land",
+                ],
+                "rules 500",
+            );
+        },
+    );
+}
+
+#[test]
+fn checks_the_forge_already_requires_keep_todays_landing() {
+    isolated(
+        "configured_gate::checks_the_forge_already_requires_keep_todays_landing",
+        |sandbox| {
+            let (fx, host) = opened(sandbox);
+            fx.script_checks(&["mixed_success"]);
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("optional: {error}"));
+            expect_landed(&fx, &host, &completed, "optional coverage failure");
+
+            let (fx, host) = opened(sandbox);
+            fx.script_checks(&["unstable_failure"]);
+            let error = finish(&fx, &host, 30).expect_err("unstable");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["required check 'test' failed"],
+                "unstable failure",
+            );
+            assert!(
+                !error.to_string().contains("requires no status checks"),
+                "{error}"
+            );
+        },
+    );
+}

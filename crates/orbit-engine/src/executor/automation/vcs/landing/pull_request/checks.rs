@@ -90,6 +90,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         state: &PrMergeState,
         refresh_wait: &mut bool,
     ) -> Result<Step, OrbitError> {
+        if self.unreported.refuses_configured_policy() {
+            return Ok(Step::Proceed);
+        }
         if *refresh_wait
             || !(matches!(state, PrMergeState::Blocked(_))
                 || self.unreported.awaiting_policy_checks())
@@ -114,6 +117,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         owed: &OwedHostedChecks,
         waiting_on_recovery: &mut bool,
     ) -> Result<Step, OrbitError> {
+        if self.unreported.refuses_configured_policy() {
+            return Ok(Step::Proceed);
+        }
         let (host, context) = (self.host, self.context);
         let pr_number = &self.pr_number;
         let failed = failed_checks(status);

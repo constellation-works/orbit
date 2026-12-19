@@ -17,6 +17,7 @@
 //! resumed or hand-built completion input — enforces only what it carries, so
 //! the pins narrow the authorized set and never widen it.
 
+mod configured_gate;
 mod state;
 
 pub(in crate::executor::automation::vcs::pr) use state::UNSETTLED_BLOCKED_POLLS;

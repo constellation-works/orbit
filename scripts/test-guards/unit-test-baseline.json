@@ -820,6 +820,8 @@
     },
     "orbit-tools": {
       "test_function_paths": [
+        "builtin/github/classic_protection.rs::checks_and_contexts_union_and_null_means_none",
+        "builtin/github/classic_protection.rs::not_found_is_absent_and_other_failures_are_not",
         "builtin/proc/tests/git_config.rs::config_writes_are_refused_in_flag_and_subcommand_form",
         "github_auth/tests/mod.rs::gh_environment_is_the_baseline_and_allowlist_without_provider_keys",
         "github_auth/tests/mod.rs::github_refusals_classify_as_credential_or_permission",
