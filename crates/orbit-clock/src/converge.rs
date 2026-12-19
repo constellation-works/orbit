@@ -336,8 +336,11 @@ pub(super) fn installed_clock_unit_at(
 /// `SafetyStale` unit produces no warning from this function (doctor and
 /// status report it instead).
 ///
-/// Diagnostic only: a host without a home directory, a readable unit, or a
-/// resolvable executable gets no warning rather than a failed sweep.
+/// Diagnostic only: this never fails the pass. Absent prerequisites suppress
+/// the diagnostic: a host without a home directory, no installed unit file, or
+/// a running executable that cannot be resolved. A unit file that is present
+/// but unreadable or unparseable (it names no program path) is not absent; it
+/// returns the repair warning, and the tick continues.
 pub fn clock_unit_drift_warning() -> Option<String> {
     let running = RunningBinary::current().ok()?;
     let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).ok()?;
