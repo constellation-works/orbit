@@ -82,7 +82,7 @@ function card(row, matrix) {
     ]),
     placed
       ? scroller(row, matrix)
-      : el("p", { class: "agents-muted", text: "No task was placed. Tasks stay unplaced without a tier, a priced implementation, an implementing model with a usable median, or when equal model-relative ratios span a tier cut." }),
+      : el("p", { class: "agents-muted", text: "No tasks were placed in the observed tiers." }),
     summary,
   ]);
   node.dataset.row = `${row.model}\0${row.reasoning_effort ?? "provider_default"}\0${row.crew || ""}`;
