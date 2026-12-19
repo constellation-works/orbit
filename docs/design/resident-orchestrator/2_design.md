@@ -222,9 +222,9 @@ workspace and marks it due when:
 
 - an item its **wake digest** covers changed in a way the mandate acts on since its last
   checkpoint's observation ([§5.1](#51-slice-3-as-implemented)); or
-- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
-  unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
-  in for it); or
+- its latest started cycle's own **planned next wake** came, clamped between the floor and the
+  heartbeat; a checkpoint from an earlier cycle does not apply, and if the latest started cycle has
+  no usable checkpoint of its own or ended `incomplete`, its heartbeat is the planned check; or
 - its **heartbeat** has elapsed since the last published resident cycle; or
 - its **sweep** has elapsed: `cadence.sweep_minutes` is set and that much time has passed since the
   sweep clock last started. A tracked cycle (one with a `resident_model_launch_tracked` record) starts
