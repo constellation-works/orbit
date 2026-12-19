@@ -196,8 +196,9 @@ Older databases may retain tables and migration records from the removed fleet-r
 
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
 - [ORB-16763] added registration-time host OS facts for serving-host crew selection.
 - [ORB-23280] consolidated MCP tool families behind an action field, so id-routed artifact and recovery calls name an action.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

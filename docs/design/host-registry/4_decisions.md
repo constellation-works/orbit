@@ -312,6 +312,7 @@ stops asking the wrong host. Cost:
 - [ORB-14447] fixed replica GC lookup of locally owned task IDs.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
