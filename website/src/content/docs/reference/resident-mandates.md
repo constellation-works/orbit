@@ -229,19 +229,10 @@ new requests. `leader` defaults to an empty list. At cycle start a preferred
 seat may take the lease from a lower-ranked holder, but not an elected holder.
 
 ```bash
-orbit consensus show
-orbit consensus explain orbit.task.update status=done
-orbit consensus stats
 orbit resident digest
 ```
 
-`show` prints the effective lists, defaults, overrides and floor warnings;
-`explain` reports the list and deciding selector for a call. Reads are never
-classified. `stats` reports agreement with operator answers in shadow mode.
-Each shadow verdict and ballot is grouped as `Same` when the peer's model
-family matches the requester's, `Different` when it does not, and `Unknown`
-when either family cannot be determined. The resident digest includes
-consensus settlements and disputes.
+The resident digest includes consensus settlements and disputes.
 
 ### Approval lists
 
@@ -262,8 +253,7 @@ operator regardless of the configured list. A resident cannot write protected
 configuration keys, including consensus and resident seat settings.
 
 A tool selector names a catalogued write and optionally its named inputs as
-`name=value`; `*` matches any value that the call sets. `show` lists the
-catalogue. The most specific matching selector wins: more input pairs take
+`name=value`; `*` matches any value that the call sets. The most specific matching selector wins: more input pairs take
 precedence, then exact values over `*`, then the stricter list. Uncatalogued
 writes require leader approval. Each selector or tag may appear in only one
 list per file. Global and workspace lists combine by entry, with the workspace
@@ -286,14 +276,7 @@ digest instead.
 
 A seat can call a leader election on a disputed request with `answer = "elect"`.
 The winner holds the lease through the end of its shift, including against a
-preferred seat. An operator can instead name the leader for an active shift:
-
-```bash
-orbit consensus lead <seat>
-```
-
-This ends any open election. A stopped, paused, taken-over or expired shift is
-refused without changing the election or lease.
+preferred seat.
 
 ## Standing seats
 

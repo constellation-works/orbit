@@ -506,7 +506,7 @@ Unseated requests also go straight to the operator.
 
 A tool selector is an operation ID plus optional `name=value` pairs matched against the call's named input, where `*` matches any value the call sets.
 
-- The operation must be a write in the catalogue `orbit consensus show` prints, and each name must be one of its inputs. Anything else fails load naming the entry.
+- The operation must be a catalogued write, and each name must be one of its inputs. Anything else fails load naming the entry.
 - Across global and workspace files, `[consensus.tools]` and `[consensus.decisions]` layer by entry rather than replacing whole arrays.
 - Duplicate selectors or decision tags within either file are refused. When the same entry appears in both files, the workspace list wins; all other entries from both files remain.
 - Every catalogued write ships a default list. Catalog job invocation and run cancellation default to `no_approval`; `orbit.pipeline.invoke job_name=store_gc_pipeline`, `orbit.auto_task.add` and `orbit.auto_task.update` default to `leader_approval`.
@@ -517,19 +517,8 @@ A tool selector is an operation ID plus optional `name=value` pairs matched agai
 
 Some calls stay `operator_only` no matter what `[consensus]` lists say:
 
-- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, answering a `resident_authority` decision request, granting a script, allowing or revoking a plugin apply tool, registering a decision channel, and enabling a plugin from the dashboard. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`. An operator act on any of them stays the operator's under every `[acts]` table.
+- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, answering a `resident_authority` decision request, granting a script, allowing or revoking a plugin apply tool, registering a decision channel, and enabling a plugin from the dashboard. A selector placing any of these on a weaker list loads with a warning. An operator act on any of them stays the operator's under every `[acts]` table.
 - **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `acts.*`, `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
-
-### Inspect consensus and name a leader
-
-| Command | What it does |
-|---|---|
-| `orbit consensus show` | Prints the effective table, marking each line `default` or `override`, plus any floor warnings |
-| `orbit consensus explain <operation> [name=value...]` | Prints the list and deciding selector; reads print `only reads, never classified` (`"list": null`, `"decided_by": "read"` in JSON) |
-| `orbit consensus lead <seat>` | Names a leader for an active shift from the operator terminal and ends any open election |
-| `orbit consensus stats` | Reports shadow agreement by model family |
-
-If `<seat>` has a stopped, paused, taken-over or expired shift, `orbit consensus lead` refuses and leaves any open election and the current lease unchanged.
 
 ## Check fixed housekeeping bounds and log rotation
 

@@ -39,12 +39,14 @@ pub(super) struct AddressedRequest {
     pub(super) term: Option<u64>,
 }
 
+#[cfg(feature = "test-support")]
 #[derive(Default)]
 struct Agreement {
     total: usize,
     matched: usize,
 }
 
+#[cfg(feature = "test-support")]
 impl Agreement {
     fn json(&self) -> Value {
         json!({
@@ -183,6 +185,7 @@ impl ConsensusReader<'_> {
         Ok(addressed)
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn stats(&self) -> Result<Value, OrbitError> {
         let mut same = Agreement::default();
         let mut different = Agreement::default();
@@ -793,4 +796,10 @@ fn ballot_history(
         );
     }
     entries
+}
+
+/// Report shadow agreement counts and shares during an integration test.
+#[cfg(feature = "test-support")]
+pub fn consensus_reader_stats_for_test(rt: &Run) -> Result<Value, OrbitError> {
+    ConsensusReader(rt).stats()
 }

@@ -556,8 +556,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
             .unwrap()
             .to_string()
     });
-    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
-    use orbit_core::app::consensus_policy::{self, Command, Outcome};
+    let operator = fixture_operator(&fx);
 
     // A shift whose deadline has passed still reads active until the expiry
     // routine records its stop. Naming it is refused before the open
@@ -578,18 +577,14 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         },
     );
     select_workspace(&mut fx, home_rt.clone());
-    let refused = consensus_policy::exec(&core, Command::Lead("other".to_string()))
+    let refused = resident::name_consensus_leader_for_test(&operator, "other")
         .err()
         .expect("a seat past its deadline cannot be named");
     assert!(refused.to_string().contains("no active shift"), "{refused}");
     assert_eq!(store.consensus_lease().unwrap().unwrap(), elected);
     assert_eq!(request(&home_rt, &open).state, DecisionRequestState::Open);
 
-    let Outcome::LeaderNamed(named) =
-        consensus_policy::exec(&core, Command::Lead(home_seat.clone())).unwrap()
-    else {
-        panic!("expected a named leader");
-    };
+    let named = resident::name_consensus_leader_for_test(&operator, &home_seat).unwrap();
     assert_eq!(named.seat, home_seat);
     assert!(named.term > elected.term);
     assert_eq!(
@@ -1262,14 +1257,9 @@ fn operator_naming_fences_elections_opened_during_naming() {
             .unwrap();
     });
 
-    use orbit_core::app::consensus_policy::{self, Command, Outcome};
     select_workspace(&mut fx, home_rt.clone());
-    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
-    let Outcome::LeaderNamed(named_other) =
-        consensus_policy::exec(&core, Command::Lead("other".to_string())).unwrap()
-    else {
-        panic!("expected a named leader");
-    };
+    let operator = fixture_operator(&fx);
+    let named_other = resident::name_consensus_leader_for_test(&operator, "other").unwrap();
     assert_eq!(named_other.seat, "other");
     assert_eq!(
         request(&peers[1], &pre_naming).state,
@@ -1344,11 +1334,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
         )
         .unwrap();
     select_workspace(&mut fx, home_rt.clone());
-    let Outcome::LeaderNamed(renamed_other) =
-        consensus_policy::exec(&core, Command::Lead("other".to_string())).unwrap()
-    else {
-        panic!("expected a named leader");
-    };
+    let renamed_other = resident::name_consensus_leader_for_test(&operator, "other").unwrap();
     assert_eq!(renamed_other.seat, "other");
     assert!(renamed_other.term > named_other.term);
     select_workspace(&mut fx, peers[0].clone());
@@ -1397,7 +1383,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
             });
             with_election_open_arrival_signal(&home_rt.base().global_root(), arrived_tx, || {
                 let hook_done_rx = Arc::clone(&done_rx);
-                let Outcome::LeaderNamed(named) = with_operator_naming_withdrawal_checkpoint(
+                let named = with_operator_naming_withdrawal_checkpoint(
                     move || {
                         start_tx.send(()).unwrap();
                         arrived_rx
@@ -1412,10 +1398,8 @@ fn operator_naming_fences_elections_opened_during_naming() {
                             "election must wait on the naming fence until the lease write commits"
                         );
                     },
-                    || consensus_policy::exec(&core, Command::Lead("resting".to_string())).unwrap(),
-                ) else {
-                    panic!("expected a named leader");
-                };
+                    || resident::name_consensus_leader_for_test(&operator, "resting").unwrap(),
+                );
                 let surviving = resident_handle
                     .join()
                     .expect("resident thread joins cleanly")
@@ -1544,13 +1528,12 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
     });
     let before = store.consensus_lease().unwrap().unwrap();
 
-    use orbit_core::app::consensus_policy::{self, Command, Outcome};
     use orbit_core::test_support::with_operator_naming_preflight_checkpoint;
     select_workspace(&mut fx, home_rt.clone());
-    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
+    let operator = fixture_operator(&fx);
     let refused_lead = |seat: &str, hook: Box<dyn FnOnce()>| {
         let refused = with_operator_naming_preflight_checkpoint(hook, || {
-            consensus_policy::exec(&core, Command::Lead(seat.to_string()))
+            resident::name_consensus_leader_for_test(&operator, seat)
         })
         .err()
         .expect("a shift that stops being nameable before the lease commits is refused");
@@ -1606,11 +1589,7 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
     );
 
     // A retry on a nameable seat ends the election and fences its ballots.
-    let Outcome::LeaderNamed(named) =
-        consensus_policy::exec(&core, Command::Lead(home_seat.clone())).unwrap()
-    else {
-        panic!("expected a named leader");
-    };
+    let named = resident::name_consensus_leader_for_test(&operator, &home_seat).unwrap();
     assert_eq!(named.seat, home_seat);
     assert!(named.term > before.term);
     assert_eq!(

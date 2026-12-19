@@ -12,7 +12,6 @@ pub mod codebase;
 pub mod completion;
 pub mod config;
 pub(crate) mod confirmation;
-pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
 pub mod experiment;
@@ -137,7 +136,6 @@ pub enum Commands {
 
     // ── Advanced ──
     Act(act::ActCommand),
-    Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
     Experiment(experiment::ExperimentCommand),
     Resident(resident::ResidentCommand),
