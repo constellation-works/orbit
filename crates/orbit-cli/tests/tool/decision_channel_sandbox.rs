@@ -26,6 +26,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -210,6 +212,95 @@ struct Callback {
     status: String,
     stdout: String,
     stderr: String,
+}
+
+type ThreadOutcome<T> = Option<std::thread::Result<T>>;
+
+struct ParkedOutcome<T> {
+    release: io::Result<()>,
+    submit: ThreadOutcome<T>,
+    other: ThreadOutcome<()>,
+    replay: ThreadOutcome<()>,
+    ready: ThreadOutcome<()>,
+}
+
+/// Panic-safe owner for a parked plugin-apply handshake.
+///
+/// Unwinding out of a checkpoint after readiness arrives would otherwise drop
+/// the join handles and temporary host while the backend waits on `release`.
+/// Releasing the FIFO first and joining every spawned worker on drop ensures
+/// the backend is terminated and reaped before the original diagnostic unwinds.
+struct ParkedBackend<T> {
+    cleaned: bool,
+    other_thread: Option<std::thread::JoinHandle<()>>,
+    ready_path: PathBuf,
+    ready_thread: Option<std::thread::JoinHandle<()>>,
+    release_path: PathBuf,
+    release_timeout: Duration,
+    released: bool,
+    replay_thread: Option<std::thread::JoinHandle<()>>,
+    submit_thread: Option<std::thread::JoinHandle<T>>,
+}
+
+impl<T> ParkedBackend<T> {
+    fn create(ready_path: PathBuf, release_path: PathBuf, release_timeout: Duration) -> Self {
+        let _ = std::fs::remove_file(&ready_path);
+        let _ = std::fs::remove_file(&release_path);
+        test_env::create_fixture_fifo(&ready_path).expect("ready FIFO");
+        if let Err(error) = test_env::create_fixture_fifo(&release_path) {
+            let _ = std::fs::remove_file(&ready_path);
+            panic!("release FIFO: {error}");
+        }
+        Self {
+            cleaned: false,
+            other_thread: None,
+            ready_path,
+            ready_thread: None,
+            release_path,
+            release_timeout,
+            released: false,
+            replay_thread: None,
+            submit_thread: None,
+        }
+    }
+
+    fn release_and_join(&mut self, always_release: bool) -> ParkedOutcome<T> {
+        let submit_running = self
+            .submit_thread
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished());
+        let release = if !self.released && (always_release || submit_running) {
+            self.released = true;
+            test_env::release_fixture_fifo(
+                &self.release_path,
+                Instant::now() + self.release_timeout,
+            )
+        } else {
+            Ok(())
+        };
+        let submit = self.submit_thread.take().map(std::thread::JoinHandle::join);
+        let other = self.other_thread.take().map(std::thread::JoinHandle::join);
+        let replay = self.replay_thread.take().map(std::thread::JoinHandle::join);
+        let ready = self.ready_thread.take().map(std::thread::JoinHandle::join);
+        if !self.cleaned {
+            self.cleaned = true;
+            let _ = std::fs::remove_file(&self.ready_path);
+            let _ = std::fs::remove_file(&self.release_path);
+        }
+        ParkedOutcome {
+            release,
+            submit,
+            other,
+            replay,
+            ready,
+        }
+    }
+}
+
+impl<T> Drop for ParkedBackend<T> {
+    fn drop(&mut self) {
+        let _ = self.release_and_join(false);
+    }
 }
 
 fn text(output: &Output) -> String {
@@ -518,6 +609,16 @@ fn readiness_timeout() -> io::Error {
     )
 }
 
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        String::new()
+    }
+}
+
 /// Answering a seeded plugin request applies it in two phases: the answer is
 /// recorded durably first with `apply_state: pending`, then the confined
 /// plugin's apply tool runs once with the pinned input plus the reserved
@@ -720,34 +821,30 @@ fi
     };
     let ready = state.join("ready");
     let release = state.join("release");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&ready)
-            .arg(&release)
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut parked = ParkedBackend::create(ready.clone(), release.clone(), Duration::from_secs(1));
     let readiness_deadline = Instant::now() + Duration::from_secs(25);
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let ready_reader = ready.clone();
-    let ready_thread = std::thread::spawn(move || {
+    parked.ready_thread = Some(std::thread::spawn(move || {
         if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
             let _ = ready_tx.send(line);
         }
-    });
+    }));
     let submit_runtime = runtime.clone();
     let submit_params = params.clone();
-    let submit = std::thread::spawn(move || {
+    parked.submit_thread = Some(std::thread::spawn(move || {
         task::submit_decision_via_channel(&submit_runtime, submit_params)
-    });
+    }));
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
-        // The reader may open only after this wait. The read shares the same
-        // deadline and does not block in `open`, so the join reaps it and the
-        // checkpoint diagnostic still runs.
-        ready_thread.join().expect("ready thread");
-        let result = submit.join().expect("submit thread");
+        // Release the backend if it reached the gate after the wait, then reap
+        // both workers before surfacing the diagnostic.
+        let outcome = parked.release_and_join(false);
+        outcome.ready.expect("ready thread").expect("ready thread");
+        let result = outcome
+            .submit
+            .expect("submit thread")
+            .expect("submit thread");
         panic!("backend did not reach the checkpoint: {result:?}");
     }
     // While the backend is parked, the answer is already durable to a fresh
@@ -763,28 +860,35 @@ fi
         durable_before_release["apply_state"], "pending",
         "{durable_before_release}"
     );
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
     let other_runtime = runtime.clone();
-    let other = std::thread::spawn(move || {
+    parked.other_thread = Some(std::thread::spawn(move || {
         let result = task::revoke_decision_channel(other_runtime.base(), "channel-b");
         let _ = done_tx.send(result);
-    });
-    let (replay_tx, replay_rx) = std::sync::mpsc::channel();
+    }));
+    let (replay_tx, replay_rx) = std::sync::mpsc::sync_channel(1);
     let replay_runtime = runtime.clone();
-    let replay = std::thread::spawn(move || {
+    parked.replay_thread = Some(std::thread::spawn(move || {
         let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
-    });
+    }));
     let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
     let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
-    let released =
-        test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
-    let answered = submit.join().expect("submit thread");
-    other.join().expect("other channel thread");
-    replay.join().expect("replay thread");
-    ready_thread.join().expect("ready thread");
-    released.expect("release backend before deadline");
+    let outcome = parked.release_and_join(true);
+    let answered = outcome
+        .submit
+        .expect("submit thread")
+        .expect("submit thread");
+    outcome
+        .other
+        .expect("other channel thread")
+        .expect("other channel thread");
+    outcome
+        .replay
+        .expect("replay thread")
+        .expect("replay thread");
+    outcome.ready.expect("ready thread").expect("ready thread");
+    outcome.release.expect("release backend before deadline");
     let answered = answered.expect("channel answer");
-    assert!(reached, "backend did not reach the checkpoint");
     assert!(
         other_before_release
             .expect("other channel waited for backend")
@@ -794,8 +898,6 @@ fi
         .expect("replay waited for backend")
         .expect_err("replay must be refused");
     assert_eq!(error.wire_code(), "token_consumed");
-    std::fs::remove_file(state.join("ready")).unwrap();
-    std::fs::remove_file(&release).unwrap();
     let answered = serde_json::to_value(answered).expect("answer JSON");
     assert_eq!(answered["state"], "answered", "{answered}");
     let apply = &answered["resolution"]["apply"];
@@ -959,6 +1061,79 @@ fi
         "{error}; submit: {result:?}"
     );
     assert!(error.to_string().contains("no reader"), "{error}");
+
+    // A fresh-process `decision show` failure while the real apply backend is
+    // parked must release the backend and join both fixture workers before the
+    // original diagnostic surfaces.
+    std::fs::remove_file(state.join("exit-after-ready")).unwrap();
+    let fifth = seed("result-5");
+    let calls_before = applied_calls().len();
+    let token = task::mint_decision_token(&runtime, "channel-a", &fifth).unwrap();
+    let fifth_params = DecisionSubmitParams {
+        channel: "channel-a".into(),
+        request_id: fifth.clone(),
+        answer_id: "accept".into(),
+        note: None,
+        token,
+        sender: None,
+        auth_results: None,
+        raw_message: None,
+        caller: DecisionSubmitCaller::Operator,
+    };
+    let ready_done = Arc::new(AtomicBool::new(false));
+    let submit_done = Arc::new(AtomicBool::new(false));
+    let injected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut parked =
+            ParkedBackend::create(ready.clone(), release.clone(), Duration::from_secs(1));
+        let readiness_deadline = Instant::now() + Duration::from_secs(25);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let ready_reader = ready.clone();
+        let ready_done_flag = Arc::clone(&ready_done);
+        parked.ready_thread = Some(std::thread::spawn(move || {
+            if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+                let _ = ready_tx.send(line);
+            }
+            ready_done_flag.store(true, Ordering::Release);
+        }));
+        let submit_runtime = runtime.clone();
+        let submit_done_flag = Arc::clone(&submit_done);
+        parked.submit_thread = Some(std::thread::spawn(move || {
+            let result = task::submit_decision_via_channel(&submit_runtime, fifth_params);
+            submit_done_flag.store(true, Ordering::Release);
+            result
+        }));
+        assert!(
+            ready_rx.recv_timeout(Duration::from_secs(25)).is_ok(),
+            "backend did not reach the injected failure checkpoint"
+        );
+        assert!(
+            !submit_done.load(Ordering::Acquire),
+            "backend must still be parked before the injected failure"
+        );
+        let _ = host.ok(&["decision", "show", "dr-nonexistent-checkpoint", "--json"]);
+    }));
+    let payload = injected.expect_err("injected decision show failure must surface");
+    let diagnostic = panic_message(payload.as_ref());
+    assert!(
+        diagnostic.contains("dr-nonexistent-checkpoint"),
+        "expected original diagnostic, got: {diagnostic}"
+    );
+    assert!(
+        submit_done.load(Ordering::Acquire),
+        "submit worker was not joined before the checkpoint failure surfaced"
+    );
+    assert!(
+        ready_done.load(Ordering::Acquire),
+        "readiness worker was not joined before the checkpoint failure surfaced"
+    );
+    assert!(!ready.exists(), "ready FIFO was not removed on unwind");
+    assert!(!release.exists(), "release FIFO was not removed on unwind");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &fifth, "--json"]).stdout)
+            .expect("show JSON after unwind");
+    assert_eq!(shown["state"], "answered", "{shown}");
+    assert_eq!(shown["apply_state"], "applied", "{shown}");
+    assert_eq!(applied_calls().len(), calls_before + 1);
 }
 
 /// A readiness reader admitted only after the no-reader release has returned
