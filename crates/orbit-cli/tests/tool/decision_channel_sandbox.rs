@@ -627,6 +627,12 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// request open, and an answered request refuses a second answer.
 #[test]
 fn an_answered_plugin_request_runs_its_apply_tool_once() {
+    if crate::isolated_test::run_in_child(
+        "decision_channel_sandbox::an_answered_plugin_request_runs_its_apply_tool_once",
+    ) {
+        return;
+    }
+
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
         #[expect(
