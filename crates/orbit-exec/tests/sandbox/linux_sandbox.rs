@@ -2297,16 +2297,40 @@ fn an_ordered_write_exception_tells_a_non_utf8_name_from_its_sibling() {
         linux_bwrap_write_grant_diagnostic(&resolved, &named).expect("diagnose named"),
         None
     );
+    let deny_rule = format!("`{}/*.env`", workspace.display());
+
+    // The non-UTF-8 sibling stays denied. The refusal names it with its byte
+    // escaped and offers no exception, since the only literal would name
+    // the U+FFFD file that is already allowed.
+    let refusal = linux_bwrap_write_grant_diagnostic(&resolved, &bytes)
+        .expect("diagnose bytes")
+        .expect("the non-UTF-8 sibling stays denied");
+    assert!(refusal.contains(&deny_rule), "{refusal}");
+    assert!(refusal.contains(r"caf\xE9.env"), "{refusal}");
+    assert!(!refusal.contains('\u{fffd}'), "{refusal}");
+    assert!(!refusal.contains("add an exception"), "{refusal}");
+    assert!(refusal.contains("not UTF-8 text"), "{refusal}");
+
+    // A backslash name stays one segment under `*.env`. No exception is
+    // offered, since rule normalization would read the backslash as `/`.
+    let refusal = linux_bwrap_write_grant_diagnostic(&resolved, &backslash)
+        .expect("diagnose backslash")
+        .expect("a backslash name stays denied");
+    assert!(refusal.contains(&deny_rule), "{refusal}");
     assert!(
-        linux_bwrap_write_grant_diagnostic(&resolved, &bytes)
-            .expect("diagnose bytes")
-            .is_some_and(|reason| reason.contains("*.env")),
-        "the non-UTF-8 sibling stays denied"
+        refusal.contains(&format!("`{}`", backslash.display())),
+        "{refusal}"
     );
+    assert!(!refusal.contains("add an exception"), "{refusal}");
+    assert!(refusal.contains("backslash"), "{refusal}");
+
+    // A plain name still gets the copyable exact exception.
+    let plain = workspace.join("plain.env");
+    let refusal = linux_bwrap_write_grant_diagnostic(&resolved, &plain)
+        .expect("diagnose plain")
+        .expect("a plain name stays denied");
     assert!(
-        linux_bwrap_write_grant_diagnostic(&resolved, &backslash)
-            .expect("diagnose backslash")
-            .is_some_and(|reason| reason.contains("*.env")),
-        "a backslash name stays one segment under `*.env`"
+        refusal.contains(&format!("add an exception such as `{}`", plain.display())),
+        "{refusal}"
     );
 }
