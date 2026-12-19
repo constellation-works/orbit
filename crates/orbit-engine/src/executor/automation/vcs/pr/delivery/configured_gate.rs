@@ -4,9 +4,12 @@
 //! union is empty and the forge marks no check required, every check on the
 //! head is required for this landing. A head with no checks still lands.
 //! A policy answer that omits either source, or carries a document this reader
-//! cannot read completely, refuses landing.
+//! cannot read completely, refuses landing. Each required check keeps its
+//! source app, and a skipped or neutral result passes only on a head whose
+//! complete history shows that check never failed.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -79,8 +82,8 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
         }
         Ok(document) => document,
     };
-    let configured = match configured_names(&document) {
-        Ok(names) => names,
+    let configured = match configured_gates(&document) {
+        Ok(gates) => gates,
         Err(why) => {
             unreported.refuse_configured_policy();
             return Ok(PrMergeState::Blocked(
@@ -109,9 +112,9 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
         return Ok(PrMergeState::Pending);
     }
     if configured.is_empty() {
-        return judge_every_reported(&observed.contexts, base, unreported);
+        return judge_every_reported(observed, base, unreported);
     }
-    judge_configured(&configured, &observed.contexts, unreported)
+    judge_configured(&configured, observed, unreported)
 }
 
 /// Names the status read reported that the head-bound observation omits.
@@ -130,7 +133,7 @@ fn vanished_checks(rollup: &[StatusCheck], contexts: &[StatusCheck]) -> Vec<Stri
     vanished
 }
 
-fn configured_names(document: &Value) -> Result<Vec<String>, String> {
+fn configured_gates(document: &Value) -> Result<Vec<RequiredGate>, String> {
     let rules = document
         .get("effective_rules")
         .ok_or_else(|| "effective rules were omitted".to_string())?;
@@ -147,35 +150,54 @@ fn configured_names(document: &Value) -> Result<Vec<String>, String> {
             }
         }
     }
-    let mut names = Vec::new();
-    for gate in &gates {
-        push_name(&mut names, &gate.context);
-    }
-    Ok(names)
+    Ok(gates)
 }
 
-fn push_name(names: &mut Vec<String>, name: &str) {
-    if !names.iter().any(|existing| existing == name) {
-        names.push(name.to_string());
+/// Whether `check` is a run of `gate` from the source the gate names. A gate
+/// pinned to an app is proved only by a check run of that exact name from that
+/// app: never by a legacy status, a run whose app is unknown, or the
+/// `<workflow> / <name>` display alias.
+fn proves(check: &StatusCheck, gate: &RequiredGate) -> bool {
+    match gate.app_id {
+        None => check.matches_name(&gate.context),
+        Some(app) => {
+            check.is_check_run
+                && check.app_id == Some(app)
+                && check.name.as_deref() == Some(gate.context.as_str())
+        }
     }
+}
+
+/// How a required check is named to the operator: with its app when pinned.
+fn label(gate: &RequiredGate) -> String {
+    match gate.app_id {
+        None => gate.context.clone(),
+        Some(app) => format!("{} from app {app}", gate.context),
+    }
+}
+
+/// Whether `check` passed on this head. Branch protection accepts a skipped
+/// or neutral result; that stands only when the head's complete history shows
+/// no failed run of the check, since such a rerun is not a pass of the failure.
+fn passed(check: &StatusCheck, observed: &RequiredChecks) -> bool {
+    check.owed_state == Some(CheckState::Passed) || observed.never_failed(check)
 }
 
 fn judge_configured(
-    names: &[String],
-    rollup: &[StatusCheck],
+    gates: &[RequiredGate],
+    observed: &RequiredChecks,
     unreported: &mut UnreportedChecks,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
     let mut failed: BTreeMap<String, bool> = BTreeMap::new();
+    let mut unproven = Vec::new();
     let mut pending = Vec::new();
-    for name in names {
-        let matched: Vec<&StatusCheck> = rollup
+    for gate in gates {
+        let name = label(gate);
+        let matched: Vec<&StatusCheck> = observed
+            .contexts
             .iter()
-            .filter(|check| check.matches_name(name))
+            .filter(|check| proves(check, gate))
             .collect();
-        if matched.is_empty() {
-            pending.push(name.clone());
-            continue;
-        }
         if matched.iter().any(|check| check.state.is_none()) {
             return Err("required-check evidence is unreadable".into());
         }
@@ -186,19 +208,20 @@ fn judge_configured(
         if !failures.is_empty() {
             let cancelled = failures.iter().all(|check| check.ended_cancelled());
             failed
-                .entry(name.clone())
+                .entry(name)
                 .and_modify(|all_cancelled| *all_cancelled &= cancelled)
                 .or_insert(cancelled);
-            continue;
-        }
-        if matched
-            .iter()
-            .any(|check| check.state == Some(CheckState::Pending))
+        } else if matched.is_empty()
+            || matched
+                .iter()
+                .any(|check| check.state == Some(CheckState::Pending))
         {
-            pending.push(name.clone());
+            pending.push(name);
+        } else if !matched.iter().all(|check| passed(check, observed)) {
+            unproven.push(name);
         }
     }
-    if !failed.is_empty() {
+    if !failed.is_empty() || !unproven.is_empty() {
         unreported.refuse_configured_policy();
         let reason = failed
             .into_iter()
@@ -208,6 +231,9 @@ fn judge_configured(
                     if cancelled { "was cancelled" } else { "failed" }
                 )
             })
+            .chain(unproven.into_iter().map(|name| {
+                format!("required check '{name}' has no successful run on the current head")
+            }))
             .collect::<Vec<_>>()
             .join("; ");
         return Ok(PrMergeState::Blocked(reason.into()));
@@ -222,42 +248,30 @@ fn judge_configured(
 }
 
 fn judge_every_reported(
-    rollup: &[StatusCheck],
+    observed: &RequiredChecks,
     base: &str,
     unreported: &mut UnreportedChecks,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
-    if rollup.is_empty() {
-        return Ok(PrMergeState::Mergeable);
-    }
     let mut failed: BTreeMap<String, bool> = BTreeMap::new();
+    let mut unproven = Vec::new();
     let mut pending = Vec::new();
-    for check in rollup {
-        if check
-            .name
-            .as_deref()
-            .is_none_or(|name| name.trim().is_empty())
-        {
-            unreported.refuse_configured_policy();
-            return Ok(PrMergeState::Blocked(
-                "a check on the head omitted its name; refusing to land".into(),
-            ));
-        }
+    for check in &observed.contexts {
         let name = check.display_name();
-        let name = name.as_str();
         match check.state {
             None => return Err("required-check evidence is unreadable".into()),
             Some(CheckState::Failed) => {
                 let cancelled = check.ended_cancelled();
                 failed
-                    .entry(name.to_string())
+                    .entry(name)
                     .and_modify(|all_cancelled| *all_cancelled &= cancelled)
                     .or_insert(cancelled);
             }
-            Some(CheckState::Pending) => pending.push(name.to_string()),
+            Some(CheckState::Pending) => pending.push(name),
+            Some(CheckState::Passed) if !passed(check, observed) => unproven.push(name),
             Some(CheckState::Passed) => {}
         }
     }
-    if !failed.is_empty() {
+    if !failed.is_empty() || !unproven.is_empty() {
         unreported.refuse_configured_policy();
         let clauses = failed
             .into_iter()
@@ -267,6 +281,11 @@ fn judge_every_reported(
                     if cancelled { "was cancelled" } else { "failed" }
                 )
             })
+            .chain(
+                unproven
+                    .into_iter()
+                    .map(|name| format!("'{name}' has no successful run on the current head")),
+            )
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(PrMergeState::Blocked(
