@@ -7,7 +7,7 @@ use orbit_common::governance::authorization::{
     operator_override_active,
 };
 use orbit_common::governance::consensus_policy::consensus_operation;
-use orbit_common::governance::floor::{act_floor_reason, floor_reason};
+use orbit_common::governance::floor::{act_call_floor_reason, act_floor_reason, floor_reason};
 use orbit_types::tool::McpCapability;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -216,6 +216,85 @@ fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
     assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
     assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
     assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
+}
+
+/// Tool grants on task and auto-task add/update and `expected_enabled` on
+/// auto-task add/update stay on the act floor by key presence, whatever the
+/// value shape (non-empty list, empty list, empty string, bool or null). Calls
+/// without those fields, and unrelated operations carrying them, are left to
+/// the table.
+#[test]
+fn tool_grants_and_expected_enabled_are_on_the_act_floor_by_presence() {
+    use serde_json::json;
+
+    let granted_values = [
+        json!(["orbit.decision:list"]),
+        json!([]),
+        json!(""),
+        json!(null),
+    ];
+    for operation in [
+        "orbit.task.add",
+        "orbit.task.update",
+        "orbit.auto_task.add",
+        "orbit.auto_task.update",
+    ] {
+        for value in &granted_values {
+            let reason = act_call_floor_reason(operation, &json!({ "granted_tools": value }));
+            assert_eq!(
+                reason,
+                Some("granting tools to a task or auto-task"),
+                "{operation} granted_tools={value} must be on the act floor"
+            );
+        }
+        assert!(
+            act_floor_reason(operation, &call(&[("granted_tools", "")])).is_some(),
+            "{operation} scalar granted_tools must be on the act floor"
+        );
+        assert!(
+            act_call_floor_reason(operation, &json!({ "enabled": true })).is_none(),
+            "{operation} without granted_tools or expected_enabled must stay off the act floor"
+        );
+        assert!(
+            floor_reason(operation, &call(&[("granted_tools", "")])).is_none(),
+            "{operation} consensus floor is unchanged by the act-only rule"
+        );
+    }
+
+    for operation in ["orbit.auto_task.add", "orbit.auto_task.update"] {
+        for value in [json!(true), json!(false), json!(null)] {
+            let reason = act_call_floor_reason(operation, &json!({ "expected_enabled": value }));
+            assert_eq!(
+                reason,
+                Some("toggling an auto-task with expected_enabled"),
+                "{operation} expected_enabled={value} must be on the act floor"
+            );
+        }
+        assert!(
+            act_floor_reason(operation, &call(&[("expected_enabled", "false")])).is_some(),
+            "{operation} scalar expected_enabled must be on the act floor"
+        );
+        assert!(
+            floor_reason(operation, &call(&[("expected_enabled", "true")])).is_none(),
+            "{operation} consensus floor is unchanged by the act-only rule"
+        );
+    }
+
+    // Unrelated operations carrying the same field names stay off the act floor.
+    assert!(
+        act_call_floor_reason(
+            "orbit.config.set",
+            &json!({ "key": "review.timing", "granted_tools": ["orbit.decision:list"] }),
+        )
+        .is_none()
+    );
+    assert!(
+        act_call_floor_reason(
+            "orbit.task.update",
+            &json!({ "id": "ORB-1", "expected_enabled": true }),
+        )
+        .is_none()
+    );
 }
 
 #[test]

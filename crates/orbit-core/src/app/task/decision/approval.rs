@@ -10,7 +10,7 @@
 //! operator's own press is accepted under every value.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::floor::{act_floor_reason, call_inputs};
+use orbit_common::governance::floor::act_call_floor_reason;
 use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
 use orbit_types::task::{ActApproval, DecisionAct, MachineApproval};
 
@@ -114,7 +114,7 @@ fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<&'static str> {
                 .tool_registry()
                 .resolve_tool_call(&act.tool, act.input.clone())
                 .unwrap_or_else(|_| (act.tool.clone(), act.input.clone()));
-            act_floor_reason(&operation, &call_inputs(&operation, &call))
+            act_call_floor_reason(&operation, &call)
         }
         DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
         DecisionAct::FreeForm(act) => free_form_floor_reason(&act.command),
