@@ -24,7 +24,8 @@ Orbit version, pull protocol and workspaces are read live from the host and neve
 The OS snapshot is not refreshed by probes; remove and add the host again to refresh it.
 Operators manage entries from the CLI or from the dashboard's Observe › Fleet view. Status:
 the host file, `orbit host`, the envelope fields, the doctor row and retired-file recovery are
-implemented ([ORB-14448]), and so is the dashboard view ([ORB-14451]).
+implemented ([ORB-14448]), and so is the dashboard view: [ORB-14451] implemented the
+original Settings › Hosts integration, and [ORB-25239] moved it to Observe › Fleet.
 
 `orbit-core::app::host` owns the shared operations. The CLI dispatches `orbit host` to its
 `run` entry, and the dashboard calls the same app operations. `orbit-cmd` supplies the app's
