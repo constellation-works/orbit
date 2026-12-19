@@ -58,7 +58,13 @@ spec:
     source with lazy fetching disabled, so an object still missing locally
     (such as an unread blob) fails that copy as a retryable inspection error
     even when the promisor is reachable. Reading those objects in the source
-    first hydrates them.
+    first hydrates them. The source must already contain every ancestor of
+    the pinned revision. When that history cannot be materialized, inspection
+    refuses to start the provider. The refusal names the missing history and
+    tells the operator to retry from a complete source that contains the full
+    history of the pin. A fetch that exits 0 is not enough: Git can reject a
+    shallow root, leave the tip checked out and clean, and still be unable to
+    traverse the pin's parents.
     This action never promotes or dispatches work. In automatic mode,
     `excluded` itemizes only a bounded sample of routine exclusions; the full
     breakdown is always available via `excluded_total` and

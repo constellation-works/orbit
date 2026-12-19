@@ -352,6 +352,155 @@ fn blobless_source_inspection_needs_hydrated_objects_even_with_a_reachable_promi
     assert_eq!(outcome.output["head"], revision);
 }
 
+// A local `file://` depth-1 clone is the observed broken source. A path clone
+// ignores `--depth` and would copy the parent, hiding the defect. The pin is
+// present, `checkout --detach` and a clean status succeed, and `rev-list`
+// cannot read the parent.
+#[test]
+fn shallow_source_missing_parent_refuses_before_the_provider_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    fs::write(repo.join("candidate.rs"), "first candidate\n").unwrap();
+    git(&repo, &["add", "candidate.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "first"]);
+    let parent = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("candidate.rs"), "pinned candidate\n").unwrap();
+    git(&repo, &["add", "candidate.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "pin"]);
+    let revision = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("candidate.rs"), "later candidate\n").unwrap();
+
+    let shallow = temp.path().join("shallow");
+    git(
+        temp.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            &format!("file://{}", repo.display()),
+            "shallow",
+        ],
+    );
+    assert_eq!(git(&shallow, &["rev-parse", "HEAD"]), revision);
+    assert_eq!(
+        git(&shallow, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+
+    let marker = temp.path().join("provider-started");
+    let marker_literal = serde_json::to_string(&marker).unwrap();
+    let cli = temp.path().join("claude");
+    executable(
+        &cli,
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, pathlib, subprocess, sys
+pathlib.Path({marker_literal}).write_text("started\n")
+args = sys.argv[1:]
+prompt = pathlib.Path(args[args.index("--prompt-file") + 1]).read_text() if "--prompt-file" in args else sys.stdin.read()
+envelope = json.loads(prompt.split("Execution envelope:\n", 1)[1])
+root = pathlib.Path(envelope["input"]["workspace_path"]).resolve()
+assert root == pathlib.Path.cwd().resolve()
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+ancestry = subprocess.check_output(["git", "rev-list", "HEAD"], text=True).split()
+detached = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], stdout=subprocess.DEVNULL).returncode != 0
+content = pathlib.Path("candidate.rs").read_text()
+print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"content": content, "head": head, "detached": detached, "ancestry": ancestry, "root": str(root)}}, "error": None}}))
+"#
+        ),
+    );
+    let host = InspectionHost {
+        command: cli,
+        args: ["-p", "--tools", "default"].map(str::to_string).to_vec(),
+        inspection_args: Some(Vec::new()),
+    };
+    let mut asset = pilot(Provider::Claude);
+    let ActivityV2Spec::AgentLoop(spec) = &mut asset else {
+        panic!("agent loop")
+    };
+    spec.tool_disallow_list = None;
+    spec.tools = vec!["orbit.task.show".into(), "orbit.search".into()];
+    let dispatch = |workspace: &Path, audit: Arc<V2AuditWriter>| {
+        dispatch_v2_activity(V2DispatchInput {
+            activity_name: "pilot",
+            spec: &asset,
+            fs_profile: Some("reviewer"),
+            input: json!({
+                "task_ids": ["fixture-task"], "partition_index": 0,
+                "workspace_path": workspace, "base_branch": "agent-main",
+                "inspection_revision": revision, "source_revision": revision,
+            }),
+            audit,
+            run_id: "inspection-fixture",
+            host: Some(&host),
+        })
+    };
+
+    let audit = writer(temp.path());
+    let error = dispatch(&shallow, audit.clone()).unwrap_err();
+    let DispatchError::CliInvocationPermanent(message) = &error else {
+        panic!("a shallow source with a missing parent must be refused, got {error:?}");
+    };
+    assert!(
+        error.is_non_retryable(),
+        "the same shallow source fails the same way on retry: {error}"
+    );
+    assert!(
+        message.contains(&revision) && message.contains(&parent),
+        "the refusal must name the pin and the missing parent: {message}"
+    );
+    assert!(
+        message.contains("missing history"),
+        "the refusal must identify the missing history: {message}"
+    );
+    assert!(
+        message.contains("Retry from a complete source"),
+        "the refusal must tell the operator how to retry: {message}"
+    );
+    assert!(
+        !marker.exists(),
+        "the provider must not start in a checkout whose history cannot be traversed"
+    );
+    assert!(
+        audit
+            .events_snapshot()
+            .unwrap()
+            .iter()
+            .all(|event| !matches!(event.kind, V2AuditEventKind::CliInvocationStarted { .. }))
+    );
+
+    let outcome = dispatch(&repo, writer(temp.path())).unwrap();
+    assert!(outcome.success, "{:?}", outcome.message);
+    assert_eq!(outcome.output["content"], "pinned candidate\n");
+    assert_eq!(outcome.output["head"], revision);
+    assert_eq!(outcome.output["detached"], true);
+    let ancestry: Vec<&str> = outcome.output["ancestry"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|commit| commit.as_str().unwrap())
+        .collect();
+    assert!(
+        ancestry.contains(&revision.as_str()) && ancestry.contains(&parent.as_str()),
+        "a complete source must keep the pin's ancestry readable: {ancestry:?}"
+    );
+    let inspected = PathBuf::from(outcome.output["root"].as_str().unwrap());
+    assert_ne!(inspected, repo);
+    assert!(
+        !inspected.exists(),
+        "the invocation lease cleans its checkout"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("candidate.rs")).unwrap(),
+        "later candidate\n"
+    );
+}
+
 fn pilot(provider: Provider) -> ActivityV2Spec {
     let asset = load_activity_asset(include_str!(
         "../../../orbit-core/assets/activities/task_pilot.yaml"
