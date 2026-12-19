@@ -74,10 +74,10 @@ Guidance can reach an agent only through a result channel it consumes. A shell-o
 
 ## Task References
 
-- [ORB-31611] covers the hook registry, configuration layers and reload rules (proposed).
-- [ORB-31612] covers selection and owner confirmation of pending comments (proposed).
-- [ORB-31613] covers attachment to agent-facing MCP and managed CLI results (proposed).
-- [ORB-31614] covers verification and documentation of comment delivery (proposed).
+- [ORB-31611] covers the hook registry, configuration layers and reload rules (backlog).
+- [ORB-31612] covers selection and owner confirmation of pending comments (backlog).
+- [ORB-31613] covers attachment to agent-facing MCP and managed CLI results (backlog).
+- [ORB-31614] covers verification and documentation of comment delivery (backlog).
 - [ORB-31620] decided that agent-facing assertions sit on the emission slice.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
