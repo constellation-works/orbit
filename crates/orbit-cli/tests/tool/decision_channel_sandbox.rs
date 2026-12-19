@@ -12,6 +12,13 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::test_support::EngineHost;
+use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+use orbit_types::task::{
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -509,6 +516,449 @@ fn readiness_timeout() -> io::Error {
         io::ErrorKind::TimedOut,
         "readiness FIFO had no line before the deadline",
     )
+}
+
+/// Answering a seeded plugin request applies it in two phases: the answer is
+/// recorded durably first with `apply_state: pending`, then the confined
+/// plugin's apply tool runs once with the pinned input plus the reserved
+/// `decision` object, and the plugin's own error code is kept verbatim when
+/// it fails. A revoked apply tool refuses `plugin_unavailable` and leaves the
+/// request open, and an answered request refuses a second answer.
+#[test]
+fn an_answered_plugin_request_runs_its_apply_tool_once() {
+    let probe = orbit_exec::probe_landlock();
+    if !probe.available {
+        #[expect(
+            clippy::print_stdout,
+            reason = "the skip notice is reported in test output instead of passing silently"
+        )]
+        {
+            println!("skipping the native Landlock run: {}", probe.detail);
+        }
+        return;
+    }
+    let host = Host::new();
+    let source = host.root.join("sources/settler/.orbit-plugin");
+    std::fs::create_dir_all(source.join("bin")).expect("plugin source");
+    let backend = source.join("bin/backend.sh");
+    std::fs::write(
+        &backend,
+        r#"#!/bin/sh
+st="$ORBIT_PLUGIN_STATE"
+cat >>"$st/applied"
+printf '\n' >>"$st/applied"
+if [ -p "$st/ready" ]; then
+  printf 'ready\n' >"$st/ready"
+  if [ -e "$st/exit-after-ready" ]; then exit 1; fi
+  read -r release <"$st/release"
+  printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+elif [ -e "$st/slow" ]; then
+  sleep 10
+elif [ -e "$st/fail" ]; then
+  printf '{"ok":false,"error":{"code":"stale_revision","message":"the result moved on"}}\n'
+else
+  printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+fi
+"#,
+    )
+    .expect("plugin backend");
+    std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod backend");
+    std::fs::write(
+        source.join("plugin.yaml"),
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 5000\n  tools:\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
+    )
+    .expect("plugin manifest");
+    host.ok(&[
+        "plugin",
+        "add",
+        source.to_str().expect("utf8 plugin source"),
+        "--enable",
+        "--grant",
+        "fs",
+    ]);
+    let plugin_info: Value = serde_json::from_slice(
+        &host
+            .ok(&["plugin", "show", "settler", "--format", "json"])
+            .stdout,
+    )
+    .expect("plugin show JSON");
+    let manifest_digest = plugin_info["manifest_digest"]
+        .as_str()
+        .expect("manifest digest")
+        .to_string();
+    host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
+    let added: Value = serde_json::from_slice(
+        &host
+            .ok(&[
+                "task",
+                "add",
+                "--title",
+                "Settle a plugin result",
+                "--description",
+                "A plugin decision applies through its tool.",
+                "--complexity",
+                "low",
+                "--acceptance-criteria",
+                "[\"result is settled\"]",
+                "--json",
+            ])
+            .stdout,
+    )
+    .expect("task JSON");
+    let task_id = added["id"].as_str().expect("task id").to_string();
+    let state = host.state("settler");
+    std::fs::create_dir_all(&state).expect("plugin state");
+    let workspace: Value =
+        serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
+            .expect("workspace JSON");
+    let orbit_root = PathBuf::from(workspace["orbit_root"].as_str().expect("orbit root"));
+    let runtime = {
+        let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&host.home.join(".orbit"), &orbit_root)
+                .expect("runtime"),
+            ActorIdentity::human("fixture-operator"),
+        )
+    };
+    let seed = |subject: &str| -> String {
+        let request = DecisionRequest::new(
+            task_id.clone(),
+            DecisionGate::PluginRequest,
+            vec![
+                DecisionAnswer::plain("accept", "Accept", "Settle the result."),
+                DecisionAnswer::plain("reject", "Reject", "Discard the result."),
+            ],
+            DecisionBinding::PluginObject {
+                plugin: "settler".into(),
+                subject: subject.into(),
+                revision: "rev-1".into(),
+                manifest_digest: manifest_digest.clone(),
+            },
+            "settler".into(),
+            chrono::Utc::now(),
+        )
+        .with_plugin_apply(PluginApply {
+            plugin: "settler".into(),
+            subject: subject.into(),
+            tool: "settler.apply".into(),
+            manifest_digest: manifest_digest.clone(),
+            input: json!({"result": subject}),
+            revision: "rev-1".into(),
+            requested_by: Some("settler".into()),
+        });
+        let id = request.id.clone();
+        EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &task_id,
+                TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("settler")],
+                    ..Default::default()
+                },
+            )
+            .expect("seed plugin request");
+        id
+    };
+    let answer = |id: &str| {
+        host.run(
+            &["decision", "answer", id, "accept", "--json"],
+            &[("ORBIT_OPERATOR", "1")],
+        )
+    };
+    let applied_calls = || {
+        std::fs::read_to_string(state.join("applied"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str::<Value>(line).expect("apply envelope"))
+            .collect::<Vec<_>>()
+    };
+
+    let first = seed("result-1");
+    // A revoked apply tool refuses before anything is written.
+    host.ok(&["decision", "apply-tool", "revoke", "settler.apply"]);
+    let refused = answer(&first);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    let refusal: Value = serde_json::from_slice(&refused.stderr).expect("refusal JSON");
+    assert_eq!(refusal["code"], "plugin_unavailable", "{refusal}");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["state"], "open", "{shown}");
+    assert!(applied_calls().is_empty(), "a refused answer runs nothing");
+
+    host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
+    // Park the real apply backend after its answer commits. A FIFO handshake
+    // makes the interleaving independent of scheduler timing.
+    task::register_decision_channel(
+        runtime.base(),
+        "channel-a",
+        "fixture-operator",
+        "settler",
+        vec![],
+    )
+    .unwrap();
+    task::register_decision_channel(
+        runtime.base(),
+        "channel-b",
+        "fixture-operator",
+        "settler",
+        vec![],
+    )
+    .unwrap();
+    let token = task::mint_decision_token(&runtime, "channel-a", &first).unwrap();
+    let params = DecisionSubmitParams {
+        channel: "channel-a".into(),
+        request_id: first.clone(),
+        answer_id: "accept".into(),
+        note: None,
+        token,
+        sender: None,
+        auth_results: None,
+        raw_message: None,
+        caller: DecisionSubmitCaller::Operator,
+    };
+    let ready = state.join("ready");
+    let release = state.join("release");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&ready)
+            .arg(&release)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let readiness_deadline = Instant::now() + Duration::from_secs(25);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let ready_reader = ready.clone();
+    let ready_thread = std::thread::spawn(move || {
+        if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+            let _ = ready_tx.send(line);
+        }
+    });
+    let submit_runtime = runtime.clone();
+    let submit_params = params.clone();
+    let submit = std::thread::spawn(move || {
+        task::submit_decision_via_channel(&submit_runtime, submit_params)
+    });
+    let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
+    if !reached {
+        // The reader may open only after this wait. The read shares the same
+        // deadline and does not block in `open`, so the join reaps it and the
+        // checkpoint diagnostic still runs.
+        ready_thread.join().expect("ready thread");
+        let result = submit.join().expect("submit thread");
+        panic!("backend did not reach the checkpoint: {result:?}");
+    }
+    // While the backend is parked, the answer is already durable to a fresh
+    // process and neither the task lock nor the channel store lock is held.
+    let durable_before_release: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON while apply is parked");
+    assert_eq!(
+        durable_before_release["state"], "answered",
+        "{durable_before_release}"
+    );
+    assert_eq!(
+        durable_before_release["apply_state"], "pending",
+        "{durable_before_release}"
+    );
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let other_runtime = runtime.clone();
+    let other = std::thread::spawn(move || {
+        let result = task::revoke_decision_channel(other_runtime.base(), "channel-b");
+        let _ = done_tx.send(result);
+    });
+    let (replay_tx, replay_rx) = std::sync::mpsc::channel();
+    let replay_runtime = runtime.clone();
+    let replay = std::thread::spawn(move || {
+        let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
+    });
+    let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
+    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
+    let released =
+        test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
+    let answered = submit.join().expect("submit thread");
+    other.join().expect("other channel thread");
+    replay.join().expect("replay thread");
+    ready_thread.join().expect("ready thread");
+    released.expect("release backend before deadline");
+    let answered = answered.expect("channel answer");
+    assert!(reached, "backend did not reach the checkpoint");
+    assert!(
+        other_before_release
+            .expect("other channel waited for backend")
+            .is_ok()
+    );
+    let error = replay_before_release
+        .expect("replay waited for backend")
+        .expect_err("replay must be refused");
+    assert_eq!(error.wire_code(), "token_consumed");
+    std::fs::remove_file(state.join("ready")).unwrap();
+    std::fs::remove_file(&release).unwrap();
+    let answered = serde_json::to_value(answered).expect("answer JSON");
+    assert_eq!(answered["state"], "answered", "{answered}");
+    let apply = &answered["resolution"]["apply"];
+    assert_eq!(apply["state"], "applied", "{answered}");
+    assert_eq!(apply["summary"], "settled result-1", "{answered}");
+    let calls = applied_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let input = &calls[0]["input"];
+    assert_eq!(input["result"], "result-1", "{input}");
+    assert_eq!(input["decision"]["request_id"], first.as_str(), "{input}");
+    assert_eq!(input["decision"]["answer"], "accept", "{input}");
+    assert_eq!(input["decision"]["revision"], "rev-1", "{input}");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "applied", "{shown}");
+    // The apply call's audit row carries the decision it applies and the
+    // plugin's provenance, never the human as the plugin's writer.
+    let audited: Value = serde_json::from_slice(
+        &host
+            .ok(&["audit", "list", "--tool", "settler.apply", "--json"])
+            .stdout,
+    )
+    .expect("audit JSON");
+    let rows = audited
+        .as_array()
+        .or_else(|| audited["events"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let row = rows
+        .iter()
+        .find(|row| row["decision"]["request_id"] == first.as_str())
+        .unwrap_or_else(|| panic!("no audit row carries the decision: {audited}"));
+    assert!(
+        row["decision"]["via"]
+            .as_str()
+            .unwrap()
+            .starts_with("decision-channel channel-a"),
+        "{row}"
+    );
+    assert_eq!(row["plugin"]["name"], "settler", "{row}");
+
+    // The answer is final: a second answer is refused and runs nothing.
+    let again = answer(&first);
+    assert!(!again.status.success(), "{}", text(&again));
+    let refusal: Value = serde_json::from_slice(&again.stderr).expect("refusal JSON");
+    assert_eq!(refusal["code"], "request_superseded", "{refusal}");
+    assert_eq!(applied_calls().len(), 1);
+
+    // A failed apply keeps the plugin's own code; the answer stands.
+    let second = seed("result-2");
+    // Neither precedent nor automation answers a plugin request.
+    {
+        let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
+        for writer in ["precedent", "system", "claude"] {
+            let refused = task::answer_decision_request_as_human(
+                &runtime,
+                &second,
+                "accept",
+                None,
+                writer.into(),
+                None,
+            )
+            .expect_err(writer);
+            assert!(
+                refused.to_string().contains("caller_not_allowed")
+                    || refused.wire_code() == "caller_not_allowed",
+                "{writer}: {refused}"
+            );
+        }
+    }
+    assert_eq!(applied_calls().len(), 1, "a refused writer runs nothing");
+    std::fs::write(state.join("fail"), "").expect("fail flag");
+    let failed = answer(&second);
+    assert!(failed.status.success(), "{}", text(&failed));
+    let failed: Value = serde_json::from_slice(&failed.stdout).expect("answer JSON");
+    assert_eq!(failed["state"], "answered", "{failed}");
+    assert_eq!(failed["resolution"]["apply"]["state"], "failed", "{failed}");
+    assert_eq!(
+        failed["resolution"]["apply"]["code"], "stale_revision",
+        "{failed}"
+    );
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &second, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "failed", "{shown}");
+    assert_eq!(shown["apply_code"], "stale_revision", "{shown}");
+    assert_eq!(applied_calls().len(), 2);
+
+    // A timed-out call records an `unknown` outcome: it reads `unknown` in
+    // the answer and in every later read, and nothing retries it.
+    let third = seed("result-3");
+    std::fs::write(state.join("slow"), "").expect("slow flag");
+    let timed_out = answer(&third);
+    assert!(timed_out.status.success(), "{}", text(&timed_out));
+    let timed_out: Value = serde_json::from_slice(&timed_out.stdout).expect("answer JSON");
+    assert_eq!(timed_out["state"], "answered", "{timed_out}");
+    assert_eq!(
+        timed_out["resolution"]["apply"]["state"], "unknown",
+        "{timed_out}"
+    );
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &third, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "unknown", "{shown}");
+    assert_eq!(applied_calls().len(), 3, "a timed-out apply never retries");
+
+    // Force the reader to disappear after its readiness signal, before the
+    // release attempt. The same bounded release used above must diagnose it.
+    std::fs::remove_file(state.join("slow")).unwrap();
+    let fourth = seed("result-4");
+    std::fs::write(state.join("exit-after-ready"), "").unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&ready)
+            .arg(&release)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let readiness_deadline = Instant::now() + Duration::from_secs(25);
+    let ready_reader = ready.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let ready_thread = std::thread::spawn(move || {
+        if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+            let _ = ready_tx.send(line);
+        }
+    });
+    let token = task::mint_decision_token(&runtime, "channel-a", &fourth).unwrap();
+    let submit_runtime = runtime.clone();
+    let submit = std::thread::spawn(move || {
+        task::submit_decision_via_channel(
+            &submit_runtime,
+            DecisionSubmitParams {
+                channel: "channel-a".into(),
+                request_id: fourth,
+                answer_id: "accept".into(),
+                note: None,
+                token,
+                sender: None,
+                auth_results: None,
+                raw_message: None,
+                caller: DecisionSubmitCaller::Operator,
+            },
+        )
+    });
+    // The submit join shows the backend has exited before the release writer
+    // opens. The readiness join reaps a reader that may open only after this
+    // wait; that read is bounded, so a missing signal still reaches the
+    // diagnostic below.
+    let signal = ready_rx.recv_timeout(Duration::from_secs(25));
+    let result = submit.join().expect("submit thread");
+    ready_thread.join().expect("ready thread");
+    let signal = signal.expect("backend readiness deadline");
+    assert_eq!(signal, "ready\n");
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let error = test_env::release_fixture_fifo(&release, deadline).expect_err("reader exited");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut,
+        "{error}; submit: {result:?}"
+    );
+    assert!(error.to_string().contains("no reader"), "{error}");
 }
 
 /// A readiness reader admitted only after the no-reader release has returned
