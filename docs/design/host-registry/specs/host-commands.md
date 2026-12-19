@@ -145,10 +145,14 @@ Rules:
   target, with the last lines ssh wrote to stderr (for example `Could not resolve
   hostname`) when the session ended before answering. Control characters in them are
   dropped.
-- Doctor's two-second budget can end a slow but reachable host's probe before it answers. Its
-  `hosts` row then reports that host as `unreachable_destination`, although `host list` and
-  `host add` accept the same answer under the ordinary budget. Doctor's warning therefore does not
-  show that the host is unreachable at the ordinary budget.
+- Doctor's two-second budget can end a slow but reachable host's probe before it answers.
+  For a host without an active offline mark, Doctor's single aggregate `hosts` row then
+  warns, in its message rather than as a structured per-host error code, that the host is
+  `unreachable_destination`, although `host list` and `host add` accept the same answer
+  under the ordinary 20-second budget. That warning therefore does not show that the host
+  is unreachable at the ordinary budget. For a host with an active offline mark, the same
+  timeout is not reported as `unreachable_destination`: Doctor reports the acknowledgement,
+  including its reason, and skips the host's unreachable warning classification.
 
 ## Commands
 
@@ -489,7 +493,8 @@ implementation in [ORB-14448] and [ORB-14451] (dashboard).
 - [ORB-14447] fixed replica GC lookup of locally owned task IDs.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 - [ORB-30351] added the replica registration route and its owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

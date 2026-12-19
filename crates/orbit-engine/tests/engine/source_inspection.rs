@@ -528,11 +528,37 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
 
+    // The child runs fixture and engine Git subprocesses, so host Git
+    // configuration must not reach it (STD-03 §R20): inherited authority
+    // and GIT_*/ORBIT_* variables are scrubbed, HOME is disposable with
+    // the controlled fixture .gitconfig, and system configuration is
+    // off. Engine VCS children clear GIT_* but retain HOME, so that
+    // .gitconfig is the configuration their Git actually reads.
+    let home_guard = crate::git_fixture::isolated_home(sandbox.path());
+    let home = home_guard.path().to_path_buf();
+    let tmp = sandbox.path().join("tmp");
+    fs::create_dir(&tmp).unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("ORBIT_") || name.starts_with("GIT_") || name.starts_with("GH_") {
+            command.env_remove(name.as_ref());
+        }
+    }
+    crate::git_fixture::configure_child(&mut command, &home, sandbox.path());
     command
         .args(["--exact", MARKED_SHALLOW_CHILD, "--nocapture"])
+        .current_dir(sandbox.path())
         .env(MARKED_SHALLOW_CHILD_ENV, "1")
-        .env("PATH", std::env::join_paths(paths).unwrap());
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("TMPDIR", &tmp)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
     let output =
         orbit_common::test_env::run_child_test(&mut command, MARKED_SHALLOW_CHILD, sandbox.path());
     orbit_common::test_env::assert_child_test_passed(
@@ -653,8 +679,14 @@ fn executable(path: &Path, body: &str) {
 fn real_git_path() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join("git"))
-        .find(|candidate| candidate.is_file())
-        .expect("git on PATH")
+        // Normal subprocess lookup skips non-executable files; mirror it so
+        // a stale `git` file earlier in PATH cannot shadow the real Git.
+        .find(|candidate| {
+            candidate.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+        .expect("executable git on PATH")
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
