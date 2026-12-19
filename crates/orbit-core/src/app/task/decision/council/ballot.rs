@@ -2,6 +2,8 @@
 //! council run started for the request, one per member, each with
 //! `checked`.
 
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::governance::operation::OperationVerb;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_VERDICTS, ActCouncilBallot,
@@ -39,6 +41,11 @@ impl ActCouncils<'_> {
     ) -> Result<Value, OrbitError> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
+        // A ballot is an answer: its spec refuses the fields resident
+        // consensus took before anything is recorded.
+        DecisionVerb::Answer
+            .spec()
+            .parse_input_fields(input.clone())?;
         let request_id = text(input, "id").ok_or_else(|| {
             OrbitError::InvalidInput("a council ballot names its decision request in `id`".into())
         })?;
