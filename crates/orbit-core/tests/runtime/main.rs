@@ -90,6 +90,7 @@ mod decision_raise;
 mod decision_requested;
 mod default_catalog;
 mod delivery_holds;
+mod desktop_review_verdict;
 mod dispatch_admission;
 mod distributed_drain;
 mod drain_approval;
