@@ -2,8 +2,12 @@
 
 ## Plugin-raised requests
 
-`orbit.decision.plugin_raise` has been removed. Plugins raise decisions through
-`orbit.decision` action `raise` with a task.
+The current task decision raise surface is `orbit.decision` action `raise` (or
+`orbit decision raise` in the CLI). It requires a question and options and
+creates an ordinary decision on a human-crew task; it does not create a
+`plugin_request`, invoke a plugin callback, or run a plugin apply tool. This
+reference covers apply and answer behavior only for `plugin_request` records
+already persisted by an earlier plugin implementation.
 
 Existing `plugin_request` records and this host's apply-tool allowlist remain
 readable and manageable. The apply tool must belong to the plugin and declare
