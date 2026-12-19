@@ -534,6 +534,12 @@ fn rebind_falls_back_to_legacy_worktree_listing_on_old_git() {
         text(&refused)
     );
     assert!(
+        text(&refused)
+            .contains("cannot decode legacy git worktree list unambiguously; upgrade Git"),
+        "refusal must include the underlying legacy-ambiguity cause and its remedy\n{}",
+        text(&refused)
+    );
+    assert!(
         rejected.exists(),
         "the rebind must have tried `-z` and fallen back to the legacy listing"
     );
@@ -566,6 +572,126 @@ fn rebind_falls_back_to_legacy_worktree_listing_on_old_git() {
     );
     open_normally(&global);
     succeed(&moved, &home, &["--workspace", WORKSPACE, "task", "list"]);
+}
+
+/// A `worktree list --porcelain -z` that outlives the bounded Git deadline
+/// must keep its timeout error class (`process_timeout`) instead of
+/// collapsing into the generic workspace refusal.
+#[cfg(unix)]
+#[test]
+fn rebind_preserves_worktree_listing_timeout_error_class() {
+    if crate::isolated_test::run_in_child(
+        "workspace_rebind::rebind_preserves_worktree_listing_timeout_error_class",
+    ) {
+        return;
+    }
+
+    let temp = tempdir().expect("fixture root");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&home).expect("home");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# rebind timeout\n")
+        .build();
+    crate::git_repo::run(&repo, &["config", "maintenance.auto", "false"]);
+    crate::git_repo::run(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/rebind-observe.git",
+        ],
+    );
+    succeed(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "rebind-observe-host",
+            "--task-prefix",
+            "RB",
+        ],
+    );
+    succeed(&repo, &home, &["workspace", "init", "--name", WORKSPACE]);
+    succeed(
+        &repo,
+        &home,
+        &["tool", "run", "orbit.task.list", "--input", "{}"],
+    );
+
+    // Git shim: delegate everything except the worktree listing, which
+    // sleeps past the bounded Git deadline so the listing times out.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .expect("real git on PATH");
+    let bin = temp.path().join("timeout-bin");
+    fs::create_dir_all(&bin).expect("shim bin");
+    let shim = bin.join("git");
+    fs::write(
+        &shim,
+        format!(
+            concat!(
+                "#!/bin/sh\ncase \"$*\" in ",
+                "*'worktree list --porcelain -z'*) sleep 60;; esac\n",
+                "exec '{}' \"$@\"\n",
+            ),
+            real_git.display()
+        ),
+    )
+    .expect("write git shim");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod git shim");
+    }
+    let timeout_path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .expect("timeout PATH");
+
+    let moved = temp.path().join("moved-repo");
+    fs::rename(&repo, &moved).expect("move the checkout");
+    let pending = home.join(".orbit").join("workspace-rebind-pending.json");
+    let moved_str = moved.to_string_lossy().into_owned();
+    let timed_out = run_with_path(
+        &home,
+        &home,
+        &[
+            "--workspace",
+            WORKSPACE,
+            "workspace",
+            "rebind",
+            "--path",
+            &moved_str,
+            "--json",
+        ],
+        Some(&timeout_path),
+    );
+    assert!(
+        !timed_out.status.success(),
+        "a timed-out worktree listing must refuse the rebind\n{}",
+        text(&timed_out)
+    );
+    let output = text(&timed_out);
+    assert!(
+        output.contains("\"process_timeout\""),
+        "rebind must preserve the timeout error class\n{output}"
+    );
+    assert!(
+        !output.contains("workspace_error"),
+        "rebind must not collapse a timeout into workspace_error\n{output}"
+    );
+    assert!(
+        output.contains("process timed out"),
+        "rebind must report the timeout cause\n{output}"
+    );
+    assert!(
+        !pending.exists(),
+        "a timed-out rebind must not pend a decision"
+    );
 }
 
 /// The observational and writable factory opens must fail as one error while
