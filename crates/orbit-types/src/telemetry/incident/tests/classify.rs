@@ -569,20 +569,17 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
 
     // A failure that merely quotes a lookup-miss code inside another
     // failure's text is not the miss.
-    for quoted in [
-        "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
-         request_not_found: refresh worker failed",
-    ] {
-        assert_eq!(
-            classify_failure(
-                "orbit.decision.show",
-                AuditEventStatus::Failure,
-                Some(quoted)
-            ),
-            FailureClass::Unexpected,
-            "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
-        );
-    }
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_not_found: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
+    );
 
     // A lookup-miss code quoted only in a generic CLI stderr tail is not the
     // miss: classification sees the failure text before the tail.
