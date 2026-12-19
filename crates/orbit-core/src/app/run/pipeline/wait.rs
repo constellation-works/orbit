@@ -273,9 +273,12 @@ pub fn wait_pipeline_runs(
 }
 
 /// [`wait_pipeline_runs`], returning the typed [`PipelineWaitReadout`]:
-/// each entry carries its display [`PipelineWaitEntry`], whose `error`
-/// text is formatted from the stored step diagnostic. `clock` replaces
-/// the system clock; `None` uses it.
+/// each entry carries its display [`PipelineWaitEntry`]. For a known
+/// run, `error` is the optional stored-step diagnostic, formatted
+/// from the latest failed step's error code and message when
+/// available. For an absent run, the synthetic entry is failed with
+/// `error` set to `unknown run`. `clock` replaces the system clock;
+/// `None` uses it.
 pub(crate) fn wait_pipeline_runs_readout(
     rt: &Run,
     run_ids: &[String],
