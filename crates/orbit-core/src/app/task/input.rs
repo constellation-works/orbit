@@ -149,10 +149,11 @@ pub(crate) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>
 }
 
 pub(crate) fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, OrbitError> {
-    let normalized = match raw.trim().to_ascii_lowercase().as_str() {
+    let lowercase = raw.trim().to_ascii_lowercase();
+    let normalized = match lowercase.as_str() {
         "easy" | "small" | "trivial" => "low",
         "large" | "big" => "hard",
-        _ => raw,
+        _ => lowercase.as_str(),
     };
     TaskComplexity::from_str(normalized)
         .map_err(|error| OrbitError::InvalidInput(format!("`{field}` {error}")))

@@ -111,11 +111,22 @@ enum ListShape {
     Fields(Vec<String>),
 }
 
-/// `fields`, its `field` alias, or `view` present and non-null means the
-/// handler already shaped each row, so the default compact rows must not
-/// silently discard the long fields it was asked for.
+/// An effective field projection or view means the handler shapes each row.
+/// An empty field list is ignored by the handler and must use compact rows.
 fn input_projects_rows(input: &Value) -> bool {
-    ["fields", "field", "view"]
-        .iter()
-        .any(|key| !input.get(key).is_none_or(Value::is_null))
+    if !input.get("view").is_none_or(Value::is_null) {
+        return true;
+    }
+    let fields =
+        orbit_common::protocol::tool_input::optional_csv_or_string_list_alias(input, &["fields"]);
+    let fields = match fields {
+        Ok(None) => {
+            orbit_common::protocol::tool_input::optional_csv_or_string_list_alias(input, &["field"])
+        }
+        other => other,
+    };
+    // Invalid input is rejected by the handler; preserve its normal path.
+    fields.map_or(true, |fields| {
+        fields.is_some_and(|fields| !fields.is_empty())
+    })
 }
