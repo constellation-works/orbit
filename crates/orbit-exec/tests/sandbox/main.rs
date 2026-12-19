@@ -28,6 +28,7 @@ mod macos_sandbox;
 mod macos_spawn;
 mod path_identity;
 mod script_sandbox;
+mod supervised_capture;
 
 // Streaming stdout and validation-environment cases share this area.
 // `signal_fanout` stays separate: it installs a process-wide SIGINT handler.

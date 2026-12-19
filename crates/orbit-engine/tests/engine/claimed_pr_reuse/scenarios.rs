@@ -1213,6 +1213,150 @@ fn an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming() {
     );
 }
 
+/// A complete worktree listing within capture limits is accepted when Git's
+/// stderr quotes the capture-limit diagnostic, while a supervisor-observed
+/// capture stop with a different primary stop still aborts branch adoption
+/// before either rename.
+fn worktree_listing_classifies_capture_stop_from_supervisor_metadata() {
+    isolated(
+        "worktree_listing_classifies_capture_stop_from_supervisor_metadata",
+        |sandbox| {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            use std::sync::Arc;
+            use std::sync::atomic::{AtomicBool, Ordering};
+
+            let fx = Fixture::new(sandbox);
+            let listing = crate::git_test_support::command()
+                .args(["worktree", "list", "--porcelain", "-z"])
+                .current_dir(&fx.repo)
+                .output()
+                .unwrap();
+            assert!(listing.status.success());
+            assert!(
+                listing.stdout.len() > 100 && listing.stdout.len() < 1024,
+                "unexpected fixture listing length: {}",
+                listing.stdout.len()
+            );
+            let over_limit = (listing.stdout.len() - 1).to_string();
+
+            let host = Host::new(&fx.repo);
+            let real_git =
+                PathBuf::from(std::env::var_os("ORBIT_CLAIMED_PR_REUSE_REAL_GIT").unwrap());
+            let secondary_stop = sandbox.join("secondary_stop");
+            let fifo = sandbox.join("gate.fifo");
+            let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+            assert!(mkfifo.success());
+
+            let git_shim = sandbox.join("bin").join("git");
+            let script = format!(
+                concat!(
+                    "#!/bin/sh\n",
+                    "case \"$*\" in\n",
+                    "  *'worktree list --porcelain -z'*)\n",
+                    "    if [ -f '{secondary_stop}' ]; then\n",
+                    "      read dummy < '{fifo}'\n",
+                    "      printf '%01024d' 0\n",
+                    "      kill -KILL $$\n",
+                    "    fi\n",
+                    "    printf 'warning: {note}stdout\\n' >&2\n",
+                    "    ;;\n",
+                    "esac\n",
+                    "exec '{real_git}' \"$@\"\n",
+                ),
+                secondary_stop = secondary_stop.display(),
+                fifo = fifo.display(),
+                note = orbit_exec::OUTPUT_CAPTURE_LIMIT_NOTE,
+                real_git = real_git.display(),
+            );
+            fs::write(&git_shim, &script).unwrap();
+            fs::set_permissions(&git_shim, fs::Permissions::from_mode(0o755)).unwrap();
+
+            // 1. Capture stop with SIGKILL primary aborts before either branch rename.
+            fs::write(&secondary_stop, "").unwrap();
+            let released = Arc::new(AtomicBool::new(false));
+            let fifo_for_wait = fifo.clone();
+            let released_for_wait = Arc::clone(&released);
+            let seam = test_env::SupervisorSeam {
+                wait: Some(Box::new(move |child| {
+                    if !released_for_wait.load(Ordering::Acquire) {
+                        match fs::OpenOptions::new()
+                            .write(true)
+                            .custom_flags(libc::O_NONBLOCK)
+                            .open(&fifo_for_wait)
+                        {
+                            Ok(mut pipe) => {
+                                released_for_wait.store(true, Ordering::Release);
+                                pipe.write_all(b"\n")?;
+                                drop(pipe);
+                                return child.wait().map(Some);
+                            }
+                            Err(err)
+                                if matches!(
+                                    err.raw_os_error(),
+                                    Some(libc::ENXIO | libc::ENOENT)
+                                ) => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    child.try_wait()
+                })),
+                ..Default::default()
+            };
+            {
+                let _limit = test_env::scoped([(
+                    "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES",
+                    Some(over_limit.as_str()),
+                )]);
+                let error = test_env::with_supervisor_seam(seam, || {
+                    action(&host, "candidate_resume", &fx.resume_input())
+                })
+                .expect_err("secondary capture stop must abort candidate adoption");
+                assert!(released.load(Ordering::Acquire));
+                let message = error.to_string();
+                assert!(
+                    message.contains("worktree list")
+                        && message.contains("capture limit")
+                        && message.contains("inconclusive")
+                        && message.contains(orbit_exec::TERMINATION_STATUS_NOTE),
+                    "expected inconclusive capture-limit error with primary termination note, got: {message}"
+                );
+                assert_eq!(
+                    git(&fx.claim, &["symbolic-ref", "--short", "HEAD"]),
+                    OURS,
+                    "claim checkout must not rename its branch on secondary capture stop"
+                );
+                assert_eq!(
+                    git(&fx.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                    EARLIER,
+                    "held worktree must not rename its branch aside on secondary capture stop"
+                );
+            }
+
+            // 2. Complete listing within limits quoting the capture-limit phrase adopts the branch.
+            let fx_ok = Fixture::new(sandbox);
+            fs::remove_file(&secondary_stop).unwrap();
+            fs::write(&git_shim, &script).unwrap();
+            fs::set_permissions(&git_shim, fs::Permissions::from_mode(0o755)).unwrap();
+            let host_ok = Host::new(&fx_ok.repo);
+            let _limit =
+                test_env::scoped([("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", Some("16384"))]);
+            let resumed = action(&host_ok, "candidate_resume", &fx_ok.resume_input())
+                .expect("complete listing quoting capture-limit phrase must adopt branch");
+            assert_eq!(resumed["reused_branch"], EARLIER, "{resumed}");
+            assert_eq!(
+                git(&fx_ok.claim, &["symbolic-ref", "--short", "HEAD"]),
+                EARLIER
+            );
+            let aside = format!("{EARLIER}-superseded-bbbbbbbb");
+            assert_eq!(
+                git(&fx_ok.earlier, &["symbolic-ref", "--short", "HEAD"]),
+                aside
+            );
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn published_lease_contracts_1() {
@@ -1237,6 +1381,10 @@ fn published_lease_contracts_1() {
             (
                 "an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming",
                 an_over_limit_worktree_listing_refuses_branch_adoption_without_renaming,
+            ),
+            (
+                "worktree_listing_classifies_capture_stop_from_supervisor_metadata",
+                worktree_listing_classifies_capture_stop_from_supervisor_metadata,
             ),
         ]);
     });
