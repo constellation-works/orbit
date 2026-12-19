@@ -91,7 +91,9 @@ pub fn decision_digest(
     let horizon = chrono::Utc::now() + chrono::Duration::hours(DECISION_DIGEST_EXPIRY_WINDOW_HOURS);
     let mut listing =
         crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
-    listing.requests.retain(DecisionRequest::awaits_operator);
+    listing
+        .requests
+        .retain(|request| request.awaits_operator() && !request.gate.is_retired());
     for warning in listing.warnings {
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -111,7 +113,6 @@ pub fn decision_digest(
         .filter(|request| {
             request.expires_at <= horizon
                 && request.gate != DecisionGate::ModelAnswerReview
-                && (request.consensus_route().is_none() || request.awaits_operator())
                 && !(matches!(
                     request.gate,
                     DecisionGate::ProposedApproval | DecisionGate::ReviewApproval
