@@ -6,12 +6,14 @@
 
 //! Kernel-level behavior of the explicit Landlock boundary used by plugin backends.
 
+use orbit_common::OrbitError;
 use orbit_exec::{
     EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
     WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
     spawn_under_linux_landlock_boundary,
 };
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 struct Fixture {
@@ -829,4 +831,88 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
     .assert_withheld("VAULT_SENTINEL");
     spawn_bounded(&fixture, &boundary, &format!("cat {}", sibling.display()))
         .assert_returned("TOOL_SIBLING_SENTINEL");
+}
+
+/// A wildcard read exclusion written through a symbolic link must be resolved
+/// physically before the overlap check against granted roots and before glob
+/// expansion, so its existing matches are carved out while siblings stay
+/// readable.
+#[test]
+fn a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved() {
+    let fixture = Fixture::new();
+    let real_root = fixture.root().join("real");
+    let link_root = fixture.root().join("link");
+    let secrets = real_root.join("secrets");
+    let vault = real_root.join("vault-a");
+    let public = real_root.join("public");
+    fs::create_dir_all(&secrets).expect("create secrets");
+    fs::create_dir_all(&vault).expect("create vault");
+    fs::create_dir_all(&public).expect("create public");
+
+    let secret_env = secrets.join("token.env");
+    let secret_note = secrets.join("notes.txt");
+    let vault_key = vault.join("key");
+    let public_file = public.join("readme.txt");
+    fs::write(&secret_env, "SECRET_TOKEN").expect("write secret env");
+    fs::write(&secret_note, "NOTES").expect("write secret notes");
+    fs::write(&vault_key, "VAULT_KEY").expect("write vault key");
+    fs::write(&public_file, "PUBLIC").expect("write public");
+    symlink(&real_root, &link_root).expect("symlink root");
+
+    let boundary = LandlockBoundary {
+        read: vec![real_root.clone()],
+        read_exclusions: vec![
+            format!("{}/secrets/*.env", link_root.display()),
+            format!("{}/vault*/**", link_root.display()),
+        ],
+        ..LandlockBoundary::default()
+    };
+    let grants = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect("compile boundary");
+
+    assert!(
+        !grants_read(&grants, &secret_env),
+        "symlink-prefixed wildcard exclusion must carve matched file: {grants:?}"
+    );
+    assert!(
+        !grants_read(&grants, &vault_key),
+        "symlink-prefixed wildcard subtree exclusion must carve matched subtree: {grants:?}"
+    );
+    assert!(
+        grants_read(&grants, &secret_note),
+        "unmatched sibling in the same directory stays readable: {grants:?}"
+    );
+    assert!(
+        grants_read(&grants, &public_file),
+        "unrelated directory stays readable: {grants:?}"
+    );
+}
+
+/// A wildcard exclusion whose prefix has no `/` before its first wildcard
+/// must be refused with a typed error instead of panicking.
+#[test]
+fn a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused() {
+    let fixture = Fixture::new();
+    let request = fixture_request(&fixture);
+    for rule in ["*.env", "dir*.env"] {
+        let boundary = LandlockBoundary {
+            read_exclusions: vec![rule.to_string()],
+            ..LandlockBoundary::default()
+        };
+        let error =
+            linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+                .expect_err("rule without slash before wildcard must be refused");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput for `{rule}`, got: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(rule),
+            "error should name the offending rule `{rule}`: {error}"
+        );
+    }
 }

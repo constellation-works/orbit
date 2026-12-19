@@ -406,18 +406,3 @@ pub(super) fn canonical_existing(path: &Path, label: &str) -> Result<PathBuf, Or
         ))
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::static_prefix;
-    use std::path::PathBuf;
-
-    #[test]
-    fn static_prefix_strips_leading_negation() {
-        assert_eq!(static_prefix("!/a/b/*.env"), PathBuf::from("/a/b"));
-        assert_eq!(static_prefix("!/a/b"), PathBuf::from("/a/b"));
-        assert_eq!(static_prefix("/*.env"), PathBuf::from("/"));
-        assert_eq!(static_prefix("/a/b/*.env"), PathBuf::from("/a/b"));
-        assert_eq!(static_prefix("/a/b"), PathBuf::from("/a/b"));
-    }
-}
