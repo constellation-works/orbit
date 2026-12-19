@@ -545,6 +545,20 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     let system_config_literal = serde_json::to_string(&system_config).unwrap();
 
     let host_git = real_git_path();
+    // Exercise a runnable Git found through a relative PATH element. The
+    // nested fixture changes cwd before invoking the wrapper, so the resolver
+    // must return a path that remains valid there.
+    let relative_git_bin = tempfile::tempdir_in(".").unwrap();
+    let current_dir = std::env::current_dir().unwrap();
+    let relative_git_bin_path = relative_git_bin
+        .path()
+        .strip_prefix(&current_dir)
+        .unwrap()
+        .to_path_buf();
+    let relative_git = relative_git_bin_path.join("git");
+    fs::copy(&host_git, &relative_git).unwrap();
+    assert!(!relative_git.is_absolute());
+
     let shadow_bin = sandbox.path().join("shadow-bin");
     fs::create_dir(&shadow_bin).unwrap();
     let shadow_git = shadow_bin.join("git");
@@ -552,11 +566,16 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     // The current owner has no execute permission, despite a group execute
     // bit. Root can still run the copied Git because an execute bit is set.
     fs::set_permissions(&shadow_git, fs::Permissions::from_mode(0o010)).unwrap();
-    let mut git_paths = vec![shadow_bin];
+    let mut git_paths = vec![relative_git_bin_path, shadow_bin];
     git_paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let real_git = serde_json::to_string(&real_git_path_in(&git_paths)).unwrap();
+    let resolved_git = real_git_path_in(&git_paths);
+    assert!(
+        resolved_git.is_absolute(),
+        "resolved Git path must survive cwd changes"
+    );
+    let real_git = serde_json::to_string(&resolved_git).unwrap();
 
     let bin = sandbox.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -727,10 +746,12 @@ fn real_git_path_in(paths: &[PathBuf]) -> PathBuf {
         .iter()
         .map(|dir| dir.join("git"))
         // Match the effective identity that will invoke this path in Python.
-        .find(|candidate| {
-            candidate
-                .metadata()
-                .is_ok_and(|metadata| metadata.is_file() && executable_by_invoking_user(candidate))
+        .find_map(|candidate| {
+            let metadata = candidate.metadata().ok()?;
+            if !metadata.is_file() || !executable_by_invoking_user(&candidate) {
+                return None;
+            }
+            candidate.canonicalize().ok()
         })
         .expect("executable git on PATH")
 }
