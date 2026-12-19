@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 last_validated: 2026-12-17
 status: Draft
 feature: human-decision-channel
@@ -1346,12 +1346,13 @@ refuse plugin permissions and plugin enablement, a preset MUST NOT declare or gr
 `orbit decision apply-tool allow <ns>.<verb>` explicitly alongside `orbit plugin enable`.
 
 **As implemented ([ORB-29938], slice 2).** `allow` refuses a tool that no installed
-plugin declares in the §12.3 apply shape. At raise, a tool absent from the allowlist
-(including when `apply-tools.json` does not exist yet) is refused `caller_not_allowed`,
-per §12.9's "not allowlisted" row. An entry whose recorded digest differs from the
-installed manifest's is refused `plugin_unavailable`, the revoked-or-suspended code. A
-preset is refused when any key at any depth names `apply_tool` or `apply-tool`, in
-singular or plural.
+plugin declares in the §12.3 apply shape. At answer time (§12.4 phase 1), a tool
+absent from the allowlist (including when `apply-tools.json` does not exist yet) is
+refused `plugin_unavailable`, per §12.9's invalid-or-unconsented row: the allowlist's
+internal `caller_not_allowed` is mapped to it there. An entry whose recorded digest
+differs from the installed manifest's is refused `plugin_unavailable`, the
+revoked-or-suspended code. A preset is refused when any key at any depth names
+`apply_tool` or `apply-tool`, in singular or plural.
 
 ### 12.6 Auto-answer policy: human-only (`authority` tier)
 
@@ -1460,8 +1461,9 @@ All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kind/refusal.rs`)
 | Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
 | Host mismatch | Answer on a replica, for any gate and any id. Answer on a claimed worker whose owner lookup identifies a plugin request | `host_not_owner` | Nothing | Unchanged |
 | Claimed-worker lookup not a plugin | Answer on a claimed worker when the owner lookup finds no plugin request: another gate, an unknown id, or a lookup that fails | `PolicyDenied` (the ordinary write refusal) | Nothing | Unchanged |
-| Not a plugin's tool | The stored `apply.tool` is outside the plugin's namespace, is `agent_callable: true`, is read-only, has `mcp_scope != none`, or is not allowlisted | `caller_not_allowed` / `answer_not_applicable` | Nothing | Open |
-| Agent or automation answer | Any non-human answerer, including `precedent` | `caller_not_allowed` | Nothing | Open |
+| Invalid or unconsented apply tool | At answer time, the stored `apply.tool` is outside the plugin's namespace or not declared by it, is `agent_callable: true`, is not mutating (read-only), has `mcp_scope != none`, has no allowlist entry on this host (never allowed, or revoked), or is pinned to another manifest digest (§12.5). Every such check, whatever its internal code, runs in phase 1 under the task lock (§12.4) and is reported as `plugin_unavailable` | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
+| No apply metadata | The stored request names no apply tool (it has no `apply` block). Refused before any plugin or allowlist check | `answer_not_applicable` | Nothing | Open |
+| Agent or automation answer | Any non-human answerer, including `precedent`. The human-only entry points (CLI and channel submission) refuse it before the request or its apply tool is checked | `caller_not_allowed` | Nothing | Open |
 
 ### 12.10 Current plugin boundary
 
