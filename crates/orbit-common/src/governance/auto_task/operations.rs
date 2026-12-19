@@ -108,7 +108,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::String,
                 "Chore description.",
                 CliArgKind::flag("description"),
-                "Human description of the recurring chore",
+                "Human description of this definition, not of its minted tasks (those take `--body`)",
             )),
             "",
         ),
@@ -151,15 +151,19 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "body",
                 ParamType::String,
                 CliArgKind::flag("body"),
-                "Body / instruction of each minted task",
+                "Description of each minted task (this definition's own is `--description`)",
             ),
             "",
         ),
         cli_only(
             "criteria",
             ParamType::StringList,
-            CliArgKind::flag("criterion"),
-            "Acceptance criterion. Repeat for multiple",
+            CliArgKind::flag_with_aliases(
+                "acceptance-criteria",
+                &["criterion"],
+                Some("ACCEPTANCE_CRITERIA"),
+            ),
+            "Acceptance criterion of each minted task. Repeat for multiple",
         ),
         defaulted(
             cli_only(
@@ -351,7 +355,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "New description.",
             CliArgKind::flag("description"),
-            "New description",
+            "New description of this definition, not of its minted tasks (those take `--body`)",
         ))),
         mcp_only(
             "schedule",
@@ -398,13 +402,17 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "body",
             ParamType::String,
             CliArgKind::flag("body"),
-            "New task body",
+            "New description of each minted task (this definition's own is `--description`)",
         )),
         cli_only(
             "criteria",
             ParamType::StringList,
-            CliArgKind::flag("criterion"),
-            "Replace acceptance criteria. Repeat for multiple",
+            CliArgKind::flag_with_aliases(
+                "acceptance-criteria",
+                &["criterion"],
+                Some("ACCEPTANCE_CRITERIA"),
+            ),
+            "Replace the acceptance criteria of each minted task. Repeat for multiple",
         ),
         cli_only(
             "task_type",

@@ -5,9 +5,12 @@
 # checkpoint, its heartbeat elapsed, its sweep elapsed (`sweep_minutes` with
 # no model cycle started for that long), its deadline passed, its last cycle
 # died, or its latest started cycle's own non-`incomplete` checkpoint has a
-# planned `next_wake` time that has arrived. This planned wake is an independent
-# reason: clamped to the cadence floor and heartbeat, it can admit an otherwise
-# quiet mandate before the heartbeat or sweep. Admission still waits until the
+# planned `next_wake` time that has arrived. A valid planned wake, clamped to
+# the cadence floor and heartbeat, is an independent reason only when its
+# clamped time precedes the heartbeat, so it can admit an otherwise quiet
+# mandate before the heartbeat or sweep. A plan at the heartbeat adds no
+# independent reason, so an otherwise unchanged mandate can still take the
+# unchanged heartbeat skip in step 1 below. Admission still waits until the
 # cadence floor allows a cycle and no cycle is live.
 #
 # 1. observe takes the cycle lease for this run, writes a dead predecessor's

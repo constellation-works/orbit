@@ -25,6 +25,7 @@ import { countViewsHashSuffix } from './metrics-running.js';
 import { initBackgroundNotifications, setDashboardTitle, startDashboardPolling } from './polling.js';
 import { topicOf } from './config-topics.js';
 import { closeRailOverlay, isRailIconMode, isRailOverlayOpen, isScopeInHeader, onRailModeChange, syncRailTabAttributes } from './rail-toggle.js';
+import { fitRailDrainReading } from './operations-fleet.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -524,10 +525,10 @@ function syncRailScrollCues() {
   syncHorizontalTabScrollCues();
 }
 
-// Show the same edge cue on the two dashboard tab strips that scroll
+// Show the same edge cue on the dashboard tab strips that scroll
 // horizontally on narrow screens.
 function syncHorizontalTabScrollCues() {
-  for (const strip of document.querySelectorAll("#agents-roles, .fc-tabs")) {
+  for (const strip of document.querySelectorAll("#agents-roles, .band-tabs")) {
     const canScroll = strip.scrollWidth > strip.clientWidth + 1;
     strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
     strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
@@ -995,6 +996,7 @@ export function syncDockNavigation() {
     $("tasks-main").classList.contains("dock-route") && $("side-dock").dataset.mode === "drain";
   tasks.setAttribute("aria-current", onTasks && !onDrain ? "page" : "false");
   drain.setAttribute("aria-current", onDrain ? "page" : "false");
+  fitRailDrainReading();
 }
 
 function syncPhoneMoreSelection() {
@@ -1263,11 +1265,11 @@ function initTabsImpl(ctx) {
     railLayout.observe(entry);
   }
   const horizontalTabCueChanges = new MutationObserver(syncHorizontalTabScrollCues);
-  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main")) {
+  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main, #analytics-metrics-main, #analytics-experiments-main, #fleet-body")) {
     horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
   }
   document.addEventListener("scroll", (event) => {
-    if (event.target?.matches?.("#agents-roles, .fc-tabs")) syncHorizontalTabScrollCues();
+    if (event.target?.matches?.("#agents-roles, .band-tabs")) syncHorizontalTabScrollCues();
   }, { capture: true, passive: true });
   window.addEventListener("resize", syncHorizontalTabScrollCues, { passive: true });
   syncHorizontalTabScrollCues();

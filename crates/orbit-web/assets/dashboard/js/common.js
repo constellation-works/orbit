@@ -1259,8 +1259,9 @@ export function setBadgeDescription(node, text) {
   else host.removeAttribute("aria-description");
 }
 
-// The phone bar has room for the figure. Keep its full wording in the
-// accessible name and on the labelled rail.
+// Keep the compact reading ready for the phone bar and the full wording in the
+// accessible name and on the labelled rail. Drain also reveals the full
+// wording in the phone bar whenever its slot has room.
 export function setRailCountText(node, full, compact) {
   node.replaceChildren(
     el("span", { class: "rail-count-full", text: full }),
@@ -1273,11 +1274,18 @@ export function setRailCountText(node, full, compact) {
 // stays in the DOM (visually hidden until shown), so a screen reader reads it
 // in place. The bubble spans the value column of the nearest positioned row;
 // a row sets `--hint-left` to its label width. `id` names the text, so a
-// control can point aria-describedby at it.
-export function infoHint(text, { id = null } = {}) {
+// control can point aria-describedby at it. `label` grants an explicit
+// accessible name (`role="note"` + `aria-label`) linked to `id` when set.
+export function infoHint(text, { id = null, label = null } = {}) {
   const note = el("span", { class: "info-hint-text", text });
   if (id) note.id = id;
-  const hint = el("span", { class: "info-hint" }, [note]);
+  const attrs = { class: "info-hint" };
+  if (label) {
+    attrs.role = "note";
+    attrs["aria-label"] = label;
+    if (id) attrs["aria-describedby"] = id;
+  }
+  const hint = el("span", attrs, [note]);
   hint.tabIndex = 0;
   return hint;
 }
@@ -1315,14 +1323,14 @@ function placePinnedInfoHint(hint) {
   hint.style.setProperty("--hint-tip-top", `${top}px`);
 }
 
-export function pinnedInfoHint(text, { trigger = null, preserveAction = false } = {}) {
+export function pinnedInfoHint(text, { trigger = null, preserveAction = false, id = null, label = null } = {}) {
   // STD-07 R41: a button trigger gets no bubble; the text is its accessible
   // description. Non-button triggers (links, truncated labels) keep theirs.
   if (trigger && (trigger.tagName === "BUTTON" || trigger.getAttribute?.("role") === "button")) {
     if (text && !trigger.getAttribute("aria-description")) trigger.setAttribute("aria-description", text);
     return trigger;
   }
-  const hint = trigger || infoHint(text);
+  const hint = trigger || infoHint(text, { id, label });
   if (trigger) hint.appendChild(el("span", { class: "info-hint-text", text }));
   hint.classList.add("pinned-hint-trigger");
   hint.classList.add("info-hint-pinned");

@@ -196,8 +196,8 @@ orbit auto-task add \
   --cron "0 9 * * 1" \
   --title "Audit outdated dependencies" \
   --body "Audit the lockfile and file follow-up tasks." \
-  --criterion "List outdated packages and their latest versions." \
-  --criterion "File follow-up tasks for known advisories." \
+  --acceptance-criteria "List outdated packages and their latest versions." \
+  --acceptance-criteria "File follow-up tasks for known advisories." \
   --tag maintenance
 ```
 

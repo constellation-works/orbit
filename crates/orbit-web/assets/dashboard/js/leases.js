@@ -7,9 +7,27 @@
 // [ORB-22808], so the rail hides this tab wherever `lease_enabled` is false.
 // Every node is built with `el()`.
 
-import { captureWorkspaceVisit, el, fetchJson, formatClock, formatDateTime, getWorkspaceRevision, isAggregateView, isPanelPoll, onWorkspaceChange, renderPanelPlaceholder, requestPanel, syncNodes } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatClock, formatDateTime, getWorkspaceRevision, isAggregateView, isPanelPoll, onWorkspaceChange, pinnedInfoHint, renderPanelPlaceholder, requestPanel, syncNodes } from './common.js';
 
 const $ = (id) => document.getElementById(id);
+
+const LEASES_EXPLAINER = "Active and queued path leases in this workspace, by path: who holds each path and who waits for it, oldest request first.";
+const LANDINGS_EXPLAINER = "Landed commits on a lease's base branch that changed paths the lease holds, newest first.";
+
+function ensureLeasesHints() {
+  const leasesTitle = $("leases-title");
+  if (leasesTitle && !document.getElementById("leases-explainer-hint")) {
+    const hint = pinnedInfoHint(LEASES_EXPLAINER, { id: "leases-explainer-text", label: "About leases" });
+    hint.id = "leases-explainer-hint";
+    leasesTitle.appendChild(hint);
+  }
+  const landingsTitle = $("lease-landings-title");
+  if (landingsTitle && !document.getElementById("lease-landings-explainer-hint")) {
+    const hint = pinnedInfoHint(LANDINGS_EXPLAINER, { id: "lease-landings-explainer-text", label: "About recent landings" });
+    hint.id = "lease-landings-explainer-hint";
+    landingsTitle.appendChild(hint);
+  }
+}
 
 // Notices come oldest first after a cursor and are never pruned, so the view
 // keeps its own cursor per workspace visit and reads forward from it. A first
@@ -72,6 +90,7 @@ async function readLeaseRoute(revision, read) {
 }
 
 export async function fetchAndRenderLeases() {
+  ensureLeasesHints();
   if (isAggregateView()) {
     renderPanelPlaceholder("leases-body");
     $("leases-count").textContent = "—";
@@ -92,6 +111,7 @@ export async function fetchAndRenderLeases() {
 }
 
 export async function fetchAndRenderLeaseLandings() {
+  ensureLeasesHints();
   if (isAggregateView()) {
     renderPanelPlaceholder("lease-landings-body");
     $("lease-landings-count").textContent = "—";

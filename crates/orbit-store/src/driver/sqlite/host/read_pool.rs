@@ -380,78 +380,50 @@ impl Drop for ReadGuard<'_> {
     }
 }
 
+/// Seams for the sibling test module `host/tests/read_pool.rs`. Only test
+/// builds compile this module. It forwards to the pool's private accounting,
+/// which stays private to `read_pool` in production.
 #[cfg(test)]
-mod tests {
+pub(crate) mod probe {
     use super::*;
 
-    /// A wait that has already expired when the checkout starts.
-    const NO_WAIT: Duration = Duration::ZERO;
+    // Test-only views of the pool bounds, so the sibling test asserts against
+    // the production values without widening them.
+    pub(crate) const MAX_IDLE_READERS: usize = super::MAX_IDLE_READERS;
 
-    /// A wait short enough for a test to sit through.
-    const SHORT_WAIT: Duration = Duration::from_millis(50);
+    pub(crate) const MAX_OPEN_READERS: usize = super::MAX_OPEN_READERS;
 
-    fn open_count(pool: &ReadPool) -> usize {
+    pub(crate) const READER_CEILING: usize = super::READER_CEILING;
+
+    pub(crate) fn new_pool(path: PathBuf) -> ReadPool {
+        ReadPool::new(path)
+    }
+
+    pub(crate) fn open_count(pool: &ReadPool) -> usize {
         pool.lock_readers().open
     }
 
-    fn check_out(pool: &ReadPool, count: usize) -> Vec<(u64, Connection)> {
-        (0..count)
-            .map(|_| {
-                pool.checkout_within(NO_WAIT, SHORT_WAIT)
-                    .expect("check out")
-            })
-            .collect()
+    pub(crate) fn checkout_within(
+        pool: &ReadPool,
+        checkout_wait: Duration,
+        ceiling_wait: Duration,
+    ) -> Result<(u64, Connection), OrbitError> {
+        pool.checkout_within(checkout_wait, ceiling_wait)
     }
 
-    /// A reader chosen for closing keeps its slot until the close completes,
-    /// so a checkout whose wait expires in between cannot open a 33rd live
-    /// connection. The soft wait, the busy refusal and the recovery once the
-    /// reader closes all still hold.
-    #[test]
-    fn a_retiring_reader_still_counts_against_the_ceiling() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("pool.db");
-        Connection::open(&path).expect("create the database");
-        let pool = ReadPool::new(path);
+    pub(crate) fn shelve(pool: &ReadPool, generation: u64, conn: Connection) -> Option<Connection> {
+        pool.shelve(generation, conn)
+    }
 
-        // The soft wait holds a checkout back until it expires.
-        let mut held = check_out(&pool, MAX_OPEN_READERS);
-        let started = Instant::now();
-        held.push(
-            pool.checkout_within(SHORT_WAIT, Duration::from_secs(5))
-                .expect("past the bound"),
-        );
-        assert!(started.elapsed() >= SHORT_WAIT);
-        held.extend(check_out(&pool, READER_CEILING - held.len()));
-        assert_eq!(open_count(&pool), READER_CEILING);
+    pub(crate) fn checkin(pool: &ReadPool, generation: u64, conn: Connection) {
+        pool.checkin(generation, conn);
+    }
 
-        // The check-in has chosen to close its reader but has not closed it.
-        let (generation, conn) = held.pop().expect("a reader");
-        let retired = pool
-            .shelve(generation, conn)
-            .expect("over the bound, so it closes");
-        let refused = pool.checkout_within(NO_WAIT, SHORT_WAIT);
-        assert!(matches!(refused, Err(OrbitError::StorageLockBusy { .. })));
-        assert_eq!(open_count(&pool), READER_CEILING);
+    pub(crate) fn retire_idle(pool: &ReadPool) -> Vec<Connection> {
+        pool.retire_idle()
+    }
 
-        // Closing it frees its slot.
-        pool.close_retired(vec![retired]);
-        assert_eq!(open_count(&pool), READER_CEILING - 1);
-        // Idle readers being cleared hold their slots the same way.
-        while open_count(&pool) > MAX_OPEN_READERS {
-            let (generation, conn) = held.pop().expect("a reader");
-            pool.checkin(generation, conn);
-        }
-        for (generation, conn) in held.drain(..MAX_IDLE_READERS) {
-            assert!(pool.shelve(generation, conn).is_none());
-        }
-        let cleared = pool.retire_idle();
-        assert_eq!(cleared.len(), MAX_IDLE_READERS);
-        assert_eq!(open_count(&pool), MAX_OPEN_READERS);
-        pool.close_retired(cleared);
-        assert_eq!(open_count(&pool), MAX_OPEN_READERS - MAX_IDLE_READERS);
-
-        // A freed slot is usable again.
-        pool.checkout_within(NO_WAIT, SHORT_WAIT).expect("recovers");
+    pub(crate) fn close_retired(pool: &ReadPool, retired: Vec<Connection>) {
+        pool.close_retired(retired);
     }
 }

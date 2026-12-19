@@ -169,7 +169,10 @@ request path and body. A replica board stays as it is.
    host filter beside the workspace filter.
 2. The run-detail route carries the executing host, so a link to a follower's run resolves
    through the forward without changing the scope.
-3. The rail's drain reading counts live windows across the scope (`2 live`), on every view.
+3. The rail's drain reading counts live windows across the scope (`2 live`),
+   on every view except Observe › Fleet, where the reading is suppressed
+   while the Fleet pane is active (the Drain link and its accessible name,
+   for example `Drain: 2 workspaces live` under All workspaces, remain).
 
 ## 6. Hosts page
 

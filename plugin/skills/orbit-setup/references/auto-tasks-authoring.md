@@ -35,8 +35,8 @@ orbit auto-task add \
   --cron "0 9 * * 1" \
   --title "Audit dependencies" \
   --body "<the instruction the executing agent receives>" \
-  --criterion "Every outdated dependency is either upgraded or has a filed exception" \
-  --criterion "The audit command and its output are recorded in the execution summary" \
+  --acceptance-criteria "Every outdated dependency is either upgraded or has a filed exception" \
+  --acceptance-criteria "The audit command and its output are recorded in the execution summary" \
   --type chore \
   --tag dependency-audit \
   --required-tools github.run.list \
@@ -52,8 +52,8 @@ per-user checkout state, so no PR reviews it; read it back with
 |---|---|
 | `--name` | Unique in the workspace; lowercase alphanumeric plus `-`/`_`. |
 | `--cron` / `--every-minutes` / `--deliveries-landed` | Mutually exclusive; `add` requires exactly one. Cron is 5-field, host-local time. `--deliveries-landed` takes the delivery-trigger JSON. |
-| `--title` / `--body` | The minted task's title and description. |
-| `--criterion` | Repeatable; every minted task's acceptance criteria. Write them as observably as for a hand-authored task. |
+| `--title` / `--body` | The minted task's title and description. `--description` is this definition's own description, not the minted tasks'. |
+| `--acceptance-criteria` | Repeatable; every minted task's acceptance criteria. Write them as observably as for a hand-authored task. `--criterion` is an accepted alias. |
 | `--type` | `feature`, `bug`, `refactor`, `chore`. Defaults to `chore`. |
 | `--tag` | Repeatable; set it, since tags find the minted tasks later. A provenance tag is added automatically. |
 | `--required-tools` | Repeatable exact canonical tool name; alias `--required-tool`. Scheduled fires and manual `mint` copy the normalized list onto each task. |

@@ -77,5 +77,17 @@ pub fn existing_glob_matches(rules: &[String]) -> Result<BTreeSet<PathBuf>, Orbi
     expand_rules(rules)
 }
 
+/// Every existing path that each `(directory, tail)` rule matches: the
+/// directory is walked as a path and only the tail, which starts with `/`,
+/// is matched as a glob against each path below it. The plugin backend's
+/// boundary uses it for a wildcard read exclusion whose directory it has
+/// already resolved physically, so the resolved name is never reread as
+/// glob syntax and keeps every byte.
+pub(crate) fn existing_glob_matches_beneath(
+    rules: &[(PathBuf, String)],
+) -> Result<BTreeSet<PathBuf>, OrbitError> {
+    rules::expand_beneath(rules)
+}
+
 #[cfg(test)]
 mod tests;

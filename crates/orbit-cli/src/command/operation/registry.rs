@@ -35,28 +35,6 @@ impl Commands {
                 None,
                 core_dispatch!(Act),
             ),
-            Commands::Consensus(command) => {
-                use crate::command::consensus_policy::ConsensusSubcommand;
-                let (runtime_need, target_type, target) = match &command.command {
-                    ConsensusSubcommand::Lead { seat } => {
-                        (RuntimeNeed::Required, "resident_seat", Some(seat.as_str()))
-                    }
-                    ConsensusSubcommand::Show
-                    | ConsensusSubcommand::Explain(_)
-                    | ConsensusSubcommand::Stats => (RuntimeNeed::ReadOnly, "config", None),
-                };
-                CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
-                        "consensus",
-                        Some(command.command.name()),
-                        Some(target_type),
-                        target,
-                    )),
-                    None,
-                    core_dispatch!(Consensus),
-                )
-            }
             Commands::Init(_) => CommandOperation::new(
                 RuntimeNeed::Forbidden,
                 Some(admin_meta("init", None, Some("config"), None)),

@@ -266,22 +266,20 @@
 .detail-tabs {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
   /* Not positioned and no z-index: the strip paints in normal flow beneath the
      sticky pane head, the sticky action footer and expanded comment heads. Only
      the open More menu is positioned, and it sits above them (see below). */
   margin: 0 calc(-1 * var(--space-20));
-  /* The 1px bottom padding is the band's edge: it is drawn here, inside the
-     strip, so the active tab can overlap it. */
-  padding: 0 var(--space-12) 1px;
+  padding: 0 var(--space-12);
   background: linear-gradient(var(--border), var(--border)) bottom / 100% 1px no-repeat;
 }
 .detail-tablist {
   display: flex;
   align-items: flex-end;
   flex: 1 1 auto;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
 }
 .detail-tablist[role="tablist"] { overflow: visible; }
@@ -324,64 +322,35 @@
 .detail-tabs-more {
   flex: none;
   min-height: 40px;
-  margin-bottom: -1px;
+  margin: 0;
   padding: 0 var(--space-8);
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--fg-mute);
-  font: inherit;
+  font-family: var(--font-sans);
   font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
 }
 .detail-tabs-more:hover { color: var(--fg); }
 .detail-tabs-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.detail-tabs-more[aria-expanded="true"] { background: var(--bg-elev); border-color: var(--border); color: var(--fg-strong); }
+.detail-tabs-more[aria-expanded="true"] { border-bottom-color: var(--accent); color: var(--fg-strong); }
 .detail-tabs-more[hidden] { display: none; }
-.detail-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  flex: none;
-  min-height: 40px;
-  margin-bottom: -1px;
-  padding: 0 var(--space-10);
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: transparent;
-  color: var(--fg-mute);
-  font: inherit;
-  font-size: var(--text-md);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.detail-tab:hover { color: var(--fg); }
-/* The raised tab takes the content colour and its bottom edge is open, so it
-   joins the content below with no seam. */
-.detail-tab.active {
-  background: var(--bg-elev);
-  border-color: var(--border);
-  border-bottom: 0;
-  box-shadow: inset 0 2px 0 var(--accent);
-  color: var(--fg-strong);
-  font-weight: 500;
-}
-.detail-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Narrow panes tighten the pane gutters, the tab gaps and the More button's
    padding, so more labels fit before tabs move into the More menu. */
 @container task-pane (max-width: 440px) {
   .task-detail-pane .row-detail { padding: var(--space-16); }
   .task-detail-pane .detail-band { margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) 0; padding: var(--space-16) var(--space-16) 0; }
-  .detail-tabs { gap: var(--space-2); margin: var(--space-2) calc(-1 * var(--space-16)) 0; padding: 0 var(--space-8) 1px; }
+  .detail-tabs { gap: var(--space-2); margin: var(--space-2) calc(-1 * var(--space-16)) 0; padding: 0 var(--space-8); }
   .detail-tablist { gap: var(--space-2); }
   .detail-tab { gap: var(--space-4); }
   .detail-tabs-more { padding-inline: var(--space-6); }
   .why-stuck-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 }
-.detail-tab-count { color: var(--fg-mute); font-size: var(--text-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
 .detail-tab-count:empty { display: none; }
 .detail-tabpanel { min-width: 0; }
 .detail-tabpanel[hidden] { display: none; }

@@ -377,12 +377,6 @@ function placeTaskFilterBar() {
 
   const compact = required > filter.getBoundingClientRect().width;
   filter.toggleAttribute("data-compact", compact);
-  // Only the primary row hides its labels (tasks.css), so only its chips need
-  // the title that names them; More's chips keep visible labels.
-  for (const chip of primary.querySelectorAll(".chip[data-status]")) {
-    if (compact) chip.title = chip.querySelector(".chip-label").textContent;
-    else chip.removeAttribute("title");
-  }
 }
 
 function wrappedFilterRows(widths, gap, room) {

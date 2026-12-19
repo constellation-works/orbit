@@ -588,10 +588,9 @@
       </main>
       <main id="analytics-codebase-main" style="grid-template-columns: minmax(0, 1fr); display: none;">
         <section class="panel" id="codebase-panel">
-          <header><span>Codebase</span></header>
+          <header><span id="codebase-title">Codebase</span></header>
           <div class="codebase-head" id="codebase-controls">
             <div class="codebase-intro">
-              <p class="codebase-purpose" id="codebase-purpose">Paths that are costly for agents to change. Rates are over tasks that declared the path, which is not always the landed diff.</p>
               <span class="codebase-meta" id="codebase-meta"></span>
             </div>
             <nav class="codebase-views" id="codebase-views" aria-label="Codebase views">
@@ -633,7 +632,7 @@
       <main id="analytics-resources-main" style="grid-template-columns: 1fr; display: none;">
         <section class="panel" id="resources-panel">
           <header>
-            <span>Resource profiles</span>
+            <span id="resources-title">Resource profiles</span>
             <span class="count" id="resources-count">-</span>
           </header>
           <div class="body resources-body" id="resources-body" tabindex="0" role="region" aria-label="Resource profiles"></div>
@@ -966,12 +965,9 @@
       <main class="leases-layout">
         <section class="panel" id="leases-panel">
           <header>
-            <span>Leases</span>
+            <span id="leases-title">Leases</span>
             <span class="count" id="leases-count">-</span>
           </header>
-          <p class="leases-explainer">
-            Active and queued path leases in this workspace, by path: who holds each path and who waits for it, oldest request first.
-          </p>
           <div class="body" id="leases-body">
             <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
               <div class="skeleton skeleton-row"></div>
@@ -981,12 +977,9 @@
         </section>
         <section class="panel" id="lease-landings-panel">
           <header>
-            <span>Recent landings</span>
+            <span id="lease-landings-title">Recent landings</span>
             <span class="count" id="lease-landings-count">-</span>
           </header>
-          <p class="leases-explainer">
-            Landed commits on a lease's base branch that changed paths the lease holds, newest first.
-          </p>
           <div class="body" id="lease-landings-body">
             <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
               <div class="skeleton skeleton-row"></div>
@@ -1005,13 +998,9 @@
       <main class="plugins-layout" id="plugins-installed-main">
         <section class="panel" id="plugins-panel">
           <header>
-            <span>Plugins</span>
+            <span id="plugins-title">Plugins</span>
             <span class="count" id="plugins-count">-</span>
           </header>
-          <p class="plugins-explainer">
-            Installed on this machine, with the panels and pages each plugin's manifest declares.
-            Operator sessions can enable or disable a plugin for this host or workspace. Installing, upgrading and editing grants stay on the CLI (<span class="mono">orbit plugin</span>).
-          </p>
           <div class="body" id="plugins-body">
             <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
               <div class="skeleton skeleton-row"></div>

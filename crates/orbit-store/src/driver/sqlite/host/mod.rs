@@ -8,3 +8,6 @@ pub mod schema;
 
 /// File name of the host-global SQLite database inside Orbit's global root.
 pub const FILE_NAME: &str = "orbit.db";
+
+#[cfg(test)]
+mod tests;

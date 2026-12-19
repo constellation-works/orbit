@@ -8,7 +8,7 @@ Arguments:
 
 Options:
       --description <DESCRIPTION>
-          New description
+          New description of this definition, not of its minted tasks (those take `--body`)
 
       --cron <CRON>
           New 5-field cron expression (mutually exclusive with `--every-minutes`)
@@ -32,10 +32,10 @@ Options:
           New task title
 
       --body <BODY>
-          New task body
+          New description of each minted task (this definition's own is `--description`)
 
-      --criterion <CRITERIA>
-          Replace acceptance criteria. Repeat for multiple
+      --acceptance-criteria <ACCEPTANCE_CRITERIA>
+          Replace the acceptance criteria of each minted task. Repeat for multiple
 
       --type <TASK_TYPE>
           New task type

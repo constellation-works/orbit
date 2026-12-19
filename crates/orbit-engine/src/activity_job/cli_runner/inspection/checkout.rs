@@ -12,10 +12,10 @@
 //! standalone repositories: no shared index, alternates, registered worktree,
 //! branch, or global worktree-prune operation is involved.
 //!
-//! A bad pin, profile, slot owner, missing commit, or a checkout that changed
-//! during the read-only run is a permanent CLI failure: repeating the provider
-//! call fails the same way. A leased-out pool and git or filesystem IO stay
-//! retryable.
+//! A bad pin, profile, slot owner, missing commit, incomplete ancestry, or a
+//! checkout that changed during the read-only run is a permanent CLI failure:
+//! repeating the provider call fails the same way. A leased-out pool and git
+//! or filesystem IO stay retryable.
 
 use orbit_common::fs::git::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput,
@@ -176,11 +176,14 @@ impl SourceInspection {
             // Fetch this revision with its full ancestry into a private object
             // set: the task-pilot contract inspects history from this checkout
             // (merge-base, log, show at an older commit), so the slot needs
-            // more than the pinned commit itself. The fetch still copies
-            // objects into this repository's own store rather than linking
-            // alternates, so sandboxed Git stays independent from the primary
-            // object database. The copy is bulk work, so it runs under its
-            // own deadline rather than the local one.
+            // more than the pinned commit itself. A zero exit is not proof
+            // that ancestry arrived. Git can reject a shallow root, exit 0,
+            // and still leave a tip whose parents cannot be read; the check
+            // after detach refuses that checkout before the provider starts.
+            // The fetch still copies objects into this repository's own store
+            // rather than linking alternates, so sandboxed Git stays
+            // independent from the primary object database. The copy is bulk
+            // work, so it runs under its own deadline rather than the local one.
             fetch_within(
                 process_env,
                 &inspection.root,
@@ -201,6 +204,10 @@ impl SourceInspection {
                 GIT_CHECKOUT_TIMEOUT,
                 &["checkout", "--quiet", "--detach", revision],
             )?;
+            // Refuse before the slot is handed to the provider. `verify` only
+            // checks the pin and a clean tree, both of which succeed when the
+            // fetch accepted a shallow root and left its parent unreadable.
+            ensure_readable_ancestry(process_env, &inspection.root, revision)?;
             inspection.verify(process_env)?;
             return Ok(inspection);
         }
@@ -472,6 +479,129 @@ fn check_git_output(output: GitCommandOutput, args: &[&str]) -> Result<String, D
     Ok(output.stdout)
 }
 
+/// Confirm `revision`'s commit history can be walked.
+///
+/// The fetch above exits 0 when Git rejects a shallow root, and the tip can
+/// still be detached with a clean status. History commands (`log`, `show`,
+/// `merge-base`) then fail because a parent object is absent and the checkout
+/// is not marked shallow. A shallow checkout is the same gap: traversal stops
+/// at the boundary instead of reaching the root. Either case is permanent. The
+/// source does not contain the objects, so repeating the provider call fails
+/// the same way. Other Git failures stay retryable.
+fn ensure_readable_ancestry(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    revision: &str,
+) -> Result<(), DispatchError> {
+    let shallow = git(process_env, root, &["rev-parse", "--is-shallow-repository"])?;
+    if shallow.trim() == "true" {
+        return Err(permanent(format!(
+            "pinned revision {revision} is missing history (the inspection checkout is shallow, so traversal stops before the root). Retry from a complete source that contains the full history of {revision}"
+        )));
+    }
+    // `log` is the admitted walk. `rev-list --quiet` would say the same thing
+    // and print nothing, but that subcommand is not admitted. An empty format
+    // still reads every parent, which is what fails when a shallow root was
+    // rejected, and it writes only a newline per commit.
+    let output = git_output(
+        process_env,
+        root,
+        GIT_LOCAL_TIMEOUT,
+        &["log", "-s", "--pretty=format:", revision],
+    )?;
+    if output.success {
+        return Ok(());
+    }
+    if incomplete_history(&output) {
+        return Err(permanent(ancestry_refusal(revision, &output.stderr)));
+    }
+    Err(retryable(format!(
+        "git log -s --pretty=format: {revision}: {}",
+        output.stderr.trim()
+    )))
+}
+
+/// `log` exits non-zero with one of these lines when a parent object is
+/// absent. Repository-level, permission, IO and lock failures use other wording
+/// and stay retryable, and so does a Git that a signal ended (`code` is `None`)
+/// before it could answer.
+fn incomplete_history(output: &GitCommandOutput) -> bool {
+    if output.success || output.code.is_none() {
+        return false;
+    }
+    let stderr = output.stderr.to_ascii_lowercase();
+    if is_repository_or_io_failure(&stderr) {
+        return false;
+    }
+    stderr.contains("could not read")
+        || stderr.contains("failed to traverse parents")
+        || stderr.contains("bad object")
+}
+
+/// Whether lowercased `stderr` reports a repository, permission, IO, access or
+/// lock failure. Git prints one of these instead of answering a question about
+/// an object, so it never proves an object is absent.
+fn is_repository_or_io_failure(stderr: &str) -> bool {
+    stderr.contains("not a git repository")
+        || stderr.contains("permission denied")
+        || stderr.contains("resource temporarily unavailable")
+        || stderr.contains("input/output error")
+        || stderr.contains("unable to access")
+        || stderr.contains(".lock")
+}
+
+fn ancestry_refusal(revision: &str, stderr: &str) -> String {
+    let detail = if let Some(missing) = missing_history_id(stderr) {
+        format!("{missing} could not be read while traversing its parents")
+    } else {
+        bounded_git_detail(stderr)
+    };
+    format!(
+        "pinned revision {revision} is missing history ({detail}). Retry from a complete source that contains the full history of {revision}"
+    )
+}
+
+/// The object Git named in `Could not read <id>` or `bad object <id>`.
+fn missing_history_id(stderr: &str) -> Option<&str> {
+    for line in stderr.lines() {
+        let Some(rest) = history_id_rest(line) else {
+            continue;
+        };
+        let Some(token) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let id = token.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
+        if matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn history_id_rest(line: &str) -> Option<&str> {
+    let lower = line.to_ascii_lowercase();
+    if let Some(index) = lower.find("could not read ") {
+        return Some(&line[index + "could not read ".len()..]);
+    }
+    lower
+        .find("bad object ")
+        .map(|index| &line[index + "bad object ".len()..])
+}
+
+fn bounded_git_detail(stderr: &str) -> String {
+    let trimmed = stderr.trim().replace('\n', "; ");
+    let trimmed = trimmed.trim();
+    if trimmed.is_empty() {
+        return "its parents could not be read".to_string();
+    }
+    if trimmed.chars().count() <= 240 {
+        return trimmed.to_string();
+    }
+    let mut bounded: String = trimmed.chars().take(240).collect();
+    bounded.push_str("...");
+    bounded
+}
+
 /// Confirm `revision` names a commit. A name that does not resolve is
 /// permanent. Opening the repository or reading its objects can fail
 /// transiently, and those errors stay retryable.
@@ -517,13 +647,7 @@ fn missing_commit(output: &GitCommandOutput) -> bool {
         return true;
     }
     let stderr = stderr.to_ascii_lowercase();
-    if stderr.contains("not a git repository")
-        || stderr.contains("permission denied")
-        || stderr.contains("resource temporarily unavailable")
-        || stderr.contains("input/output error")
-        || stderr.contains("unable to access")
-        || stderr.contains(".lock")
-    {
+    if is_repository_or_io_failure(&stderr) {
         return false;
     }
     stderr.contains("expected commit type") || stderr.contains("not a valid object name")

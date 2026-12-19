@@ -1,4 +1,4 @@
-import { el, getHost, getServingHost } from './common.js';
+import { el, getHost, getServingHost, setRailCountText } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
 import { $, operationsState, selectedWorkspace } from './operations-shared.js';
 
@@ -25,13 +25,62 @@ export function loadFleetSnapshot({ refreshWhenStale, onPartial = null, settleMs
 
 const LIVE_DRAIN_PHASES = ["draining", "pulling", "winding_down"];
 
+// `figure` is the compact fallback for the phone bar when the full held
+// reading does not fit inside the Drain slot; `· held` stays on the rail and
+// in the accessible name and tooltip.
 function railDrainWords({ phase, used, ceiling, held, liveCount }) {
-  if (liveCount) return { text: `${liveCount} live`, spoken: `${liveCount} ${liveCount === 1 ? "workspace" : "workspaces"} live` };
+  if (liveCount) {
+    const figure = `${liveCount} live`;
+    return { text: figure, figure, spoken: `${liveCount} ${liveCount === 1 ? "workspace" : "workspaces"} live` };
+  }
   const slots = used != null && ceiling > 0 ? { text: `${used}/${ceiling}`, spoken: `${used} of ${ceiling} slots in use` } : { text: "live", spoken: "" };
   const words = phase === "pulling" ? { text: "pull", spoken: "pull drain" }
     : phase === "winding_down" ? { text: "winding down", spoken: "winding down" }
     : { text: slots.text, spoken: ["draining", slots.spoken].filter(Boolean).join(", ") };
-  return held ? { text: `${words.text} · held`, spoken: `${words.spoken}, new tasks held` } : words;
+  if (!held) return { ...words, figure: words.text };
+  return { text: `${words.text} · held`, figure: words.text, spoken: `${words.spoken}, new tasks held` };
+}
+
+let railDrainFitWired = false;
+
+function wireRailDrainFit() {
+  if (railDrainFitWired) return;
+  const bar = $("phone-nav");
+  if (!bar) return;
+  railDrainFitWired = true;
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(fitRailDrainReading).observe(bar);
+  }
+  document.fonts?.ready.then(fitRailDrainReading);
+}
+
+// Keep the full held reading in the phone bar wherever its slot has room
+// without clipping or shrinking the label (STD-07 R39).
+export function fitRailDrainReading() {
+  wireRailDrainFit();
+  const state = $("rail-drain-state");
+  const link = $("rail-drain");
+  if (!state || !link || state.hidden || !link.closest(".phone-nav")) {
+    state?.classList.remove("rail-drain-full");
+    return;
+  }
+  const full = state.querySelector(".rail-count-full");
+  const compact = state.querySelector(".rail-count-compact");
+  if (!full || !compact || full.textContent === compact.textContent || !link.clientWidth || !state.getClientRects().length) {
+    state.classList.remove("rail-drain-full");
+    return;
+  }
+  state.classList.add("rail-drain-full");
+  const style = getComputedStyle(link);
+  const room = link.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+  const gap = parseFloat(style.columnGap) || 0;
+  const label = link.querySelector(".rail-label");
+  const needed = (label ? label.scrollWidth : 0) + (label ? gap : 0) + state.scrollWidth;
+  const fits = needed <= room + 0.5
+    && state.scrollWidth <= state.clientWidth + 0.5
+    && (!label || label.scrollWidth <= label.clientWidth + 0.5)
+    && link.scrollWidth <= link.clientWidth + 0.5;
+  if (!fits) state.classList.remove("rail-drain-full");
 }
 
 // The rail's Drain item says whether a drain runs, in dot and words, from any
@@ -44,17 +93,20 @@ export function paintRailDrainReading({ phase = "idle", used = null, ceiling = n
   state.hidden = !live;
   state.classList.toggle("held", live && held);
   if (!live) {
+    state.classList.remove("rail-drain-full");
     state.replaceChildren();
     delete state.dataset.drainState;
     link.setAttribute("aria-label", "Drain");
     link.removeAttribute("title");
     return;
   }
-  const { text, spoken } = railDrainWords({ phase, used, ceiling, held, liveCount });
+  const { text, figure, spoken } = railDrainWords({ phase, used, ceiling, held, liveCount });
   state.dataset.drainState = liveCount ? "draining" : phase;
-  state.replaceChildren(el("span", { class: "drain-dot", "aria-hidden": "true" }), text);
+  setRailCountText(state, text, figure);
+  state.prepend(el("span", { class: "drain-dot", "aria-hidden": "true" }));
   link.setAttribute("aria-label", `Drain: ${spoken}`);
   link.title = `Drain: ${spoken}`;
+  fitRailDrainReading();
 }
 
 function railDrainReadingFromFleet(payload) {

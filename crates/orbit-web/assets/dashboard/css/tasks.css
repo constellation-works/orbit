@@ -89,32 +89,12 @@ main.tasks-layout > .controls {
   max-width: 100%;
 }
 .task-filter-primary > .chip { flex: none; max-width: none; }
-/* Only the primary row compacts. Statuses opened from More sit on their own
-   row below it, so they keep their labels and counts. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-label { display: none; }
-#task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: 0 1 auto; }
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-count {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* An unselected or still-loading status has no count from the server. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-count:empty::before { content: "–"; }
-/* Native titles handle hover. Keyboard focus and touch press also reveal
-   the full name, within the width of the filter bar. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status]:is(:focus-visible, :active)::after {
-  content: attr(title);
-  position: absolute;
-  inset: 100% auto auto 0;
-  z-index: 2;
-  margin-top: var(--space-4);
-  padding: var(--space-6) var(--space-8);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  color: var(--fg);
-  pointer-events: none;
-}
+/* Only the primary row compacts. It keeps every label and count visible and
+   wraps instead: a status must never read by colour alone (WCAG 1.4.1), so
+   chips never shrink and clip their names. Statuses opened from More sit on
+   their own row below it and already keep their labels. */
+#task-filter[data-compact] .task-filter-primary { flex-wrap: wrap; }
+#task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: none; }
 
 @media (max-width: 760px) {
   main.tasks-layout { padding: var(--space-8); }

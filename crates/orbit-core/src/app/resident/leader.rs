@@ -94,6 +94,15 @@ mod test_support {
             let _ = signal.send(());
         }
     }
+
+    /// Name `seat` the leader for the operator during an integration test.
+    pub fn name_consensus_leader_for_test(
+        rt: &crate::runtime::Run,
+        seat: &str,
+    ) -> Result<orbit_store::ConsensusLease, orbit_common::OrbitError> {
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
+        super::ConsensusLeader(rt).name(seat, &actor)
+    }
 }
 
 use chrono::{DateTime, Duration, Utc};
@@ -102,6 +111,7 @@ use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_store::ConsensusLease;
 use orbit_types::workflow::ResidentMandate;
 
+#[cfg(feature = "test-support")]
 use super::seat::{ConfiguredSeat, SeatMandateEntry};
 use super::{ResidentMandateState, ResidentSeats};
 use crate::runtime::Run;
@@ -110,8 +120,8 @@ use crate::runtime::Run;
 pub(in crate::app::resident) use test_support::notify_election_open_arrival;
 #[cfg(feature = "test-support")]
 pub use test_support::{
-    with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
-    with_operator_naming_withdrawal_checkpoint,
+    name_consensus_leader_for_test, with_election_open_arrival_signal,
+    with_operator_naming_preflight_checkpoint, with_operator_naming_withdrawal_checkpoint,
 };
 
 const LEASE_GRACE_MINUTES: i64 = 5;
@@ -198,6 +208,7 @@ impl ConsensusLeader<'_> {
     /// elections and commit the lease. A shift stopped, paused, taken over
     /// or past its deadline before the locks refuses with every election
     /// and the lease as they were.
+    #[cfg(feature = "test-support")]
     pub(crate) fn name(&self, seat: &str, actor: &str) -> Result<ConsensusLease, OrbitError> {
         self.with_naming(|| {
             let (rt, seat, live) = self.nameable(seat, Utc::now())?;
@@ -320,6 +331,7 @@ impl ConsensusLeader<'_> {
     }
 
     /// Resolve the seat an operator names and its live shift.
+    #[cfg(feature = "test-support")]
     fn nameable(
         &self,
         seat: &str,
@@ -448,8 +460,10 @@ impl ConsensusLeader<'_> {
 
 /// Task write locks taken together: in ascending task-id order, the order a
 /// ballot takes its two task locks in, and before the term lock.
+#[cfg(feature = "test-support")]
 struct TaskLocks<'a>(Vec<(&'a Run, &'a str)>);
 
+#[cfg(feature = "test-support")]
 impl TaskLocks<'_> {
     /// Run `op` holding every lock from index `from` on, outermost first.
     fn hold<T>(

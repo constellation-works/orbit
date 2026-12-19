@@ -156,8 +156,8 @@ pub use guard::with_resident_action_close_failure;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use leader::{
-    with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
-    with_operator_naming_withdrawal_checkpoint,
+    name_consensus_leader_for_test, with_election_open_arrival_signal,
+    with_operator_naming_preflight_checkpoint, with_operator_naming_withdrawal_checkpoint,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -165,6 +165,9 @@ pub use metric::resident_metrics;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use read::{list_resident_mandate_cards, show_resident_mandate};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use reader::consensus_reader_stats_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use seat::{

@@ -23,17 +23,28 @@ Changed wake items, open requests, deadlines, a mandate reopened after a
 handoff, a sweep due alone and other wake reasons still run a cycle.
 
 The **floor** is the shortest gap between two cycles, however much changes; it
-bounds cost when the resident has something to react to. Between them, each
-checkpoint's `next_wake.not_before` picks the next cycle time when nothing wakes
-it sooner.
+bounds cost when the resident has something to react to. A planned wake can
+pick the next cycle time when nothing wakes it sooner, but only a non-
+`incomplete` checkpoint belonging to the latest started cycle supplies that
+plan. Its `next_wake.not_before` is clamped between the floor and the heartbeat
+measured from that cycle's start.
 
-A resident wakes early only on a change it acts on (or on a sweep, below): any
-change to a task in `watch`, or a state change (blocked, review, review
-decision, done, rejected, a settled decision request) of a task its cycles
-acted on; a warn, incident or maintenance notice opening or clearing (every
-`resident:`-keyed notice, any resident's status line or warn, and notices
-authored by the assignment excluded); an answer, comment or mandate or
-authority change on the assignment.
+If the latest started cycle has no usable checkpoint of its own, including a
+missing or superseded checkpoint or one with an `incomplete` outcome, its
+heartbeat is the planned check; a plan from an earlier cycle no longer applies.
+
+Only a usable `next_wake` from the latest cycle is an independent planned-wake
+reason, and only when its time, clamped between the floor and heartbeat, is
+strictly earlier than heartbeat. The cadence floor and live-cycle guard still
+apply. Other wake reasons remain independent and can still wake the resident
+sooner.
+
+Change-driven early wakes include any change to a task in `watch`, or a state
+change (blocked, review, review decision, done, rejected, a settled decision
+request) of a task its cycles acted on; a warn, incident or maintenance notice
+opening or clearing (every `resident:`-keyed notice, any resident's status line
+or warn, and notices authored by the assignment excluded); an answer, comment
+or mandate or authority change on the assignment.
 
 Edits, run retries and moves between active states do not wake it.
 
@@ -85,10 +96,9 @@ on a quiet mandate, set `sweep_minutes`, for example `sweep_minutes: 360`; a
 sweep due without the heartbeat starts a model cycle, while a sweep due with
 the heartbeat can still take the unchanged skip above. Leave it out otherwise.
 
-A cycle that ended `incomplete` has its planned next wake ignored, so the
-heartbeat is its planned check. Ignoring that planned wake does not suppress the
-other wake reasons: a change, a sweep, a deadline or a control action still
-wakes the resident, subject to the floor and no live cycle.
+When an incomplete cycle falls back to its heartbeat, other wake reasons still
+apply: a change, a sweep, a deadline or a control action can wake the resident
+sooner, subject to the floor and no live cycle.
 
 Leave `floor_minutes` out: it defaults to the heartbeat. Set a lower floor
 only when the operator asks for faster reaction ("react within 5 minutes");

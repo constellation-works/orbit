@@ -17,7 +17,7 @@
 import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
-import { renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
+import { keySegments, renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -621,11 +621,14 @@ const CREW_PAGE = 6;
 let crewQuery = "";
 let crewLimit = CREW_PAGE;
 const crewExpanded = new Set();
+// Crews whose "Used by" list past the visible three is open (see crewUsage).
+const crewUsageExpanded = new Set();
 
 function resetCrewList() {
   crewQuery = "";
   crewLimit = CREW_PAGE;
   crewExpanded.clear();
+  crewUsageExpanded.clear();
 }
 
 /// Every whitespace-separated term of the query must appear in the crew's
@@ -744,6 +747,54 @@ function addCrewButton() {
   return button;
 }
 
+/// The "Used by" cell. References wrap only after a `.` or `_` (`keySegments`),
+/// never mid-word; the shared `workflow.` prefix drops from view (the full key
+/// stays as the link's title and accessible name); and past the first three
+/// references the rest fold behind an "N more" toggle whose state survives a
+/// re-render, so a heavily referenced crew stays near its neighbours' height.
+const CREW_USE_VISIBLE = 3;
+const WORKFLOW_PREFIX = "workflow.";
+
+function crewUsage(name, referenced) {
+  const cell = el("span", { class: "config-crew-usage" });
+  if (!referenced.length) {
+    cell.appendChild(el("span", { class: "config-crew-use", text: EMPTY_ARRAY }));
+    return cell;
+  }
+  const nodes = referenced.map((reference) => {
+    const isKey = reference.includes(".");
+    const shortened = reference.startsWith(WORKFLOW_PREFIX) && reference.length > WORKFLOW_PREFIX.length;
+    const shown = shortened ? reference.slice(WORKFLOW_PREFIX.length) : reference;
+    const opts = shortened ? { class: "config-crew-use", title: reference, "aria-label": reference } : { class: "config-crew-use" };
+    const node = el(isKey ? "a" : "span", opts, keySegments(shown));
+    if (isKey) {
+      const topic = topicOf(reference);
+      node.href = `#config/${topic === "housekeeping" ? "other" : topic}`;
+    }
+    return node;
+  });
+  const extra = nodes.slice(CREW_USE_VISIBLE);
+  cell.append(...nodes);
+  if (extra.length) {
+    const more = el("button", { class: "settings-more" });
+    more.type = "button";
+    const sync = () => {
+      const open = crewUsageExpanded.has(name);
+      for (const node of extra) node.hidden = !open;
+      more.textContent = open ? "Show fewer" : `${extra.length} more`;
+      more.setAttribute("aria-expanded", String(open));
+      more.setAttribute("aria-label", open ? `Show fewer uses of crew ${name}` : `Show all ${referenced.length} uses of crew ${name}`);
+    };
+    more.addEventListener("click", () => {
+      if (!crewUsageExpanded.delete(name)) crewUsageExpanded.add(name);
+      sync();
+    });
+    cell.appendChild(more);
+    sync();
+  }
+  return cell;
+}
+
 function crewRow(crew, payload) {
   const referenced = crew.referenced_by || [];
   const node = el("div", { class: "config-row config-crew-row" });
@@ -772,16 +823,7 @@ function crewRow(crew, payload) {
     crew.description ? el("span", { class: "config-crew-description", text: crew.description }) : null,
     crewEnvLine(crew.env),
   ]);
-  const usedBy = el("span", { class: "config-crew-usage" }, referenced.length
-    ? referenced.map((reference) => {
-        const isKey = reference.includes(".");
-        const topic = topicOf(reference);
-        const page = topic === "housekeeping" ? "other" : topic;
-        const node = isKey ? el("a", { class: "config-crew-use", text: reference }) : el("span", { class: "config-crew-use", text: reference });
-        if (isKey) node.href = `#config/${page}`;
-        return node;
-      })
-    : [el("span", { class: "config-crew-use", text: EMPTY_ARRAY })]);
+  const usedBy = crewUsage(crew.name, referenced);
   const cells = el("div", { class: "config-crew-cells" }, [
     identity,
     providerCell(crew.provider),

@@ -43,6 +43,7 @@ The resolution algorithm has multiple layered transformations (lookup, normaliza
 - **Supported syntax:** `*` (single-segment wildcard, anchored to `[^/]*`), `**` (cross-segment wildcard, anchored to `.*`), `**/` segment (anchored to `(?:.*/)?`), `?` (single character within a segment, anchored to `[^/]`), `<prefix>/**` directory-subtree match (anchored to `^<prefix>(?:/.*)?$`).
 - **Unsupported syntax:** character classes (`[abc]`), brace expansion (`{a,b}`), and POSIX bracket expressions are matched literally. Backslash is normalized as a path separator, not a glob escape. `**` may still be combined with other supported operators, including a `**/` segment followed by another `**`.
 - **Anchoring.** Compiled regexes are anchored at both ends (`^…$`). Partial matches do not satisfy a rule. `.` matches a newline, so `**`, `**/`, and trailing `/**` include a newline inside a path segment. `*` and `?` already do, because `[^/]` matches `\n`; `/` is still the only character that bounds them.
+- **NUL and non-UTF-8 names.** A NUL in a rule translates to a class that matches nothing (`[^\s\S]`). The Linux sandbox matches a host path as text with each byte that is not part of UTF-8 text rendered as one NUL, so only `*`, `?` and `**` cover such a byte, and no literal does, U+FFFD included. On Linux and macOS it keeps a backslash in a name as an ordinary character; only Windows reads it as `/`. Rule normalization still converts backslashes in rules.
 
 ## Failure Modes
 

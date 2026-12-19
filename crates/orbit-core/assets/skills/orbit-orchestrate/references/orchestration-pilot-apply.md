@@ -35,6 +35,17 @@ disabled, so an object missing in the source (such as an unread blob) fails that
 copy as a retryable inspection error even with a reachable promisor; reading it
 in the source first hydrates it.
 
+The source must already contain every ancestor of the pinned revision. When
+that history cannot be materialized, inspection refuses to start the provider.
+
+The refusal names the missing history and tells the operator to retry from a
+complete source that contains the full history of the pin.
+
+A zero exit from the copy is not proof the history arrived. Git can reject a
+shallow root, leave the tip detached and clean, and still fail to traverse
+the pin's parents. Use a source with complete ancestry, then run the pilot
+again.
+
 The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
 best-effort, so it may differ from that pin or be absent. The prepared
 `source_revision` identifies the inspected commit, not that ref.
