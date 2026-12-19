@@ -152,14 +152,21 @@ spec:
       Jobs section says.
 
     Acts. For a config change, an auto-task definition or store GC, raise an
-    `orbit` act. The act council or the operator approves a config change or
-    an auto-task definition; the operator approves store GC. Call
+    `orbit` act. The act council or operator approves config and
+    auto-task changes; the operator approves store GC. Call
     `orbit.decision` action `raise` with the call (`orbit.config.set`,
     `orbit.auto_task` action `add` or `update`, or `orbit.pipeline.invoke`
     with `job_name` `store_gc_pipeline`) in the recommended option's `acts`,
     as Acts in `resident-cycle-authority.md` says. Orbit runs an approved
-    call itself: never repeat it. A direct call is refused as
-    `resident_act_route`.
+    call itself: never repeat it. On the live home-broker route, an
+    explicit workspace outside the mandate (or unknown or ambiguous) is
+    refused as `resident_scope_refused` before the act route. A direct
+    `store_gc_pipeline` call can be refused earlier still: by activity
+    policy when the cycle lacks `jobs`, by the `default_input: true`
+    input floor (`capability_denied`), or, with `workspace` omitted, as
+    `resident_scope_refused` for an uncovered `workspaces` selector or as
+    `resident_right_refused` after the mandate deadline. Only when those
+    checks pass is a direct call refused as `resident_act_route`.
 
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, always naming
