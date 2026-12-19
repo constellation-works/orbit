@@ -31,7 +31,9 @@ details such as reachability, version, protocol and workspaces
 to the host their prefix names, and `--host` names a host for `--workspace` and
 `--pull` ([specs/host-routing.md](./specs/host-routing.md), [ORB-14449]). The
 dashboard's Observe › Fleet view exposes the same operations and is implemented
-([specs/host-commands.md#dashboard](./specs/host-commands.md#dashboard), [ORB-14451]).
+([specs/host-commands.md#dashboard](./specs/host-commands.md#dashboard)): [ORB-14451]
+implemented the original Settings › Hosts integration, and [ORB-25239] moved it
+to Observe › Fleet.
 The catalog has no background presence or heartbeat, placement, lease,
 workspace-link or registry-cache workflow; it does support operator-recorded
 offline marks, with optional expiry, for planned downtime ([ORB-27669],
@@ -83,7 +85,7 @@ remote-host scope is shipped; the questions in the vision are future work.
 | Local identity and workspace catalog | `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-10247], [ORB-10248]; identity moved into global config by [ORB-12725] |
 | Operator host file and commands | `crates/orbit-registry/src/hosts.rs`, `crates/orbit-core/src/app/host/`, `crates/orbit-cmd/src/hosts/` | Done — [ORB-14448] |
 | Prefix routing and host selection | `crates/orbit-registry/src/hosts.rs::TaskPrefixTable`, `crates/orbit-mcp/src/federated/` | Done — [ORB-14449] |
-| Observe › Fleet | `crates/orbit-web/src/api/host.rs`, `crates/orbit-web/src/state/hosts.rs` | Done — [ORB-14451] |
+| Observe › Fleet | `crates/orbit-web/src/api/host.rs`, `crates/orbit-web/src/state/hosts.rs` | Done — [ORB-14451] (original Settings › Hosts); moved to Observe › Fleet by [ORB-25239] |
 | Registration-time OS snapshot | `crates/orbit-registry/src/hosts.rs::HostEntry` | Done — [ORB-16763] |
 | Replica registration from the dashboard, with the owner's host entry | `crates/orbit-core/src/app/workspace/register/replica.rs` ([specs/host-commands.md](./specs/host-commands.md#replica-registration-and-the-owners-host-entry)) | Done — [ORB-30351] |
 
