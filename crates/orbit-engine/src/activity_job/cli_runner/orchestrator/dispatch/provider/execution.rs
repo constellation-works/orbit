@@ -135,7 +135,7 @@ fn stage_provider_argv(
     }
 
     // The audit argv reflects what actually runs. Under sandbox-exec the
-    // parent is `<trusted sandbox-exec> -p <profile> <program> <args...>`;
+    // parent is `<trusted sandbox-exec> -p <profile> -- <program> <args...>`;
     // under bare exec it's `<program> <args...>`. The redactor still scrubs
     // the child's program name + args so secrets in argv stay redacted.
     let audit_argv = try_audit_argv_for_dispatch(
