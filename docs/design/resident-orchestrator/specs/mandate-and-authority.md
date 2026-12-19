@@ -106,8 +106,8 @@ Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
 than the right reads a mandate that holds it as an unknown right and refuses it; adding a right is
 additive, not a breaking change, and a mandate without it reads the same on either binary.
 Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
-resident in v1. Configuration edits are grantable only as `config`: one key at a time, never a key
-on the floor.
+resident in v1. The `config` right still parses in older authority records but grants nothing and
+reaches no tool. A direct `orbit.config.set` call is refused as `resident_act_route`.
 
 ### Rights → tools
 
