@@ -185,7 +185,11 @@ on macOS, while the wildcard remains in the regex so names created after
 compilation are still denied. Default credential read denies and the matching
 provider keychain re-allow use the same physical path identity. A rule that is
 not absolute matches no path the kernel sees, so a relative deny would deny
-nothing: the compiler refuses the whole profile instead of emitting it. The
+nothing and a relative modify allow would allow nothing. A relative read
+deny and either kind of relative modify rule — an allow or a deny —
+therefore fail compilation and refuse the whole profile instead of being
+emitted. A positive read rule is not refused: reads are broadly allowed, so
+it emits no SBPL clause at all, and a relative one changes nothing. The
 wrapper runs `sandbox-exec -p <profile> -- <program> ...`, so a program named
 like an option (`-Dkey=value`) still runs as the program.
 
