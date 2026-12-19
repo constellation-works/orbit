@@ -221,13 +221,12 @@ fn read_exclusion_paths<'a>(
     for rule in rules {
         let body = rule.strip_suffix("/**").unwrap_or(rule);
         if body.contains(['*', '?']) {
-            let literal = &rule[..rule.find(['*', '?']).unwrap_or(rule.len())];
-            let prefix = Path::new(&literal[..literal.rfind('/').unwrap_or(0).max(1)]);
+            let (prefix, rewritten) = resolve_wildcard_exclusion(rule)?;
             if roots
                 .iter()
-                .any(|root| root.starts_with(prefix) || prefix.starts_with(root))
+                .any(|root| root.starts_with(&prefix) || prefix.starts_with(root))
             {
-                wildcard.push(rule.clone());
+                wildcard.push(rewritten);
             }
         } else {
             excluded.insert(crate::path_identity::physical_with_missing_tail(Path::new(
@@ -246,6 +245,25 @@ fn read_exclusion_paths<'a>(
          match that is created afterwards is not carved out",
     );
     Ok(excluded)
+}
+
+/// Split a wildcard exclusion rule into its physical literal directory prefix
+/// and the rule rewritten with that prefix, so overlap checks and
+/// `existing_glob_matches` both see the same spelling as the granted roots.
+pub(super) fn resolve_wildcard_exclusion(rule: &str) -> Result<(PathBuf, String), OrbitError> {
+    let literal = &rule[..rule.find(['*', '?']).unwrap_or(rule.len())];
+    let Some(slash) = literal.rfind('/') else {
+        return Err(OrbitError::InvalidInput(format!(
+            "landlock read exclusion `{rule}` must contain `/` before its first wildcard"
+        )));
+    };
+    let raw_prefix = if slash == 0 { "/" } else { &literal[..slash] };
+    let prefix = crate::path_identity::physical_with_missing_tail(Path::new(raw_prefix));
+    let rewritten = prefix
+        .join(&rule[slash + 1..])
+        .to_string_lossy()
+        .into_owned();
+    Ok((prefix, rewritten))
 }
 
 /// Validate requested plugin rights before compiling grants, which can create

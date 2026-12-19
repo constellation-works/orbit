@@ -334,6 +334,7 @@ fn match_target(candidate: &Path) -> Result<MatchTarget, OrbitError> {
 }
 
 fn static_prefix(rule: &str) -> PathBuf {
+    let rule = rule.strip_prefix('!').unwrap_or(rule);
     let wildcard = rule.find(['*', '?']).unwrap_or(rule.len());
     let literal = &rule[..wildcard];
     let boundary = literal.rfind('/').unwrap_or(0);
@@ -404,4 +405,19 @@ pub(super) fn canonical_existing(path: &Path, label: &str) -> Result<PathBuf, Or
             path.display()
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::static_prefix;
+    use std::path::PathBuf;
+
+    #[test]
+    fn static_prefix_strips_leading_negation() {
+        assert_eq!(static_prefix("!/a/b/*.env"), PathBuf::from("/a/b"));
+        assert_eq!(static_prefix("!/a/b"), PathBuf::from("/a/b"));
+        assert_eq!(static_prefix("/*.env"), PathBuf::from("/"));
+        assert_eq!(static_prefix("/a/b/*.env"), PathBuf::from("/a/b"));
+        assert_eq!(static_prefix("/a/b"), PathBuf::from("/a/b"));
+    }
 }
