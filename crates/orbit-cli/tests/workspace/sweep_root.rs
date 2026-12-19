@@ -106,19 +106,150 @@ fn sweep_honors_orbit_root_over_uninitialized_home() {
     assert_home_empty(&fixture.home);
 }
 
-fn sweep_alias_is_removed() {
+fn sweep_alias_and_clock_tick_have_identical_json_output() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
+    let shared = ["--root", root_arg.as_str(), "--dry-run", "--format", "json"];
 
-    command(
+    let sweep = run_json(
         &fixture.repo,
         &fixture.home,
-        &["sweep", "--root", &root_arg, "--dry-run"],
+        &[
+            "sweep", shared[0], shared[1], shared[2], shared[3], shared[4],
+        ],
         None,
-    )
-    .args(["sweep", "--root", &root_arg, "--dry-run"])
-    .assert()
-    .failure();
+    );
+    let tick = run_json(
+        &fixture.repo,
+        &fixture.home,
+        &[
+            "clock", "tick", shared[0], shared[1], shared[2], shared[3], shared[4],
+        ],
+        None,
+    );
+
+    assert_eq!(sweep, tick);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn same_path_legacy_unit_ticks_and_warns_to_repair() {
+    let fixture = Fixture::initialized();
+    let program = env!("CARGO_BIN_EXE_orbit");
+    let unit_invocation = write_same_path_legacy_unit(&fixture.home, program);
+    assert_eq!(unit_invocation, "sweep");
+
+    let root_arg = fixture.root.to_string_lossy().into_owned();
+    let legacy_args = [
+        unit_invocation.as_str(),
+        "--root",
+        root_arg.as_str(),
+        "--dry-run",
+        "--format",
+        "json",
+    ];
+    let legacy_output = command(&fixture.repo, &fixture.home, &legacy_args, None)
+        .args(legacy_args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let legacy_json: Value = serde_json::from_slice(&legacy_output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "parse legacy sweep JSON: {e}\nstdout:\n{}",
+            String::from_utf8_lossy(&legacy_output.stdout)
+        )
+    });
+    assert_sweep_used_custom_root(&legacy_json);
+    let legacy_stderr = String::from_utf8_lossy(&legacy_output.stderr);
+    assert!(
+        legacy_stderr.contains("orbit sweep")
+            && legacy_stderr.contains("orbit clock repair")
+            && !legacy_stderr.contains("not this binary"),
+        "expected InvocationStale warning on legacy unit tick stderr, got: {legacy_stderr}"
+    );
+
+    let tick_args = [
+        "clock",
+        "tick",
+        "--root",
+        root_arg.as_str(),
+        "--dry-run",
+        "--format",
+        "json",
+    ];
+    let tick_output = command(&fixture.repo, &fixture.home, &tick_args, None)
+        .args(tick_args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let tick_json: Value = serde_json::from_slice(&tick_output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "parse clock tick JSON: {e}\nstdout:\n{}",
+            String::from_utf8_lossy(&tick_output.stdout)
+        )
+    });
+    assert_eq!(legacy_json, tick_json);
+    let tick_stderr = String::from_utf8_lossy(&tick_output.stderr);
+    assert!(
+        tick_stderr.contains("orbit sweep")
+            && tick_stderr.contains("orbit clock repair")
+            && !tick_stderr.contains("not this binary"),
+        "expected InvocationStale warning on manual clock tick stderr, got: {tick_stderr}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn write_same_path_legacy_unit(home: &Path, program: &str) -> String {
+    let unit_dir = home.join(".config/systemd/user");
+    fs::create_dir_all(&unit_dir).unwrap();
+    let escaped = program.replace('\\', "\\\\").replace('"', "\\\"");
+    let contents = format!(
+        "[Service]\nType=oneshot\nTimeoutStartSec=10min\nKillMode=mixed\nExecStart=\"{escaped}\" sweep\n"
+    );
+    let unit_path = unit_dir.join("orbit-sweep.service");
+    fs::write(&unit_path, contents).unwrap();
+    let written = fs::read_to_string(&unit_path).unwrap();
+    let exec_line = written
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart="))
+        .expect("ExecStart line");
+    exec_line
+        .rsplit_once(' ')
+        .expect("legacy subcommand argument")
+        .1
+        .to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn write_same_path_legacy_unit(home: &Path, program: &str) -> String {
+    let unit_dir = home.join("Library/LaunchAgents");
+    fs::create_dir_all(&unit_dir).unwrap();
+    let escaped = program
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let contents = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <plist version=\"1.0\"><dict>\n\
+         <key>Label</key><string>com.orbit.sweep</string>\n\
+         <key>ProgramArguments</key><array><string>{escaped}</string><string>sweep</string></array>\n\
+         </dict></plist>\n"
+    );
+    let unit_path = unit_dir.join("com.orbit.sweep.plist");
+    fs::write(&unit_path, contents).unwrap();
+    let written = fs::read_to_string(&unit_path).unwrap();
+    let array = written
+        .split("<array>")
+        .nth(1)
+        .and_then(|rest| rest.split("</array>").next())
+        .expect("ProgramArguments array");
+    array
+        .split("<string>")
+        .nth(2)
+        .and_then(|rest| rest.split("</string>").next())
+        .expect("legacy subcommand argument")
+        .to_string()
 }
 
 fn routine_clock_is_not_a_compatibility_alias() {
@@ -338,7 +469,15 @@ fn sweep_command_contracts_0() {
             "sweep_honors_orbit_root_over_uninitialized_home",
             sweep_honors_orbit_root_over_uninitialized_home as fn(),
         ),
-        ("sweep_alias_is_removed", sweep_alias_is_removed as fn()),
+        (
+            "sweep_alias_and_clock_tick_have_identical_json_output",
+            sweep_alias_and_clock_tick_have_identical_json_output as fn(),
+        ),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "same_path_legacy_unit_ticks_and_warns_to_repair",
+            same_path_legacy_unit_ticks_and_warns_to_repair as fn(),
+        ),
         (
             "routine_clock_is_not_a_compatibility_alias",
             routine_clock_is_not_a_compatibility_alias as fn(),
