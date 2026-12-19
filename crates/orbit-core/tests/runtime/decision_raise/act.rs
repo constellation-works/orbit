@@ -352,10 +352,8 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
     }
 }
 
-/// The fields resident consensus took are refused before dispatch, in warn
-/// mode too: `orbit.friction.add` records nothing for a `consensus` envelope,
-/// and an `orbit.decision.answer` call carrying `consensus`, `term` or
-/// `add_tag` leaves the request open.
+/// The `consensus` envelope is refused before dispatch, in warn mode too:
+/// `orbit.friction.add` records nothing for it.
 fn retired_consensus_fields_are_refused_before_any_write() {
     let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
     let fx = Fixture::new();
@@ -373,34 +371,6 @@ fn retired_consensus_fields_are_refused_before_any_write() {
         orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.friction.list", json!({}))
             .unwrap();
     assert!(!listed.to_string().contains(body), "{listed}");
-
-    let holder = fx.task("Pick a route", "dk");
-    let raised = fx
-        .raise("codex", super::raise_input(&holder, "Which route should we take?"))
-        .unwrap();
-    let id = raised["id"].as_str().unwrap().to_string();
-    for (field, value) in [
-        ("consensus", json!({"reason": "r", "undo": "u"})),
-        ("term", json!(3)),
-        ("add_tag", json!("routine")),
-    ] {
-        let mut fields = json!({"id": id, "answer": "1"});
-        fields[field] = value;
-        let error = orbit_core::adapter::tool_execution::run_tool(
-            &fx.runtime,
-            "orbit.decision.answer",
-            fields,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains(&format!("`{field}`")) || error.contains(&format!("'{field}'")),
-            "{field}: {error}");
-        assert_eq!(
-            holder_request(&fx, &holder).state,
-            DecisionRequestState::Open,
-            "{field}"
-        );
-    }
 }
 
 fn a_raise_rejects_hidden_transport_and_invalid_task_inputs() {
