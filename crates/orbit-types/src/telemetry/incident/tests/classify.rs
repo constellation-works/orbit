@@ -661,3 +661,63 @@ fn draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpe
         );
     }
 }
+
+#[test]
+fn notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented notice-validation refusal renders as `{code}: {message}`.
+    let invalid_field = "notice_invalid_field: `reason` is 1 to 240 characters of single-line text";
+    for surface in ["orbit.notice.close", "orbit.notice.post"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(invalid_field)),
+            FailureClass::Expected,
+            "a documented notice-validation refusal is expected: {surface} {invalid_field}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    for wrapped in [
+        format!("execution failed: {invalid_field}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `notice_close` \
+             failed: execution failed: {invalid_field}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.notice.close",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched notice-validation refusal is expected even when its audit row has failure status: {wrapped}"
+        );
+    }
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  notice_invalid_field: `reason` is 1 to 240 characters of single-line \
+                  text; refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted notice-validation code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{invalid_field}");
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a notice-validation code quoted in a CLI stderr tail stays unexpected"
+    );
+}
