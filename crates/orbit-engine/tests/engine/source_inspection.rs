@@ -45,6 +45,11 @@ else:
     print(answer)
 "#;
 
+const MARKED_SHALLOW_CHILD_ENV: &str = "ORBIT_TEST_MARK_INSPECTION_FETCH_SHALLOW";
+
+const MARKED_SHALLOW_CHILD: &str =
+    "source_inspection::marked_shallow_inspection_checkout_refuses_before_the_provider_starts";
+
 struct InspectionHost {
     command: PathBuf,
     args: Vec<String>,
@@ -501,6 +506,120 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"content
     );
 }
 
+#[test]
+fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
+    if std::env::var_os(MARKED_SHALLOW_CHILD_ENV).is_some() {
+        exercise_marked_shallow_inspection_checkout();
+        return;
+    }
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let bin = sandbox.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let real_git = serde_json::to_string(&real_git_path()).unwrap();
+    executable(
+        &bin.join("git"),
+        &format!(
+            "#!/usr/bin/env python3\nimport os, sys\nreal_git = {real_git}\nargs = sys.argv[1:]\nif 'fetch' in args:\n    args.insert(args.index('fetch') + 1, '--depth=1')\nos.execv(real_git, [real_git, *args])\n"
+        ),
+    );
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", MARKED_SHALLOW_CHILD, "--nocapture"])
+        .env(MARKED_SHALLOW_CHILD_ENV, "1")
+        .env("PATH", std::env::join_paths(paths).unwrap());
+    let output =
+        orbit_common::test_env::run_child_test(&mut command, MARKED_SHALLOW_CHILD, sandbox.path());
+    orbit_common::test_env::assert_child_test_passed(
+        MARKED_SHALLOW_CHILD,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}
+
+fn exercise_marked_shallow_inspection_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    fs::write(repo.join("candidate.rs"), "first candidate\n").unwrap();
+    git(&repo, &["add", "candidate.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "first"]);
+    let parent = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("candidate.rs"), "pinned candidate\n").unwrap();
+    git(&repo, &["add", "candidate.rs"]);
+    git(&repo, &["commit", "--quiet", "-m", "pin"]);
+    let revision = git(&repo, &["rev-parse", "HEAD"]);
+
+    let marker = temp.path().join("provider-started");
+    let marker_literal = serde_json::to_string(&marker).unwrap();
+    let cli = temp.path().join("claude");
+    executable(
+        &cli,
+        &format!(
+            "#!/usr/bin/env python3\nimport json, pathlib\npathlib.Path({marker_literal}).write_text('started\\n')\nprint(json.dumps({{'schemaVersion': 1, 'status': 'success', 'result': {{}}, 'error': None}}))\n"
+        ),
+    );
+    let host = InspectionHost {
+        command: cli,
+        args: ["-p", "--tools", "default"].map(str::to_string).to_vec(),
+        inspection_args: Some(Vec::new()),
+    };
+    let mut asset = pilot(Provider::Claude);
+    let ActivityV2Spec::AgentLoop(spec) = &mut asset else {
+        panic!("agent loop")
+    };
+    spec.tool_disallow_list = None;
+    spec.tools = vec!["orbit.task.show".into(), "orbit.search".into()];
+    let audit = writer(temp.path());
+    let error = dispatch_v2_activity(V2DispatchInput {
+        activity_name: "pilot",
+        spec: &asset,
+        fs_profile: Some("reviewer"),
+        input: json!({
+            "task_ids": ["fixture-task"], "partition_index": 0,
+            "workspace_path": repo, "base_branch": "agent-main",
+            "inspection_revision": revision, "source_revision": revision,
+        }),
+        audit: audit.clone(),
+        run_id: "inspection-fixture",
+        host: Some(&host),
+    })
+    .unwrap_err();
+    let DispatchError::CliInvocationPermanent(message) = &error else {
+        panic!(
+            "a Git-marked shallow inspection checkout must be refused permanently, got {error:?}"
+        );
+    };
+    assert!(
+        error.is_non_retryable(),
+        "the refusal is permanent: {error}"
+    );
+    assert!(
+        message.contains(&revision)
+            && message.contains("inspection checkout is shallow")
+            && message.contains("traversal stops before the root"),
+        "the refusal names the pin and shallow boundary {parent}: {message}"
+    );
+    assert!(
+        !marker.exists(),
+        "the provider must not start in a Git-marked shallow inspection checkout"
+    );
+    assert!(
+        audit
+            .events_snapshot()
+            .unwrap()
+            .iter()
+            .all(|event| !matches!(event.kind, V2AuditEventKind::CliInvocationStarted { .. }))
+    );
+}
+
 fn pilot(provider: Provider) -> ActivityV2Spec {
     let asset = load_activity_asset(include_str!(
         "../../../orbit-core/assets/activities/task_pilot.yaml"
@@ -529,6 +648,13 @@ fn writer(root: &Path) -> Arc<V2AuditWriter> {
 fn executable(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn real_git_path() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH")
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
