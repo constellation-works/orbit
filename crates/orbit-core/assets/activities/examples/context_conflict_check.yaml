@@ -31,7 +31,7 @@ spec:
               type: string
             held_by:
               type: string
-              enum: [task, reservation, lease]
+              enum: [task, reservation]
             held_by_id:
               type: string
   action: context_conflict_check
