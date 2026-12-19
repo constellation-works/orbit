@@ -118,7 +118,9 @@ pub enum MacosNetworkAccess {
 ///
 /// Callers must resolve workspace-relative globs to absolute paths before
 /// invoking this function — a relative `subpath` is meaningless to the kernel,
-/// so a relative rule fails the compile with [`OrbitError::InvalidInput`].
+/// so a relative read deny or modify rule fails the compile with
+/// [`OrbitError::InvalidInput`]. A positive read rule emits no clause, since
+/// reads are broadly allowed, so a relative one changes nothing.
 /// Each filter resolves the literal prefix of its absolute rule to the path
 /// Seatbelt sees; wildcard suffixes stay dynamic for future files.
 pub fn compile_macos_sandbox_profile(

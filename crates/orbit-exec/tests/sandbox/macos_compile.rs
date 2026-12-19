@@ -157,7 +157,8 @@ fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
 
 /// A relative rule matches no absolute path, so the kernel would enforce
 /// nothing for it: a relative deny would deny nothing. The compiler refuses
-/// the profile instead, for a deny and an allow in either list.
+/// the profile instead, for a read deny and for a modify deny or allow. A
+/// positive read rule emits no clause, so it is not refused.
 #[cfg(unix)]
 #[test]
 fn macos_compiler_refuses_a_relative_rule() {
