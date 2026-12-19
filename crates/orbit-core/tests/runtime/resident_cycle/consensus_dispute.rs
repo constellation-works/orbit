@@ -578,8 +578,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     );
     select_workspace(&mut fx, home_rt.clone());
     let refused = resident::name_consensus_leader_for_test(&operator, "other")
-        .err()
-        .expect("a seat past its deadline cannot be named");
+        .expect_err("a seat past its deadline cannot be named");
     assert!(refused.to_string().contains("no active shift"), "{refused}");
     assert_eq!(store.consensus_lease().unwrap().unwrap(), elected);
     assert_eq!(request(&home_rt, &open).state, DecisionRequestState::Open);
@@ -1535,8 +1534,7 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
         let refused = with_operator_naming_preflight_checkpoint(hook, || {
             resident::name_consensus_leader_for_test(&operator, seat)
         })
-        .err()
-        .expect("a shift that stops being nameable before the lease commits is refused");
+        .expect_err("a shift that stops being nameable before the lease commits is refused");
         assert!(refused.to_string().contains("no active shift"), "{refused}");
         assert_eq!(store.consensus_lease().unwrap().unwrap(), before);
         assert_eq!(request(&peers[1], &open).state, DecisionRequestState::Open);
