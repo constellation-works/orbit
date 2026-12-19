@@ -16,7 +16,7 @@ use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::PrMergeState;
 use crate::executor::automation::vcs::pr_answers::answer::{
-    CheckState, PullRequestStatus, StatusCheck,
+    CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
 };
 
 /// Sentence naming that `base` requires no status checks.
@@ -33,7 +33,7 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
     workspace: &Path,
     pr: &str,
     status: &PullRequestStatus,
-    reported_required_empty: bool,
+    observed: &RequiredChecks,
     unreported: &mut UnreportedChecks,
     deadline_ms: Option<u64>,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
@@ -91,7 +91,7 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
             ));
         }
     };
-    if configured.is_empty() && !reported_required_empty {
+    if configured.is_empty() && !observed.checks.is_empty() {
         // Checks the forge already marks required keep today's behaviour,
         // including optional failures beside them.
         return Ok(PrMergeState::Mergeable);
@@ -100,10 +100,34 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
     let Some(rollup) = status.status_checks.as_deref() else {
         return Err("required-check evidence is unreadable".into());
     };
-    if configured.is_empty() {
-        return judge_every_reported(rollup, base, unreported);
+    // The head-bound observation is the newer, complete one: it is the only
+    // evidence judged. A check the earlier status read reported that this
+    // observation omits means the two reads disagree, so the poll reads again.
+    let vanished = vanished_checks(rollup, &observed.contexts);
+    if !vanished.is_empty() {
+        unreported.note_inconsistent_evidence(vanished);
+        return Ok(PrMergeState::Pending);
     }
-    judge_configured(&configured, rollup, unreported)
+    if configured.is_empty() {
+        return judge_every_reported(&observed.contexts, base, unreported);
+    }
+    judge_configured(&configured, &observed.contexts, unreported)
+}
+
+/// Names the status read reported that the head-bound observation omits.
+fn vanished_checks(rollup: &[StatusCheck], contexts: &[StatusCheck]) -> Vec<String> {
+    let mut vanished: Vec<String> = rollup
+        .iter()
+        .filter(|check| {
+            !contexts
+                .iter()
+                .any(|context| context.name.is_some() && context.name == check.name)
+        })
+        .map(StatusCheck::display_name)
+        .collect();
+    vanished.sort();
+    vanished.dedup();
+    vanished
 }
 
 fn configured_names(document: &Value) -> Result<Vec<String>, String> {

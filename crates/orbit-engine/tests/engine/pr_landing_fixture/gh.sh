@@ -76,6 +76,41 @@ else:
     sys.stdout.write(",".join(json.dumps(part, separators=(",", ":")) for part in parts))
 PY
 }
+# The infrastructure fixture's head-bound check read. It reports the checks
+# the last status read reported, none of them required, each check run with
+# the app `infra-checks-after` names for it.
+infra_head_bound_rollup() {
+    python3 - "$forge" <<'PY'
+import json, sys
+forge = sys.argv[1]
+def load(name, default):
+    try:
+        with open(f"{forge}/{name}", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return default
+policy = load("infra-rollup-policy", {})
+try:
+    with open(f"{forge}/last-status-rollup", encoding="utf-8") as handle:
+        status = json.loads("[" + handle.read() + "]")
+except (OSError, json.JSONDecodeError):
+    status = None
+if status is not None:
+    apps = {run.get("name"): (run.get("app") or {}).get("id")
+            for run in load("infra-checks-after", {}).get("check_runs") or []}
+    nodes = []
+    for check in status:
+        node = {key: value for key, value in check.items() if key != "workflowName"}
+        node["isRequired"] = False
+        if check.get("__typename") != "StatusContext":
+            app = apps.get(check.get("name"))
+            node["checkSuite"] = {"app": None if app is None else {"databaseId": app}, "workflowRun": None}
+        nodes.append(node)
+    commit = policy["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]
+    commit["statusCheckRollup"] = {"contexts": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}
+print(json.dumps(policy))
+PY
+}
 status() {
     # 1 when this `pr view` asked for isDraft. A draft fixture refuses to
     # answer otherwise, so dropping the field fails the regression.
@@ -224,6 +259,8 @@ status() {
             ;;
         *) echo "fake gh: unknown check state '$observed'" >&2; exit 2 ;;
     esac
+    # The head-bound read of this same observation reports the same checks.
+    printf '%s' "$rollup" > "$forge/last-status-rollup"
     if [ -f "$forge/review-decision" ]; then review=$(cat "$forge/review-decision"); fi
     # [ORB-16342] An explicit draft whose merge state is not DRAFT. The file
     # names that merge state. Ready pull requests omit it and report false.
@@ -655,7 +692,7 @@ if [ -f "$forge/infrastructure" ]; then
     case "$1 ${2:-}" in
         "api graphql")
             case "$*" in
-                *statusCheckRollup*) cat "$forge/infra-rollup-policy"; exit ;;
+                *statusCheckRollup*) infra_head_bound_rollup; exit ;;
                 *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
             esac ;;
         "api repos/{owner}/{repo}") cat "$forge/infra-repo"; exit ;;
@@ -863,9 +900,13 @@ PYVIEW
                 rollup=$(check "$observed")
                 case "$observed" in
                     policy)
+                        # `policy-required-rollups` lets the head-bound read
+                        # report a newer observation than the status read.
+                        rollups="$forge/policy-rollups"
+                        [ ! -f "$forge/policy-required-rollups" ] || rollups="$forge/policy-required-rollups"
                         phase=$(cat "$forge/policy-phase" 2>/dev/null || echo 1)
-                        rollup=$(sed -n "${phase}p" "$forge/policy-rollups")
-                        [ -n "$rollup" ] || rollup=$(tail -n 1 "$forge/policy-rollups")
+                        rollup=$(sed -n "${phase}p" "$rollups")
+                        [ -n "$rollup" ] || rollup=$(tail -n 1 "$rollups")
                         [ "$rollup" != EMPTY ] || rollup=''
                         ;;
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;

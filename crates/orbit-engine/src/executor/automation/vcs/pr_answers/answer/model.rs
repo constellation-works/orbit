@@ -503,6 +503,9 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// `pub(in vcs)` rather than `pub(super)`: completion and auto-fix in `pr`
     /// still read the field, and `pr` is no longer this module's parent.
     pub(in crate::executor::automation::vcs) checks: Vec<StatusCheck>,
+    /// Every context on the head in this same observation, required or not,
+    /// with its source app. Landing judges branch policy against these.
+    pub(in crate::executor::automation::vcs) contexts: Vec<StatusCheck>,
     /// [ORB-16185] Required check runs no workflow produced, with the check
     /// run and app identities this same head-bound observation reported.
     pub(in crate::executor::automation::vcs) check_runs: Vec<RequiredCheckRun>,
@@ -549,6 +552,7 @@ impl RequiredChecks {
                 reported_head_sha: reported(pull_request.get("headRefOid")),
                 reported_base: reported(pull_request.get("baseRefName")),
                 checks: Vec::new(),
+                contexts: Vec::new(),
                 check_runs: Vec::new(),
                 base_failures: None,
                 base_sha: None,
@@ -561,6 +565,7 @@ impl RequiredChecks {
         }
         let mut required = Vec::new();
         let mut checks = Vec::new();
+        let mut every = Vec::new();
         let mut check_runs = Vec::new();
         for node in contexts["nodes"]
             .as_array()
@@ -568,14 +573,15 @@ impl RequiredChecks {
         {
             let name = reported(node.get("name").or_else(|| node.get("context")))
                 .ok_or_else(|| unreadable("named no check"))?;
+            let workflow = node
+                .pointer("/checkSuite/workflowRun/workflow/name")
+                .and_then(Value::as_str)
+                .map(|workflow| workflow.trim().to_string());
+            let mut check = StatusCheck::parse(node);
+            check.workflow_name = workflow.clone();
+            every.push(check.clone());
             match node.get("isRequired").and_then(Value::as_bool) {
                 Some(true) => {
-                    let workflow = node
-                        .pointer("/checkSuite/workflowRun/workflow/name")
-                        .and_then(Value::as_str)
-                        .map(|workflow| workflow.trim().to_string());
-                    let mut check = StatusCheck::parse(node);
-                    check.workflow_name = workflow.clone();
                     checks.push(check);
                     if workflow.is_none() && node.get("__typename") == Some(&json!("CheckRun")) {
                         check_runs.push(RequiredCheckRun {
@@ -602,6 +608,7 @@ impl RequiredChecks {
             reported_head_sha: reported(pull_request.get("headRefOid")),
             reported_base: reported(pull_request.get("baseRefName")),
             checks,
+            contexts: every,
             check_runs,
             base_failures: base_failures(pull_request),
             base_sha: reported(pull_request.pointer("/baseRef/target/oid")),

@@ -532,3 +532,64 @@ fn a_policy_answer_that_is_not_an_explicit_empty_policy_refuses_landing() {
         },
     );
 }
+
+/// The status read reports `rollups` and the later head-bound read of the same
+/// head reports `head_bound`, one observation per line.
+fn plant_head_bound(fx: &Fixture, head_bound: &[String]) {
+    fx.write_forge(
+        "policy-required-rollups",
+        format!("{}\n", head_bound.join("\n")),
+    );
+}
+
+#[test]
+fn a_newer_head_bound_failure_outweighs_an_earlier_success() {
+    isolated(
+        "configured_gate::a_newer_head_bound_failure_outweighs_an_earlier_success",
+        |sandbox| {
+            let earlier = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
+            let newer = rollup(&[run("ci", "COMPLETED", "FAILURE")]);
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                std::slice::from_ref(&earlier),
+                None,
+                Some(&classic(&["ci"])),
+            );
+            plant_head_bound(&fx, std::slice::from_ref(&newer));
+            let error = finish(&fx, &host, 30).expect_err("classic ci failed later");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["required check 'ci' failed"],
+                "classic ci failed later",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&earlier), None, None);
+            plant_head_bound(&fx, std::slice::from_ref(&newer));
+            let error = finish(&fx, &host, 30).expect_err("unrequired ci failed later");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["'ci' failed", "requires no status checks"],
+                "unrequired ci failed later",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&earlier), None, None);
+            plant_head_bound(&fx, &["EMPTY".to_string()]);
+            let error = finish(&fx, &host, 1).expect_err("ci vanished");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["check evidence disagreed between reads of the same head: ci"],
+                "ci vanished",
+            );
+        },
+    );
+}

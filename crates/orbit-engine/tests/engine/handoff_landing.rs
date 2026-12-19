@@ -295,7 +295,7 @@ impl_test_host! {
             match op {
                 "ci.commit_jobs" => Ok(json!({"jobs": []})),
                 "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
-                "pr.required_checks" => Ok(
+                "pr.required_checks" => Ok(mirror_rollup(
                     json!({
                         "pull_request": {
                             "headRefOid": head,
@@ -304,7 +304,8 @@ impl_test_host! {
                             },
                         },
                     }),
-                ),
+                    &self.rollup,
+                )),
                 "pr.status" => Ok(
                     json!({
                         "pull_request": {
@@ -417,6 +418,9 @@ struct ForgeState {
     bubblewrap_calls: Vec<(u64, String)>,
     merge_errors: VecDeque<(bool, String)>,
     merge_not_sent: bool,
+    /// The rollup the last mergeable `pr.status` answer reported, which the
+    /// head-bound `pr.required_checks` read of the same head also reports.
+    last_rollup: Value,
 }
 
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
@@ -684,6 +688,11 @@ impl_test_host! {
                             s.observations.pop_front();
                         }
                     }
+                    // Only a mergeable head reaches the gate that judges every check.
+                    s.last_rollup = match pr["mergeStateStatus"].as_str() {
+                        Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE") => pr["statusCheckRollup"].clone(),
+                        _ => Value::Null,
+                    };
                     Ok(json!({"pull_request": pr}))
                 }
                 "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
@@ -701,7 +710,8 @@ impl_test_host! {
                         )));
                     }
                     if !s.policies.is_empty() {
-                        return pop_or_auth(&mut s.policies);
+                        return pop_or_auth(&mut s.policies)
+                            .map(|policy| mirror_rollup(policy, &s.last_rollup));
                     }
                     let st = pick(s.jobs.contains_key(&s.head), "COMPLETED", "IN_PROGRESS");
                     let mut policy = pending_policy(&s.head, st, true);
@@ -716,7 +726,7 @@ impl_test_host! {
                             "checkSuite":{"app":{"databaseId":57789},"workflowRun":null},
                         }));
                     }
-                    Ok(policy)
+                    Ok(mirror_rollup(policy, &s.last_rollup))
                 }
                 "ci.check_annotations" => {
                     let path = s.aggregate.expect("an aggregate was scripted");
@@ -1094,6 +1104,52 @@ impl_test_host! {
 /// protection gate: both sources read, and GitHub answered protection 404.
 fn no_branch_policy() -> Value {
     json!({"effective_rules": [], "classic_protection": {"absent": true}})
+}
+
+/// GitHub's status and head-bound reads of one head report the same checks:
+/// add each check `rollup` reported that `policy` omits, as not required.
+fn mirror_rollup(mut policy: Value, rollup: &Value) -> Value {
+    if rollup.as_array().is_none_or(Vec::is_empty) {
+        return policy;
+    }
+    let Some(commit) = policy.pointer_mut("/pull_request/commits/nodes/0/commit") else {
+        return policy;
+    };
+    if commit["statusCheckRollup"].is_null() {
+        commit["statusCheckRollup"] = json!({"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [],
+        }});
+    }
+    let Some(nodes) = commit
+        .pointer_mut("/statusCheckRollup/contexts/nodes")
+        .and_then(Value::as_array_mut)
+    else {
+        return policy;
+    };
+    let name = |check: &Value| {
+        check
+            .get("name")
+            .or_else(|| check.get("context"))
+            .cloned()
+            .unwrap_or_default()
+    };
+    for check in rollup.as_array().into_iter().flatten() {
+        if nodes.iter().any(|node| name(node) == name(check)) {
+            continue;
+        }
+        let mut node = check.clone();
+        node["isRequired"] = json!(false);
+        if let Some(workflow) = node
+            .as_object_mut()
+            .and_then(|fields| fields.remove("workflowName"))
+            .filter(|workflow| workflow.as_str().is_some_and(|name| !name.is_empty()))
+        {
+            node["checkSuite"] = json!({"workflowRun": {"workflow": {"name": workflow}}});
+        }
+        nodes.push(node);
+    }
+    policy
 }
 
 fn pick<T>(cond: bool, t: T, f: T) -> T {
@@ -2330,6 +2386,8 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                 if case == "owed" {
                     (after, exp_waits, merges) =
                         (Some(json!({"mergeStateStatus":"CLEAN"})), 1, true);
+                    // The head-bound read of the clean head sees the check finish too.
+                    next_pol = Some(pending_policy(&head, "COMPLETED", false));
                 }
             }
             _ => unreachable!(),

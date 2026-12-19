@@ -64,6 +64,9 @@ enum UnreportedWait {
         names: Vec<String>,
         base: String,
     },
+    /// The status read reported these checks and the newer head-bound read
+    /// omitted them, so neither read was judged.
+    InconsistentEvidence(Vec<String>),
 }
 
 /// Required checks a freshly published head has not reported yet, tracked
@@ -291,6 +294,10 @@ impl UnreportedChecks {
                 names.join(", "),
                 super::configured_gate::base_requires_none(base)
             ),
+            UnreportedWait::InconsistentEvidence(names) => format!(
+                " (check evidence disagreed between reads of the same head: {})",
+                names.join(", ")
+            ),
         }
     }
 
@@ -312,6 +319,14 @@ impl UnreportedChecks {
             names,
             base: base.to_string(),
         };
+    }
+
+    /// Record checks the status read reported and the head-bound read omitted.
+    pub(in crate::executor::automation::vcs) fn note_inconsistent_evidence(
+        &mut self,
+        names: Vec<String>,
+    ) {
+        self.last = UnreportedWait::InconsistentEvidence(names);
     }
 
     /// The mergeable-head policy gate refused this observation.
@@ -607,7 +622,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             workspace,
             pr,
             status,
-            required.checks.is_empty(),
+            &required,
             unreported,
             deadline_ms,
         );
