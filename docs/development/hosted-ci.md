@@ -144,7 +144,7 @@ Every self-test still runs in these cases:
 - a guarded suite with no declaration;
 - a selector failure or an unresolvable diff base.
 
-The registration guard fails on a missing declaration (see [Declared self-test inputs](repository-guards.md#declared-self-test-inputs)). `CI QA guardrails`, `make ci-fast`, local `--guards` and full `make ci` do not narrow: any trigger input below runs every self-test there.
+The registration guard fails on a missing declaration (see [Declared self-test inputs](repository-guards.md#declared-self-test-inputs)). `CI QA guardrails` does not narrow apart from the baseline-only change below. `make ci-fast`, local `--guards` and full `make ci` do not narrow: any trigger input below runs every self-test there.
 
 Self-test trigger inputs are:
 
