@@ -1158,6 +1158,14 @@ fn named_guard_failure_requires_matching_complete_diagnostics() {
         "{GUIDE_DIAGNOSTIC}\nci-guardrails: FAILED {guide} (exit 1)\n\
          ci-guardrails-phase: guard-pool wall_seconds=12 exit=1\n"
     );
+    let advisory_warning = "warning: STD-09 §R34: guides naming no reader or no question: 29";
+    let advisory_notice = "canon check: notice: baseline can be lowered";
+    let std11_fatal = "STD-11 §R10: tool-surface-pilot.md names no reader";
+    let std11_diagnostic = format!("{advisory_warning}\n{advisory_notice}\n{std11_fatal}");
+    let std11_incidental = format!(
+        "{advisory_warning}\n{advisory_notice}\n{std11_fatal}\n\
+         note: history was truncated for display but the run is complete"
+    );
     for (case, base_stderr, candidate_stderr, candidate_stdout, reproduced) in [
         (
             "same guard and diagnostic, other successful guards",
@@ -1177,6 +1185,23 @@ fn named_guard_failure_requires_matching_complete_diagnostics() {
                 ("check-a.sh", "", "0.432", false),
                 (index, INDEX_DIAGNOSTIC, "2.345", true),
             ]),
+            "checked 42 changed files",
+            true,
+        ),
+        (
+            "advisory warnings before fatal STD-11 share a fingerprint",
+            guard_stderr(&[("check-standards.sh", &std11_diagnostic, "0.222", true)]),
+            guard_stderr(&[
+                ("check-a.sh", "", "0.432", false),
+                ("check-standards.sh", &std11_diagnostic, "0.333", true),
+            ]),
+            "checked 42 changed files",
+            true,
+        ),
+        (
+            "incidental truncated prose still reproduces",
+            guard_stderr(&[("check-standards.sh", &std11_incidental, "0.222", true)]),
+            guard_stderr(&[("check-standards.sh", &std11_incidental, "0.333", true)]),
             "checked 42 changed files",
             true,
         ),
@@ -1380,19 +1405,30 @@ fn assert_named_guard_cache_ignores_stale_evidence() {
     );
 }
 
-// The step error names each failed guard and its first diagnostic line, not
-// the last guards' timings.
+// The step error names each failed guard and its first non-advisory
+// diagnostic line, not the last guards' timings. Leading `warning:` and
+// `canon check: notice:` lines are skipped in favor of the fatal finding,
+// falling back to the first line only when every line is advisory.
 #[cfg(unix)]
 fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
     let repo = root.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
     fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    let fatal = "STD-11 §R10: tool-surface-pilot.md names no reader";
+    let advisory_warning = "warning: STD-09 §R34: guides naming no reader or no question: 29";
+    let advisory_notice = "canon check: notice: baseline can be lowered";
     let stderr = guard_stderr(&[
         (
             "check-architecture-ratchet.py",
             &format!("{RATCHET_DIAGNOSTIC}\nsecond ratchet line"),
             "0.5",
+            true,
+        ),
+        (
+            "check-standards.sh",
+            &format!("{advisory_warning}\n{advisory_notice}\n{fatal}"),
+            "0.3",
             true,
         ),
         ("check-z.sh", "", "0.1", false),
@@ -1417,4 +1453,10 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
         "{message}"
     );
     assert!(!message.contains("second ratchet line"), "{message}");
+    assert!(
+        message.contains(&format!("check-standards.sh (exit 1): {fatal}")),
+        "the fatal STD-11 finding is reported instead of the advisories: {message}"
+    );
+    assert!(!message.contains(advisory_warning), "{message}");
+    assert!(!message.contains(advisory_notice), "{message}");
 }
