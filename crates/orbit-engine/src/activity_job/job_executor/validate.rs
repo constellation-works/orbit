@@ -224,10 +224,15 @@ fn refuse_auto_task_steps(job: &JobV2) -> Result<(), DispatchError> {
 /// within every group — after a false atom, later atoms in that group
 /// never render, including in a group visited after an earlier true
 /// `||` group (`true || false && <missing>` is true) — while `||` does
-/// not short-circuit across groups: every group is still visited, so a
-/// lone later atom renders even after a true group (`true ||
-/// <missing>` errors). A reference therefore renders whenever every
-/// preceding atom in its group is true, which can be a branch where the
+/// not short-circuit across groups: an earlier true group does not stop
+/// later groups from being visited, so a lone later atom renders even
+/// after a true group (`true || <missing>` errors). The first evaluation
+/// error stops all remaining evaluation, including later operands in the
+/// same group and later `||` groups, so an earlier missing reference
+/// hides a later one (`true || <first_missing> || <second_missing>`
+/// fails on the first and never renders the second). A reference
+/// therefore renders when every preceding atom in its group is true and
+/// no earlier operand has already failed, which can be a branch where the
 /// referenced step was skipped. This check stays deliberately
 /// conservative and does not try to prove a reference unreachable
 /// behind a false `&&` atom: `validate_job` scans every
