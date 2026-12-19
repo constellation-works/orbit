@@ -104,13 +104,17 @@ On a pull request, `--guards-core` passes the changed self-test inputs to `self_
 
 `check-self-test-registration.py` in `make ci-guards` fails when a guarded suite has no declaration, an empty or malformed one, or one whose globs do not match its own path. It also fails on a declaration with no suite. When a self-test starts reading a new path, add that path to its declaration in the same change.
 
-`--guards-qa`, `make ci-fast`, local `--guards` and full `make ci` keep their selection. A push runs every self-test.
+`make ci-fast`, local `--guards` and full `make ci` keep their selection, and so does `--guards-qa` apart from the baseline-only change below. A push runs every self-test.
 
 #### A change to the removed-labels allowlist alone
 
 A pull request may change only `scripts/docs/removed-dashboard-labels-allowlist.json` among the self-test inputs. Then the core guardrails (`--guards-core`) run its live guard and the `test-ci-fast-guards.py` fixture suite that owns its cases, not every fixture suite.
 
 With other changed self-test inputs, the core guardrails add that suite to the suites their declarations select. In `make ci-fast` and full `make ci` the allowlist selects all suites. QA and full push selection are unchanged.
+
+#### A change to the unit-test baseline alone
+
+A pull request may change only `scripts/test-guards/unit-test-baseline.json` among the self-test inputs (Rust files may change alongside it). Then `--guards-core` and `--guards-qa` run no self-test: only the always-run `unit-test-inventory.py --check` guard reads the baseline, so it still runs in `--guards-core`, and the QA sweep runs its inventory check with `--static`. Other changed self-test inputs select as usual for that route. Unsplit `--guards`, `make ci-fast` and pushes run every self-test for it.
 
 ### Self-tests that run alone
 

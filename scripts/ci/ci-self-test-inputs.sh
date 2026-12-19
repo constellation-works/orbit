@@ -1,5 +1,6 @@
 # Classify one changed path for ci-guardrails.sh. The caller handles the
-# dashboard-only core route and owns Git discovery and fallback.
+# core and QA carve-outs (the removed-labels allowlist and the unit-test
+# baseline) and owns Git discovery and fallback.
 
 # server.json feeds the QA npm fixture, RB-15 feeds the release-promotion
 # fixture, and the release-readiness manifest feeds the adapter self-test.

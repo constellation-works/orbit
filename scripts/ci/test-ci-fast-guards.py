@@ -654,6 +654,45 @@ done
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True, "--guards-core")
 
+    def test_unit_test_baseline_alone_selects_no_self_test_and_keeps_its_guard(self):
+        """On the hosted core and QA routes, a change to the unit-test baseline
+        (with Rust files) runs the always-run inventory check and no self-test;
+        the QA fixture runs its inventory check only. Any other self-test input
+        in the same change restores the full selection, and unsplit --guards
+        keeps the conservative route for the baseline alone."""
+        self.prepare_ci()
+        self.init_ci_git()
+        (self.scripts / "test-guards/unit-test-baseline.json").write_text("{}\n")
+        crate = self.root / "crates/example/src/lib.rs"
+        crate.parent.mkdir(parents=True, exist_ok=True)
+        crate.write_text("// crate-only change\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-core")
+        inventory = (self.guard_calls / "unit-test-inventory.py").read_text().split()
+        self.assertEqual(inventory[0], "--check")
+        self.assertTrue(inventory[1].endswith("scripts/test-guards/unit-test-baseline.json"), inventory)
+        result = self.run_guard("ci-guardrails.sh", "--guards-qa", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-qa")
+        result = self.run_guard("ci-guardrails.sh", "--guards", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards")
+        self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").read_text().split(), ["--check"])
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--fast")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        # Another self-test input in the same change keeps the full selection.
+        (self.scripts / "other-input").touch()
+        for mode in ("--guards-core", "--guards-qa"):
+            with self.subTest(mode=mode, mixed=True):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_self_tests(True, mode)
+
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
         """PR-mode runs the self-tests that read these two inputs.
 

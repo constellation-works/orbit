@@ -154,6 +154,8 @@ Self-test trigger inputs are:
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
 
+In `--guards-core` and `--guards-qa`, changing only `scripts/test-guards/unit-test-baseline.json` runs no self-test. Only the always-run `unit-test-inventory.py --check` guard reads that baseline, and it still runs in `--guards-core`; `--guards-qa` runs the QA inventory check with `--static`, skipping its fixture self-test. Any other self-test input in the same change selects as usual for that route. Unsplit `--guards` and `--fast` still treat the baseline as a self-test input, so they run every self-test for it.
+
 `test-qa-full-sweep.py --check` always runs its inventory check and runs its fixture self-test under the same input rule. Its process fixture sends an identity-bound `pidfd` signal only on Linux. On macOS and other hosts, it records an unsupported identity-signal result and sends no numeric kill.
 
 ### Check / Clippy / Test and the job wait
