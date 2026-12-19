@@ -297,6 +297,65 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
     );
 }
 
+/// A new checkpoint records no consensus decisions: both write tools refuse
+/// one naming the field and append nothing, while a stored checkpoint that
+/// recorded them still reads.
+#[test]
+fn a_new_checkpoint_refuses_consensus_decisions_and_a_stored_one_still_reads() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::checkpoint_history::a_new_checkpoint_refuses_consensus_decisions_and_a_stored_one_still_reads",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_watched, mandate) = fx.watched_mandate("Refuse consensus decisions");
+    let run = fx.cycle_run(&mandate, "resident-consensus-decisions");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    let decision = json!({"id": "c1", "summary": "Choose a route", "tags": [],
+        "answer": "proceed", "class": "routine"});
+    let record = json!({
+        "kind": "resident.checkpoint", "schema": 1, "mandate": mandate,
+        "cycle": brief["cycle"], "run_id": run, "crew": "sol",
+        "recovery_of": brief["recovery_of"], "wake": brief["wake"],
+        "authority": {"rights": brief["authority"]["rights"],
+                      "observe_only": brief["authority"]["observe_only"],
+                      "narrowed_by": brief["authority"]["narrowed_by"]},
+        "actions": [], "decisions": [], "requests": [],
+        "consensus_decisions": [decision],
+        "notes": "Nothing to do yet.",
+        "next_wake": {"reason": "heartbeat", "not_before": Utc::now() + Duration::hours(2)},
+        "continuity": "rebuilt", "outcome": "idle", "probe": false
+    });
+    let before = task::get_task_comments(fx.runtime.stored(), &mandate)
+        .unwrap()
+        .len();
+    for tool in ["orbit.resident.checkpoint", "orbit.task.update"] {
+        let input = if tool == "orbit.resident.checkpoint" {
+            json!({"task_id": mandate, "record": record})
+        } else {
+            json!({"id": mandate, "comment": record.to_string()})
+        };
+        let error = call(&fx.runtime, tool, input, McpCapability::Agent).unwrap_err();
+        assert!(error.contains("consensus_decisions"), "{tool}: {error}");
+        assert_eq!(
+            task::get_task_comments(fx.runtime.stored(), &mandate)
+                .unwrap()
+                .len(),
+            before,
+            "{tool} appended nothing"
+        );
+    }
+    // The same cycle still writes its one real checkpoint.
+    fx.write_checkpoint(&brief, &run, json!({"outcome": "idle"}));
+
+    // A stored checkpoint that recorded consensus decisions still reads.
+    let stored = ResidentComment::parse(&record.to_string()).unwrap();
+    let ResidentComment::Checkpoint(stored) = stored else {
+        panic!("a stored checkpoint parses as a checkpoint");
+    };
+    assert_eq!(stored.consensus_decisions.len(), 1);
+}
+
 #[test]
 fn agent_checkpoint_refuses_the_system_heartbeat_skip_outcome() {
     if !crate::dispatch_admission::isolated(

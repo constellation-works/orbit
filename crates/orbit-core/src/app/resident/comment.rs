@@ -73,16 +73,6 @@ pub(crate) fn validate_resident_comment_write(
                     "resident_cycle_stale: checkpoint run does not own the live cycle".into(),
                 ));
             }
-            // Old checkpoints keep the consensus decisions they recorded; a
-            // new one has none to record.
-            if !checkpoint.consensus_decisions.is_empty() {
-                return Err(checkpoint_refused(
-                    ResidentCheckpointRefusalCode::ResidentCheckpointInvalid,
-                    Some("consensus_decisions"),
-                    "resident consensus has been removed, so a checkpoint records no consensus \
-                     decisions",
-                ));
-            }
             if comments.iter().any(|comment| {
                 matches!(
                     ResidentComment::parse(&comment.message),
