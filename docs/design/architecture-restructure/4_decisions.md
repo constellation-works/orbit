@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-18
-last_validated: 2026-12-14
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -24,7 +24,7 @@ Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go
 - **[The runtime is four layers, and the role is resolved once](#the-runtime-is-four-layers-and-the-role-is-resolved-once)** — Accepted.
 - **[The engine's host trait splits along its five groups](#the-engines-host-trait-splits-along-its-five-groups)** — Accepted.
 - **[Concrete repositories behind one read and one write path](#concrete-repositories-behind-one-read-and-one-write-path)** — Accepted.
-- **[Five SQLite files, one layout and one migration mechanism](#five-sqlite-files-one-layout-and-one-migration-mechanism)** — Accepted.
+- **[Five SQLite files, one layout and one migration mechanism](#five-sqlite-files-one-layout-and-one-migration-mechanism)** — Accepted 2026-11-25; fifth store retired 2026-12-19 (see the entry).
 - **[Existing tables keep their plural names](#existing-tables-keep-their-plural-names)** — Accepted.
 - **[One environment declaration and one capture](#one-environment-declaration-and-one-capture)** — Accepted.
 - **[Ratchets first, and the surface boundary before the inside of core](#ratchets-first-and-the-surface-boundary-before-the-inside-of-core)** — Accepted.
@@ -142,6 +142,7 @@ The five files stay. Each gets the same layout, one ordered schema list and the 
 
 - `rusqlite` is a dependency of `orbit-store`, `orbit-search` and `orbit-common` only.
 - Cost: one write transaction still holds per file, not across files.
+- **Superseded in part 2026-12-19.** PR #15364 [ORB-38956] removed path leases, `crates/orbit-auth` and `lease-tokens.db`. Four ledgers remain — `orbit.db`, `tasks/index.sqlite`, `authority.db` and `semantic.db` — each still separate for the reasons recorded in [3_vision.md](3_vision.md#1-open-questions) question 6; the lease tokens' belonging to the listener user was the isolation reason for the former fifth store. "The five files stay" above stands as the 2026-11 decision; today it reads "keep the four".
 
 ## Existing tables keep their plural names
 
@@ -688,6 +689,7 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 - [ORB-37910] — moved dashboard proposal-capture admission into the task app.
 - [ORB-37943] — updated the Retained boundaries entry after the proposal-capture move.
+- [ORB-38956] — removed path leases (PR #15364, 2026-12-19), retiring `lease-tokens.db` from decision 6.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 

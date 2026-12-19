@@ -2,8 +2,8 @@
 title: Architecture Restructure — Vision
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-18
-last_validated: 2026-11-26
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 feature: architecture-restructure
 doc_role: vision
@@ -42,7 +42,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
    - A (recommended): concrete repositories behind `Snapshot` and `Tx`; rules move to the calling operation. This is STD-02 §R40 and §R42, and the layout he settled for the template.
    - B: keep the traits and only move the SQL. Smaller, and it leaves operation-named methods and rules in persistence, the deviation [ORB-27886] recorded.
 6. **Five SQLite databases: merge or keep?**
-   - A (recommended): keep the five files, with one layout, one ordered schema list each and one migration mechanism. The files are separate for reasons that still hold: `orbit.db` and the task index are global, the search index is per workspace, and the recovery authority is isolated on purpose.
+   - A (recommended, decided 2026-11-25): keep the five files, with one layout, one ordered schema list each and one migration mechanism. The files were separate for reasons that then held: `orbit.db` and the task index are global, the search index is per workspace, the lease tokens belong to the listener user (so only that user could read the lease credentials), and the recovery authority is isolated on purpose. Current state (2026-12-19): four ledgers remain — `orbit.db`, `tasks/index.sqlite`, `authority.db` and `semantic.db`. PR #15364 [ORB-38956] removed path leases, `crates/orbit-auth` and `lease-tokens.db`; "keep the five files" now reads "keep the four", and the lease-token isolation above stands as the historical reason for the former fifth store.
    - B: merge what can be merged into `orbit.db`. One file is simpler to reason about, and it is a data migration across every host with no behaviour to show for it.
 7. **Existing table names.**
    - A (recommended): keep them and record the deviation from STD-12 §R1; new tables are singular. Most of about 88 tables are plural, and a rename is a schema step per table across hosts that run different versions, with every statement edited.
@@ -116,5 +116,6 @@ Nothing in the target is new: it is the template's shape and STD-02's rules. Wha
 - [ORB-27886] — recorded the STD-02 deviations deferred until a restructure.
 - [ORB-15932] — set the noun-by-noun order.
 - [ORB-28393] — answered question 19.
+- [ORB-38956] — removed path leases (PR #15364, 2026-12-19), retiring the fifth SQLite store in question 6.
 
 Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

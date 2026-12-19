@@ -2,8 +2,8 @@
 title: Architecture Restructure — Overview
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-14
-last_validated: 2026-12-14
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 stage: shipped
 next: "—"
@@ -34,7 +34,7 @@ Daniel approved all eleven as proposed: "let's take it easy and go with your cur
 | 3 | What an operation runs against | A runtime in four layers, each a struct holding the one below: `Base` (every operation), `Stored` (the workspace and the store), `Host` (this machine as a place work runs), `Run` (the run this process carries). An operation takes the lowest layer it needs. `orbit-runtime/src` is laid out as those four. |
 | 4 | The engine's `RuntimeHost` | Split along its five existing groups into five traits; configuration getters become one value passed in at run start. |
 | 5 | Store API | Concrete repositories, one per record, reached through `Snapshot` and `Tx`. The 32 `*Backend` traits go; rules move out of the store into the calling operation. |
-| 6 | The five SQLite databases | Keep the five files. Give each the same layout, one ordered schema list and one migration mechanism. |
+| 6 | The five SQLite databases | Keep the five files (decided 2026-11-25). Give each the same layout, one ordered schema list and one migration mechanism. **Superseded in part 2026-12-19:** PR #15364 [ORB-38956] removed path leases and `lease-tokens.db`; the four current ledgers are `orbit.db`, `tasks/index.sqlite`, `authority.db` and `semantic.db`. |
 | 7 | Existing table names | Keep the plural names and record the deviation from STD-12 §R1; new tables are singular. |
 | 8 | Environment | Keep `env_vars.rs` as the one declaration; add one capture at process start and ban every other read with Clippy. |
 | 9 | `orbit-cmd` | It only opens a `Core`. Its command groups become apps in `orbit-core`. |
@@ -166,5 +166,6 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 - [ORB-36485] — passed resolved environment inputs through the engine and runtime and retired the method-call count.
 - [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the `Role` worker field and the underlying owner route crate-private to `orbit-runtime` while keeping the full binding on the public claimed-owner routing API, and retired the last ratchet count.
 - [ORB-36487] — made `app/exec/` the sole caller of authorization and audit functions.
+- [ORB-38956] — removed path leases (PR #15364, 2026-12-19), retiring `lease-tokens.db`, the fifth store of decision 6.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
