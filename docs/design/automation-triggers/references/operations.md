@@ -592,7 +592,10 @@ pass:
   `stall` marker naming the orphaned revision, the head, the refusal and the
   obligations it could not map; files one friction carrying that list and the
   two commands that clear it; and stops evaluating. The tick reports
-  `stalled: history_diverged`, `recover`'s stall classifier reports
+  `stalled: history_diverged` — but a default `orbit clock tick` does not
+  print it: the default output filters out the `delivery` row, so
+  `orbit clock tick --json`, `--verbose`, or `--dry-run` shows the reason.
+  `recover`'s stall classifier reports
   `history_diverged` rather than `not_stalled`, and `orbit doctor` lists the
   consumer under `automation-consumers`.
 
@@ -633,7 +636,10 @@ verified to refuse. When no eligible member remains, the claim stays as it is
 and the consumer records a stall whose `crew_hold` names the definition, the
 pool key, each OS-excluded crew with its executor and `host_os`, each
 model-refused crew with its model and when the refusal lapses, and the tags;
-the tick reports `stalled: crew_os_ineligible` instead of an error. Every
+the tick reports `stalled: crew_os_ineligible` instead of an error —
+though a default `orbit clock tick` does not print it, because the default
+output filters out the `delivery` row; `orbit clock tick --json`,
+`--verbose`, or `--dry-run` shows the reason. Every
 later tick asks again and refreshes the names. The hold clears once an
 evaluation admits a positive-weight crew that passes both filters the hold
 still applies: the task's effective `os:` tags, and provider-model access
@@ -660,7 +666,9 @@ attempt. Ticks after that report `needs_attention` until an operator reissues
 the attempt over the same frozen obligations with
 `orbit auto-task recover <name> --reissue-action --reason <why>`. While the hold
 persists the deadline is not checked: each tick keeps reporting
-`stalled: crew_os_ineligible`, so an expired retry surfaces only on the tick
+`stalled: crew_os_ineligible` (visible only with `orbit clock tick --json`,
+`--verbose`, or `--dry-run`, since the default output filters out the
+`delivery` row), so an expired retry surfaces only on the tick
 that clears the hold. Read-only inspection does not wait for the hold: it reads
 the deadline from persisted state and can show `retry_deadline_expired` for that
 claim before the tick does. A first attempt has no deadline check at admission and
