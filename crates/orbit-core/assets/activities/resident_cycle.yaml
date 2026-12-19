@@ -160,13 +160,14 @@ spec:
     as Acts in `resident-cycle-authority.md` says. Orbit runs an approved
     call itself: never repeat it. On the live home-broker route, an
     explicit workspace outside the mandate (or unknown or ambiguous) is
-    refused as `resident_scope_refused` before the act route. A direct
-    `store_gc_pipeline` call can be refused earlier still: by activity
-    policy when the cycle lacks `jobs`, by the `default_input: true`
-    input floor (`capability_denied`), or, with `workspace` omitted, as
-    `resident_scope_refused` for an uncovered `workspaces` selector or as
-    `resident_right_refused` after the mandate deadline. Only when those
-    checks pass is a direct call refused as `resident_act_route`.
+    refused `resident_scope_refused` before the act route. A direct
+    `store_gc_pipeline` call from a live cycle lacking `jobs` is refused
+    `capability_denied` by the pipeline capability: dispatch does not
+    forward it to the home broker. When forwarded, it reaches
+    `resident_act_route` only after the `default_input: true` floor
+    (`capability_denied`) and, with `workspace` omitted, an uncovered
+    `workspaces` selector (`resident_scope_refused`) or passed mandate
+    deadline (`resident_right_refused`).
 
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, always naming

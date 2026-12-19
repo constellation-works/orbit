@@ -221,13 +221,17 @@ live home-broker route, an explicit workspace outside the mandate is refused as
 `resident_scope_refused`; a covered or omitted workspace selector reaches the
 act route and is refused as `resident_act_route`.
 
-Store GC is separate: a direct `store_gc_pipeline` invocation is refused
-as `resident_act_route` only after the earlier live home-broker checks
-pass: activity policy without `jobs`, the `default_input: true` floor
-(`capability_denied`), an uncovered explicit `workspace` or `workspaces`
-selector (`resident_scope_refused`), and, with `workspace` omitted, the
-deadline (`resident_right_refused`). Raise the requested operation as an
-`orbit` act instead.
+Store GC is separate: a direct `store_gc_pipeline` invocation from a live
+cycle that lacks `jobs` is refused as `capability_denied` by the pipeline
+capability, because dispatch does not forward that call to the home broker.
+
+When the call is forwarded, it is refused as `resident_act_route` only
+after the earlier live home-broker checks pass: the `default_input: true`
+floor (`capability_denied`), an uncovered, unknown or ambiguous explicit
+`workspace` or an uncovered `workspaces` selector
+(`resident_scope_refused`), and, with `workspace` omitted, the deadline
+(`resident_right_refused`). Raise the requested operation as an `orbit`
+act instead.
 
 - Call `orbit.decision` action `raise` with the call as an act in the
   recommended option's `acts`. The raise needs no right.
