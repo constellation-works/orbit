@@ -2,10 +2,12 @@
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_api {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::time::Duration;
 
     thread_local! {
         static API_BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+        static ADVANCE_AFTER_IDENTITY: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
     /// Route GitHub App mint requests to a local loopback test server on this thread.
@@ -27,8 +29,32 @@ mod test_api {
         body()
     }
 
+    /// Advance this thread's deadline clock by `by` right after `GET /app`
+    /// succeeds and before `POST /app/installations/{id}/access_tokens` starts.
+    /// Pair with `github_quota::with_fixed_clock` so the budget check is
+    /// independent of runner scheduling. Test fixtures only.
+    pub fn with_clock_advance_after_identity<T>(by: Duration, body: impl FnOnce() -> T) -> T {
+        struct Reset(Option<Duration>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ADVANCE_AFTER_IDENTITY.set(self.0);
+            }
+        }
+        let previous = ADVANCE_AFTER_IDENTITY.replace(Some(by));
+        let _reset = Reset(previous);
+        body()
+    }
+
     pub(super) fn override_url() -> Option<String> {
         API_BASE.with(|slot| slot.borrow().clone())
+    }
+
+    pub(super) fn after_identity_response() {
+        if let Some(by) = ADVANCE_AFTER_IDENTITY.get()
+            && let Some(target) = crate::gh_budget::monotonic_now().checked_add(by)
+        {
+            crate::gh_budget::reach(target);
+        }
     }
 }
 
@@ -58,7 +84,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "test-support"))]
-pub use test_api::with_api_base;
+pub use test_api::{with_api_base, with_clock_advance_after_identity};
 
 const SCHEMA: &str = "github.app_token/v1";
 
@@ -303,6 +329,8 @@ fn mint(env: &Env, app: &GithubApp, deadline: Option<Instant>) -> Result<Install
     {
         return Err(Failure::Rejected(credential("invalid App identity")));
     }
+    #[cfg(any(test, feature = "test-support"))]
+    test_api::after_identity_response();
     let (data, date) = response::<Minted>(
         client.post(format!("{api}/app/installations/{id}/access_tokens")),
         &jwt,

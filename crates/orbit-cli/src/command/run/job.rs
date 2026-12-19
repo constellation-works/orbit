@@ -28,14 +28,12 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
     after_long_help = concat!(
         "Examples:\n  orbit run job task_auto_pipeline\n  orbit run job task_auto_pipeline --input mode=local\n",
         "  orbit run job task_pilot_pipeline --wait\n  orbit run job task_pilot_pipeline --input crew=luna --json\n\n",
-        "There is no `--crew` flag: crew selection is a run input, `--input crew=<name>`. ",
-        "That picks this run's resolved crew; an activity with an explicit `crew` or ",
-        "`crew_config_key` pool still routes there instead. ",
-        "Check `activity_provenance` in `orbit run show <RUN_ID> --json` for what actually dispatched.\n\n",
-        "By default the run is submitted to a detached worker and the command returns as soon as it is durable. ",
-        "`--wait` blocks until the run reaches a terminal outcome or the wait deadline ",
-        "(`--timeout-seconds`, 3600 seconds by default). ",
-        "Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
+        "There is no `--crew` flag: pass `--input crew=<name>` to set the run's resolved crew. ",
+        "An activity with an explicit `crew` or `crew_config_key` pool still routes there; ",
+        "check `activity_provenance` in `orbit run show <RUN_ID> --json`.\n\n",
+        "Submits to a detached worker and returns once durable. ",
+        "`--wait` blocks until a terminal state or `--timeout-seconds` (default 3600). ",
+        "Inspect with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
         "Details: the installed orbit skill reference `cli-command-details.md`.",
     )
 )]
