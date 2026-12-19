@@ -147,7 +147,7 @@ The check downloads no release archive and does not converge workspace state.
 
 10. On Linux, when the bundled Bubblewrap is installed at `/usr/local/libexec/orbit/bwrap`, run `orbit init --host-prerequisites-only --non-interactive`, again as the newly installed binary. Scheduling this step is not a replacement promise: the step probes first, and when the host's `/usr/bin/bwrap` passes it reports ready with no host changes and leaves the installed bundle untouched, even when that bundle's version differs from this release's pin. It replaces the installed bundle only when the passing probe selected the bundled source and its version differs from this release's pin. Its failure handling is in [Bundled Bubblewrap step](#bundled-bubblewrap-step).
 
-Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. `clock repair` waits for the workspace steps and runs only after they succeed: a clock re-armed against a half-migrated workspace would just fail every minute. A failed workspace step therefore skips `clock repair`.
+Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. `clock repair` waits for the workspace steps and runs only after they succeed: a clock re-armed against a half-migrated workspace would just fail on every tick, one minute apart by default. A failed workspace step therefore skips `clock repair`.
 
 `clock repair` is host state, so it runs even outside an initialized workspace. The bundled Bubblewrap step is host state too. Unlike `clock repair`, it is not skipped when an earlier step failed: it runs after `clock repair` either way.
 
