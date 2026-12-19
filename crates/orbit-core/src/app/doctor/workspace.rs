@@ -226,6 +226,14 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
                     ignored.remediation(),
                 )
             });
+            let invalid_models = config.invalid_crew_models.iter().map(|invalid| {
+                actionable_check(
+                    "config",
+                    WorkspaceDoctorStatus::Warning,
+                    invalid.warning_message(),
+                    invalid.remediation(),
+                )
+            });
             // A lane pointed at a disabled crew loads fine but refuses every
             // dispatch on that lane; say so before a run finds out.
             let disabled_lanes = config.disabled_lane_crews().into_iter().map(|lane| {
@@ -236,7 +244,10 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
                     lane.remediation(),
                 )
             });
-            let warnings = ignored.chain(disabled_lanes).collect::<Vec<_>>();
+            let warnings = ignored
+                .chain(invalid_models)
+                .chain(disabled_lanes)
+                .collect::<Vec<_>>();
             if warnings.is_empty() {
                 vec![check(
                     "config",

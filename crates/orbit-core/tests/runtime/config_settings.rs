@@ -914,6 +914,42 @@ fn fields(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
+fn dispatch_refuses_invalid_antigravity_model_while_allowing_valid_crew() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        global.join("config.toml"),
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n\
+         [crews.helium]\nprovider = \"antigravity\"\nmodel = \"gemini-helium-xhigh\"\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
+        .expect("runtime opens despite unused invalid antigravity model");
+    assert_eq!(
+        runtime
+            .host()
+            .resolve_crew_for_task(Some("sol"), None)
+            .expect("valid crew still dispatches")
+            .name,
+        "sol"
+    );
+    let err = runtime
+        .host()
+        .resolve_crew_for_task(Some("helium"), None)
+        .expect_err("invalid antigravity crew must be refused at dispatch")
+        .to_string();
+    assert!(
+        err.contains("[crews.helium].model")
+            && err.contains("gemini-helium-xhigh")
+            && err.contains("Antigravity"),
+        "{err}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     reclaim_config_defaults_replaces_layers_and_refuses_unconfined_patterns_scenarios,
@@ -927,5 +963,6 @@ crate::scenario_table!(
     a_plugin_only_workspace_file_leaves_global_security_keys_in_effect,
     literal_and_json_key_writes_preserve_their_input_contracts,
     shadow_note_names_the_overridden_global_value_even_when_empty,
-    settings_fallback_and_guarded_removal_preserve_global_act_council_crews
+    settings_fallback_and_guarded_removal_preserve_global_act_council_crews,
+    dispatch_refuses_invalid_antigravity_model_while_allowing_valid_crew
 );

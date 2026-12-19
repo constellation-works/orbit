@@ -199,6 +199,14 @@ pub(crate) fn run(env: orbit_common::Env) {
                 finish_command(degraded, &sink, json_error_preference, None);
                 return;
             }
+            if let (Some(meta), Ok(global_root)) = (
+                &audit_meta,
+                resolved
+                    .generation_root()
+                    .or_else(|_| resolved.global_root()),
+            ) {
+                orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err);
+            }
             print_error(&err, &sink, json_error_preference);
             orbit_common::observability::logging::exit(1);
         }

@@ -18,7 +18,10 @@ use crate::{Core, Error};
 use audit::{AuditGuard, GlobalDashboardAudit};
 
 pub(in crate::app) use audit::StreamAudit;
-pub use audit::{AuditWriteFailure, CommandMeta, InvocationAuditScope, take_tool_audit_recorded};
+pub use audit::{
+    AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+    take_tool_audit_recorded,
+};
 pub(crate) use audit::{
     DashboardRow, SessionAudit, audit_role_label, mark_tool_audit_recorded, typed_refusal_message,
 };
