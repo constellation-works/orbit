@@ -448,7 +448,7 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         |listener, phase_tx, done_tx| {
             let (mut stream, _) = listener.accept().unwrap();
             let _ = phase_tx.send(());
-            thread::sleep(Duration::from_millis(300));
+            thread::sleep(Duration::from_millis(600));
             // Count the request bytes the client managed to write into the
             // socket buffer before its deadline expired; zero would mean
             // the exchange never reached the write phase.
@@ -469,7 +469,9 @@ fn a_nearly_elapsed_caller_deadline_is_budget_exhaustion_not_a_broker_failure() 
         "github.pr.delivery",
         json!({
             "number": "1",
-            "deadline_ms": deadline_ms_from_now(Duration::from_millis(40)),
+            // Leave room for the client to serialize the 2 MiB request and
+            // begin writing before the broker's non-reading stall expires.
+            "deadline_ms": deadline_ms_from_now(Duration::from_millis(500)),
             "pad": "x".repeat(2 * 1024 * 1024),
         }),
         Path::new("/"),
