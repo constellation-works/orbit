@@ -142,6 +142,87 @@ fn routine_adoption_requires_the_seeded_name_and_preserves_collisions_across_ref
     );
 }
 
+/// The v0.61.1 resident cycle, shipped disabled and since opted in by flipping
+/// only `enabled`, is a lifecycle variant of that release's template: ordinary
+/// sync refreshes it onto the current description with the opt-in, name, owner
+/// and branch kept, and the next sync has nothing left to do.
+#[test]
+fn opted_in_resident_cycle_from_the_prior_release_refreshes_and_then_converges() {
+    const PRIOR_TEMPLATE: &str =
+        include_str!("../../assets/routines/superseded/resident_cycle.2026-12-17.yaml");
+    let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("isolated roots");
+    let (global, workspace) = seeded_host(dir.path());
+    let catalog = workspace.join("routines");
+    let path = catalog.join("resident_cycle.yaml");
+    let current = std::fs::read_to_string(&path).expect("current resident cycle");
+    let manifest_path = catalog.join(MANIFEST);
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    let provenance = &mut manifest["routineProvenance"]["resident_cycle"];
+    let binding = provenance["binding"].clone();
+    let name = binding["name"].as_str().expect("routine name").to_string();
+    let owner = binding["ownerMachine"].as_str().expect("owner machine");
+    let branch = binding["branch"].as_str().expect("branch");
+
+    // What the prior release wrote, with the opt-in toggled before any sync
+    // adopted it: the recorded digest is the unedited, disabled rendering.
+    let shipped = PRIOR_TEMPLATE
+        .replace("__ORBIT_ROUTINE_NAME__", &name)
+        .replace("__ORBIT_OWNER_MACHINE__", owner)
+        .replace("__ORBIT_BASE_BRANCH__", branch);
+    let opted_in = shipped.replacen("enabled: false", "enabled: true", 1);
+    assert_ne!(opted_in, shipped, "fixture must flip the opt-in");
+    std::fs::write(&path, &opted_in).expect("write opted-in prior resident cycle");
+    provenance["renderedDigest"] = sha256_hex(shipped.as_bytes()).into();
+    provenance["templateDigest"] = sha256_hex(PRIOR_TEMPLATE.as_bytes()).into();
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).expect("serialize manifest"),
+    )
+    .expect("record the prior release");
+
+    let sync = || {
+        reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
+            .expect("sync routines")
+    };
+    let resident_actions =
+        |report: &orbit_core::app::workspace::WorkspaceManagedArtifactSyncReport| {
+            report
+                .actions
+                .iter()
+                .filter(|action| action.kind == "routine" && action.name == "resident_cycle")
+                .map(|action| action.outcome)
+                .collect::<Vec<_>>()
+        };
+
+    let refreshed = sync();
+    assert_eq!(
+        resident_actions(&refreshed),
+        vec![ManagedArtifactOutcome::Refreshed],
+        "an opted-in prior shape must refresh, not be preserved as a local edit: {refreshed:?}"
+    );
+    let mut expected: serde_yaml::Value = serde_yaml::from_str(&current).expect("current template");
+    expected["enabled"] = true.into();
+    let observed: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&path).expect("refreshed resident cycle"))
+            .expect("refreshed definition");
+    assert_eq!(observed, expected, "refresh keeps the opt-in and binding");
+    assert_eq!(observed["name"].as_str(), Some(name.as_str()));
+
+    let settled = std::fs::read(&path).expect("settled bytes");
+    let again = sync();
+    assert!(
+        resident_actions(&again)
+            .iter()
+            .all(|outcome| *outcome != ManagedArtifactOutcome::Preserved
+                && *outcome != ManagedArtifactOutcome::Refreshed),
+        "the next sync must converge: {again:?}"
+    );
+    assert_eq!(std::fs::read(&path).expect("converged bytes"), settled);
+}
+
 fn reconciliation_preserves_concurrent_delete_opt_out() {
     for create_only in [false, true] {
         reconcile_during_lifecycle_change(create_only, false);
