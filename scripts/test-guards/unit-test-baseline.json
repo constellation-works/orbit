@@ -609,8 +609,17 @@
         "executor/automation/vcs/worktree/tests/cleanup.rs::forced_pipeline_cleanup_removes_a_worktree_holding_a_read_only_directory",
         "executor/automation/vcs/worktree/tests/cleanup.rs::removal_without_force_fails_closed_on_a_dirty_worktree",
         "executor/automation/vcs/worktree/tests/cleanup.rs::repair_never_follows_a_symlink_out_of_the_worktree",
+        "sandbox_spawn.rs::post_run_guard_seam_restores_outer_scope_on_nested_drop",
         "tests/condition.rs::a_rendered_value_is_compared_not_parsed",
-        "tests/condition.rs::test_precedence_and_binds_tighter"
+        "tests/condition.rs::test_precedence_and_binds_tighter",
+        "tests/sandbox_spawn.rs::prepare_sandbox_for_dispatch_records_macos_trusted_wrapper_metadata",
+        "tests/sandbox_spawn.rs::unavailable_macos_wrapper_with_fallback_records_trusted_wrapper",
+        "tests/sandbox_spawn.rs::usable_macos_wrapper_records_trusted_wrapper_in_audit_metadata",
+        "tests/template.rs::bound_item_and_step_values_still_render",
+        "tests/template.rs::item_without_bound_item_names_item_namespace_and_token",
+        "tests/template.rs::missing_input_key_names_input_namespace_and_full_token",
+        "tests/template.rs::missing_item_key_names_item_namespace_and_full_token",
+        "tests/template.rs::missing_steps_key_names_steps_namespace_and_full_token"
       ]
     },
     "orbit-exec": {

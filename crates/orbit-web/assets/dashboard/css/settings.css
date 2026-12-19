@@ -264,6 +264,16 @@
   grid-template-columns: minmax(104px, 1.1fr) minmax(78px, 0.85fr) minmax(82px, 1fr) minmax(148px, 1.2fr) 62px minmax(127px, 0.5fr) 80px minmax(192px, 1.9fr) 58px;
   gap: var(--space-10); align-items: baseline; padding: var(--space-10) var(--space-16);
 }
+/* A roomy Settings pane can fit the live limit details on one line above
+   the reset line, while smaller layouts keep the tighter minimums that let
+   Actions and Edit fit. The 1190px threshold is the roomy tracks' 1036px
+   minima plus 80px of gaps and 32px of row padding, plus the 42px of pane
+   padding and section border outside the row. */
+@container (min-width: 1190px) {
+  .config-crew-cells {
+    grid-template-columns: minmax(104px, 1.1fr) minmax(78px, 0.85fr) minmax(82px, 1fr) minmax(240px, 2.2fr) 62px minmax(140px, 0.8fr) 80px minmax(192px, 1.9fr) 58px;
+  }
+}
 .config-crew-head { align-items: center; border-bottom: 1px solid var(--hair); }
 .config-crew-head [role="columnheader"] { min-width: 0; }
 .config-crew-head [role="columnheader"]:last-child, .config-crew-cell:last-child { justify-self: end; }

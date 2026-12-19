@@ -8,10 +8,12 @@
 //! F1 grade the pilot's final selectors, and the filer's selectors from
 //! before any pilot ran are the baseline the F1 lift is measured from. The
 //! observed tier ranks the window's assessed tasks by total implementation
-//! cost and cuts the ranking in the proportions the pilots assigned, so
-//! calibration measures ordering, not absolute cost. Only placed tasks
-//! support calibration; missing tiers or prices are not misses. Cost is
-//! never a term.
+//! cost relative to their implementing model's median cost (for models with
+//! at least two priced tasks and a positive median) and cuts the ranking in
+//! the proportions the pilots assigned, so calibration measures within-model
+//! ordering rather than crew-routing price gaps between models. Only placed
+//! tasks support calibration; missing tiers, prices, implementing models or
+//! within-model distributions are not misses. Cost is never a term.
 //!
 //! The warning terms grade every assessment, held or clean, by how it
 //! settled ([`super::pilot_warnings`]), rated per 100 settled assessments
@@ -20,7 +22,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::fs::path_glob::RelativePathGlob;
 use orbit_types::task::TaskComplexity;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,7 +50,7 @@ pub(super) const ROLE: RoleSpec = RoleSpec {
         (MISSED, SETTLED_UNIT),
     ],
     rows: Some(rows),
-    header: Some(pilot_warnings::header),
+    header: Some(header),
 };
 
 const TERMS: &[Term] = &[
@@ -63,7 +65,15 @@ const TERMS: &[Term] = &[
         key: "tier_calibration",
         label: "Tier calibration",
         weight: 0.25,
-        definition: "Placed tasks whose assessed complexity matches their observed tier, per 100 placed tasks. Tasks without a tier or a priced implementation are unmeasured; below the requested minimum placement support this term is provisional and not scored.",
+        definition: concat!(
+            "Placed tasks whose assessed complexity matches their observed tier, per 100 ",
+            "placed tasks. The observed tier ranks tasks by implementation cost relative to ",
+            "their implementing model's median cost, removing crew-routing price gaps between ",
+            "models. Tasks without a tier, a priced implementation, a recorded implementing ",
+            "model, or a model with at least two priced tasks and a positive median are ",
+            "unmeasured; below the requested minimum placement support this term is provisional ",
+            "and not scored.",
+        ),
         group: "credit",
     },
     Term {
@@ -103,6 +113,13 @@ const TIERS: [TaskComplexity; 4] = [
     TaskComplexity::Hard,
     TaskComplexity::XHard,
 ];
+
+/// Wire name of the quantity the observed tier ranks placed tasks by.
+const OBSERVED_TIER_BASIS: &str = "cost_relative_to_model_median";
+
+/// Minimum priced tasks an implementing model needs in the window before its
+/// median cost can normalize a task's cost.
+const MIN_MODEL_TASKS: usize = 2;
 
 /// Sources whose CLI help, CLI output and MCP tool goldens are regenerated
 /// from: a golden counts as covered when a selector reaches one of them.
@@ -303,6 +320,28 @@ impl Graded {
     }
 }
 
+/// Placed tasks' observed tiers plus the window-level diagnostics naming the
+/// basis and how much of the raw cost ranking the implementing model explains.
+struct ObservedTiers<'a> {
+    tiers: BTreeMap<&'a str, (usize, usize)>,
+    unplaced_no_model_or_distribution: usize,
+    models_with_distribution: usize,
+    model_explained: Option<f64>,
+}
+
+impl ObservedTiers<'_> {
+    fn metadata(&self) -> Value {
+        json!({
+            "basis": OBSERVED_TIER_BASIS,
+            "min_model_tasks": MIN_MODEL_TASKS,
+            "placed_tasks": self.tiers.len(),
+            "unplaced_no_model_or_distribution": self.unplaced_no_model_or_distribution,
+            "models_with_distribution": self.models_with_distribution,
+            "cost_ranking_model_explained": self.model_explained.map(number),
+        })
+    }
+}
+
 type Key = ModelEffortKey;
 
 /// The path selectors among `raw`, one per anchor. Module and command
@@ -459,41 +498,156 @@ fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     })
 }
 
+/// The implementing model of a task: the model recorded on its final attempt
+/// (the landed one), else on its last attempt.
+fn implementing_model(task: &TaskFacts) -> Option<&str> {
+    task.final_attempt
+        .and_then(|index| task.attempts.get(index))
+        .or_else(|| task.attempts.last())
+        .and_then(|attempt| attempt.runner.model.as_deref())
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+}
+
+/// Share of variance in the raw implementation-cost ranking explained by
+/// the implementing model (eta-squared on average 1-based ranks, 0..=1).
+/// `None` when fewer than two tasks are priced or all costs tie.
+fn model_explained_rank_variance(entries: &[(&str, f64)]) -> Option<f64> {
+    let n = entries.len();
+    if n < 2 {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| entries[a].1.total_cmp(&entries[b].1));
+    let mut ranks = vec![0.0; n];
+    let mut start = 0;
+    while start < n {
+        let cost = entries[order[start]].1;
+        let mut end = start + 1;
+        while end < n && entries[order[end]].1 == cost {
+            end += 1;
+        }
+        let avg_rank = (start + 1 + end) as f64 / 2.0;
+        for &index in &order[start..end] {
+            ranks[index] = avg_rank;
+        }
+        start = end;
+    }
+    let mean = ranks.iter().sum::<f64>() / n as f64;
+    let total_ss: f64 = ranks.iter().map(|rank| (rank - mean).powi(2)).sum();
+    if total_ss == 0.0 {
+        return None;
+    }
+    let mut groups: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+    for (index, (model, _)) in entries.iter().enumerate() {
+        let entry = groups.entry(*model).or_default();
+        entry.0 += 1;
+        entry.1 += ranks[index];
+    }
+    let between_ss: f64 = groups
+        .values()
+        .map(|&(count, sum)| {
+            let group_mean = sum / count as f64;
+            count as f64 * (group_mean - mean).powi(2)
+        })
+        .sum();
+    Some((between_ss / total_ss).clamp(0.0, 1.0))
+}
+
+/// Assessed tasks whose newest pilot receipt falls in `window`.
+fn assessed_in_window(facts: &AgentFacts, window: WindowBounds) -> Vec<(&Graded, &TaskFacts)> {
+    let tasks: BTreeMap<&str, &TaskFacts> = facts
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task))
+        .collect();
+    facts
+        .pilots
+        .iter()
+        .filter(|graded| window.admits(graded.at))
+        .filter_map(|graded| Some((graded, *tasks.get(graded.task_id.as_str())?)))
+        .collect()
+}
+
 /// Each placed task's assessed and observed tier: the window's assessed
-/// tasks with a tier and a cost, cheapest first, cut into tiers in the
+/// tasks with a tier, a priced implementation, a recorded implementing model,
+/// and a model with at least [`MIN_MODEL_TASKS`] priced tasks and a positive
+/// median, ranked by `cost / model_median` and cut into tiers in the
 /// proportions they were assessed at.
-fn observed_tiers<'a>(
+fn place_observed_tiers<'a>(
     facts: &AgentFacts,
     assessed: &[(&'a Graded, &'a TaskFacts)],
-) -> BTreeMap<&'a str, (usize, usize)> {
-    let mut placed: Vec<(&str, usize, f64)> = assessed
-        .iter()
-        .filter_map(|(graded, task)| {
-            Some((
-                graded.task_id.as_str(),
-                tier_index(task.complexity)?,
-                implementation_cost(facts, task)?,
-            ))
-        })
-        .collect();
-    let mut proportions = [0usize; TIERS.len()];
-    for (_, tier, _) in &placed {
-        proportions[*tier] += 1;
+) -> ObservedTiers<'a> {
+    let mut candidates: Vec<(&'a str, usize, &'a str, f64)> = Vec::new();
+    let mut by_model: BTreeMap<&'a str, Vec<f64>> = BTreeMap::new();
+    let mut unplaced_no_model_or_distribution = 0usize;
+    for (graded, task) in assessed {
+        let Some(assessed_tier) = tier_index(task.complexity) else {
+            continue;
+        };
+        let Some(cost) = implementation_cost(facts, task).filter(|c| c.is_finite() && *c >= 0.0)
+        else {
+            continue;
+        };
+        let Some(model) = implementing_model(task) else {
+            unplaced_no_model_or_distribution += 1;
+            continue;
+        };
+        by_model.entry(model).or_default().push(cost);
+        candidates.push((graded.task_id.as_str(), assessed_tier, model, cost));
     }
-    placed.sort_by(|left, right| {
-        left.2
-            .partial_cmp(&right.2)
-            .unwrap_or(Ordering::Equal)
-            .then(left.0.cmp(right.0))
-    });
+    let rank_entries: Vec<(&str, f64)> = candidates
+        .iter()
+        .map(|&(_, _, model, cost)| (model, cost))
+        .collect();
+    let model_explained = model_explained_rank_variance(&rank_entries);
+    let mut medians: BTreeMap<&'a str, f64> = BTreeMap::new();
+    for (model, mut costs) in by_model {
+        if costs.len() < MIN_MODEL_TASKS {
+            continue;
+        }
+        if let Some(median) = statistics::median(&mut costs).filter(|median| *median > 0.0) {
+            medians.insert(model, median);
+        }
+    }
+    let models_with_distribution = medians.len();
+    let mut placed: Vec<(&'a str, usize, f64)> = Vec::new();
+    for (task_id, assessed_tier, model, cost) in candidates {
+        let Some(&median) = medians.get(model) else {
+            unplaced_no_model_or_distribution += 1;
+            continue;
+        };
+        placed.push((task_id, assessed_tier, cost / median));
+    }
+    let mut proportions = [0usize; TIERS.len()];
+    for &(_, tier, _) in &placed {
+        proportions[tier] += 1;
+    }
+    placed.sort_by(|left, right| left.2.total_cmp(&right.2).then(left.0.cmp(right.0)));
     let mut observed = proportions
         .iter()
         .enumerate()
         .flat_map(|(tier, count)| std::iter::repeat_n(tier, *count));
-    placed
+    let tiers = placed
         .into_iter()
         .filter_map(|(id, assessed, _)| Some((id, (assessed, observed.next()?))))
-        .collect()
+        .collect();
+    ObservedTiers {
+        tiers,
+        unplaced_no_model_or_distribution,
+        models_with_distribution,
+        model_explained,
+    }
+}
+
+/// The pilots header: warning metadata plus the observed-tier basis and
+/// raw-cost-ranking confounding share.
+fn header(facts: &AgentFacts, window: WindowBounds) -> Map<String, Value> {
+    let mut header = pilot_warnings::header(facts, window);
+    let assessed = assessed_in_window(facts, window);
+    let placed = place_observed_tiers(facts, &assessed);
+    header.insert("observed_tier".to_string(), placed.metadata());
+    header
 }
 
 /// One row per pilot crew and model over the assessments written in the
@@ -505,18 +659,8 @@ fn rows(
     _execution: ExecutionScope,
     _reviews: ReviewScope,
 ) -> Vec<RowInput<'_>> {
-    let tasks: BTreeMap<&str, &TaskFacts> = facts
-        .tasks
-        .iter()
-        .map(|task| (task.id.as_str(), task))
-        .collect();
-    let assessed: Vec<(&Graded, &TaskFacts)> = facts
-        .pilots
-        .iter()
-        .filter(|graded| window.admits(graded.at))
-        .filter_map(|graded| Some((graded, *tasks.get(graded.task_id.as_str())?)))
-        .collect();
-    let tiers = observed_tiers(facts, &assessed);
+    let assessed = assessed_in_window(facts, window);
+    let tiers = place_observed_tiers(facts, &assessed).tiers;
     let present: Vec<usize> = (0..TIERS.len())
         .filter(|tier| {
             tiers

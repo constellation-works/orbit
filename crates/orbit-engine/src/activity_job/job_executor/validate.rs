@@ -217,8 +217,12 @@ fn refuse_auto_task_steps(job: &JobV2) -> Result<(), DispatchError> {
 /// [ORB-11325] Reject a job whose `when:` / `break_when:` reads
 /// `steps.<id>.output` for a step that may be skipped.
 ///
-/// `condition::evaluate_bool_expr` renders the whole expression before it
-/// parses it, so both sides of `&&` / `||` render unconditionally; a step
+/// `condition::evaluate_bool_expr` parses the whole expression before it
+/// renders any operand and renders each operand on its own. Within a
+/// group, `&&` stops at a false atom, so later atoms in that group do not
+/// render; `||` still evaluates later groups after a true one, so their
+/// operands render unconditionally. Either way a reference can render on
+/// a branch where the referenced step was skipped, and a step
 /// skipped by `when:` records no output at all, so a reference to it fails
 /// with `template.rs`'s "no data recorded for step" error — and fails on
 /// exactly the branch where the referenced step would have been skipped,
