@@ -109,17 +109,11 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`,
-`auto_task`, `accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident invoke catalog jobs and cancel
-runs in covered workspaces. Grant `config` to let it set one configuration key
-in a covered workspace, held for leader approval and never a key on the
-consensus floor.
-
-Grant `auto_task` to authorize `orbit.auto_task` actions `add` and `update` for
-definitions in covered workspaces. Add creates a definition and update edits
-one; neither immediately mints a task. Both default to leader approval, and the
-cycle activity's tool policy must also admit the
-call before it reaches the broker.
+`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`,
+`accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident
+invoke catalog jobs and cancel runs in covered workspaces. A config change, an
+auto-task definition and store GC need no right: the resident raises them as
+acts. `config` and `auto_task` still parse but grant nothing.
 
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
 proposals with a current clean pilot. Grant `answer_triage` to let it answer a

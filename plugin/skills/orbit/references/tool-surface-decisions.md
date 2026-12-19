@@ -4,7 +4,6 @@ Contents:
 
 - [Decision requests](#decision-requests)
 - [Raising a decision](#raising-a-decision)
-- [Resident consensus requests](#resident-consensus-requests)
 - [Plugin-raised requests](tool-surface-decisions-plugins.md#plugin-raised-requests)
 
 ## Decision requests
@@ -170,49 +169,13 @@ Only merged `current` rules with valid review dates and `depends_on` digests may
 be cited. Carry lasting behaviour or policy answers into the owning doc, config
 or code in the unblocked task's PR.
 
-## Resident consensus requests
+## Resident requests
 
-A seated resident can raise a multiple-choice decision from its live cycle with
-`orbit.decision` action `raise`, `gate: "consensus_decision"` and its own mandate
-as `task_id`. Use the same question and options as above and include any
-configured decision `tags`. Orbit rejects unknown tags and lists the known ones.
-With several tags the strictest list applies.
-
-With none, the decision requires leader approval. A no-approval decision records
-the recommended option in the cycle's checkpoint and appears in the resident
-digest. The leader reads these under `decisions_awaiting_veto` in
-`orbit.resident.digest`.
-
-Use `orbit.decision.answer` on an addressed request with its `id`, an offered
-`answer` id and `checked` records containing `id` and `confirmed`. Include
-the current `term` for a leader request. A panel voter casts one ballot.
-Ballots are sealed in resident views until the request closes. A shadow
-verdict or ballot leaves settlement to the operator.
-
-A reader adds a tag to an ordinary consensus decision with `answer: "add_tag"`
-and `add_tag` set to a configured tag. Elections take no tags: `add_tag` on an
-election is refused with `consensus_tag_refused` because its quorum route is
-fixed.
-
-Adding a tag can send an ordinary decision to a stricter list. The requester can
-appeal a peer decline of a held call with `answer: "appeal"`. The operator can reopen a peer settlement with
-`orbit decision reverse`.
-
-Any seat can dispute a peer settlement with `answer: "dispute"` and the reason
-as `note`. If the call has not run, the request moves up one list (no approval
-to leader, leader to panel, panel to operator) and its settlement is withdrawn.
-If it ran, the dispute is only recorded for the operator. To call a leader
-election, answer a disputed request with `answer: "elect"` and a `note`.
-
-A seat can call one election every 6 hours, and only one can be open. The
-election's options are the seats, and every other seat casts one ballot with
-`checked`. A seat cannot vote for itself. A seat that reaches the quorum leads
-under a new term until its shift ends. A split or a timeout keeps the current
-leader.
-
-`checked` separates a ballot from a command only on an election. There, a
-candidate seat named `appeal`, `dispute` or `elect` is voted for with
-`checked`, and without it is a command. On a held call those words are always
-commands.
+A resident raises a decision with `orbit.decision` action `raise` and needs no
+right. A resident's `orbit.decision.answer` is only a qualifying final-recovery
+triage answer under `answer_triage`. Act council members cast ballots through it
+via their broker, with `id`, an offered `answer` id and `checked` records
+containing `id` and `confirmed`. Older consensus records stay readable with
+`orbit.decision` actions `list` and `show`; nothing answers them.
 
 See [Plugin-raised requests](tool-surface-decisions-plugins.md) for the remaining guidance.
