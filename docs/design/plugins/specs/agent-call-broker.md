@@ -563,11 +563,17 @@ service side regardless.
   read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
-- `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
+- `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
   call's input `workspace` as their target, resolved by `resident_write_workspace`
   (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
-  Recovery requires `recover`, invocation and cancellation require `jobs`, and a configuration write requires `config`. A direct auto-task definition add or update is refused as `resident_act_route`: the cycle raises the write as an `orbit` act (through `orbit.decision` action `raise`), and Orbit runs the approved call itself, so the resident never repeats it. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
+  Recovery requires `recover`, and invocation and cancellation require `jobs`. A direct
+  `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` call is refused as
+  `resident_act_route`; the `config` and `auto_task` rights grant nothing. The cycle raises
+  either write as an `orbit` act through `orbit.decision` action `raise`, and Orbit runs the
+  approved call itself, so the resident never repeats it. Auto-task definition writes do not
+  mint a task. These tools reach this routing step only when the cycle activity's tool policy
+  admits them. A named workspace
   must resolve to one local owner workspace the grant covers on this host. One it
   does not cover is refused with a `resident_scope_refused` message. That message reaches the
   agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code

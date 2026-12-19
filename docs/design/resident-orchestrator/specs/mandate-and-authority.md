@@ -126,7 +126,7 @@ on the floor.
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
 | `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
 | `auto_task` | The `auto_task` right is retired: it still parses in older authority records but grants nothing and reaches no tool. A resident cycle does not call `orbit.auto_task.add` or `orbit.auto_task.update` itself; a direct call is refused as `resident_act_route`, and the cycle raises the definition write as an `orbit` act instead. Orbit runs the approved call itself, so the resident does not repeat it. Neither operation mints a task. |
-| `config` | In a covered workspace on the owner host, use `orbit.config.set` with `key` as a plain dotted string and `value` and `old_value` each as JSON text (`old_value` is `null` for an unset key) to set one key in that workspace's `config.toml`. `old_value` is a binding: when the key's effective value is no longer it, the call is refused as `consensus_lapsed`, and a held approval lapses the same way. A binding to another workspace also lapses when that workspace can no longer be resolved or read. A key under `consensus`, `acts`, `resident.seats`, `resident.default_rights` or `resident.keeper`, or a credential key, is refused as `resident_config_floor` whatever the mandate's rights and whatever the consensus lists say. The shipped consensus list is `leader_approval`, so the call is held until a reader approves it. |
+| `config` | The `config` right is retired: it still parses in older authority records but grants nothing and reaches no tool. A direct `orbit.config.set` call is refused as `resident_act_route`. To request a configuration write, the cycle raises it as an `orbit` act through `orbit.decision` action `raise`; the raise needs no right, and Orbit runs the approved call itself. |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -257,14 +257,18 @@ cycle sends the same reason and replays its receipt; a replay's `liveness` repor
 current state, not the evidence of the first recovery. See
 [Recover also frees an abandoned drain claim](../4_decisions.md#recover-also-frees-an-abandoned-drain-claim).
 
-Friction updates and the brokered writes of `recover` (`resume_delivery`), `jobs`
-(`orbit.pipeline.invoke`, `orbit.pipeline.cancel`), `config` (`orbit.config.set`) and
-`auto_task` (`orbit.auto_task.add`, `orbit.auto_task.update`) may write in another catalog
-workspace on the same host. Friction update needs no right and is not brokered; the other
-four go through the run's authenticated broker. The guard verifies the live cycle on the
-mandate's home workspace, refuses an uncovered target as `resident_scope_refused` before
-the target is written, and records its `resident:<mandate>:<cycle>:<n>` row on the home
-mandate's action ledger. Every other write stays in the mandate's own workspace.
+Friction updates and the brokered writes of `recover` (`resume_delivery`) and `jobs`
+(`orbit.pipeline.invoke`, `orbit.pipeline.cancel`) may write in another catalog workspace on
+the same host. Friction update needs no right and is not brokered; the other three go through
+the run's authenticated broker. The `config` and `auto_task` rights are retired and do not
+authorize direct `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` calls;
+those calls are refused as `resident_act_route` regardless of the target workspace. The cycle
+raises a configuration or auto-task definition write as an `orbit` act, and Orbit runs the
+approved call itself. For brokered calls with a covered-workspace target, the guard verifies
+the live cycle on the mandate's home workspace, refuses an uncovered target as
+`resident_scope_refused` before the target is written, and records its
+`resident:<mandate>:<cycle>:<n>` row on the home mandate's action ledger. Every other write
+stays in the mandate's own workspace.
 
 ### Accepting a shortfall
 
