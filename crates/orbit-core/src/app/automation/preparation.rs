@@ -362,7 +362,8 @@ pub(crate) fn instructions(
     // promisor remote) or a repository libgit2 cannot open (such as reftable
     // refs) keeps the bounded Git commands. Modern Git records partial clones
     // via `remote.<name>.promisor = true` without `extensions.partialclone`,
-    // which libgit2 opens and then fails on missing blobs.
+    // which libgit2 opens and then fails on missing blobs. The bare-key
+    // spelling (`promisor` with no value) is the same boolean true.
     let instructions = match git2::Repository::open(root) {
         Ok(repo) if !is_partial_clone(&repo) => instructions_in_process(
             &repo,
@@ -405,9 +406,12 @@ fn is_partial_clone(repo: &git2::Repository) -> bool {
         let Ok(name) = entry.name() else {
             continue;
         };
+        // A valueless entry is Git's shorthand for boolean true, and
+        // `ConfigEntry::value` panics when no value is defined, so it must
+        // not be called before `has_value` is checked.
         if name.starts_with("remote.")
             && name.ends_with(".promisor")
-            && entry.value().and_then(git2::Config::parse_bool) == Ok(true)
+            && (!entry.has_value() || entry.value().and_then(git2::Config::parse_bool) == Ok(true))
         {
             return true;
         }
