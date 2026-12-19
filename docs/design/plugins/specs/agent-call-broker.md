@@ -423,6 +423,13 @@ dashboard, host MCP servers, and an operator's shell.
   neither is in any agent profile's write inventory, so no agent can replace or unlink another
   run's socket. The host refuses a `state` or `plugin-broker` directory that is a symlink or
   is owned by another UID.
+- A run killed before teardown leaves its directory behind; the canceller and each later broker
+  start sweep for them. Each run directory holds an `owner` file, `<pid> <starttime>` and a
+  newline. A sweep removes a directory only when that record is exactly so in a regular file of
+  this UID, the kernel has no process with that pid or the pid now names a process with another
+  start time, and the directory holds nothing but this UID's socket and owner file. A directory
+  whose owner could not be described is kept, since a failed lookup is not a dead owner, and so
+  is one holding anything else.
 - The socket path is exported to the agent as `ORBIT_PLUGIN_BROKER=<path>`, next to the existing
   managed-run envelope names (`ORBIT_RUN_ID`, `ORBIT_MANAGED_RUN_CONTEXT`, …). The value tells
   the client where to connect and proves nothing: authentication is the kernel's peer identity
