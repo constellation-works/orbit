@@ -1,6 +1,3 @@
-#![allow(missing_docs)]
-#![allow(clippy::expect_used)]
-
 // [ORB-11299] Deterministic end-to-end coverage for the Antigravity executor.
 // The fake binary exercises Orbit's real runtime, runner, envelope adapter,
 // and shipped executor asset without network access or credentials.
