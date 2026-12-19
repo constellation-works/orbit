@@ -497,8 +497,170 @@ fn locally_available_commit_with_absent_blob_resolves_without_fetch_until_read()
     );
 }
 
+fn implicit_promisor_reads_pinned_instruction_blob() {
+    let workspace = Workspace::new();
+    // Distinct content and message: the instruction cache is keyed by
+    // revision, and the rows above share this process, so a colliding
+    // revision would serve their snapshot without running the detector.
+    workspace.commit_file(
+        "AGENTS.md",
+        "# implicit promisor test instructions\n",
+        "add implicit promisor instructions",
+    );
+    let local = workspace.object("HEAD");
+
+    // Build a bare promisor remote named `upstream` (no `origin`) serving
+    // partial-clone filters, mirroring
+    // `locally_available_commit_with_absent_blob_resolves_without_fetch_until_read`.
+    let upstream = workspace.root.path().join("implicit-upstream.git");
+    workspace.git(&["clone", "--bare", ".", upstream.to_str().unwrap()]);
+    git_in(
+        &upstream,
+        &["config", "uploadpack.allowfilter", "true"],
+        None,
+    );
+    git_in(
+        &upstream,
+        &["config", "uploadpack.allowanysha1inwant", "true"],
+        None,
+    );
+
+    // Clone without checkout so the commit is local while the AGENTS.md blob
+    // remains absent from the partial clone.
+    let upstream_url = format!("file://{}", upstream.display());
+    let partial = workspace.root.path().join("partial-implicit");
+    git_in(
+        workspace.root.path(),
+        &[
+            "clone",
+            "--no-local",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--origin=upstream",
+            &upstream_url,
+            partial.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(
+        has_object_without_lazy_fetch(&partial, &local),
+        "local commit must start stored locally"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "AGENTS.md"),
+        "AGENTS.md blob must start absent"
+    );
+
+    // Rewrite the promisor setting to Git's valueless boolean spelling (a
+    // bare `promisor` key, which Git reads as true) and drop
+    // `extensions.partialclone` when present, so only the promisor entry can
+    // mark the clone partial. The explicit spelling is covered by the rows
+    // above.
+    let config_path = partial.join(".git").join("config");
+    let config = std::fs::read_to_string(&config_path).unwrap();
+    let rewritten = config.replace("promisor = true", "promisor");
+    assert_ne!(
+        rewritten, config,
+        "fixture must start from the explicit spelling: {config}"
+    );
+    std::fs::write(&config_path, &rewritten).unwrap();
+    let _ = crate::git_test_support::command()
+        .args(["config", "--unset-all", "extensions.partialclone"])
+        .current_dir(&partial)
+        .status();
+    let extension = crate::git_test_support::command()
+        .args(["config", "--get", "extensions.partialclone"])
+        .current_dir(&partial)
+        .output()
+        .unwrap();
+    assert!(
+        !extension.status.success() || extension.stdout.is_empty(),
+        "extensions.partialclone must be absent so detection reads the promisor entry"
+    );
+    assert_eq!(
+        git_in(
+            &partial,
+            &["config", "--type=bool", "--get", "remote.upstream.promisor"],
+            None
+        )
+        .trim(),
+        "true"
+    );
+    assert!(
+        !std::fs::read_to_string(&config_path)
+            .unwrap()
+            .contains("promisor = true"),
+        "promisor must keep the valueless spelling"
+    );
+
+    // Require `instructions` in task-pilot freshness so preparation reads the
+    // pinned AGENTS.md blob, which only Git can lazily fetch from the
+    // promisor remote.
+    std::fs::create_dir_all(partial.join(".orbit")).unwrap();
+    let base_config = std::fs::read_to_string(workspace.repo.join(".orbit/config.toml")).unwrap();
+    let instructions_config = format!(
+        "{base_config}\n[workflow.task_pilot_freshness]\nmaterial_fields = [\"description\", \"criteria\", \"instructions\"]\n"
+    );
+    std::fs::write(partial.join(".orbit/config.toml"), instructions_config).unwrap();
+    let partial_runtime = runtime_at(
+        &workspace.runtime.base().global_root(),
+        &partial.join(".orbit"),
+    );
+    let task = task::add_task(
+        &partial_runtime,
+        TaskAddParams {
+            title: "implicit promisor instruction blob".into(),
+            description: "Read a pinned instruction blob from a valueless promisor.".into(),
+            acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let trace = workspace
+        .root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("implicit-git-trace.jsonl");
+    let _env =
+        orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+
+    let prepared = orbit_core::test_support::EngineHost::new(&partial_runtime)
+        .run_deterministic(
+            "prepare_task_pilot",
+            &json!({}),
+            &json!({
+                "task_ids": [task.id],
+                "workspace_path": partial,
+                "base_branch": "main",
+                "source_revision": local,
+            }),
+            ToolContext::default(),
+        )
+        .expect("valueless promisor must read as true and read the pinned AGENTS.md blob");
+    assert_eq!(prepared["source"]["source_revision"], local);
+
+    let fetches = trace_fetches(&trace);
+    assert!(
+        fetches.iter().any(|hierarchy| hierarchy == "show/fetch"),
+        "reading the missing AGENTS.md blob must trigger show/fetch, got: {fetches:?}"
+    );
+    assert!(
+        has_blob_without_lazy_fetch(&partial, &local, "AGENTS.md"),
+        "required AGENTS.md blob should be stored locally after lazy fetch from upstream"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "README.md"),
+        "unread README.md blob must remain absent"
+    );
+}
+
 crate::scenario_table!(
     supplied_revision_scenarios,
     supplied_revision_in_partial_clone_lazily_fetches_missing_commit_without_refreshing_base,
     locally_available_commit_with_absent_blob_resolves_without_fetch_until_read,
+    implicit_promisor_reads_pinned_instruction_blob,
 );
