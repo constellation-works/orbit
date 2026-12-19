@@ -736,7 +736,7 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') echo '{required_checks}' ;;\n*) exit 1 ;;\nesac\n",
+            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') echo '{required_checks}' ;;\n'api '*/protection) echo 'HTTP 404: Not Found' >&2; exit 1 ;;\n*) exit 1 ;;\nesac\n",
             calls.display(),
             status.display(),
         ),
