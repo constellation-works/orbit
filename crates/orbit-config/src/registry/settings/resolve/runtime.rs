@@ -157,7 +157,7 @@ pub(in crate::registry::settings) fn resolve_default_crew(
             "claude" => "opus",
             "codex" => "sol",
             "antigravity" => "neon",
-            "muse" => "muse-spark",
+            "muse" => "muse-ember",
             provider => provider,
         };
         Some(if crews.contains_key(preferred) {

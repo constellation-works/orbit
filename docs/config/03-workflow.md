@@ -260,14 +260,14 @@ These additions apply on any row, and alone when neither codex nor claude is det
 | Detected | Added to |
 |---|---|
 | `grok` | `medium`: `grok` |
-| `agy` | `medium`: `hydrogen`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
-| `muse` | `low`: `muse-spark`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
+| `agy` | `medium`: `helium`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
+| `muse` | `low`: `muse-ember`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
 
 With codex, claude, grok, `agy` and `muse` all detected, the pools are:
 
 ```toml
-low = ["haiku", "luna", "muse-spark"]
-medium = ["terra", "sonnet", "grok", "hydrogen", "muse-wonder"]
+low = ["haiku", "luna", "muse-ember"]
+medium = ["terra", "sonnet", "grok", "helium", "muse-wonder"]
 hard = ["sol", "opus", "neon", "muse-wonder-full"]
 xhard = ["fable", "astra", "carbon"]
 ```
@@ -280,12 +280,12 @@ Each pool keeps only the members whose crew is enabled.
 
 ```toml
 review = ["sol", "sonnet", "muse-wonder", "grok", "opus@medium"]
-task_pilot = ["luna@high", "haiku@high", "muse-spark@high"]
-failure_recovery = ["luna", "haiku", "muse-spark", "grok"]
-auto_fix = ["luna", "haiku", "muse-spark"]
+task_pilot = ["luna@high", "haiku@high", "muse-ember@high"]
+failure_recovery = ["luna", "haiku", "muse-ember", "grok"]
+auto_fix = ["luna", "haiku", "muse-ember"]
 final_recovery = ["sol", "muse-wonder", "opus@medium"]
 baseline_red_repair = ["terra", "sonnet", "muse-wonder", "grok"]
-pre_landing_review = ["luna", "haiku", "muse-spark"]
+pre_landing_review = ["luna", "haiku", "muse-ember"]
 ```
 
 - A pool left empty is omitted and keeps its earlier route.

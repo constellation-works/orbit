@@ -7,10 +7,11 @@
 //! config module here.
 
 use orbit_common::model_defaults::{
-    ANTIGRAVITY_CARBON_MODEL, ANTIGRAVITY_DEFAULT_MODEL, ANTIGRAVITY_HYDROGEN_MODEL,
-    CLAUDE_DEFAULT_STRONG, CLAUDE_DEFAULT_WEAK, CLAUDE_FABLE_MODEL, CLAUDE_HAIKU_MODEL,
-    CODEX_ASTRA_MODEL, CODEX_LUNA_MODEL, CODEX_SOL_MODEL, CODEX_TERRA_MODEL, COPILOT_DEFAULT_MODEL,
-    GROK_DEFAULT_MODEL, MUSE_DEFAULT_MODEL, MUSE_WONDER_FULL_MODEL, MUSE_WONDER_MODEL,
+    ANTIGRAVITY_CARBON_MODEL, ANTIGRAVITY_DEFAULT_MODEL, ANTIGRAVITY_HELIUM_MODEL,
+    ANTIGRAVITY_HYDROGEN_MODEL, CLAUDE_DEFAULT_STRONG, CLAUDE_DEFAULT_WEAK, CLAUDE_FABLE_MODEL,
+    CLAUDE_HAIKU_MODEL, CODEX_ASTRA_MODEL, CODEX_LUNA_MODEL, CODEX_SOL_MODEL, CODEX_TERRA_MODEL,
+    COPILOT_DEFAULT_MODEL, GROK_DEFAULT_MODEL, MUSE_DEFAULT_MODEL, MUSE_SPARK_MODEL,
+    MUSE_WONDER_FULL_MODEL, MUSE_WONDER_MODEL,
 };
 use orbit_types::identity::{Crew, CrewAssignment};
 use std::collections::BTreeMap;
@@ -27,11 +28,13 @@ pub(crate) fn builtin_default_crews() -> BTreeMap<String, Crew> {
         ("luna", CODEX_LUNA_MODEL, "codex"),
         ("astra", CODEX_ASTRA_MODEL, "codex"),
         ("neon", ANTIGRAVITY_DEFAULT_MODEL, "antigravity"),
+        ("helium", ANTIGRAVITY_HELIUM_MODEL, "antigravity"),
         ("hydrogen", ANTIGRAVITY_HYDROGEN_MODEL, "antigravity"),
         ("carbon", ANTIGRAVITY_CARBON_MODEL, "antigravity"),
         ("grok", GROK_DEFAULT_MODEL, "grok"),
         ("copilot", COPILOT_DEFAULT_MODEL, "copilot"),
-        ("muse-spark", MUSE_DEFAULT_MODEL, "muse"),
+        ("muse-ember", MUSE_DEFAULT_MODEL, "muse"),
+        ("muse-spark", MUSE_SPARK_MODEL, "muse"),
         ("muse-wonder", MUSE_WONDER_MODEL, "muse"),
         ("muse-wonder-full", MUSE_WONDER_FULL_MODEL, "muse"),
     ] {
