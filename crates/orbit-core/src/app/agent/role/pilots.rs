@@ -323,7 +323,7 @@ impl Graded {
 }
 
 /// Placed tasks' observed tiers plus the window-level diagnostics naming the
-/// basis and how much of the raw cost ranking the implementing model explains.
+/// basis and the implementing-model association in the raw cost ranking.
 struct ObservedTiers<'a> {
     tiers: BTreeMap<&'a str, (usize, usize)>,
     unplaced_no_model_or_distribution: usize,
@@ -517,9 +517,12 @@ fn implementing_model(task: &TaskFacts) -> Option<&str> {
     models.all(|other| other == Some(model)).then_some(model)
 }
 
-/// Share of variance in the raw implementation-cost ranking explained by
-/// the implementing model (eta-squared on average 1-based ranks, 0..=1).
-/// `None` when fewer than two tasks are priced or all costs tie.
+/// Share of variance in the raw implementation-cost ranks associated with
+/// the implementing model (eta-squared on average 1-based ranks, 0..=1),
+/// measured over the tiered, priced, model-known cohort the caller passes.
+/// `None` when that cohort holds fewer than two tasks or all costs tie.
+/// Association only: inputs are model labels and cost ranks, never the
+/// route selection or assessed tier.
 fn model_explained_rank_variance(entries: &[(&str, f64)]) -> Option<f64> {
     let n = entries.len();
     if n < 2 {
@@ -661,7 +664,7 @@ fn place_observed_tiers<'a>(
 }
 
 /// The pilots header: warning metadata plus the observed-tier basis and
-/// raw-cost-ranking confounding share.
+/// the raw-cost-ranking model association.
 fn header(facts: &AgentFacts, window: WindowBounds) -> Map<String, Value> {
     let mut header = pilot_warnings::header(facts, window);
     let assessed = assessed_in_window(facts, window);
