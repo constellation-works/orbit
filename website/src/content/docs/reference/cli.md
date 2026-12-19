@@ -277,9 +277,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 |---|---|
 | `orbit agents scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
 | `orbit agents show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
-| `orbit agents rank` \| `rank calibrate` | Rank implementer models by quality and reliability in tie bands; `--live` skips the settle lag and is provisional. `calibrate` freezes a new season's noise scales. |
 | `orbit agents ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
-| `orbit agents vision-probe` | Check that each crew's model [sees images](/reference/executor-yaml/#image-input), with one probe run per crew. |
 | `orbit codebase analytics` \| `show <path>` | Rank risky repository paths, or show one path's place in every ranking with backing tasks. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
 | `orbit codebase related <path>` | List files that usually change alongside one file. |
 

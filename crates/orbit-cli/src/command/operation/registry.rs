@@ -575,40 +575,6 @@ impl Commands {
                     AgentsSubcommand::Operation(invocation) => {
                         registry_operation(invocation, core_dispatch!(Agents))
                     }
-                    // The ranking reads the scan; calibration writes the
-                    // workspace's season file and audits as an admin action.
-                    AgentsSubcommand::Rank(args) => match &args.action {
-                        None => CommandOperation::new(
-                            RuntimeNeed::ReadOnly,
-                            None,
-                            None,
-                            core_dispatch!(Agents),
-                        ),
-                        Some(_) => CommandOperation::new(
-                            RuntimeNeed::Required,
-                            Some(admin_meta(
-                                "agents",
-                                Some("rank-calibrate"),
-                                Some("rank_season"),
-                                None,
-                            )),
-                            None,
-                            core_dispatch!(Agents),
-                        ),
-                    },
-                    // The probe submits one canary run per crew, so it opens
-                    // the full runtime and audits as an admin action.
-                    AgentsSubcommand::VisionProbe(_) => CommandOperation::new(
-                        RuntimeNeed::Required,
-                        Some(admin_meta(
-                            "agents",
-                            Some("vision-probe"),
-                            Some("crew"),
-                            None,
-                        )),
-                        None,
-                        core_dispatch!(Agents),
-                    ),
                 }
             }
             Commands::Log(_) => CommandOperation::new(

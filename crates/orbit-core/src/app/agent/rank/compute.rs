@@ -13,6 +13,7 @@ use super::season::{DEFINITION_VERSION, RankSeasons, Season, SeasonScale};
 use super::{board, sample};
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, MODEL_UNKNOWN, WindowBounds, role};
+#[cfg(feature = "test-support")]
 use crate::runtime::Run;
 use crate::unit::statistics;
 
@@ -26,6 +27,7 @@ pub(super) struct Scales {
 
 /// Scan, then rank implementer models for `query` with the workspace's
 /// current season, with a cache period of zero.
+#[cfg(feature = "test-support")]
 pub fn rank(rt: &Run, query: &RankQuery) -> Result<Value, OrbitError> {
     let seasons = super::season::agent_rank_seasons(rt.base())?;
     Ok(agent_rank(
@@ -34,25 +36,6 @@ pub fn rank(rt: &Run, query: &RankQuery) -> Result<Value, OrbitError> {
         &seasons,
         Duration::ZERO,
     ))
-}
-
-/// Calibrate a new season's noise scales on the settled window of
-/// `query` and store it after the seasons on file. Returns the season.
-pub(in crate::app::agent) fn agent_rank_calibrate(
-    rt: &Run,
-    query: &RankQuery,
-) -> Result<Value, OrbitError> {
-    let seasons = agent_rank_calibration(
-        &crate::app::agent::api::agent_scan(rt)?,
-        query,
-        &super::season::agent_rank_seasons(rt.base())?,
-    )?;
-    super::season::write_agent_rank_seasons(rt.base(), &seasons)?;
-    Ok(json!({
-        "season": seasons.newest().map(Season::json),
-        "seasons_on_file": seasons.len(),
-        "definition": DEFINITION_VERSION,
-    }))
 }
 
 /// The reference sample size: the median eligible model's tasks, or the
@@ -204,6 +187,7 @@ pub fn agent_rank(
 /// `seasons` with a new season appended: noise scales calibrated on the
 /// settled window of `query`, numbered after the seasons on file. A live
 /// query is refused, and so is a window without implemented work.
+#[cfg(test)]
 pub(crate) fn agent_rank_calibration(
     facts: &AgentFacts,
     query: &RankQuery,

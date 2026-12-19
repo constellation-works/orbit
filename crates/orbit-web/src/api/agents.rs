@@ -338,7 +338,6 @@ async fn facts(state: &DashboardState, ws: &CachedWs) -> Result<Served<AgentFact
             move || match agent_app::exec(&core, Command::Scan)? {
                 Outcome::Scan(facts) => Ok(*facts),
                 Outcome::Value(_)
-                | Outcome::VisionProbe(_)
                 | Outcome::TaskTypes(_)
                 | Outcome::RankSeasons(_)
                 | Outcome::CrewDiscovery(_) => Err(mismatched("scan")),

@@ -1,5 +1,5 @@
-//! The agent app: the agent scorecards, the model ranking, the vision probe,
-//! the agent corpus and the recorded CI failures.
+//! The agent app: the agent scorecards, the model ranking, and the recorded
+//! CI failures.
 //!
 //! [`Command::Operation`] is a verb of the agents noun in the operation
 //! registry (`orbit_common::governance::agents`) with its fields, named and
@@ -9,9 +9,8 @@
 //! tool row and reaches the agents tool handler. The handler calls [`exec`]
 //! again from inside that entry, and that call runs the flow.
 //!
-//! The ranking, its calibration and the vision probe are hand-written
-//! commands outside the registry. The scan and the facts the dashboard slices
-//! from it are read models: their [`Outcome`] is the model.
+//! The scan and the facts the dashboard slices from it (including the model
+//! ranking and its seasons) are read models: their [`Outcome`] is the model.
 //!
 //! Tier: composing. Names: task, run, codebase.
 
@@ -31,7 +30,6 @@ mod record;
 mod role;
 mod score;
 mod task_port;
-mod vision_probe;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -59,8 +57,6 @@ pub use ci_failure::CiFailureQuery;
 pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
-pub use vision_probe::{VisionProbeReport, VisionProbeResult, VisionProbeRow, VisualHold};
-pub use vision_probe::{vision_probe, visual_hold};
 // Crate-internal re-exports for sibling apps, units and adapters.
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
@@ -280,19 +276,6 @@ enum WindowSpan {
 pub enum Command {
     /// A registry verb of the agents noun and the fields it is called with.
     Operation(AgentsVerb, Input),
-    /// Rank implementer models for a selection.
-    Rank(RankQuery),
-    /// Calibrate the ranking's noise scales and record a new season.
-    RankCalibrate(RankQuery),
-    /// Run the image canary once per named crew, or once per enabled
-    /// configured crew when none is named.
-    VisionProbe {
-        /// The crews to probe; empty probes every enabled crew.
-        crews: Vec<String>,
-        /// Seconds to wait for the launched probe runs to settle, as one
-        /// shared deadline; a run still unsettled then reports `timeout`.
-        timeout_seconds: u64,
-    },
     /// The dashboard's read of the workspace's agent scan.
     Scan,
     /// The dashboard's read of the workspace's configured task types.
@@ -312,11 +295,8 @@ pub enum Command {
 
 /// What a command produced.
 pub enum Outcome {
-    /// The JSON a registry verb, the ranking, its calibration or the CI
-    /// failure read documents.
+    /// The JSON a registry verb or the CI failure read documents.
     Value(Value),
-    /// The vision probe's report.
-    VisionProbe(VisionProbeReport),
     /// The agent scan.
     Scan(Box<AgentFacts>),
     /// The configured task types.
@@ -332,8 +312,6 @@ impl Outcome {
     pub fn into_value(self) -> Result<Value, crate::Error> {
         match self {
             Self::Value(value) => Ok(value),
-            Self::VisionProbe(report) => serde_json::to_value(&report)
-                .map_err(|error| OrbitError::Execution(error.to_string())),
             Self::CrewDiscovery(discovery) => serde_json::to_value(discovery).map_err(|error| {
                 OrbitError::Execution(format!("serialize crew discovery: {error}"))
             }),
@@ -359,18 +337,6 @@ impl App for AgentApp {
             Command::Operation(verb, input) => {
                 Operation::of(*verb, &input.fields).without_tool_row()
             }
-            // The ranking reads the scan and writes no invocation row.
-            Command::Rank(_) => Operation::command("agents", "rank")
-                .without_command_row()
-                .without_invocation_audit(),
-            // Calibration writes the workspace's season file.
-            Command::RankCalibrate(_) => Operation::command("agents", "rank-calibrate")
-                .target(Some("rank_season"), None)
-                .without_command_row(),
-            // The probe submits one canary run per crew.
-            Command::VisionProbe { .. } => Operation::command("agents", "vision-probe")
-                .target(Some("crew"), None)
-                .without_command_row(),
             Command::Scan => Operation::dashboard_read("agents", "scan"),
             Command::TaskTypes => Operation::dashboard_read("agents", "task-types"),
             Command::RankSeasons => Operation::dashboard_read("agents", "rank-seasons"),
@@ -386,18 +352,6 @@ impl App for AgentApp {
                 verb,
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
-            )?),
-            Command::Rank(query) => Outcome::Value(rank::rank(core.run()?, &query)?),
-            Command::RankCalibrate(query) => {
-                Outcome::Value(rank::agent_rank_calibrate(core.run()?, &query)?)
-            }
-            Command::VisionProbe {
-                crews,
-                timeout_seconds,
-            } => Outcome::VisionProbe(crate::app::agent::vision_probe(
-                core.run()?,
-                &crews,
-                timeout_seconds,
             )?),
             Command::Scan => Outcome::Scan(Box::new(api::agent_scan(core.run()?)?)),
             Command::TaskTypes => Outcome::TaskTypes(core.base().task_types().to_vec()),

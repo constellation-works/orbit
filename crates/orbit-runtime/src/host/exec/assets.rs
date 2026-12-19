@@ -112,10 +112,6 @@ pub const DEFAULT_ACTIVITY_FILES: &[(&str, &str)] = &[
         include_str!("../../../../orbit-core/assets/activities/attach_script_files.yaml"),
     ),
     (
-        "image_input_probe",
-        include_str!("../../../../orbit-core/assets/activities/image_input_probe.yaml"),
-    ),
-    (
         "gate_starvation_defer",
         include_str!("../../../../orbit-core/assets/activities/gate_starvation_defer.yaml"),
     ),
@@ -327,10 +323,6 @@ pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
     (
         "act_council_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/act_council_pipeline.yaml"),
-    ),
-    (
-        "image_input_probe_pipeline",
-        include_str!("../../../../orbit-core/assets/jobs/image_input_probe_pipeline.yaml"),
     ),
     (
         "baseline_hold_refresh_pipeline",

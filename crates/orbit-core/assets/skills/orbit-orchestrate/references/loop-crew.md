@@ -7,11 +7,13 @@ Persist the selected task crew using the workspace's complexity mapping; record 
 reason for a deliberate exception. Do not silently remap tasks or undo an
 operator's crew change. Reuse existing authorization instead of asking again.
 
-To compare the implementer models behind candidate crews, read
-[model ranking](model-ranking.md): `orbit agents rank` pools each model's crews and
-effort levels, awards tie bands only on a qualified board, and leaves sparse or
-unmeasured evidence unranked. It is not the model-and-effort scorecard, and its
-observations grant no authority to change crew policy or a task's crew.
+To compare the implementer models behind candidate crews, use
+`orbit agents scorecard --role implementers` for model-and-effort scorecards, or
+the dashboard Rank view (`GET /api/agents/rank`; see
+[model ranking](model-ranking.md)), which pools each model's crews and effort
+levels, awards tie bands only on a qualified board, and leaves sparse or
+unmeasured evidence unranked. Its observations grant no authority to change crew
+policy or a task's crew.
 
 If you take over implementation yourself, assign your own configured crew first
 and record the takeover; do not keep the delegated crew as though it did the work.
