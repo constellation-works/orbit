@@ -40,14 +40,17 @@
 # Preparation never promotes or dispatches a task. In a Git workspace it pins
 # one source revision without changing primary HEAD, index, or working files.
 # A supplied source_revision is pinned as given, skipping the explicit
-# base-branch refresh from `origin`. In a partial clone Git fetches missing
-# objects from its promisor remote on demand, so a supplied commit not stored
-# locally can still contact `origin` (or fail offline); a commit whose objects
-# are all stored locally resolves without remote contact. Otherwise, with an
-# `origin` remote, preparation fetches the base branch and an unfetchable
-# origin fails before any agent call; without one, it pins the local base
-# branch. Each read-only pilot receives at most five tasks and runs
-# in an invocation-owned checkout at that pinned revision.
+# base-branch refresh from `origin`. Otherwise, with an `origin` remote,
+# preparation fetches the base branch and an unfetchable origin fails before
+# any agent call; without one, it pins the local base branch, likewise
+# skipping the explicit base-branch refresh. On either skip-refresh route, a
+# locally present commit resolves without remote contact, but in a partial
+# clone Git may still lazily fetch objects that preparation or inspection
+# actually reads (such as an absent commit, pinned instruction blobs, or
+# inspection checkout files) from a configured promisor remote (including one
+# named other than `origin`), or fail offline. Each read-only pilot receives
+# at most five tasks and runs in an invocation-owned checkout at that pinned
+# revision.
 # Prepare resolves an omitted base branch through the owning workspace's
 # `workflow.base_branch`; a non-empty run input remains an explicit override.
 # Any successful partition reaches apply even if another agent failed.

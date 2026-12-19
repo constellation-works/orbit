@@ -358,15 +358,18 @@ pub(crate) fn instructions(
     }
     let root = &runtime.paths().repo_root;
     // libgit2 reads the pinned tree without a child process per file. A
-    // repository it cannot open (a partial clone, whose blobs Git fetches on
-    // demand, or reftable refs) keeps the bounded Git commands.
+    // partial clone (whose missing blobs only Git fetches lazily from its
+    // promisor remote) or a repository libgit2 cannot open (such as reftable
+    // refs) keeps the bounded Git commands. Modern Git records partial clones
+    // via `remote.<name>.promisor = true` without `extensions.partialclone`,
+    // which libgit2 opens and then fails on missing blobs.
     let instructions = match git2::Repository::open(root) {
-        Ok(repo) => instructions_in_process(
+        Ok(repo) if !is_partial_clone(&repo) => instructions_in_process(
             &repo,
             revision,
             runtime.environment().delivery_environment(),
         )?,
-        Err(_) => instructions_with_git(
+        _ => instructions_with_git(
             &Source::new(root, runtime.environment().delivery_environment()),
             revision,
         )?,
@@ -380,6 +383,36 @@ pub(crate) fn instructions(
         *cached = Some((revision.to_string(), snapshot.clone()));
     }
     Ok(snapshot)
+}
+
+fn is_partial_clone(repo: &git2::Repository) -> bool {
+    let Ok(config) = repo.config() else {
+        return false;
+    };
+    if config
+        .get_string("extensions.partialclone")
+        .is_ok_and(|value| !value.is_empty())
+    {
+        return true;
+    }
+    let Ok(mut entries) = config.entries(None) else {
+        return false;
+    };
+    while let Some(entry) = entries.next() {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(name) = entry.name() else {
+            continue;
+        };
+        if name.starts_with("remote.")
+            && name.ends_with(".promisor")
+            && entry.value().and_then(git2::Config::parse_bool) == Ok(true)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The instruction files at `revision`, in `git ls-tree -r` order (byte

@@ -1,7 +1,9 @@
-//! A supplied full `source_revision` skips the explicit base-branch refresh
-//! from `origin`, but in a partial clone Git still lazily fetches missing
-//! objects from its promisor remote on demand. A commit whose objects are all
-//! stored locally still prepares with `origin` unreachable.
+//! Supplying a full `source_revision` or selecting a local base branch
+//! without `origin` skips the explicit base-branch refresh, but in a partial
+//! clone Git still lazily fetches objects that preparation or inspection
+//! actually reads from a configured promisor remote (including one named other
+//! than `origin`). A locally present commit resolves with zero fetches even
+//! when blobs it references are absent locally.
 
 use super::*;
 
@@ -9,6 +11,16 @@ fn has_object_without_lazy_fetch(repo: &Path, rev: &str) -> bool {
     let output = crate::git_test_support::command()
         .env("GIT_NO_LAZY_FETCH", "1")
         .args(["cat-file", "-e", &format!("{rev}^{{commit}}")])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    output.status.success()
+}
+
+fn has_blob_without_lazy_fetch(repo: &Path, rev: &str, path: &str) -> bool {
+    let output = crate::git_test_support::command()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["cat-file", "-e", &format!("{rev}:{path}")])
         .current_dir(repo)
         .output()
         .unwrap();
@@ -212,8 +224,8 @@ fn supplied_revision_in_partial_clone_lazily_fetches_missing_commit_without_refr
         "primary HEAD must not move"
     );
 
-    // With origin unreachable, a commit whose objects are stored locally still
-    // prepares without any remote fetch, while an absent commit fails.
+    // With origin unreachable, a locally stored commit still prepares without
+    // any remote fetch, while an absent commit fails.
     let missing_origin = workspace.root.path().join("missing-origin.git");
     git_in(
         &partial,
@@ -270,7 +282,223 @@ fn supplied_revision_in_partial_clone_lazily_fetches_missing_commit_without_refr
     );
 }
 
+fn locally_available_commit_with_absent_blob_resolves_without_fetch_until_read() {
+    let workspace = Workspace::new();
+    workspace.commit_file("AGENTS.md", "# test instructions\n", "add instructions");
+    let local = workspace.object("HEAD");
+
+    // Build a bare promisor remote named `upstream` (no `origin`).
+    let upstream = workspace.root.path().join("upstream.git");
+    workspace.git(&["clone", "--bare", ".", upstream.to_str().unwrap()]);
+    git_in(
+        &upstream,
+        &["config", "uploadpack.allowfilter", "true"],
+        None,
+    );
+    git_in(
+        &upstream,
+        &["config", "uploadpack.allowanysha1inwant", "true"],
+        None,
+    );
+
+    // Clone without checkout so the commit is local while both README.md and
+    // AGENTS.md blobs remain absent from the partial clone.
+    let upstream_url = format!("file://{}", upstream.display());
+    let partial = workspace.root.path().join("partial-upstream");
+    git_in(
+        workspace.root.path(),
+        &[
+            "clone",
+            "--no-local",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--origin=upstream",
+            &upstream_url,
+            partial.to_str().unwrap(),
+        ],
+        None,
+    );
+
+    assert_eq!(
+        git_in(&partial, &["remote"], None).trim(),
+        "upstream",
+        "partial clone must configure only `upstream` and no `origin`"
+    );
+    assert_eq!(
+        git_in(
+            &partial,
+            &["config", "--get", "remote.upstream.promisor"],
+            None
+        )
+        .trim(),
+        "true"
+    );
+    assert_eq!(
+        git_in(
+            &partial,
+            &["config", "--get", "remote.upstream.partialclonefilter"],
+            None
+        )
+        .trim(),
+        "blob:none"
+    );
+    assert!(
+        has_object_without_lazy_fetch(&partial, &local),
+        "local commit must start stored locally"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "README.md"),
+        "README.md blob must start absent (requires Git honoring GIT_NO_LAZY_FETCH)"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "AGENTS.md"),
+        "AGENTS.md blob must start absent"
+    );
+
+    // Configure the workspace with default material_fields (instructions not read).
+    std::fs::create_dir_all(partial.join(".orbit")).unwrap();
+    let base_config = std::fs::read_to_string(workspace.repo.join(".orbit/config.toml")).unwrap();
+    std::fs::write(partial.join(".orbit/config.toml"), &base_config).unwrap();
+    let partial_runtime = runtime_at(
+        &workspace.runtime.base().global_root(),
+        &partial.join(".orbit"),
+    );
+    let task = task::add_task(
+        &partial_runtime,
+        TaskAddParams {
+            title: "partial clone absent blob".into(),
+            description: "Resolve a local commit while blobs remain absent.".into(),
+            acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let trace = workspace
+        .root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("partial-upstream-trace.jsonl");
+    let _env =
+        orbit_common::test_env::scoped([("GIT_TRACE2_EVENT", Some(trace.to_str().unwrap()))]);
+
+    // Both skip-refresh routes resolve the locally present commit with zero
+    // fetches while `upstream` is unreachable and blobs stay absent.
+    let missing_upstream = workspace.root.path().join("missing-upstream.git");
+    git_in(
+        &partial,
+        &[
+            "remote",
+            "set-url",
+            "upstream",
+            missing_upstream.to_str().unwrap(),
+        ],
+        None,
+    );
+
+    let pin_prepared = orbit_core::test_support::EngineHost::new(&partial_runtime)
+        .run_deterministic(
+            "prepare_task_pilot",
+            &json!({}),
+            &json!({
+                "task_ids": [task.id],
+                "workspace_path": partial,
+                "base_branch": "main",
+                "source_revision": local,
+            }),
+            ToolContext::default(),
+        )
+        .expect("locally present commit with absent blobs must prepare via source_revision");
+    assert_eq!(pin_prepared["source"]["source_revision"], local);
+    assert_eq!(pin_prepared["source"]["source_ref"], local);
+
+    let branch_prepared = orbit_core::test_support::EngineHost::new(&partial_runtime)
+        .run_deterministic(
+            "prepare_task_pilot",
+            &json!({}),
+            &json!({
+                "task_ids": [task.id],
+                "workspace_path": partial,
+                "base_branch": "main",
+            }),
+            ToolContext::default(),
+        )
+        .expect("local base branch without origin must prepare while blobs remain absent");
+    assert_eq!(branch_prepared["source"]["source_revision"], local);
+    assert_eq!(branch_prepared["source"]["source_ref"], "refs/heads/main");
+
+    assert!(
+        trace_fetches(&trace).is_empty(),
+        "resolving a locally present commit with absent blobs must not invoke git fetch, got: {:?}",
+        trace_fetches(&trace)
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "README.md"),
+        "README.md blob must remain absent after resolution"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "AGENTS.md"),
+        "AGENTS.md blob must remain absent when instructions are not read"
+    );
+
+    // Restore `upstream` and require `instructions` in task-pilot freshness so
+    // preparation reads the missing AGENTS.md blob from the non-`origin`
+    // promisor remote without fetching the commit or unrelated README.md blob.
+    git_in(
+        &partial,
+        &["remote", "set-url", "upstream", &upstream_url],
+        None,
+    );
+    let instructions_config = format!(
+        "{base_config}\n[workflow.task_pilot_freshness]\nmaterial_fields = [\"description\", \"criteria\", \"instructions\"]\n"
+    );
+    std::fs::write(partial.join(".orbit/config.toml"), instructions_config).unwrap();
+    let instructions_runtime = runtime_at(
+        &workspace.runtime.base().global_root(),
+        &partial.join(".orbit"),
+    );
+
+    let read_prepared = orbit_core::test_support::EngineHost::new(&instructions_runtime)
+        .run_deterministic(
+            "prepare_task_pilot",
+            &json!({}),
+            &json!({
+                "task_ids": [task.id],
+                "workspace_path": partial,
+                "base_branch": "main",
+                "source_revision": local,
+            }),
+            ToolContext::default(),
+        )
+        .expect("reading required missing AGENTS.md blob should lazily fetch from upstream");
+    assert_eq!(read_prepared["source"]["source_revision"], local);
+
+    let fetches = trace_fetches(&trace);
+    assert!(
+        fetches.iter().any(|hierarchy| hierarchy == "show/fetch"),
+        "reading missing AGENTS.md blob from non-origin promisor must trigger show/fetch, got: {fetches:?}"
+    );
+    assert!(
+        !fetches
+            .iter()
+            .any(|hierarchy| hierarchy == "rev-parse/fetch"),
+        "commit resolution must not trigger rev-parse/fetch for a locally present commit, got: {fetches:?}"
+    );
+    assert!(
+        has_blob_without_lazy_fetch(&partial, &local, "AGENTS.md"),
+        "required AGENTS.md blob should be stored locally after lazy fetch from upstream"
+    );
+    assert!(
+        !has_blob_without_lazy_fetch(&partial, &local, "README.md"),
+        "unread README.md blob must remain absent"
+    );
+}
+
 crate::scenario_table!(
     supplied_revision_scenarios,
     supplied_revision_in_partial_clone_lazily_fetches_missing_commit_without_refreshing_base,
+    locally_available_commit_with_absent_blob_resolves_without_fetch_until_read,
 );
