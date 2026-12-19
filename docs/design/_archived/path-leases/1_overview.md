@@ -2,15 +2,13 @@
 title: Path Leases — Overview
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-20
+updated_date: 2026-12-18
 last_validated: 2026-11-06
-status: Draft
-stage: parked
-next: "Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases"
+status: Deprecated
 feature: path-leases
 doc_role: overview
 type: design
-summary: "Lease storage, queue, notices, the loopback REST routes, orbit-auth credentials, the Unix intake socket and the token-authenticated lease listener are implemented but unreachable: the lease.* config keys, the orbit lease CLI and the orbit.lease.* MCP tools were withdrawn in ORB-22808 and leases stay disabled."
+summary: "Removed path leases: the former lease storage, queue, notices, loopback REST routes, orbit-auth credentials, Unix intake socket and token-authenticated lease listener."
 tags: [path-leases, locks, admission, reservations, notifications]
 paths: ["crates/orbit-runtime/src/stored/locks/**", "crates/orbit-store/src/repository/task_reservation/**", "crates/orbit-web/src/api/**"]
 related_features: [conflict-budget, distributed-drain, remote-access, federated-mcp]
@@ -19,13 +17,7 @@ related_artifacts: []
 
 # Path Leases — Overview
 
-> **Surfaces withdrawn [ORB-22808] 2026-11-08: config keys, CLI and MCP tools removed;
-> machinery retained, unreachable.** The 27 `lease.*` keys were deprecated, with no effect, until 2026-12-08 and are now ordinary unknown settings. `orbit lease` and the `orbit.lease.*` tools are gone, and every runtime holds a fixed,
-> disabled lease policy. The store, queue, notices, REST routes, intake socket, listener and
-> `orbit-auth` remain, exercised by their tests through a test-only policy seam. The rest of this
-> document describes the design as shipped before the withdrawal.
-
-> **Status: committed scope shipped; the user-facing surfaces were withdrawn.** Lease storage, the hard-lease queue, durable notices, the loopback REST routes and Orbit Web notices/SSE are implemented. The `orbit-auth` credential crate, the authenticated Unix intake socket and the lease listener (native TLS, request and rate limits) are implemented too. [ORB-22808] withdrew the `orbit lease` CLI (including token administration and `orbit lease listen`) and the `orbit.lease.*` MCP tools on 2026-11-08, so none of this is reachable until those surfaces return. Preemption and signed webhooks remain later work.
+Orbit removed path leases in [ORB-38956] (2026-12-18): the surfaces had been withdrawn since [ORB-22808], and no replacement exists. The lease store code, queue, notices, REST routes, intake socket, listener, dashboard page and the `orbit-auth` crate are gone, and store schema v115 drops the `lease_notices` table. The following sections describe the former design.
 
 Orbit already keeps parallel drain tasks from editing the same files: an in-progress or review
 task holds a lock on its declared footprint, and admission defers a candidate that overlaps it.
@@ -91,16 +83,16 @@ Full definitions: [references/glossary.md](./references/glossary.md).
 
 | Concern | File | Task |
 |---------|------|------|
-| Reserve and release path selectors with a TTL (exists) | [crates/orbit-runtime/src/stored/locks/command.rs](../../../crates/orbit-runtime/src/stored/locks/command.rs) | — |
-| Which tasks hold their context (exists) | [crates/orbit-runtime/src/stored/locks/index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs) | — |
-| Reservation rows and lease columns | [crates/orbit-store/src/repository/task_reservation/](../../../crates/orbit-store/src/repository/task_reservation/) | [ORB-18404] |
-| Landed paths per task (exists; feeds landing notices) | [crates/orbit-core/src/app/codebase/fact/scan.rs](../../../crates/orbit-core/src/app/codebase/fact/scan.rs) | — |
-| SSE streaming pattern (exists, for logs) | [crates/orbit-web/src/api/log.rs](../../../crates/orbit-web/src/api/log.rs) | — |
+| Reserve and release path selectors with a TTL (exists) | [crates/orbit-runtime/src/stored/locks/command.rs](../../../../crates/orbit-runtime/src/stored/locks/command.rs) | — |
+| Which tasks hold their context (exists) | [crates/orbit-runtime/src/stored/locks/index.rs](../../../../crates/orbit-runtime/src/stored/locks/index.rs) | — |
+| Reservation rows and lease columns | [crates/orbit-store/src/repository/task_reservation/](../../../../crates/orbit-store/src/repository/task_reservation/) | [ORB-18404] |
+| Landed paths per task (exists; feeds landing notices) | [crates/orbit-core/src/app/codebase/fact/scan.rs](../../../../crates/orbit-core/src/app/codebase/fact/scan.rs) | — |
+| SSE streaming pattern (exists, for logs) | [crates/orbit-web/src/api/log.rs](../../../../crates/orbit-web/src/api/log.rs) | — |
 | Hard/advisory modes, lease lifetime and notices | implemented by [ORB-18405], [ORB-18551] and [ORB-18554], [2_design.md §2–§6](./2_design.md#2-the-lease-record) | — |
 | Lease queue, expansion and `--no-wait` behavior | implemented by [ORB-18553], [2_design.md §6](./2_design.md#6-surfaces) | — |
 | MCP, CLI, loopback REST and notices/SSE | MCP and CLI, exposed by [ORB-18406] and withdrawn in [ORB-22808]; loopback REST and notices/SSE, implemented by [ORB-18411], [ORB-18551] and [ORB-18552] and still present; [2_design.md §6](./2_design.md#6-surfaces) | — |
 | Principals, lease tokens and the lease listener | token administration (`orbit lease token create\|list\|revoke`) was withdrawn in [ORB-22808]; the intake socket, native TLS and configured listener limits remain implemented; preemption and signed webhooks remain later work, [2_design.md §7](./2_design.md#7-authority-and-authentication) | ORB-18410, ORB-18412, ORB-18413, ORB-18421 |
-| Listener user and intake socket | intake socket and the listener's startup checks implemented ([crates/orbit-web/src/lease/intake/mod.rs](../../../crates/orbit-web/src/lease/intake/mod.rs)); creating the user is the host's, [2_design.md §7.1–§7.2](./2_design.md#71-the-listener-user) | ORB-18410, ORB-18430 |
+| Listener user and intake socket | intake socket and the listener's startup checks implemented (the `lease::intake` module of orbit-web, since removed); creating the user is the host's, [2_design.md §7.1–§7.2](./2_design.md#71-the-listener-user) | ORB-18410, ORB-18430 |
 | Security review and repairs | [ORB-18414] reviewed the listener; [ORB-18774], [ORB-18775] and [ORB-18776] delivered renewal ceilings, secret redaction and token resource bounds | [ORB-18414], [ORB-18774], [ORB-18775], [ORB-18776] |
 | Dashboard Leases view | implemented by [ORB-18555]; disabled-workspace off-state by [ORB-20477] | [ORB-18555], [ORB-20477] |
 | Credential code (`orbit-auth`) | implemented, [2_design.md §7.4](./2_design.md#74-the-orbit-auth-crate) | ORB-18410, ORB-18421 |

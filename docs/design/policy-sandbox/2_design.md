@@ -4,7 +4,7 @@ type: design
 title: "Policy & Sandboxing — Design"
 owner: claude
 created_date: 2026-04-26
-updated_date: 2026-11-27
+updated_date: 2026-12-18
 last_validated: 2026-11-25
 status: Draft
 feature: policy-sandbox
@@ -183,7 +183,11 @@ location before emitting a `subpath` or glob `regex` filter. For example, a
 `/var/folders/.../**/.env` read exclusion binds under `/private/var/folders`
 on macOS, while the wildcard remains in the regex so names created after
 compilation are still denied. Default credential read denies and the matching
-provider keychain re-allow use the same physical path identity.
+provider keychain re-allow use the same physical path identity. A rule that is
+not absolute matches no path the kernel sees, so a relative deny would deny
+nothing: the compiler refuses the whole profile instead of emitting it. The
+wrapper runs `sandbox-exec -p <profile> -- <program> ...`, so a program named
+like an option (`-Dkey=value`) still runs as the program.
 
 Executor resources also accept `spec.sandbox: off` as a persistent operator
 opt-out. It survives ordinary `orbit init` (without `--force`), non-overwriting
@@ -430,8 +434,21 @@ existing match, and pins the match's writable ancestors up to it. A
 subdirectory holding a `.env` therefore cannot be moved to host scratch and
 back. A `modify` glob skips ancestors its own regex already denies; a `read`
 glob pins them, since a read deny does not stop a rename. Matches created after
-compile get no pins, and a read-denied match is not pinned itself, so a path
-denied for reads but not writes can still be renamed out of its deny.
+compile get no pins.
+
+A read-denied match is not pinned itself: a `file-write*` deny would also deny
+writing it, and would not stop moving a file out of it or swapping it with a
+readable sibling by `renameatx_np` (`RENAME_SWAP`). Beside every
+`(deny file-read* F)` (activity `read` denies, the default credential denies and
+a plugin's read boundary) the compiler writes `(deny file-write-unlink F)` with
+the same filter, after every write allow. Each of those moves needs
+`file-write-unlink` on its source, so the denied entry and everything beneath it
+stay at their names, while appending to a denied file or creating a name inside
+a denied directory keeps the answer of the write rules. The cost: a read-denied
+entry cannot be deleted or replaced by a rename onto it, so an editor that saves
+a read-denied `.env` by rename fails. A plugin's own re-allowed state tree is
+left out of its read boundary's unlink deny, so it stays deletable where the
+plugin may write it.
 
 On Linux, the private `/tmp` mount hides host scratch, including metadata for a
 primary repository located there. For linked checkouts the compiler resolves the

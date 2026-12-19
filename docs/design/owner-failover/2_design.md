@@ -2,7 +2,7 @@
 title: Owner Failover — Design
 owner: claude
 created_date: 2026-10-31
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 last_validated: 2026-11-27
 status: Draft
 feature: owner-failover
@@ -158,7 +158,7 @@ tasks:
 |---|---|
 | `task.yaml`: fields, status, tags, crew, dependencies and relations | Job runs, steps, checkpoints, logs |
 | Description, acceptance, plan, execution summary | Execution claims, claim receipts, admission receipts |
-| `events.jsonl` (history), `comments.jsonl`, review threads | Reservations, path leases, context locks |
+| `events.jsonl` (history), `comments.jsonl`, review threads | Reservations, context locks |
 | Artifact manifests, plus file bytes fetched in the background by hash (below) | Handoff and landing rows, release budgets |
 | Once-per-head CI rerun facts (`ci_check_rerun_reserved`, `ci_check_rerun`) as append-only coordination facts | Executor census, audit events, indexes (rebuilt locally from the mirror) |
 | Task deletions as tombstones | Host registry, destinations, runtime configuration |
@@ -745,7 +745,7 @@ Execution state belongs to the epoch that admitted it. It never crosses an epoch
 | **Once-per-head CI rerun reservations** | Mirrored as facts (§2.4), so the new owner inherits the consumed budget up to its base. A reservation whose reply was unknown arrives as reserved and is never resent. Reservations the old owner made after the base union in at rejoin. Worst case: one extra rerun of a head both owners acted on during split-brain. |
 | **Follower claims held against the old owner** | The follower's leaf finishes. Its settle call fails, and the durable pending settlement retries idempotently ([ORB-13663]). Once the follower knows the new epoch, it sends the settlement to the new owner. The new owner answers typed `claim_from_prior_epoch` because it never had the claim. The follower then files the candidate as an `orphaned_claim` report, which creates a conflict entry and changes no task, and stops retrying. If the old owner comes back first, it refuses the settlement with `owner_deposed` naming the new owner. |
 | **A taker's own in-flight leaf** | Same as a follower claim. A claim admitted by epoch `E` cannot settle against epoch `E + 1`, even on the same host. |
-| **Old owner's reservations, path leases and admission receipts** | They die with the epoch and are retired with the partition. The new owner starts with none. Receipts stay unique because the new owner's receipt namespace is scoped by epoch. |
+| **Old owner's reservations and admission receipts** | They die with the epoch and are retired with the partition. The new owner starts with none. Receipts stay unique because the new owner's receipt namespace is scoped by epoch. |
 
 Re-queueing an orphaned task later might adopt its preserved branch instead of starting over.
 That is a separate design. This proposal only preserves the evidence.

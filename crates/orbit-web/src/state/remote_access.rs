@@ -585,9 +585,8 @@ pub(crate) struct RefusalSnapshot {
 ///
 /// The guard has no pin-sensitive operations and is never projected as
 /// pinned; it is dropped when the stream completes, fails, or reports
-/// end-of-stream. Generic over the guard so both the dashboard origin gate
-/// (remote-access streams) and the lease listener (rate-limit allowances)
-/// share one implementation with no lease-specific code.
+/// end-of-stream. Generic over the guard, so it has no code specific to the
+/// dashboard origin gate's remote-access streams.
 struct AllowanceBody<G> {
     body: Body,
     guard: Option<G>,

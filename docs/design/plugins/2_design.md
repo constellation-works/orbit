@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-12
+updated_date: 2026-12-18
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -1100,7 +1100,10 @@ own session record and own grant witness (single files), and its
 own `state/plugins/<ns>` (`{{plugin_state}}`, a whole tree); nothing in the secret store is
 granted back (§3). So another plugin's token, witness or state is
 unreachable: a confined child loading another plugin's row registers it inactive, and a
-credential a plugin keeps in `{{plugin_state}}` is readable by that plugin alone. A manifest
+credential a plugin keeps in `{{plugin_state}}` is readable by that plugin alone. On macOS each
+denied tree also denies `file-write-unlink`, so where a write rule or host scratch covers it, an
+entry in it cannot be renamed, moved out or swapped and then read; the plugin's own state tree is
+left out of that deny, so it stays deletable where the plugin may write it. A manifest
 `fs.read` root that resolves inside one of these trees, outside the plugin's own state, is
 dropped from the profile with a warning; no grant re-allows it. Writing `{{plugin_state}}`
 still needs an `fs.write` root there and the `fs` grant (§4.1 admission is unchanged). This is the inventory the agent sandbox grants a nested Orbit

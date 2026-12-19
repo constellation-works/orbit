@@ -4,8 +4,8 @@ use axum::routing::{get, post, put};
 
 use super::*;
 
-/// Tell long-lived streaming handlers (`/api/log/stream`, `/api/events/stream`
-/// and lease notice streams) to close cooperatively, so the bounded
+/// Tell long-lived streaming handlers (`/api/log/stream` and
+/// `/api/events/stream`) to close cooperatively, so the bounded
 /// graceful-drain deadline in `crate::serve::run_server` rarely has to be relied
 /// on (ORB-11246).
 ///
@@ -14,19 +14,15 @@ use super::*;
 /// [`crate::shutdown::shutdown_signal`] or a lifecycle boundary such as an
 /// Orbit upgrade, and records any handover target for the lifecycle case. It
 /// then calls this function, and only then notifies the grace-period timer.
-/// The lease listener drains its connections when its caller's shutdown
-/// future completes.
 pub(crate) fn request_shutdown() {
     log::request_shutdown();
     events::request_shutdown();
-    lease_notices::request_shutdown();
 }
 
 pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state::DashboardState> {
     let remote_access = state.remote_access();
     let press_state = state.clone();
     Router::new()
-        .merge(leases::lease_router(leases::RuntimeLeaseBackend { state }).with_state(()))
         .route("/host/resources", get(host::resources))
         // "Add a browser": an enrolled browser mints a ticket for another,
         // so it sits inside the press gate below.

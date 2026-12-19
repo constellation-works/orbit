@@ -219,7 +219,4 @@ dashboard_reads! {
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.stored().active_task_reservation_keys();
-    /// Whether the workspace grants leases.
-    leases_enabled() -> bool = "leases-enabled",
-        |rt| Ok(rt.base().leases_enabled());
 }

@@ -2,9 +2,9 @@
 title: Path Leases — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-27
+updated_date: 2026-12-18
 last_validated: 2026-11-06
-status: Draft
+status: Deprecated
 feature: path-leases
 doc_role: design
 type: design
@@ -23,7 +23,7 @@ runtime operations, CLI, MCP and loopback REST surfaces (see §6; the CLI and MC
 including poll and SSE replay on Orbit Web and the lease listener, owner-clock lifetime
 handling, the phase-4 hard-lease queue with aging and expansion, and the dashboard Leases view
 are implemented; preemption remains later work. §1 is what exists today and what the proposal reuses. It leaves the pricing of shared paths to
-[conflict-budget](../conflict-budget/1_overview.md), and open directions to
+[conflict-budget](../../conflict-budget/1_overview.md), and open directions to
 [3_vision.md](./3_vision.md).
 
 ## 1. What exists today
@@ -31,23 +31,23 @@ are implemented; preemption remains later work. §1 is what exists today and wha
 - **Task reservations.** `orbit.task.locks.reserve` reserves either a task's surface or a list of
   file selectors, with `ttl_seconds` (default 1,800, at most 86,400), and
   `orbit.task.locks.release` releases one by its `reservation-<id>`
-  ([command.rs](../../../crates/orbit-runtime/src/stored/locks/command.rs)). A refused reserve is
+  ([command.rs](../../../../crates/orbit-runtime/src/stored/locks/command.rs)). A refused reserve is
   written to the denial log that `orbit codebase` and the pilot scorecard read; 832 such denials
   were recorded on ws_orbit between 2026-10-11 and 2026-10-25, some naming a `reservation` rather
   than a task as the holder.
 - **Task context locks.** An `in-progress` or `review` task holds its declared context unless it
   is tagged `no-diff-expected` (`holds_context_lock` in
-  [index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs)). Admission for local waves and
+  [index.rs](../../../../crates/orbit-runtime/src/stored/locks/index.rs)). Admission for local waves and
   owner pull reads the same index.
 - **Path policy.** `workflow.unlocked_context_paths` takes no lock and `workflow.generated_paths`
-  regenerates a conflicting file at landing ([configuration reference](../../config/README.md)). The conflict budget
+  regenerates a conflicting file at landing ([configuration reference](../../../config/README.md)). The conflict budget
   proposes `workflow.exclusive_context_paths` and per-path holder caps.
 - **Landed paths.** Codebase facts record the paths each landed task changed
-  ([scan.rs](../../../crates/orbit-core/src/app/codebase/fact/scan.rs)).
+  ([scan.rs](../../../../crates/orbit-core/src/app/codebase/fact/scan.rs)).
 - **Transports.** Federated MCP reaches the owner over SSH stdio; Orbit Web is loopback-only,
   reached remotely through `orbit web connect`, and has no application authentication
-  ([remote-access](../remote-access/1_overview.md#security-boundary)). Log tails already stream
-  over SSE ([log.rs](../../../crates/orbit-web/src/api/log.rs)).
+  ([remote-access](../../remote-access/1_overview.md#security-boundary)). Log tails already stream
+  over SSE ([log.rs](../../../../crates/orbit-web/src/api/log.rs)).
 
 What a reservation lacks for outside work: a holder that is not a task or run, a non-blocking
 mode, waiting instead of refusal, renewal, a tie to the branch whose landing ends it, and any way
@@ -305,7 +305,7 @@ The dashboard gains a Leases view: active and queued leases per path, holders, a
 landing notices. When leases are disabled the view shows a neutral off-state naming
 `lease.enabled` instead of a load error [ORB-20477]. **Implemented:** `#leases` reads `GET /api/leases` and pages
 `GET /api/leases/notices` through Orbit Web, with no operator session or lease token, and is
-read-only ([user-interface design §9b](../user-interface/2_design.md#9b-leases)). `orbit task locks list` and the denial log show leases beside reservations.
+read-only (user-interface design §9b, since removed). `orbit task locks list` and the denial log show leases beside reservations.
 
 ## 7. Authority and authentication
 
@@ -314,7 +314,7 @@ read-only ([user-interface design §9b](../user-interface/2_design.md#9b-leases)
 Two ways in, with different authority models.
 
 **Over SSH (phase 1).** Federated MCP and the CLI reach the owner as today. An SSH login is
-ownership of the destination ([federated-mcp decision](../federated-mcp/4_decisions.md#an-ssh-login-to-a-destination-is-ownership-of-it)),
+ownership of the destination ([federated-mcp decision](../../federated-mcp/4_decisions.md#an-ssh-login-to-a-destination-is-ownership-of-it)),
 so these callers are trusted, and the lease's principal is attribution: the declared person or
 agent name plus `--remote-caller-machine-id`. Priority ceilings and `lease.hard` per principal
 are **guards**, applied the way `agent_context_declared` guards operator propagation: a managed
@@ -334,7 +334,7 @@ any SSH path: the operator keeps reaching the owner over SSH as today.
 ### 7.1 The listener user
 
 Orbit tells an agent from the operator by environment: `agent_context_declared`
-([env.rs](../../../crates/orbit-common/src/governance/authorization/env.rs)) reads variables such
+([env.rs](../../../../crates/orbit-common/src/governance/authorization/env.rs)) reads variables such
 as `ORBIT_AGENT_NAME` and `ORBIT_MANAGED_RUN_CONTEXT`, and its own documentation says it is "not
 defending against a determined caller". Agents on an owner run as the operator's Unix user, so
 any rule enforced inside the operator's processes is a guard, and a token store the operator's
@@ -391,7 +391,7 @@ claim that agents cannot mint tokens. Fail closed. Leave `lease.listener.bind` a
 the listener user. Ordinary password-protected `sudo` is that narrower case, not a sufficient
 deployment. The disposable-guest recipe for a warmed timestamp and for the denial under
 `timestamp_timeout=0` is
-[path-leases-listener-sudo.md](../../agents/records/qa/path-leases-listener-sudo.md). It does not change
+`path-leases-listener-sudo.md`, a QA recipe removed with path leases. It does not change
 a live owner's sudoers.
 
 - **The user.** A system user with no login shell and its own Orbit home (for example
@@ -629,7 +629,7 @@ only reader of forwarding headers; malformed chains use the TCP peer for rejecti
 per 300 seconds; IPv6 /64; 60 token reads and 20 token writes/minute; 2 streams and 8 in-flight
 requests/token; 64 connections; 16 in-flight requests globally; 65536 body bytes; 5 seconds
 for headers/TLS handshake and 10 seconds for the handler/body read; 4096 tracked keys including
-two reserved overflow identities. Configured ranges and settings are in [configuration reference](../../config/03-workflow.md#path-leases).
+two reserved overflow identities. Configured ranges and settings are in the configuration reference (section since removed).
 Live budgets are never evicted at capacity; new addresses and new tokens share distinct
 conservative overflow keys. Idle keys are reclaimed during periodic maintenance.
 

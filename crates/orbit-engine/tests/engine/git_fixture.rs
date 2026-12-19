@@ -72,7 +72,7 @@ pub(super) fn configure_child(command: &mut Command, home: &Path, sandbox: &Path
 /// rejects it. Put the Linux home on `/dev/shm`, outside the checkout, when it
 /// is writable; the mask enforcement itself stays untouched. Any other host
 /// keeps the home inside the fixture's own disposable root.
-fn isolated_home(sandbox: &Path) -> tempfile::TempDir {
+pub(super) fn isolated_home(sandbox: &Path) -> tempfile::TempDir {
     #[cfg(target_os = "linux")]
     if let Ok(home) = tempfile::Builder::new()
         .prefix("ohome")

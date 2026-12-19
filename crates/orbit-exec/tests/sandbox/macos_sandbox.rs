@@ -748,7 +748,7 @@ printf 'inline-profile-enforced\n'
 
 /// Wait for the sandboxed child within [`CHILD_DEADLINE`], then collect its
 /// output. The guard kills and reaps it on any early exit.
-fn wait_bounded(child: Child) -> (String, String) {
+pub(super) fn wait_bounded(child: Child) -> (String, String) {
     wait_with_deadline(child, CHILD_DEADLINE)
 }
 

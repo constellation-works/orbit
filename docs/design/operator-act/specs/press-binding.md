@@ -69,8 +69,7 @@ Read from the two running hosts on 2026-12-10.
 
 On a server started with `--operator`, a request with an unsafe method is refused unless it
 carries a valid press token or arrived on the forward socket. One gate, beside the origin
-guard, in front of every route. Two routes are outside it: the ticket exchange below, and the
-lease intake socket, which is its own listener.
+guard, in front of every route. One route is outside it: the ticket exchange below.
 
 A refused request gets a typed 403 that names the remedy, `orbit web open`. Reads are
 unchanged. A server without `--operator` is unchanged.

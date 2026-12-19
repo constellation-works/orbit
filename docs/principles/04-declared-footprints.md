@@ -3,7 +3,7 @@ type: context
 summary: "Declared footprints normally keep parallel work on non-overlapping files, with operator overrides for local context-lock waits"
 last_validated: 2026-11-29
 tags: [principle, scheduling, admission, locks, footprints]
-related_features: [distributed-drain, path-leases, conflict-budget, task-pilot, review-gate]
+related_features: [distributed-drain, conflict-budget, task-pilot, review-gate]
 created_date: 2026-11-27
 ---
 
@@ -15,7 +15,7 @@ A task declares the files it will touch. By default, Orbit runs tasks in paralle
 
 Parallel agents are the point of Orbit, and parallel edits to one file are where they fail. Two agents that rewrite the same file each produce a diff that is right against the base they saw. The second to land meets a conflict, and a text merge of two rewrites can read cleanly and still contradict itself.
 
-Orbit could have let every task run and repaired conflicts at landing. It repairs them anyway, but measured on one workspace since 2026-10-06, 110 of 2,364 landed tasks (about 4.7%) needed a conflict-recovery agent ([path-leases motivation](../design/path-leases/1_overview.md#1-motivation)). A repair run costs an agent session, a rebase and a second validation. Admitting the overlap later is cheap to build and expensive to run.
+Orbit could have let every task run and repaired conflicts at landing. It repairs them anyway, but measured on one workspace since 2026-10-06, 110 of 2,364 landed tasks (about 4.7%) needed a conflict-recovery agent ([path-leases motivation](../design/_archived/path-leases/1_overview.md#1-motivation)). A repair run costs an agent session, a rebase and a second validation. Admitting the overlap later is cheap to build and expensive to run.
 
 So Orbit asks for the cost up front, as a list the pilot and the operator can read before any work starts. The list is a prediction. It is cheaper to check a prediction than to unpick a landing.
 
@@ -33,13 +33,13 @@ The limits are part of the rule:
 
 - **An editing task with no `context_files` holds no file lock.** With a pilot enabled and no readiness waiver, a multi-slot drain waits for the pilot (`awaiting_footprint`) or runs the task alone (`awaiting_exclusive_slot`), holding the tree while it runs. The operator's `readiness-waived` tag or the absence of any enabled preparation routine waives those waits. A definition that cannot be read or parsed is not that absence: the guards stay and the drain reports the configuration problem. The task can then run beside other editing work without a whole-tree reservation. A single-slot drain, an explicit `orbit run ship <id>` and owner pull admission skip the footprint check ([empty footprints](../design/distributed-drain/2_design.md#2-the-ready-queue-and-orbittaskpull), [optimistic merging](./03-optimistic-merging.md#where-the-operator-stays-in-control)).
 - **A task tagged `no-diff-expected` neither holds nor waits on another task's context lock**, because it changes no files. Its selectors remain visible, and explicit reservations, dependencies and its own execution claim still apply ([decision](../design/distributed-drain/4_decisions.md#no-diff-expected-work-does-not-hold-context-locks)).
-- **Declarations are incomplete.** On one workspace, pilot footprints covered 59–69% of the files a landed commit changed, and about 40% of recovered conflicts traced to an undeclared file. Landing still rebases and runs conflict recovery, so the footprint reduces conflicts and does not prevent them ([path-leases limitations](../design/path-leases/2_design.md#10-concerns--honest-limitations)).
+- **Declarations are incomplete.** On one workspace, pilot footprints covered 59–69% of the files a landed commit changed, and about 40% of recovered conflicts traced to an undeclared file. Landing still rebases and runs conflict recovery, so the footprint reduces conflicts and does not prevent them ([path-leases limitations](../design/_archived/path-leases/2_design.md#10-concerns--honest-limitations)).
 - **A lock is file-grained.** A `symbol:` selector locks its whole file today. Symbol-level and budget-priced admission is a parked proposal, not behaviour ([conflict budget](../design/conflict-budget/1_overview.md)).
-- **Outside sessions are invisible.** Path leases for editors and other clients are built but withdrawn from every user surface, so the lock sees drain tasks and manual reservations only ([path leases](../design/path-leases/1_overview.md)).
+- **Outside sessions are invisible.** The lock sees drain tasks and manual reservations only, not editors or other clients.
 
 ## What it costs
 
-- **Throughput.** Some tasks wait that would have run, and 100 of 326 measured lock denials (31%) involved tasks that never changed a common file ([path-leases motivation](../design/path-leases/1_overview.md#1-motivation)). An exclusive lock over-blocks, and an under-declared one under-blocks.
+- **Throughput.** Some tasks wait that would have run, and 100 of 326 measured lock denials (31%) involved tasks that never changed a common file ([path-leases motivation](../design/_archived/path-leases/1_overview.md#1-motivation)). An exclusive lock over-blocks, and an under-declared one under-blocks.
 - **Declaration work.** Someone has to name the files. The task author or the pilot pays it before the task can start, and a wrong list either blocks innocent work or lets a collision through.
 - **Held idle.** A footprint stays reserved while a task waits on review or a stuck run, though nothing changes. Every overlapping task queues behind it, so review latency becomes queue latency unless review runs after landing.
 - **Operator tuning.** Relaxing a path trades prevention for repair, and the operator who does it owns the conflicts that follow.

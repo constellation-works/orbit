@@ -29,7 +29,6 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::RunTrailBody;
 use crate::runtime::run::task_coupling::StaleTaskReservation;
-use crate::runtime::stored::locks::lease::{self, LeaseTokenGrant};
 use crate::runtime::stored::locks::{
     PreparedGrant, STALE_OWNER_RECONCILE_LIMIT, emit_expired_reservation_events, prepare_reserve,
     workspace_orbit_dir, workspace_task_reservation_id,
@@ -253,48 +252,6 @@ pub fn reserve_task_locks(
     reservation_owner: Option<ReservationOwnerContext>,
 ) -> Result<Value, OrbitError> {
     let prepared = prepare_reserve(rt.stored(), input, agent, model, reservation_owner)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Request a lease for the caller.
-pub fn request_lease(
-    rt: &Run,
-    input: Value,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_request(rt.stored(), input, agent, model)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Request a lease under a lease token's grant.
-pub fn request_lease_with_token(
-    rt: &Run,
-    input: Value,
-    grant: &LeaseTokenGrant,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_request_with_token(rt.stored(), input, grant)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Expand a lease the caller holds.
-pub fn expand_lease(
-    rt: &Run,
-    input: Value,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_expand(rt.stored(), input, agent, model)?;
-    grant_after_stale_owner_reconcile(rt, prepared)
-}
-
-/// Expand a lease under a lease token's grant.
-pub(crate) fn expand_lease_with_token(
-    rt: &Run,
-    input: Value,
-    grant: &LeaseTokenGrant,
-) -> Result<Value, OrbitError> {
-    let prepared = lease::prepare_expand_with_token(rt.stored(), input, grant)?;
     grant_after_stale_owner_reconcile(rt, prepared)
 }
 

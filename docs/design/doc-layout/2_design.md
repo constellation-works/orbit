@@ -2,7 +2,7 @@
 title: Doc Layout — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-06
+updated_date: 2026-12-18
 last_validated: 2026-11-28
 status: Implemented
 feature: doc-layout
@@ -121,7 +121,7 @@ is not rewritten to match.
 
 | Page | Rule | Stated today in |
 |---|---|---|
-| `04-declared-footprints.md` | A task declares the files it will touch. Orbit runs tasks in parallel only when their declared footprints do not overlap, and holds the reservation until the change lands. | The optimistic-merging page, the path-leases, conflict-budget and distributed-drain designs, the scheduling concept page, the bundled skills |
+| `04-declared-footprints.md` | A task declares the files it will touch. Orbit runs tasks in parallel only when their declared footprints do not overlap, and holds the reservation until the change lands. | The optimistic-merging page, the conflict-budget and distributed-drain designs, the scheduling concept page, the bundled skills |
 | `05-operator-admission.md` | Agents propose and the operator admits. A filed task starts in `proposed`. Promotion, forced transitions, review settings, tool grants and crew pools are the operator's, and an agent cannot grant them to itself. | The positioning page, the auto-tasks and granted-tools designs, the agent rule files, the bundled skills |
 | `06-pilot-before-promote.md` | A task is checked against the current code before it enters the backlog. The pilot settles its footprint, complexity and crew, and holds it when the brief contradicts the tree. Skipping the pilot is the operator's choice. | The automation-triggers, routines and resident-orchestrator designs, the bundled skills, the website |
 | `07-refuse-not-degrade.md` | When Orbit cannot verify something a step depends on (the sandbox, a credential, ownership, delivery evidence, the provider a crew names), it refuses with a remediation hint. It does not substitute a weaker path. The code rule is STD-02 §R31, which the page cites. | STD-02, the policy-sandbox and activity-job designs, the runbooks |

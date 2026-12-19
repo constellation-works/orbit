@@ -42,7 +42,6 @@ import { changeStreamLive, onChange, onChangeStreamLive, startChangeStream } fro
 import { refreshDashboardNow, reschedulePolling, setStreamCoverage } from './js/polling.js';
 import { fetchAndRenderPlugins, initPlugins, syncPluginTabs } from './js/plugins.js';
 import { getActivePluginPage, initPluginPage, leavePluginPageView, setPluginPageRoute } from './js/plugin-page.js';
-import { fetchAndRenderLeaseLandings, fetchAndRenderLeases, syncLeasesRailItem } from './js/leases.js';
 import { fetchAndRenderNoticeBanner, fetchAndRenderNotices } from './js/notices.js';
 import { fetchAndRenderResidents, finishResidentScopeDiscovery, residentDetailHash, setResidentDetailId } from './js/operations-residents.js';
 import { checkHostConnection, chooseHost, hostLevelFailure, initHostSwitcher, showHostFailure } from './js/host-switch.js';
@@ -1111,14 +1110,6 @@ function activeRefreshJobs({ poll = false } = {}) {
     return jobs;
   }
 
-  if (activeTab === "leases") {
-    // Path leases by path and the recent landing notices, each its own panel
-    // so a refused notice read (a replica checkout) leaves the leases shown.
-    add("Leases", fetchAndRenderLeases());
-    add("Leases › Landings", fetchAndRenderLeaseLandings());
-    return jobs;
-  }
-
   if (activeTab === "plugins") {
     add("Plugins", fetchAndRenderPlugins());
     return jobs;
@@ -1521,7 +1512,6 @@ async function ensureHostScope() {
         if (loaded) {
           finishResidentScopeDiscovery();
           setWorkspaceNames(dashboardWorkspaces);
-          syncLeasesRailItem(dashboardWorkspaces, getWorkspace());
           refreshChips(taskContext());
         }
         else if (workspaceRebuild === rebuild) workspacesWanted = true;
@@ -1621,7 +1611,6 @@ async function refreshDashboard({ poll = false } = {}) {
 // Invalidate caches at the scope boundary, including programmatic selections.
 // Panel state is reset synchronously by common.js before another frame paints.
 onWorkspaceChange(() => {
-  syncLeasesRailItem(dashboardWorkspaces, getWorkspace());
   lastCleanRefresh = null;
   markRefreshStale(false);
   resetTaskPagination();

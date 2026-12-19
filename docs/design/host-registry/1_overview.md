@@ -51,7 +51,7 @@ catalog.
 | orbit-core `app::host` | The shared `orbit host` operations and the dependents they report |
 | orbit-cmd | RegisteredRuntimeFactory and the composition that joins a selected registry checkout to a Core runtime; adapters for `app::host`'s federated probe and read-only pull-drain inspection, and host routing |
 | orbit-cli | Global initialization, workspace mutations and display, `orbit host` dispatch through `app::host`, machine-name configuration, and MCP server bootstrap |
-| orbit-web | Registry-backed workspace snapshots, health projection, lazy runtime caching, and HTTP selection through the same `app::host` operations |
+| orbit-web | Registry-backed workspace snapshots, health projection, workspace HTTP selection via the `Ws` extractor (`?workspace=` query, else the pinned dashboard default) with lazy runtime caching through `DashboardState`, and host management through the shared `app::host` operations |
 | orbit-mcp plus the CLI MCP server | Server identity presentation, local workspace discovery, and authoritative per-call workspace resolution |
 
 orbit-types does not read machine files. orbit-registry does not dispatch Core tools or own MCP or Web transport. orbit-core `app::host` does not own SSH probing, replica-checkout opening, or transport. orbit-cmd does not own the catalog schema or the host-operation rules.

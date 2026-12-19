@@ -18,7 +18,6 @@ pub(crate) mod incident;
 pub(crate) mod invocation;
 pub(crate) mod job_run;
 pub(crate) mod landed_diff;
-pub(crate) mod lease_notice;
 pub(crate) mod local_pull;
 pub(crate) mod notice;
 pub(crate) mod plugin;

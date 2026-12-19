@@ -2,20 +2,17 @@ use orbit_common::OrbitError;
 
 use crate::claim::TaskCoordination;
 use crate::contract::{
-    LeaseExpandParams, LeaseExpandResult, LeaseInsertParams, LeaseInsertResult, LeaseListResult,
-    LeaseMode, LeaseQueueGrantParams, LeaseQueueGrantResult, LeaseRecord, LeaseReleaseParams,
-    LeaseReleaseResult, LeaseRenewParams, LeaseRenewResult, TaskReservationCheckParams,
-    TaskReservationCheckResult, TaskReservationListResult, TaskReservationOwnedConflictsParams,
-    TaskReservationOwnedConflictsResult, TaskReservationReleaseByOwnerParams,
-    TaskReservationReleaseByOwnerResult, TaskReservationReleaseParams,
-    TaskReservationReleaseResult, TaskReservationReserveParams, TaskReservationReserveResult,
-    WorkspaceClaimAcquireParams, WorkspaceClaimAcquireResult, WorkspaceClaimCheckParams,
-    WorkspaceClaimCheckResult, WorkspaceClaimReleaseParams, WorkspaceClaimReleaseResult,
-    WorkspaceClaimStatusResult,
+    TaskReservationCheckParams, TaskReservationCheckResult, TaskReservationListResult,
+    TaskReservationOwnedConflictsParams, TaskReservationOwnedConflictsResult,
+    TaskReservationReleaseByOwnerParams, TaskReservationReleaseByOwnerResult,
+    TaskReservationReleaseParams, TaskReservationReleaseResult, TaskReservationReserveParams,
+    TaskReservationReserveResult, WorkspaceClaimAcquireParams, WorkspaceClaimAcquireResult,
+    WorkspaceClaimCheckParams, WorkspaceClaimCheckResult, WorkspaceClaimReleaseParams,
+    WorkspaceClaimReleaseResult, WorkspaceClaimStatusResult,
 };
 use crate::{ActiveTaskReservation, Store};
 
-/// Reservation and lease records that share the task commit boundary.
+/// Reservation records that share the task commit boundary.
 #[derive(Clone)]
 pub struct TaskReservationRepository {
     pub(crate) store: Store,
@@ -27,8 +24,7 @@ pub struct TaskReservationRepository {
 }
 
 impl TaskReservationRepository {
-    /// Read every task reservation, active or released, oldest first; leases
-    /// are not task reservations.
+    /// Read every task reservation, active or released, oldest first.
     /// Read-only: it neither expires nor releases rows.
     pub fn list_task_reservation_history(
         &self,
@@ -39,8 +35,8 @@ impl TaskReservationRepository {
             .list_task_reservation_history(workspace_orbit_dir, workspace_id)
     }
 
-    /// Read active path holders, task reservations and hard leases, without
-    /// expiring or otherwise mutating rows. Advisory leases hold nothing.
+    /// Read active task reservations without expiring or otherwise mutating
+    /// rows.
     pub fn inspect_active_task_reservations(
         &self,
         workspace_orbit_dir: &str,
@@ -129,125 +125,6 @@ impl TaskReservationRepository {
         params: TaskReservationOwnedConflictsParams,
     ) -> Result<TaskReservationOwnedConflictsResult, OrbitError> {
         self.in_boundary(|| self.store.list_owned_task_reservation_conflicts(&params))
-    }
-
-    /// Record a path lease, granted or queued, or report the holders that
-    /// refuse a hard one asked not to wait.
-    pub fn insert_lease(
-        &self,
-        mut params: LeaseInsertParams,
-    ) -> Result<LeaseInsertResult, OrbitError> {
-        // A hard lease must not land between an admission's readiness read
-        // and its commit, and must not overlap a frozen claim footprint: a
-        // claimed task holds its paths like a running one, so the lease
-        // waits for it.
-        self.in_boundary(|| {
-            if params.mode == LeaseMode::Hard {
-                params.task_conflicts.extend(
-                    self.coordination
-                        .frozen_claim_conflicts(&params.selectors)?,
-                );
-            }
-            self.store.insert_lease(&params)
-        })
-    }
-
-    /// Add selectors to a granted lease; blocked ones on a hard lease queue.
-    pub fn expand_lease(
-        &self,
-        mut params: LeaseExpandParams,
-    ) -> Result<LeaseExpandResult, OrbitError> {
-        self.in_boundary(|| {
-            params.task_conflicts.extend(
-                self.coordination
-                    .frozen_claim_conflicts(&params.selectors)?,
-            );
-            self.store.expand_lease(&params)
-        })
-    }
-
-    /// Grant waiting requests and expansions, in queue order, whose paths
-    /// are free.
-    pub fn grant_queued_leases(
-        &self,
-        mut params: LeaseQueueGrantParams,
-    ) -> Result<LeaseQueueGrantResult, OrbitError> {
-        self.in_boundary(|| {
-            let waiting = self.store.inspect_active_leases(
-                &params.workspace_orbit_dir,
-                params.workspace_id.as_deref(),
-            )?;
-            for lease in waiting {
-                if let Some(conflicts) = params.task_conflicts.get_mut(&lease.lease_id) {
-                    conflicts.extend(
-                        self.coordination
-                            .frozen_claim_conflicts(&lease.queued_selectors)?,
-                    );
-                }
-            }
-            self.store.grant_queued_leases(&params)
-        })
-    }
-
-    /// Move an active lease's `expires_at` forward.
-    pub fn renew_lease(&self, params: LeaseRenewParams) -> Result<LeaseRenewResult, OrbitError> {
-        self.in_boundary(|| self.store.renew_lease(&params))
-    }
-
-    /// End an active lease.
-    pub fn release_lease(
-        &self,
-        params: LeaseReleaseParams,
-    ) -> Result<LeaseReleaseResult, OrbitError> {
-        self.in_boundary(|| self.store.release_lease(&params))
-    }
-
-    /// Read one lease in any state, without mutating rows.
-    pub fn get_lease(
-        &self,
-        workspace_orbit_dir: &str,
-        workspace_id: Option<&str>,
-        lease_id: &str,
-    ) -> Result<Option<LeaseRecord>, OrbitError> {
-        self.store
-            .get_lease(workspace_orbit_dir, workspace_id, lease_id)
-    }
-
-    /// The workspace's active leases, advisory and hard, without expiring
-    /// or otherwise mutating rows.
-    pub fn inspect_active_leases(
-        &self,
-        workspace_orbit_dir: &str,
-        workspace_id: Option<&str>,
-    ) -> Result<Vec<LeaseRecord>, OrbitError> {
-        self.store
-            .inspect_active_leases(workspace_orbit_dir, workspace_id)
-    }
-
-    /// The workspace's active leases after lazy expiry.
-    pub fn list_active_leases(
-        &self,
-        workspace_orbit_dir: &str,
-        workspace_id: Option<&str>,
-    ) -> Result<LeaseListResult, OrbitError> {
-        // Listing marks expired leases released, so it is a mutation.
-        self.in_boundary(|| {
-            self.store
-                .list_active_leases(workspace_orbit_dir, workspace_id)
-        })
-    }
-
-    /// Expire elapsed leases and publish one 80%-TTL warning per heartbeat.
-    /// Returns the remaining active leases for the owner's landing checks.
-    pub fn sweep_lease_lifetimes(
-        &self,
-        workspace_orbit_dir: &str,
-        workspace_id: Option<&str>,
-    ) -> Result<LeaseListResult, OrbitError> {
-        self.in_boundary(|| {
-            self.store
-                .sweep_lease_lifetimes(workspace_orbit_dir, workspace_id)
-        })
     }
 
     /// Take the exclusive workspace claim [ADR-0352, ORB-10709], or report the

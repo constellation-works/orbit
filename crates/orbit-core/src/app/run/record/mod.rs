@@ -131,17 +131,17 @@ pub(crate) use query::{
 };
 pub(crate) use query::{get_job_run_backend, get_job_run_state_backend, job_run_query};
 pub use queued_cancel::cancel_queued_job_run;
-pub use reconcile::{
-    expand_lease, reconcile_stale_owned_reservations_for_files, release_stale_task_reservations,
-    request_lease, request_lease_with_token, reserve_task_locks,
-};
 pub(crate) use reconcile::{
-    expand_lease_with_token, grant_after_stale_owner_reconcile, list_orphaned_pending_job_runs,
+    grant_after_stale_owner_reconcile, list_orphaned_pending_job_runs,
     list_orphaned_running_job_runs, list_stale_task_reservations,
 };
 pub(crate) use reconcile::{
     provider_evidence_allows_orphan_finalization, reconcile_stale_job_run,
     reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
+};
+pub use reconcile::{
+    reconcile_stale_owned_reservations_for_files, release_stale_task_reservations,
+    reserve_task_locks,
 };
 pub use recorded::{
     JobRunHolder, RecordedJobRun, job_run_holder, job_run_recording_workspaces, recorded_job_run,

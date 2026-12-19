@@ -24,7 +24,6 @@ mod final_recovery;
 mod handoff;
 mod init;
 mod isolation;
-mod lease_operations;
 mod lock_commands;
 mod lock_overlap;
 mod managed_assets;

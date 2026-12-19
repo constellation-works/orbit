@@ -2,7 +2,7 @@
 title: "Context Index — Design"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-13
+updated_date: 2026-12-18
 last_validated: 2026-11-15
 status: Draft
 feature: context-index
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Design of the task-history inverted index built in orbit-graph: symbol-first labels from merged diffs, tokeniser, posting and id-table format, association scoring with posting-weight and added-versus-modified options, the rebuilt window and its routine, the query surface, the consumers, both evaluations, the build order, the open questions and the deferred tag and task-type idea"
 tags: [context-index, plugins, evaluation, task-pilot, context-files]
-related_features: [plugins, task-pilot, agent-scorecards, symbol-risk-index, routines, path-leases]
+related_features: [plugins, task-pilot, agent-scorecards, symbol-risk-index, routines]
 related_artifacts: [ORB-24844, ORB-24851, ORB-24861, ORB-24864]
 ---
 
@@ -362,7 +362,7 @@ A task about an area with no history gets an empty answer and a reason. The tool
 
 ## 8. Where the output is used
 
-The answer to "pre-fill at filing, a hint to the implementer, or both" is: **first a hint to the pilot; pre-fill and an implementer hint only behind their own evidence.** The reason is what `context_files` does. A selector takes a lock for as long as the task is in progress or in review, and a `symbol:` selector locks its whole file ([locks/index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs)). Selectors are also the size that risk and effort read, and part of what the review gate digests. A wrong prediction written straight to the task therefore blocks other work, and the path-leases measurements already found 31% of examined lock denials unnecessary ([path-leases design](../path-leases/2_design.md)).
+The answer to "pre-fill at filing, a hint to the implementer, or both" is: **first a hint to the pilot; pre-fill and an implementer hint only behind their own evidence.** The reason is what `context_files` does. A selector takes a lock for as long as the task is in progress or in review, and a `symbol:` selector locks its whole file ([locks/index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs)). Selectors are also the size that risk and effort read, and part of what the review gate digests. A wrong prediction written straight to the task therefore blocks other work, and the path-leases measurements already found 31% of examined lock denials unnecessary ([path-leases design](../_archived/path-leases/2_design.md)).
 
 ### 8.1 Stage 1: candidates for the task pilot
 
