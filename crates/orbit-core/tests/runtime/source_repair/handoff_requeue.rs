@@ -337,10 +337,16 @@ fn requeue_keeps_the_published_owner_refusals() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 }
 
-/// A newer publication must not be silently associated with the old owner.
+/// Any newer `task_pr_pipeline` execution refuses requeue regardless of
+/// whether its `pr_open` checkpoint names a different or the same publication.
 fn requeue_refuses_a_newer_different_publication() {
-    for (pr, head) in [("18", "old-head"), ("17", "different-head")] {
+    for (label, pr, head) in [
+        ("different PR", "18", Some("old-head")),
+        ("different head", "17", Some("different-head")),
+        ("same publication control", "17", None),
+    ] {
         let (f, _) = escalated_handoff_fixture(None, None);
+        let head = head.unwrap_or(f.head.as_str());
         let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
             .insert_job_run(
                 "task_pr_pipeline",
@@ -362,12 +368,15 @@ fn requeue_refuses_a_newer_different_publication() {
         checkpoint(
             &f,
             &newer.run_id,
-            8,
+            5,
             "pr_open",
             json!({"pr_number": pr, "head_sha": head}),
         );
-        let message = refused(&f, false, "different newer publication");
-        assert!(message.contains("newer execution"), "{message}");
+        let message = refused(&f, false, label);
+        assert!(
+            message.contains("newer execution makes publication association ambiguous"),
+            "{label}: {message}"
+        );
     }
 }
 
@@ -1525,10 +1534,10 @@ crate::scenario_table!(
     a_refused_publication_is_recorded_once,
     a_requeue_without_a_receipt_refuses_an_unbound_pull_request,
     a_repeated_operator_requeue_keeps_one_preservation_record,
-    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit
+    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit,
+    advanced_sync_base_failure_handoff_requeues_exact_candidate
 );
 
-#[test]
 fn advanced_sync_base_failure_handoff_requeues_exact_candidate() {
     let (f, synchronized_head) = advanced_base_handoff_fixture();
     let prepared = &f.state.pipeline["prepare_branch"];

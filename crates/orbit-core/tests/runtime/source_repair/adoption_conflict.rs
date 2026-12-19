@@ -678,7 +678,7 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
             .unwrap()
             .unwrap();
 
-    // Case 2: Implementation succeeded / failed later at `validate` or `commit`.
+    // Case 2: Implementation succeeded and failed later at protected `validate` step.
     {
         let mut state = original_state.clone();
         state.record_step(IMPLEMENT_INDEX, JobRunState::Success, None, None);
@@ -688,7 +688,30 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
             cp.output["failed_step_id"] = json!("validate");
         }
         orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
-        assert_both_refused(f, id, "reached validate after implementation", "");
+        assert_both_refused(
+            f,
+            id,
+            "reached validate after implementation",
+            "candidate/publication",
+        );
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &original_state).unwrap();
+    }
+
+    // Case 2b: Implementation step succeeded without reaching a protected action.
+    {
+        let mut state = original_state.clone();
+        state.record_step(IMPLEMENT_INDEX, JobRunState::Success, None, None);
+        if let Some(cp) = state.failure_activity_checkpoint.as_mut() {
+            cp.failed_step_id = "implement_bundle".into();
+            cp.output["failed_step_id"] = json!("implement_bundle");
+        }
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
+        assert_both_refused(
+            f,
+            id,
+            "implementation succeeded without protected action",
+            "progressed past adoption",
+        );
         orbit_core::app::run::write_run_state(f.runtime.stored(), id, &original_state).unwrap();
     }
 
@@ -788,7 +811,7 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
         std::fs::write(worktree.join("source.txt"), saved).unwrap();
     }
 
-    // Case 8: Remote PR head moved / PR closed / auto-merge enabled.
+    // Case 8: Remote PR head moved.
     {
         let original_pr = std::fs::read(&f.answer).unwrap();
         let mut moved: Value = serde_json::from_slice(&original_pr).unwrap();

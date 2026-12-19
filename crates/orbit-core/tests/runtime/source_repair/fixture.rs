@@ -319,6 +319,7 @@ impl Fixture {
         drained: bool,
         extra: ConfigExtra,
     ) -> Self {
+        crate::scenarios::require_isolated_mutable_fixture("source_repair::Fixture::build_shaped");
         let ConfigExtra {
             workflow: workflow_extra,
             crews: crews_extra,
@@ -944,7 +945,11 @@ fn a_published_review_stays_in_its_own_checkout_and_remote() {
     drop(first);
     let second = Fixture::new();
     assert_eq!(branch, second.branch, "both copy one template");
-    assert_ne!(published, second.head);
+    assert_ne!(
+        published,
+        git(&second.repo, &["rev-parse", "HEAD"]),
+        "an earlier fixture's commit reached the next checkout"
+    );
     assert_eq!(
         origin_head(&second),
         second.head,
