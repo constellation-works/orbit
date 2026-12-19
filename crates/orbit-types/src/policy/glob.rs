@@ -174,7 +174,8 @@ pub(crate) fn validate_glob_rule(rule: &str) -> Result<(), regex::Error> {
 
 /// Translate a glob pattern into an *unanchored* regex body, honoring the
 /// segment-aware operators (`**/`, `**`, `*`, `?`), translating a NUL to a
-/// class that matches nothing and escaping every other character. Callers wrap the result in anchors (`^`…`$`) and any suffix.
+/// class that matches nothing and escaping every other character. Callers
+/// wrap the result in anchors (`^`…`$`) and any suffix.
 fn translate_glob_body(rule: &str) -> String {
     let chars: Vec<char> = rule.chars().collect();
     let mut index = 0usize;
