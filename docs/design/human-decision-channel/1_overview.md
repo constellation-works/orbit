@@ -2,24 +2,28 @@
 title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 stage: shipped
 next: "File notification and full-routing implementation slices."
 feature: human-decision-channel
 doc_role: overview
 type: design
-summary: "The shipped decision channel and plugin_request raise, allowlist, apply and request-identity notification path; mail rendering and adoption remain"
+summary: "The shipped decision channel; persisted plugin_request records can still be answered and applied through the allowlist, but no live tool raises a new plugin_request; mail rendering and adoption remain"
 tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
 ---
 
 # Human Decision Channel — Overview
 
 Status: the committed human decision channel has landed and stays off until an operator
-enables it. [ORB-17979] authored this design. The §12 `plugin_request` gate is also
-implemented through request raising, operator allowlisting, one-time apply and the
-request-identity `DecisionRequested` notification trigger. Its `decision-mail`
+enables it. [ORB-17979] authored this design. Persisted §12 `plugin_request`
+records remain answerable: a human answer runs the operator-allowlisted apply
+tool once, with the request-identity `DecisionRequested` notification trigger.
+No live tool raises a fresh `plugin_request` — the callback writer that created
+these records was removed, and the current task decision raise creates an
+ordinary request instead ([2_design.md §12.10](./2_design.md#1210-current-plugin-boundary)).
+Its `decision-mail`
 rendering and first downstream plugin or distribution adopter remain to be
 delivered (§12.11 slices 5–6). The folder pairs this
 overview with [2_design.md](./2_design.md), which carries the mechanisms, and with

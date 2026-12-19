@@ -8,7 +8,7 @@ status: Draft
 feature: human-decision-channel
 doc_role: design
 type: design
-summary: "Design: decision-request record, delegated-human authority, email reply authentication, stale guard, triggers and digest for deciding held Orbit work by email; generic plugin-raised requests with an apply callback for distributions and Orbit-plane plugins"
+summary: "Design: decision-request record, delegated-human authority, email reply authentication, stale guard, triggers and digest for deciding held Orbit work by email; persisted plugin requests with an apply callback for distributions and Orbit-plane plugins"
 tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
 paths: ["crates/orbit-core/**", "crates/orbit-types/**", "crates/orbit-common/**", "crates/orbit-tools/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, automation-triggers, routines, state-compatibility, fleet-notices, resident-orchestrator, condition-triggers]
@@ -24,8 +24,10 @@ the reply grammar, triggers, the digest, noise control, and compatibility. §10
 lists the ordered implementation slices, all done. §11 records the request
 fields, model-answer provenance and veto path for precedent-answered decisions,
 with their own slices (the first two implemented). §12 ([ORB-22824]) specifies
-plugin-raised requests whose effect is the plugin's own apply tool: request raising,
-operator allowlisting, two-phase apply and request-identity notifications are implemented;
+persisted plugin requests whose effect is the plugin's own apply tool: operator
+allowlisting, two-phase apply and request-identity notifications remain implemented
+for existing records, but the request-raising writer was removed, so no live tool
+creates a new record of this gate (§12.10);
 `decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
 numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
@@ -161,13 +163,16 @@ holds the channel changes; the archived
 [consumer spec](../_archived/decision-assistance/specs/precedent-decisions.md) holds the
 rest.
 
-Implemented in §12.11 slices 1–4, with slices 5–6 remaining: plugin-raised decision
-requests (initially sketched in [ORB-22824], re-anchored on [distributions](../distributions/1_overview.md)
-and Orbit-plane plugins). Any distribution or Orbit-plane plugin raises a closed question on
-a workspace task (or per-plugin holder task) and names an operator-allowlisted apply tool
-from its own manifest; the request flows automatically through `orbit attention`, the
+Implemented in §12.11 slices 1–4, with slices 5–6 remaining: persisted plugin decision
+requests (initially sketched in [ORB-22824] as plugin-raised requests, re-anchored on [distributions](../distributions/1_overview.md)
+and Orbit-plane plugins). A persisted request names a closed question on
+a workspace task (or per-plugin holder task) and an operator-allowlisted apply tool
+from its plugin's manifest; it flows automatically through `orbit attention`, the
 dashboard, CLI and the request-identity `DecisionRequested` trigger; a human answers and core runs that tool once with the
-answer, never through precedent, and only on the host that owns the task. `decision-mail`
+answer, never through precedent, and only on the host that owns the task. No live
+tool raises a new request of this gate (§12.10): the former plugin callback writer
+was removed, and the current task decision raise creates an ordinary request instead.
+`decision-mail`
 rendering and first downstream adoption remain (§12.11 slices 5–6). §12 holds the
 contract, slices and compatibility notes; [4_decisions.md](./4_decisions.md) records the
 standing rules.
@@ -1300,8 +1305,13 @@ reads: human answered through the channel, then plugin applied under that answer
 `applied`, `failed`, and `unknown` when the call timed out (recorded as outcome `unknown`), when the `pending`
 entry is older than the backend's `timeout_ms` plus one minute, or when the process that
 wrote it is gone. Nothing retries a
-`failed` or `unknown` apply automatically. The operator inspects it, and the plugin may
-raise a fresh request. `orbit.decision` action `show`, `open_decisions` and the dashboard
+`failed` or `unknown` apply automatically, and no live tool raises a replacement
+`plugin_request` after one: the apply runner records the outcome and stops
+(`run_plugin_decision_apply`,
+`crates/orbit-core/src/app/task/decision/answering/plugin_apply.rs`), and the current
+task decision raise selects `AgentRequest` or `ActRequest` from its options, never
+`plugin_request` (§12.10). The operator inspects the recorded outcome.
+`orbit.decision` action `show`, `open_decisions` and the dashboard
 render `apply_state` (with `apply_code` and `apply_summary`) beside the answer. The
 submit response returns it, so `decision-mail`'s confirmation or refusal mail states what
 actually happened, not only that the answer was recorded.
@@ -1345,8 +1355,14 @@ refuse plugin permissions and plugin enablement, a preset MUST NOT declare or gr
 `apply-tool` allowlist entries. A distribution's installer asks the operator to run
 `orbit decision apply-tool allow <ns>.<verb>` explicitly alongside `orbit plugin enable`.
 
-**As implemented ([ORB-29938], slice 2).** `allow` refuses a tool that no installed
-plugin declares in the §12.3 apply shape. At answer time (§12.4 phase 1), a tool
+**As implemented ([ORB-29938], slice 2).** The current checks run at allow time and
+again at answer time; there is no raise-time allowlist check, because no live route
+raises a `plugin_request` (§12.10). The former raise-time check is history: the
+removed plugin writer verified the installed declaration and required an allowlist
+entry at the installed digest before writing a request. `allow` refuses a tool that
+no installed plugin declares as a mutating, non-agent-callable tool with
+`mcp_scope: none`. At answer time (§12.4 phase 1), core re-checks that declaration
+and the allowlist entry against the manifest digest the request recorded: a tool
 absent from the allowlist (including when `apply-tools.json` does not exist yet) is
 refused `plugin_unavailable`, per §12.9's invalid-or-unconsented row: the allowlist's
 internal `caller_not_allowed` is mapped to it there. An entry whose recorded digest
@@ -1394,14 +1410,15 @@ refusal (`PolicyDenied`) instead. So a plugin request whose lookup fails gets
 `PolicyDenied` too. Neither refusal applies an effect. The apply tool must run where the
 plugin and its workspace data live.
 
-**Rule: a plugin request is raised only on a task its plugin can apply on the same host,
-and core never forwards an apply to another host**
+**Rule: a persisted plugin request is answered and applied only on the host that owns
+its task, and core never forwards an apply to another host**
 ([4_decisions.md](./4_decisions.md#a-decision-effect-runs-on-the-host-that-owns-its-request)).
-Enforcement:
+Enforcement today is at answer time. The raise-time half of this rule is history: the
+former plugin writer refused a raise unless the task, named or holder, was owned by
+this host and the plugin was installed and enabled there for that workspace
+(`host_not_owner` or `plugin_unavailable`, with nothing written); that writer was
+removed (§12.10), so no live raise performs those checks.
 
-- *Raise* (§12.3 step 5): the task, named or holder, is owned by this host, and the
-  plugin is installed and enabled here for that workspace. Otherwise the raise is refused
-  `host_not_owner` or `plugin_unavailable` and nothing is written.
 - *Answer* (§12.4 phase 1): an answer to a plugin request arriving through a runtime that
   does not own the task is refused `host_not_owner`. A replica refuses every answer that
   way. A claimed worker does so only when its owner lookup identifies the request as a
@@ -1410,9 +1427,9 @@ Enforcement:
 
 **Fit with distributions.** A distribution's workspace, installed plugins, secrets,
 `apply-tools.json` consent and optional `decision-mail` channel all live on that
-workspace's owner host. Raise, `orbit attention` (including cross-host federated reads),
-dashboard answer, email reply and apply therefore happen on one host with no cross-host
-forwarding required.
+workspace's owner host. Answering a persisted request through `orbit attention`
+(including cross-host federated reads), the dashboard or an email reply, and applying
+it therefore happen on one host with no cross-host forwarding required.
 
 ### 12.8 `orbit attention` integration
 
@@ -1541,7 +1558,7 @@ is separate and does not implement this gate.
   shapes stay byte-stable, within the 30-day window
   ([state-compatibility](../state-compatibility/4_decisions.md#compatibility-paths-expire-on-a-30-day-release-gated-window)).
   Plugin protocol (`host_api`): unchanged. The apply input's reserved key is a per-tool
-  contract the plugin opts into by raising.
+  contract a persisted request opts into by naming that tool.
 - **Stores.** `apply-tools.json` is new, host-local and created on first allow. Its
   absence means no tool is allowed, so every plugin request refuses
   `plugin_unavailable` until an operator allows one.
@@ -1564,9 +1581,9 @@ is separate and does not implement this gate.
 - **Email reach is per owner host.** A request is emailed only when its workspace's owner
   host has a registered channel and `decision-mail` install (§12.7). Federated
   `orbit attention` and the dashboard remain available across hosts regardless.
-- **The plugin writes the question.** The summary and consequences the human reads are
-  supplied by the plugin. The operator's `apply-tool` allowlist is the consent that
-  bounds which plugins may ask at all.
+- **The plugin wrote the question.** The summary and consequences the human reads were
+  supplied by the plugin when the request was raised. The operator's `apply-tool`
+  allowlist is the consent that bounds which persisted requests may apply at all.
 
 ## 13. Standing notices: a message that owes no answer
 
