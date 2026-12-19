@@ -29,9 +29,23 @@ the new head with the same `.orbit` tree and parent-relative patch.
   `system:automation`, keeping every obligation. One friction makes the rewrite
   visible; the next tick observes normally. Nothing to do.
 - **Proof fails** (a commit dropped, squashed away, or its debt no longer
-  identifiable): the consumer **stalls**. Evaluation suspends, one friction lists
-  the unmapped obligations, and the tick prints one `stalled: history_diverged`
-  line instead of an error on every tick. Only an operator resumes it.
+  identifiable): the consumer **stalls**. Evaluation suspends and one friction
+  lists the unmapped obligations. While it stays stalled, every pass returns
+  the `stalled: history_diverged` diagnostic, but a default `orbit clock tick`
+  does not print it: the default output filters out the consumer's `delivery`
+  row. `orbit clock tick --json`, `--verbose` or `--dry-run` does show the
+  reason.
+
+A normal (non-dry-run) tick can still clear this stall by itself. When the
+observed commit is again an ancestor of the branch head — the rewrite was
+undone, or the branch grew back over the orphaned revision — the tick clears
+the stall marker, writes no recovery audit record (the retained debt is
+unchanged), and that same pass goes on to observe normally.
+
+A dry-run tick reports the stall but never clears it. While the observed
+commit remains unreachable from the head, no tick clears it: manual recovery
+(below) is needed — `recover --replay-history` when the proof can verify the
+rewrite, otherwise `reset`.
 
 Frictions are deduped per rewrite, so repeated ticks and the sibling consumer
 on the same branch share one record.
@@ -42,7 +56,7 @@ past 60 minutes is also logged at `warn` (`orbit log tail --level warn`).
 
 ### Clearing a stall
 
-Two commands clear it; both write an audit record:
+Two commands clear it manually; both write an audit record:
 
 ```bash
 # Retain every obligation: reconcile a rewrite the proof can verify.
