@@ -145,10 +145,14 @@ Rules:
   target, with the last lines ssh wrote to stderr (for example `Could not resolve
   hostname`) when the session ended before answering. Control characters in them are
   dropped.
-- Doctor's two-second budget can end a slow but reachable host's probe before it answers. Its
-  `hosts` row then reports that host as `unreachable_destination`, although `host list` and
-  `host add` accept the same answer under the ordinary budget. Doctor's warning therefore does not
-  show that the host is unreachable at the ordinary budget.
+- Doctor's two-second budget can end a slow but reachable host's probe before it answers.
+  For a host without an active offline mark, Doctor's single aggregate `hosts` row then
+  warns, in its message rather than as a structured per-host error code, that the host is
+  `unreachable_destination`, although `host list` and `host add` accept the same answer
+  under the ordinary 20-second budget. That warning therefore does not show that the host
+  is unreachable at the ordinary budget. For a host with an active offline mark, the same
+  timeout is not reported as `unreachable_destination`: Doctor reports the acknowledgement,
+  including its reason, and skips the host's unreachable warning classification.
 
 ## Commands
 
