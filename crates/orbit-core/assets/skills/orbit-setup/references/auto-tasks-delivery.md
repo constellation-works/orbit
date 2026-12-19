@@ -51,8 +51,10 @@ Frictions are deduped per rewrite, so repeated ticks and the sibling consumer
 on the same branch share one record.
 
 Find stalled consumers with `orbit doctor` (the `automation-consumers` row) or
-`orbit auto-task recover <name>`, whose stall reason names the cause. A stall
-past 60 minutes is also logged at `warn` (`orbit log tail --level warn`).
+`orbit auto-task recover <name>`, whose stall reason names the cause. A
+`history_diverged` stall is logged at `warn` immediately (`orbit log tail
+--level warn`), while a stall for any other reason is logged at `warn` only
+after it has persisted past 60 minutes.
 
 ### Clearing a stall
 

@@ -448,7 +448,7 @@ These housekeeping bounds are fixed. Their former keys warn as unknown settings 
 | Area | Fixed bound | Former key |
 |---|---|---|
 | CI failure suppression | 6 hours after archive or rejection without `covered_by` | — |
-| Automation stalls | 60 minutes on a stuck deferral | `automation.stall_window_minutes` |
+| Automation stalls | 60 minutes on a stuck deferral (`history_diverged` escalates immediately) | `automation.stall_window_minutes` |
 | Operational log (`orbit.jsonl`) | 100 MiB active, 500 MiB archives, 7-day archive age | — |
 | Agent relay log (`orbit-agent.jsonl`) | 50 MiB active, 200 MiB archives, 7-day archive age | — |
 | Commit journal (`orbit gc journal`) | 14 days after a task commit is applied | `retention.journal_days` |
@@ -465,7 +465,7 @@ These housekeeping bounds are fixed. Their former keys warn as unknown settings 
 
 ### Automation stalls
 
-A delivery-automation consumer that sits on a stuck deferral for 60 minutes logs a warning and files one deduped friction. Stuck deferrals are `history_diverged`, `repository_changed`, `provider_identity_missing` and `state_missing`. Transient backpressure never escalates. See [auto-tasks](../../plugin/skills/orbit-setup/references/auto-tasks-authoring.md).
+A `history_diverged` stall logs a warning and files one deduped friction immediately when the replay proof fails; it does not wait out the 60-minute window. The other stuck deferrals — `repository_changed`, `provider_identity_missing` and `state_missing` — sit for 60 minutes before logging a warning and filing one deduped friction. Transient backpressure never escalates. See [auto-tasks-delivery](../../plugin/skills/orbit-setup/references/auto-tasks-delivery.md).
 
 ### Operational and agent logs
 
