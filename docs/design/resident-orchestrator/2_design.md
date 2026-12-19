@@ -576,8 +576,10 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   action `update` and the brokered writes of rights that name a covered workspace:
   `orbit.task.recover` action `resume_delivery` (`recover`), and `orbit.pipeline.invoke` and
   `orbit.pipeline.cancel` (`jobs`). Direct calls to `orbit.config.set`, `orbit.auto_task.add`
-  and `orbit.auto_task.update` are refused as `resident_act_route` regardless of the target
-  workspace; the `config` and `auto_task` rights grant nothing. The cycle raises a configuration
+  and `orbit.auto_task.update` whose input names a workspace outside the mandate are refused
+  as `resident_scope_refused`; the same calls with no workspace or a covered workspace are
+  refused as `resident_act_route`. The `config` and `auto_task` rights grant nothing. The
+  cycle raises a configuration
   or auto-task definition write as an `orbit` act, and Orbit runs the approved call itself. For
   brokered writes with a covered-workspace target, the guard verifies the live cycle and that the
   target is covered before the write; an uncovered target is refused as `resident_scope_refused`.
