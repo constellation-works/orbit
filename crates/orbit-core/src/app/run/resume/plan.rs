@@ -214,11 +214,8 @@ fn plan_resume(
     // completion could not read the forge. Every other hold names its own
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
-        && (source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
+        && (crate::app::run::held_refusal(&source)
+            == Some(DeliveryRefusal::ForgeObservationUnavailable)
             || crate::app::run::read_run_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
@@ -226,31 +223,19 @@ fn plan_resume(
     // a fresh completion still enforces its head and evidence checks.
     // Finalization records the refusal on a Job diagnostic, whose target
     // is the job id rather than the completion activity or step id.
-    let check_evidence_held = source.state == JobRunState::Held
-        && source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::CheckEvidenceInconclusive.error_code());
+    let check_evidence_held =
+        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
     let merge_quota_held =
         crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
-    let base_chase_held = source.state == JobRunState::Held
-        && source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::BaseChaseExhausted.error_code());
+    let base_chase_held =
+        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);
     // A local review-reset renews the ledger, then this same lineage
     // resumes. Admission still enforces the ledger on every retry; a
     // claimed leaf is already refused above and needs a fresh claim.
-    let review_budget_held = source.state == JobRunState::Held
-        && source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::ReviewBudgetExhausted.error_code());
+    let review_budget_held =
+        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::ReviewBudgetExhausted);
     // [ORB-23003] A delivery that succeeded at review handed its pull
     // request to nobody: no completion step ran, so a red or conflicting
     // PR it left is repaired by rewinding it to that step, exactly as a
@@ -261,13 +246,7 @@ fn plan_resume(
     // clear is handed back to its completion step the same way, through
     // the completion-repair route only.
     let held_handback = repair.is_some()
-        && source.state == JobRunState::Held
-        && source
-            .steps
-            .last()
-            .and_then(|step| step.error_code.as_deref())
-            .and_then(DeliveryRefusal::from_error_code)
-            .is_some_and(crate::app::run::handed_back_hold);
+        && crate::app::run::held_refusal(&source).is_some_and(crate::app::run::handed_back_hold);
     let held_handback = held_handback
         || (repair.is_some()
             && (crate::app::run::auto_fix_stopped(&source)

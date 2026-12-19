@@ -632,7 +632,5 @@ fn audit_orphan_adoption(rt: &Stored, run: &JobRun, drain_run_id: &str, decision
 /// Typed exhaustion can yield again in a retry; a repeatedly dead worker
 /// remains subject to the one-adoption rule.
 fn base_chase_held(run: &JobRun) -> bool {
-    run.state == JobRunState::Held
-        && run.steps.last().and_then(|step| step.error_code.as_deref())
-            == Some(DeliveryRefusal::BaseChaseExhausted.error_code())
+    crate::app::run::held_refusal(run) == Some(DeliveryRefusal::BaseChaseExhausted)
 }
