@@ -50,7 +50,7 @@ where
 
 fn resolve_token(token: &str, ctx: &TemplateContext) -> Result<String, OrbitError> {
     if token == "item" {
-        return resolve_input_path(ctx.item.as_ref(), &[]);
+        return resolve_input_path(ctx.item.as_ref(), &[], token);
     }
     if token == "iteration" {
         return ctx.iteration.map(|value| value.to_string()).ok_or_else(|| {
@@ -76,8 +76,8 @@ fn resolve_token(token: &str, ctx: &TemplateContext) -> Result<String, OrbitErro
     }
 
     match namespace {
-        "input" => resolve_input_path(Some(&ctx.input), &path),
-        "item" => resolve_input_path(ctx.item.as_ref(), &path),
+        "input" => resolve_input_path(Some(&ctx.input), &path, token),
+        "item" => resolve_input_path(ctx.item.as_ref(), &path, token),
         "steps" => {
             // steps.<step_id>.<namespace>.<field>...
             // where <namespace> is "state", "output" or "files".
@@ -100,9 +100,9 @@ fn resolve_token(token: &str, ctx: &TemplateContext) -> Result<String, OrbitErro
                     })?;
                     if path.len() == 2 {
                         // steps.<id>.state or steps.<id>.output — return the whole sub-object
-                        resolve_input_path(Some(sub_value), &[])
+                        resolve_input_path(Some(sub_value), &[], token)
                     } else {
-                        resolve_input_path(Some(sub_value), &path[2..])
+                        resolve_input_path(Some(sub_value), &path[2..], token)
                     }
                 }
                 "files" => resolve_step_files(step_id, step_value, &path[2..], token),
@@ -134,7 +134,7 @@ fn resolve_step_files(
         ))
     })?;
     if path.is_empty() {
-        return resolve_input_path(Some(files), &[]);
+        return resolve_input_path(Some(files), &[], token);
     }
     let entries = files.as_array().map(Vec::as_slice).unwrap_or_default();
     for taken in (1..=path.len()).rev() {
@@ -143,7 +143,7 @@ fn resolve_step_files(
             .iter()
             .find(|file| file.get("name").and_then(Value::as_str) == Some(name.as_str()))
         {
-            return resolve_input_path(Some(file), &path[taken..]);
+            return resolve_input_path(Some(file), &path[taken..], token);
         }
     }
     let file = path[0]
@@ -156,16 +156,23 @@ fn resolve_step_files(
                 path[0]
             ))
         })?;
-    resolve_input_path(Some(file), &path[1..])
+    resolve_input_path(Some(file), &path[1..], token)
 }
 
-fn resolve_input_path(input: Option<&Value>, path: &[&str]) -> Result<String, OrbitError> {
+fn resolve_input_path(
+    input: Option<&Value>,
+    path: &[&str],
+    token: &str,
+) -> Result<String, OrbitError> {
+    let namespace = token.split('.').next().unwrap_or(token);
     let mut current = input.ok_or_else(|| {
-        OrbitError::InvalidInput("input template namespace requires an object input".to_string())
+        OrbitError::InvalidInput(format!(
+            "{namespace} template namespace requires an object input for '{token}'"
+        ))
     })?;
     for segment in path {
         current = current.get(segment).ok_or_else(|| {
-            OrbitError::InvalidInput(format!("missing input value for '{}'", path.join(".")))
+            OrbitError::InvalidInput(format!("missing {namespace} value for '{token}'"))
         })?;
     }
 
