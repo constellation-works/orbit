@@ -15,9 +15,9 @@
 //! floor, and a `free_form` line the host could only run above
 //! `[acts.council_ceiling]` or outside the script profile.
 //!
-//! The ballot rules are the quorum panel's
-//! (`orbit_types::workflow::ConsensusPanel`); nothing else of seat
-//! consensus is used.
+//! The ballot rules are the council's (`orbit_types::task::CouncilPanel`):
+//! one ballot per member, `checked` required, and a two-hour window. A
+//! council takes no seat, lease or election.
 
 mod ballot;
 mod blind;

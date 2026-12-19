@@ -8,10 +8,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 use super::ConsensusList;
-use crate::task::{DecisionGate, TaskHistoryEntry};
+use crate::task::{BallotCheck, CouncilPanel, DecisionGate, TaskHistoryEntry};
 
 /// History event recording a reader verdict, including shadow verdicts.
 pub const CONSENSUS_VERDICT_EVENT: &str = "consensus_reader_verdict";
@@ -40,9 +39,6 @@ pub const CONSENSUS_PEER_ACTOR: &str = "resident:consensus";
 /// Hours to wait for a leader-list verdict before routing to the operator.
 pub const CONSENSUS_READER_TIMEOUT_HOURS: i64 = 1;
 
-/// Hours to wait for a quorum before routing to the operator.
-const CONSENSUS_QUORUM_TIMEOUT_HOURS: i64 = 2;
-
 /// Approval window for an answered `consensus_call` request, in hours.
 pub const CONSENSUS_CALL_APPROVAL_TTL_HOURS: i64 = 6;
 
@@ -62,16 +58,6 @@ pub struct ConsensusReaderRoute {
     pub shadow: bool,
 }
 
-/// One record opened by the reader and the finding it confirmed.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ConsensusCheck {
-    /// ID of the record.
-    pub id: String,
-    /// What the reader confirmed.
-    pub confirmed: String,
-}
-
 /// A reader's verdict, stored independently of the effective resolution.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConsensusVerdict {
@@ -86,7 +72,7 @@ pub struct ConsensusVerdict {
     /// The current lease term at the time of writing.
     pub term: u64,
     /// What the reader opened and confirmed.
-    pub checked: Vec<ConsensusCheck>,
+    pub checked: Vec<BallotCheck>,
     /// Reader's note, if supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -100,87 +86,6 @@ pub struct ConsensusVerdict {
     pub shadow: bool,
     /// Time the verdict became durable.
     pub at: DateTime<Utc>,
-}
-
-/// One sealed answer from a panel seat.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ConsensusBallot {
-    pub request_id: String,
-    pub reader: String,
-    pub answer_id: String,
-    pub checked: Vec<ConsensusCheck>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reader_family: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub same_family: Option<bool>,
-    /// On an election ballot, the lease term current when it was cast. The
-    /// winner is installed only from this term, so a retry after an
-    /// interrupted installation finishes it once and never twice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_term: Option<u64>,
-    pub at: DateTime<Utc>,
-}
-
-/// The electorate and threshold fixed when a request enters the quorum list.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ConsensusPanel {
-    pub seats: Vec<String>,
-    pub required: usize,
-    pub opened_at: DateTime<Utc>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ballots: Vec<ConsensusBallot>,
-    #[serde(default)]
-    pub tally: BTreeMap<String, usize>,
-}
-
-impl ConsensusPanel {
-    /// Whether a seat can still cast its one ballot.
-    pub fn can_vote(&self, seat: &str) -> bool {
-        self.seats.iter().any(|voter| voter == seat)
-            && !self.ballots.iter().any(|ballot| ballot.reader == seat)
-    }
-
-    /// Whether even the leading option has too few remaining votes to win.
-    pub fn split(&self) -> bool {
-        let leading = self.tally.values().copied().max().unwrap_or_default();
-        leading + (self.seats.len().saturating_sub(self.ballots.len())) < self.required
-    }
-
-    /// The deadline for voting, including shadow voting.
-    pub fn timed_out(&self, now: DateTime<Utc>) -> bool {
-        now >= self.deadline()
-    }
-
-    /// When voting stops.
-    pub fn deadline(&self) -> DateTime<Utc> {
-        self.opened_at + chrono::Duration::hours(CONSENSUS_QUORUM_TIMEOUT_HOURS)
-    }
-
-    /// When an election closes without a winner: the ballot that left every
-    /// seat short, or the voting deadline.
-    pub fn closed_without_winner(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        if self.split() {
-            Some(
-                self.ballots
-                    .iter()
-                    .map(|ballot| ballot.at)
-                    .max()
-                    .unwrap_or(self.opened_at),
-            )
-        } else {
-            self.timed_out(now).then(|| self.deadline())
-        }
-    }
-
-    /// Include a ballot once and maintain the operator tally.
-    pub fn record(&mut self, ballot: ConsensusBallot) {
-        if self.can_vote(&ballot.reader) {
-            *self.tally.entry(ballot.answer_id.clone()).or_default() += 1;
-            self.ballots.push(ballot);
-        }
-    }
 }
 
 /// Metadata for a resident decision, alongside its ordinary question and options.
@@ -321,7 +226,7 @@ pub struct ConsensusCallRoute {
     pub reader: Option<ConsensusReaderRoute>,
     /// Fixed panel for a quorum request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub panel: Option<ConsensusPanel>,
+    pub panel: Option<CouncilPanel>,
 }
 
 /// The held resident call and its derived lifecycle carried on a

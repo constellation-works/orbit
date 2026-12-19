@@ -6,17 +6,14 @@
 //! and `orbit.resident.checkpoint` are not held.
 
 mod catalog;
-mod floor;
 mod selector;
 mod table;
 
+pub(crate) use catalog::is_derived_input;
 pub use catalog::{ConsensusOperation, consensus_operation, consensus_operations};
-pub use floor::{act_floor_reason, floor_reason, resident_config_floor_reason};
 pub use orbit_types::workflow::ConsensusList;
 pub use selector::{Selector, SelectorValue, Specificity};
-pub use table::{
-    Classification, ConsensusRule, ConsensusTable, DecidedBy, RuleSource, call_inputs,
-};
+pub use table::{Classification, ConsensusRule, ConsensusTable, DecidedBy, RuleSource};
 
 #[cfg(test)]
 mod tests;

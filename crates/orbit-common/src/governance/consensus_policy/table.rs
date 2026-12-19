@@ -7,12 +7,11 @@
 //! not matter: the rules are compared, never scanned first to last.
 
 use orbit_types::workflow::ConsensusList;
-use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::catalog::{consensus_operation, consensus_operations, is_derived_input};
-use super::floor::{floor_reachable, floor_reason};
+use super::catalog::{consensus_operation, consensus_operations};
 use super::selector::Selector;
+use crate::governance::floor::{floor_reachable, floor_reason};
 
 /// Shipped selectors that are more specific than an operation's default.
 const INPUT_DEFAULTS: &[(ConsensusList, &str)] = &[(
@@ -195,35 +194,4 @@ impl ConsensusTable {
             },
         }
     }
-}
-
-/// The named scalar inputs of a call, keyed by canonical input name.
-///
-/// Strings, numbers and booleans are kept; objects, arrays and nulls are
-/// not values a selector can name. Derived inputs (ones core reads from the
-/// record the call names, such as a decision request's `gate`) are never
-/// taken from caller input, so a caller cannot spoof them.
-pub fn call_inputs(operation: &str, input: &Value) -> BTreeMap<String, String> {
-    let catalogue = consensus_operation(operation);
-    let Some(fields) = input.as_object() else {
-        return BTreeMap::new();
-    };
-    fields
-        .iter()
-        .filter_map(|(name, value)| {
-            let value = match value {
-                Value::String(text) => text.trim().to_string(),
-                Value::Bool(flag) => flag.to_string(),
-                Value::Number(number) => number.to_string(),
-                Value::Null | Value::Array(_) | Value::Object(_) => return None,
-            };
-            let name = catalogue
-                .and_then(|op| op.canonical_input(name))
-                .map_or_else(|| name.clone(), str::to_string);
-            if is_derived_input(operation, &name) {
-                return None;
-            }
-            Some((name, value))
-        })
-        .collect()
 }

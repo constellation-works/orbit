@@ -6,9 +6,8 @@ use orbit_common::governance::authorization::{
     authorize, classify_agent_tool_grant, governed_command, governed_tool,
     operator_override_active,
 };
-use orbit_common::governance::consensus_policy::{
-    act_floor_reason, consensus_operation, floor_reason,
-};
+use orbit_common::governance::consensus_policy::consensus_operation;
+use orbit_common::governance::floor::{act_floor_reason, floor_reason};
 use orbit_types::tool::McpCapability;
 use std::collections::{BTreeMap, BTreeSet};
 

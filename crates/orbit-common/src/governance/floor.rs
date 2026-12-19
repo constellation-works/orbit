@@ -3,15 +3,17 @@
 //!
 //! Without it two residents, or a council's members, could approve each
 //! other into anything. The floor is code so that no configuration can
-//! lower it.
+//! lower it. It lives outside resident consensus, which still classifies
+//! through it.
 
+use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::selector::{Selector, SelectorValue};
-use crate::governance::authorization::{
+use super::authorization::{
     DASHBOARD_CONFIG_SET, DASHBOARD_PLUGIN_ENABLE, DASHBOARD_RESIDENT_WRITE,
     DASHBOARD_SCRIPT_GRANT, RESIDENT_GRANT_OPERATION_ID,
 };
+use super::consensus_policy::{Selector, SelectorValue, consensus_operation, is_derived_input};
 
 const GRANTING_RIGHTS: &str = "granting or widening resident rights";
 
@@ -200,7 +202,10 @@ pub fn act_floor_reason(
 }
 
 /// Why some call `selector` matches is on the floor, if one is.
-pub(super) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
+///
+/// Consensus classification uses this to warn when a list names a floor
+/// call. The floor still applies to those calls.
+pub(crate) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
     FLOOR
         .iter()
         .find(|rule| rule.operation == selector.operation().id && rule.input.reachable_by(selector))
@@ -238,4 +243,35 @@ pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
         return Some(CREDENTIALS);
     }
     None
+}
+
+/// The named scalar inputs of a call, keyed by canonical input name.
+///
+/// Strings, numbers and booleans are kept; objects, arrays and nulls are
+/// not values a selector can name. Derived inputs (ones core reads from the
+/// record the call names, such as a decision request's `gate`) are never
+/// taken from caller input, so a caller cannot spoof them.
+pub fn call_inputs(operation: &str, input: &Value) -> BTreeMap<String, String> {
+    let catalogue = consensus_operation(operation);
+    let Some(fields) = input.as_object() else {
+        return BTreeMap::new();
+    };
+    fields
+        .iter()
+        .filter_map(|(name, value)| {
+            let value = match value {
+                Value::String(text) => text.trim().to_string(),
+                Value::Bool(flag) => flag.to_string(),
+                Value::Number(number) => number.to_string(),
+                Value::Null | Value::Array(_) | Value::Object(_) => return None,
+            };
+            let name = catalogue
+                .and_then(|op| op.canonical_input(name))
+                .map_or_else(|| name.clone(), str::to_string);
+            if is_derived_input(operation, &name) {
+                return None;
+            }
+            Some((name, value))
+        })
+        .collect()
 }

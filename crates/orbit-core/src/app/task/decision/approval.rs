@@ -10,7 +10,7 @@
 //! operator's own press is accepted under every value.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::consensus_policy::{act_floor_reason, call_inputs};
+use orbit_common::governance::floor::{act_floor_reason, call_inputs};
 use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
 use orbit_types::task::{ActApproval, DecisionAct, MachineApproval};
 

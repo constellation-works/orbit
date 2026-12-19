@@ -4,9 +4,9 @@ use orbit_common::OrbitError;
 use orbit_types::identity::{infer_agent_family_from_model, resolve_crew, same_crew_family};
 use orbit_types::task::{
     ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT, ActCouncil, ActCouncilMember, ActCouncilState,
-    DecisionGate, DecisionRequest, DecisionRequestState, MachineApproval, TaskHistoryEntry,
+    CouncilPanel, DecisionGate, DecisionRequest, DecisionRequestState, MachineApproval,
+    TaskHistoryEntry,
 };
-use orbit_types::workflow::ConsensusPanel;
 use serde_json::{Value, json};
 
 use super::brief::member_brief;
@@ -317,7 +317,7 @@ fn seating(
         approval: plan.approval,
         shadow: plan.acts.machine_approval == MachineApproval::Shadow,
         table_revision: plan.table_revision(),
-        panel: ConsensusPanel {
+        panel: CouncilPanel {
             seats: members.iter().map(|member| member.member.clone()).collect(),
             required,
             opened_at: chrono::Utc::now(),

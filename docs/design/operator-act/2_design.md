@@ -351,7 +351,7 @@ records its ballots while the operator still decides (§9). With an empty `counc
 but `off` fails the load.
 
 **What no configuration lowers.** Rules 1 to 4 are code, as the consensus floor is
-(`crates/orbit-common/src/governance/consensus_policy/floor.rs`), for its reason: without them
+(`crates/orbit-common/src/governance/floor.rs`), for its reason: without them
 approvers could approve each other into anything.
 
 1. **Calls that make authority stay the operator's.** An `orbit` act on the consensus floor is
@@ -510,7 +510,7 @@ Seat consensus answers "may this resident make a call it already has the right t
 is the other case: a call the raiser has no right to make. So acts do not go through the seats.
 The council reuses the ballot rules that feature already has: sealed ballots, a required
 `checked` list, a count against the full panel, and a split or a timeout going to the operator
-(`ConsensusPanel`, `crates/orbit-types/src/workflow/resident/consensus_call.rs`).
+(`CouncilPanel`, `crates/orbit-types/src/task/decision/request/council_ballot.rs`).
 
 ### 6.2 Where each part belongs
 
@@ -793,7 +793,7 @@ for a `free_form` line that names an `ORBIT_*` variable after the shell removes 
 backslashes (so no council approves a line written `ORBIT_OPERATOR=1 orbit …`, nor a quoting
 that spells the same name), for a `free_form` line whose shell words cannot be read, and for a
 host whose `[acts]` table cannot be read. The floor
-(`crates/orbit-common/src/governance/consensus_policy/floor.rs`) gains `orbit.script.grant`,
+(`crates/orbit-common/src/governance/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
 `plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too. These
@@ -812,7 +812,7 @@ in a read-only source inspection of the pinned revision; the last step (`act_cou
 reports where the council stands. A member casts its ballot with `orbit.decision.answer`. The
 broker of its run admits the call only when that run is the request's live council run and its
 authenticated provider and model match a seated member that has not voted; every other caller
-keeps the refusal it had. The ballot rules are `ConsensusPanel`'s (`checked` required, one
+keeps the refusal it had. The ballot rules are `CouncilPanel`'s (`checked` required, one
 ballot per member, a two-hour close), reused as a type with no seat, lease or election. Under
 `on`, the ballot that reaches the threshold answers the request as `act:council` with
 provenance `council <run id>`, after the approval is judged again under the task's write lock:
