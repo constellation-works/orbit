@@ -45,19 +45,14 @@ pub enum ForwardCallError {
 /// A broker socket whose every read and write is bounded by one exchange
 /// deadline, so partial progress cannot restart the clock. Without a deadline
 /// it defers to the socket timeouts set once up front.
-pub(super) struct ExchangeStream {
+struct ExchangeStream {
     stream: UnixStream,
     deadline: Option<Instant>,
 }
 
 impl ExchangeStream {
-    #[cfg(test)]
-    pub(super) fn new(stream: UnixStream, deadline: Option<Instant>) -> Self {
-        Self { stream, deadline }
-    }
-
     /// The time left, or a timeout error once the deadline has passed.
-    pub(super) fn remaining(&self) -> io::Result<Option<Duration>> {
+    fn remaining(&self) -> io::Result<Option<Duration>> {
         let Some(deadline) = self.deadline else {
             return Ok(None);
         };
@@ -69,7 +64,7 @@ impl ExchangeStream {
     }
 
     /// Report a socket timeout under a deadline as the deadline elapsing.
-    pub(super) fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
+    fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
         match result {
             Ok(value) => {
                 self.remaining()?;
@@ -141,12 +136,7 @@ fn exchange_deadline_elapsed() -> io::Error {
     )
 }
 
-#[cfg(test)]
-pub(super) fn exchange_deadline_elapsed_with_message(message: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, ExchangeDeadlineElapsed(message))
-}
-
-pub(super) fn is_exchange_deadline_elapsed(error: &io::Error) -> bool {
+fn is_exchange_deadline_elapsed(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::TimedOut
         && error
             .get_ref()
@@ -380,7 +370,7 @@ pub fn forward_call_with_status(
 // Linux returns EAGAIN when a Unix listener's queue is full, without a
 // pending connection to poll. Retry with fresh nonblocking sockets until the
 // shared deadline; other platforms may report EINPROGRESS instead.
-pub(super) fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
+fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
     let Some(deadline) = deadline else {
         return UnixStream::connect(path);
     };
