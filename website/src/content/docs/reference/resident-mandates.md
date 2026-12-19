@@ -121,14 +121,14 @@ These also wake the resident:
 
 Info notices do not wake it. Notices under a `resident:` key (such as status lines) and notices authored by the mandate's own assignment task are excluded from wake evaluation, so a cycle's own reports do not trigger immediate re-wakes.
 
-Only a checkpoint belonging to the latest started cycle can plan the next
-check. Its `next_wake.not_before` is clamped between the cadence floor and the
-heartbeat measured from that cycle's start. If the latest started cycle has no
-usable checkpoint of its own, including when it has not checkpointed yet or
-ended `incomplete`, its heartbeat is the planned check; a plan from an earlier
-cycle no longer applies. This plan is an independent wake reason, so a quiet
-resident can wake before its heartbeat or sweep, subject to the cadence floor
-and the live-cycle guard.
+Only a usable checkpoint belonging to the latest started cycle can plan the
+next check. Its `next_wake.not_before` is clamped between the cadence floor and
+the heartbeat measured from that cycle's start. It contributes an independent
+planned-wake reason only when that clamped time is strictly earlier than the
+heartbeat. A missing or superseded checkpoint, or one with an `incomplete`
+outcome, falls back to that cycle's heartbeat; a plan from an earlier cycle no
+longer applies. Other wake reasons remain independent and can still wake the
+resident sooner, subject to the cadence floor and the live-cycle guard.
 
 Ignoring that planned wake does not suppress the other wake
 reasons: a change, a sweep, a deadline or a control action still wakes the
