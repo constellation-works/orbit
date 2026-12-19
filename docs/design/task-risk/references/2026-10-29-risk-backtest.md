@@ -1,7 +1,7 @@
 ---
 title: "Exploratory task-risk evidence: October 29, 2026"
 owner: codex
-last_validated: 2026-12-03
+last_validated: 2026-12-19
 type: reference
 summary: "Seven-day regression observations, within-tier comparisons and model-specific size curves."
 created_date: 2026-10-30
