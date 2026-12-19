@@ -257,6 +257,101 @@ fn unavailable_inspection_surface_is_a_typed_non_retryable_dispatch_error() {
     }
 }
 
+// The inspection copy fetches from the source's object store with lazy
+// fetching disabled in the uploader, so a blobless source whose promisor is
+// reachable still cannot hand over a missing blob. Reading the object in the
+// source first (what a direct object read does) hydrates it, after which the
+// identical dispatch succeeds.
+#[test]
+fn blobless_source_inspection_needs_hydrated_objects_even_with_a_reachable_promisor() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    fs::create_dir(&upstream).unwrap();
+    git(&upstream, &["init", "--quiet"]);
+    git(&upstream, &["config", "uploadpack.allowFilter", "true"]);
+    git(
+        &upstream,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    fs::write(upstream.join("candidate.rs"), "pinned candidate\n").unwrap();
+    git(&upstream, &["add", "candidate.rs"]);
+    git(&upstream, &["commit", "--quiet", "-m", "source"]);
+    let revision = git(&upstream, &["rev-parse", "HEAD"]);
+
+    let repo = temp.path().join("repo");
+    git(
+        temp.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--origin=upstream",
+            &format!("file://{}", upstream.display()),
+            "repo",
+        ],
+    );
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), revision);
+    // The blob is absent locally while the promisor stays reachable.
+    let absent = crate::git_test_support::command()
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .current_dir(&repo)
+        .args(["cat-file", "-e", &format!("{revision}:candidate.rs")])
+        .status()
+        .unwrap();
+    assert!(
+        !absent.success(),
+        "the blob must be absent before hydration"
+    );
+
+    let cli = temp.path().join("claude");
+    executable(&cli, NATIVE_PROVIDER);
+    let host = InspectionHost {
+        command: cli,
+        args: ["-p", "--tools", "default"].map(str::to_string).to_vec(),
+        inspection_args: Some(Vec::new()),
+    };
+    let mut asset = pilot(Provider::Claude);
+    let ActivityV2Spec::AgentLoop(spec) = &mut asset else {
+        panic!("agent loop")
+    };
+    spec.tool_disallow_list = None;
+    spec.tools = vec!["orbit.task.show".into(), "orbit.search".into()];
+    let dispatch = || {
+        dispatch_v2_activity(V2DispatchInput {
+            activity_name: "pilot",
+            spec: &asset,
+            fs_profile: Some("reviewer"),
+            input: json!({
+                "task_ids": ["fixture-task"], "partition_index": 0,
+                "workspace_path": repo, "base_branch": "agent-main",
+                "inspection_revision": revision, "source_revision": revision,
+            }),
+            audit: writer(temp.path()),
+            run_id: "inspection-fixture",
+            host: Some(&host),
+        })
+    };
+
+    let error = dispatch().unwrap_err();
+    assert!(
+        !error.is_non_retryable(),
+        "a missing object in the source stays retryable: {error:?}"
+    );
+
+    // A direct object read in the source lazily fetches from the promisor.
+    assert_eq!(
+        git(&repo, &["show", &format!("{revision}:candidate.rs")]),
+        "pinned candidate"
+    );
+    let outcome = dispatch().unwrap();
+    assert!(outcome.success, "{:?}", outcome.message);
+    assert_eq!(outcome.output["content"], "pinned candidate\n");
+    assert_eq!(outcome.output["head"], revision);
+}
+
 fn pilot(provider: Provider) -> ActivityV2Spec {
     let asset = load_activity_asset(include_str!(
         "../../../orbit-core/assets/activities/task_pilot.yaml"

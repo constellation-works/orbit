@@ -26,9 +26,14 @@ base-branch refresh.
 
 On either skip-refresh route, a locally present commit resolves without remote
 contact. In a partial clone, however, Git may still lazily fetch objects that
-preparation or inspection actually reads (such as an absent commit, pinned
-instruction blobs, or inspection checkout files) from a configured promisor
-remote—including one named other than `origin`—or fail offline.
+preparation actually reads directly (such as an absent commit or pinned
+instruction blobs) from a configured promisor remote—including one named other
+than `origin`—or fail offline.
+
+The inspection checkout is a full-ancestry copy fetched with lazy fetching
+disabled, so an object missing in the source (such as an unread blob) fails that
+copy as a retryable inspection error even with a reachable promisor; reading it
+in the source first hydrates it.
 
 The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
 best-effort, so it may differ from that pin or be absent. The prepared
