@@ -217,12 +217,7 @@ fn check_resident_cycle_grant_for(
         }
         ResidentCallClass::ActRoute => return Err(act_route_refusal(format!("`{tool}`"))),
         ResidentCallClass::Gated(right) => {
-            if tool == "orbit.pipeline.invoke"
-                && input.get("job_name").and_then(Value::as_str).map(str::trim)
-                    == Some(STORE_GC_JOB)
-            {
-                return Err(act_route_refusal(format!("`{tool}` of `{STORE_GC_JOB}`")));
-            }
+            refuse_act_routed_job(tool, input)?;
             require_right(&grant, tool, right)?;
             if right == ResidentRight::Jobs {
                 crate::app::run::validate_resident_job_call(target.host(), tool, input)?;
@@ -273,6 +268,17 @@ fn check_resident_cycle_grant_for(
         }
     }
     open_resident_action(rt, &task_id, &grant, call, &history, cross_workspace)
+}
+
+/// Refuse a cycle's invocation of a job it raises as an act instead: store
+/// GC, before any right is checked, so the refusal names the act route.
+pub(super) fn refuse_act_routed_job(tool: &str, input: &Value) -> Result<(), OrbitError> {
+    if tool == "orbit.pipeline.invoke"
+        && input.get("job_name").and_then(Value::as_str).map(str::trim) == Some(STORE_GC_JOB)
+    {
+        return Err(act_route_refusal(format!("`{tool}` of `{STORE_GC_JOB}`")));
+    }
+    Ok(())
 }
 
 /// Why a cycle may not make `what` itself: it raises the call as an `orbit`

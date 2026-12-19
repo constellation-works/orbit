@@ -15,21 +15,31 @@ use orbit_types::tool::McpTransport;
 use super::*;
 use crate::decision_raise::council::{MEMBER_ACTIVITY, Seat, inspecting_executor, member_broker};
 
-/// The council's one member: `gem`, of another family than the raiser.
-const GEM: Seat = ("gemini", "test");
+/// The council's one member, `judge`: of another family and model than the
+/// raiser's, so it does not sit out.
+const JUDGE: Seat = ("gemini", "gemini-judge");
 
-/// A fixture whose host table gives `orbit` acts to a council of `gem` at
+const JUDGE_CREW: &str = "\n[crews.judge]\nprovider = \"gemini\"\nmodel = \"gemini-judge\"\n";
+
+/// A fixture whose host table gives `orbit` acts to a council of `judge` at
 /// the `single` threshold, with the shipped member activity and store GC job.
 fn council_fixture() -> Fixture {
-    let fx = fixture();
+    let mut fx = fixture();
+    std::fs::write(
+        fx.repo.join(".orbit/config.toml"),
+        format!("{CONFIG}{JUDGE_CREW}"),
+    )
+    .unwrap();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
-            "{CONFIG}\n[acts]\ncouncil = [\"gem\"]\nmachine_approval = \"on\"\n\
+            "{CONFIG}{JUDGE_CREW}\n[acts]\ncouncil = [\"judge\"]\nmachine_approval = \"on\"\n\
              orbit = \"single\"\n"
         ),
     )
     .unwrap();
+    fx.runtime =
+        orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let activities = fx.global.join("resources/activities");
     std::fs::create_dir_all(&activities).unwrap();
     std::fs::write(activities.join("act_council_member.yaml"), MEMBER_ACTIVITY).unwrap();
@@ -79,7 +89,7 @@ fn raise_from_cycle(fx: &Fixture, label: &str, act: Value) -> (String, String) {
     (holder, raised["id"].as_str().unwrap().to_string())
 }
 
-/// Seat a council on `holder`'s request and cast `gem`'s approving ballot
+/// Seat a council on `holder`'s request and cast `judge`'s approving ballot
 /// through its member broker. Returns the ballot's reply.
 fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> Value {
     let admitted = fx
@@ -114,7 +124,7 @@ fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> V
     let broker = fx.with_tool_env(&host, || {
         let env = orbit_common::Env::capture();
         let rt = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
-        member_broker(&rt, &run, GEM)
+        member_broker(&rt, &run, JUDGE)
     });
     let socket = broker.socket_path().to_str().unwrap().to_string();
     let member = [
