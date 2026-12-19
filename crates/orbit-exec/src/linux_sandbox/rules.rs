@@ -321,9 +321,10 @@ pub(super) fn expand_each_rule<'a>(
 /// byte that is not UTF-8 in its name is itself. The tail is in the profile
 /// grammar, starts with `/`, and is matched against each path below the
 /// directory, written from that directory with a leading `/`; the directory
-/// itself is the empty text. A directory that does not exist holds nothing
-/// to match. Rules that share a directory share one walk. A matched dangling
-/// link contributes its own entry, as in [`expand_rules`].
+/// itself is the empty text. A directory that does not exist, or whose path
+/// crosses a non-directory, holds nothing to match. Rules that share a
+/// directory share one walk. A matched dangling link contributes its own
+/// entry, as in [`expand_rules`].
 pub(super) fn expand_beneath(rules: &[(PathBuf, String)]) -> Result<BTreeSet<PathBuf>, OrbitError> {
     let mut by_directory: BTreeMap<&Path, Vec<Regex>> = BTreeMap::new();
     for (directory, tail) in rules {
@@ -336,7 +337,14 @@ pub(super) fn expand_beneath(rules: &[(PathBuf, String)]) -> Result<BTreeSet<Pat
     for (directory, matchers) in by_directory {
         let root = match directory.canonicalize() {
             Ok(root) => root,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
             Err(error) => {
                 return Err(OrbitError::InvalidInput(format!(
                     "glob search root `{}` must resolve canonically: {error}",
