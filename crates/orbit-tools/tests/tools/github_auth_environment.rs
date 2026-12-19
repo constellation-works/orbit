@@ -676,6 +676,106 @@ BCHfmiJz+zMwgBzvMH4=\n\
     }
 
     #[test]
+    fn guarded_log_read_evicts_rejected_replacement_without_removing_other_credential() {
+        let cases = [
+            (
+                "second 401 evicts replacement token B",
+                "gh: Bad credentials (HTTP 401)",
+                None,
+                None,
+            ),
+            (
+                "second 401 preserves concurrent credential C",
+                "gh: Bad credentials (HTTP 401)",
+                Some("token-c"),
+                Some("token-c"),
+            ),
+            (
+                "second 403 preserves replacement token B",
+                "gh: Resource not accessible by integration (HTTP 403)",
+                None,
+                Some("token-b"),
+            ),
+            (
+                "second 502 preserves replacement token B",
+                "HTTP 502: Bad Gateway",
+                None,
+                Some("token-b"),
+            ),
+        ];
+
+        for (label, second_diagnostic, swap_to_c, expected_cached) in cases {
+            let fixture = TempDir::new().unwrap();
+            let (env, app) = app_env(&fixture, "unused.pem");
+            let cache_path = app_cache_path(&app);
+            let calls = fixture.path().join("calls");
+            let record_b = fixture.path().join("record-b");
+            let record_c = fixture.path().join("record-c");
+
+            seed_installation_cache(&app, "token-b").unwrap();
+            std::fs::copy(&cache_path, &record_b).unwrap();
+            if let Some(token_c) = swap_to_c {
+                seed_installation_cache(&app, token_c).unwrap();
+                std::fs::copy(&cache_path, &record_c).unwrap();
+            }
+            seed_installation_cache(&app, "token-a").unwrap();
+
+            let swap_c_cmd = if swap_to_c.is_some() {
+                format!("cp '{}' '{}'\n", record_c.display(), cache_path.display())
+            } else {
+                String::new()
+            };
+            write_script_gh(
+                fixture.path(),
+                &format!(
+                    "printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                     if [ \"$GH_TOKEN\" = token-a ]; then\n\
+                       cp '{}' '{}'\n\
+                       echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                       exit 1\n\
+                     fi\n\
+                     {swap_c_cmd}\
+                     echo '{second_diagnostic}' >&2\n\
+                     exit 1",
+                    calls.display(),
+                    record_b.display(),
+                    cache_path.display(),
+                ),
+            );
+
+            let mut requests =
+                RunLogRequests::from_input(&json!({"run": "123", "repo": "acme/orbit"})).unwrap();
+            requests.run_log.timeout_ms = Some(10_000);
+            let error = read_run_log_guarded(
+                &env,
+                &requests,
+                LogReadBounds::new(4096),
+                None,
+                &|request| github_quota::admit_gh_request_within_budget(&env, Delivery, request),
+            )
+            .err()
+            .expect(label);
+            assert!(
+                error.to_string().contains(second_diagnostic),
+                "{label}: expected `{second_diagnostic}`, got {error}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&calls).unwrap(),
+                "token-a\ntoken-b\n",
+                "{label}: must stop after two spawns"
+            );
+            let cached = std::fs::read_to_string(&cache_path).unwrap();
+            match expected_cached {
+                None => assert_eq!(cached, "{}", "{label}"),
+                Some(token) => assert!(
+                    cached.contains(token),
+                    "{label}: expected `{token}` to survive, got {cached}"
+                ),
+            }
+        }
+    }
+
+    #[test]
     fn app_preflight_timeout_reports_unusable_through_auth_status() {
         let fixture = TempDir::new().unwrap();
         let gh = FixtureGh::create(fixture.path(), false).unwrap();

@@ -1547,3 +1547,124 @@ fn source_app_token_contention_respects_command_budget_without_spawning_gh() {
         gh.calls()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn source_command_retry_evicts_rejected_replacement_without_removing_other_credential() {
+    use orbit_common::env::GithubApp;
+    use orbit_tools::github_auth::app::seed_installation_cache;
+    use std::os::unix::fs::PermissionsExt;
+
+    let cases = [
+        (
+            "second 401 evicts replacement token B",
+            "gh: Bad credentials (HTTP 401)",
+            None,
+            None,
+        ),
+        (
+            "second 401 preserves concurrent credential C",
+            "gh: Bad credentials (HTTP 401)",
+            Some("token-c"),
+            Some("token-c"),
+        ),
+        (
+            "second 403 preserves replacement token B",
+            "gh: Resource not accessible by integration (HTTP 403)",
+            None,
+            Some("token-b"),
+        ),
+        (
+            "second 502 preserves replacement token B",
+            "HTTP 502: Bad Gateway",
+            None,
+            Some("token-b"),
+        ),
+    ];
+
+    for (label, second_diagnostic, swap_to_c, expected_cached) in cases {
+        let root = tempfile::tempdir().expect("tempdir");
+        let global_dir = root.path().join("global");
+        let app_dir = global_dir.join("state/github-app");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let app = GithubApp {
+            client_id: "Iv1.test".into(),
+            installation_id: 99,
+            private_key: root.path().join("unused.pem"),
+            global_dir,
+        };
+        let cache_path = app_dir.join("installation-99.json");
+        let record_b = root.path().join("record-b");
+        let record_c = root.path().join("record-c");
+        let calls = root.path().join("calls");
+
+        seed_installation_cache(&app, "token-b").unwrap();
+        std::fs::copy(&cache_path, &record_b).unwrap();
+        if let Some(token_c) = swap_to_c {
+            seed_installation_cache(&app, token_c).unwrap();
+            std::fs::copy(&cache_path, &record_c).unwrap();
+        }
+        seed_installation_cache(&app, "token-a").unwrap();
+
+        let swap_c_cmd = if swap_to_c.is_some() {
+            format!("cp '{}' '{}'\n", record_c.display(), cache_path.display())
+        } else {
+            String::new()
+        };
+        let gh = root.path().join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                 if [ \"$GH_TOKEN\" = token-a ]; then\n\
+                   cp '{}' '{}'\n\
+                   echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                   exit 1\n\
+                 fi\n\
+                 {swap_c_cmd}\
+                 echo '{second_diagnostic}' >&2\n\
+                 exit 1\n",
+                calls.display(),
+                record_b.display(),
+                cache_path.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let env = orbit_common::Env::from_vars([
+            (
+                "PATH".to_string(),
+                format!("{}:/usr/bin:/bin", root.path().display()),
+            ),
+            ("HOME".to_string(), root.path().display().to_string()),
+        ])
+        .with_github(Some(app), Some("test"));
+
+        let source = Source::new(root.path(), &env);
+        let error = source.ci_cover_pull_request("#1").expect_err(label);
+        assert!(
+            matches!(
+                &error,
+                AutomationError::Deferred(DeferredReason::EvidenceUnavailable(detail))
+                    if detail.contains(second_diagnostic)
+            ),
+            "{label}: expected EvidenceUnavailable containing `{second_diagnostic}`, got {error:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            "token-a\ntoken-b\n",
+            "{label}: must stop after two spawns"
+        );
+        let cached = std::fs::read_to_string(&cache_path).unwrap();
+        match expected_cached {
+            None => assert_eq!(cached, "{}", "{label}"),
+            Some(token) => assert!(
+                cached.contains(token),
+                "{label}: expected `{token}` to survive, got {cached}"
+            ),
+        }
+    }
+}
