@@ -350,6 +350,7 @@ impl Store {
                      release_reason = ?5,
                      release_metadata_json = ?6
                  WHERE {}
+                   AND {TASK_RESERVATION_ROWS}
                    AND owner_run_id = ?3
                    AND released_at IS NULL",
                 reservation_scope_clause(

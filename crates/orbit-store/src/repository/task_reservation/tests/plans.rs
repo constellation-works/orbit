@@ -86,19 +86,21 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
         (
             "active reservations by owner",
             files,
-            "SELECT reservation_id FROM task_reservations
-             WHERE {clause} AND owner_run_id = ?3 AND released_at IS NULL
-             ORDER BY created_at ASC, reservation_id ASC"
-                .to_string(),
+            format!(
+                "SELECT reservation_id FROM task_reservations
+                 WHERE {{clause}} AND {tasks} AND owner_run_id = ?3 AND released_at IS NULL
+                 ORDER BY created_at ASC, reservation_id ASC"
+            ),
         ),
         (
             "owned reservation conflicts",
             files,
-            "SELECT reservation_id FROM task_reservations
-             WHERE {clause} AND released_at IS NULL AND expires_at > ?3
-               AND owner_run_id IS NOT NULL
-             ORDER BY created_at ASC, reservation_id ASC"
-                .to_string(),
+            format!(
+                "SELECT reservation_id FROM task_reservations
+                 WHERE {{clause}} AND {tasks} AND released_at IS NULL AND expires_at > ?3
+                   AND owner_run_id IS NOT NULL
+                 ORDER BY created_at ASC, reservation_id ASC"
+            ),
         ),
         (
             "inspect active reservations",
@@ -129,9 +131,10 @@ fn statement_shapes() -> Vec<(&'static str, TaskReservationScope, String)> {
         (
             "release reservations by owner",
             files,
-            "UPDATE task_reservations SET released_at = ?4
-             WHERE {clause} AND owner_run_id = ?3 AND released_at IS NULL"
-                .to_string(),
+            format!(
+                "UPDATE task_reservations SET released_at = ?4
+                 WHERE {{clause}} AND {tasks} AND owner_run_id = ?3 AND released_at IS NULL"
+            ),
         ),
         (
             "release workspace claim",

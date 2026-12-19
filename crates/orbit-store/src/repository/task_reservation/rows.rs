@@ -432,6 +432,7 @@ pub(super) fn load_active_reservations_by_owner(
         "SELECT {}
          FROM task_reservations
          WHERE {}
+           AND {TASK_RESERVATION_ROWS}
            AND owner_run_id = ?3
            AND released_at IS NULL
          ORDER BY created_at ASC, reservation_id ASC",
@@ -466,6 +467,7 @@ pub(super) fn find_owned_reservation_conflicts(
         "SELECT {}
          FROM task_reservations
          WHERE {}
+           AND {TASK_RESERVATION_ROWS}
            AND released_at IS NULL
            AND expires_at > ?3
            AND owner_run_id IS NOT NULL
