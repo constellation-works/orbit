@@ -45,7 +45,7 @@ const ROLE_LABELS = {
 // ranking, the sentence in the detail column) or null, and `how` lists
 // paragraphs "How the score works" adds for the role. A panel with its own
 // data adds `fetch(window)`, read beside the scorecard on every fetch, and
-// `hash()`, which rebuilds the panel when that data or its controls change;
+// `hash(context)`, which rebuilds the panel when that data or its controls change;
 // its `render` gets `rerender()` to redraw after a control changes.
 // `fetch` also gets the implementer execution scope as its second argument.
 const ROLE_PANELS = {
@@ -1620,7 +1620,7 @@ function rolePanelNode(panel) {
       ...content,
     ]);
   node.dataset.key = "panel";
-  node.dataset.hash = JSON.stringify([role, scorecard.rows, panel.hash ? panel.hash() : null]);
+  node.dataset.hash = JSON.stringify([role, scorecard.rows, panel.hash ? panel.hash({ scorecard }) : null]);
   return node;
 }
 
