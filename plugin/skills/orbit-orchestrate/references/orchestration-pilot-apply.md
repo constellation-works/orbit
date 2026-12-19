@@ -14,16 +14,18 @@ else `workflow.base_branch`, and pins one `source_revision`, preserving primary
 HEAD, index, dirty and untracked files.
 
 A supplied non-empty `source_revision` (a full commit ID) resolves directly,
-skipping the explicit base-branch refresh from `origin`. In a partial clone
-Git fetches missing objects from its promisor remote on demand, so a supplied
-commit not stored locally can still contact `origin` (or fail offline); a
-commit whose objects are all stored locally resolves without remote contact.
+skipping the explicit base-branch refresh from `origin`. Without one and with
+an `origin` remote, prepare fetches that landing branch from origin and pins
+the commit that run's own fetch read, reported as `origin/<base>`; a remote
+failure stops manual preparation without a pinned source. Without an `origin`
+remote it resolves `refs/heads/<base>`, likewise skipping the explicit
+base-branch refresh.
 
-Without a supplied revision and with an `origin` remote, prepare fetches that
-landing branch from origin and pins the commit that run's own fetch read,
-reported as `origin/<base>`; a remote failure stops manual preparation without
-a pinned source. Without an origin remote it resolves `refs/heads/<base>`
-locally with no fetch.
+On either skip-refresh route, a locally present commit resolves without remote
+contact. In a partial clone, however, Git may still lazily fetch objects that
+preparation or inspection actually reads (such as an absent commit, pinned
+instruction blobs, or inspection checkout files) from a configured promisor
+remote—including one named other than `origin`—or fail offline.
 
 The local remote-tracking ref `refs/remotes/origin/<base>` is advanced only
 best-effort, so it may differ from that pin or be absent. The prepared
