@@ -892,6 +892,61 @@ fn a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved() {
     );
 }
 
+/// A wildcard read exclusion beneath a regular file has no descendants to
+/// carve, so it must not prevent the remaining boundary grants from compiling.
+#[test]
+fn a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches() {
+    let fixture = Fixture::new();
+    let regular_file = fixture.write("regular-file", "FILE");
+    let unrelated = fixture.write("unrelated.txt", "UNRELATED");
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        read_exclusions: vec![format!("{}/missing/*.env", regular_file.display())],
+        ..LandlockBoundary::default()
+    };
+
+    let grants = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect("a wildcard below a regular file has no matches");
+
+    assert!(
+        grants_read(&grants, &unrelated),
+        "an unrelated file under the granted root stays readable: {grants:?}"
+    );
+}
+
+/// A wildcard exclusion with an unresolvable directory still fails closed.
+#[test]
+fn a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused() {
+    let fixture = Fixture::new();
+    let loop_path = fixture.root().join("loop");
+    symlink("loop", &loop_path).expect("create symlink loop");
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        read_exclusions: vec![format!("{}/*.env", loop_path.display())],
+        ..LandlockBoundary::default()
+    };
+
+    let error = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect_err("an unresolved wildcard directory must be refused");
+
+    assert!(
+        matches!(error, OrbitError::InvalidInput(_)),
+        "expected InvalidInput for the symlink loop, got: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("must resolve canonically"),
+        "the error should preserve the canonicalization failure: {error}"
+    );
+}
+
 /// A wildcard exclusion whose prefix has no `/` before its first wildcard
 /// must be refused with a typed error instead of panicking.
 #[test]
