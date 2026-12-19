@@ -79,7 +79,7 @@ jobs of these four workspaces" has to visit four boards.
    serving host owns it, `/api/on/<owner>/<rest>` otherwise. The one API path chokepoint
    resolves the host from the workspace, not from a selected host.
 2. The owner is read from the catalog on each catalog refresh. After an
-   [owner failover](../../owner-failover/2_design.md) the next refresh routes to the new
+   [owner failover](../../_archived/owner-failover/2_design.md) the next refresh routes to the new
    owner; a request that reaches a host which is no longer the owner fails with that host's
    typed refusal and triggers a catalog refresh.
 3. A mutation is always sent with an explicit `workspace` and to that workspace's owner.

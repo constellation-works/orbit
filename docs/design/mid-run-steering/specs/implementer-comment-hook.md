@@ -19,7 +19,7 @@ works across agent providers and costs no extra Orbit process per call.
 ## Operator control and timing
 
 Register the `pending_task_comments` built-in under the proposed
-[Orbit hooks configuration](../../orbit-hook/2_design.md#1-configure-a-hook).
+[Orbit hooks configuration](../../_archived/orbit-hook/2_design.md#1-configure-a-hook).
 The registry and its rule must be enabled alongside the existing
 `workflow.mid_run_steering.enabled` policy. The rule's own switch is the
 comment-delivery toggle. Disabling the response path leaves pending comments

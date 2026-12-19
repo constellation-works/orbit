@@ -83,7 +83,7 @@ The isolated runtime [replay suite](../../../crates/orbit-core/tests/runtime/mid
 
 ### Proposed delivery on the next Orbit tool result
 
-With the proposed [Orbit hooks registry](../orbit-hook/2_design.md) and its `pending_task_comments` rule enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
+With the proposed [Orbit hooks registry](../_archived/orbit-hook/2_design.md) and its `pending_task_comments` rule enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
 
 ## 6. Concerns & Honest Limitations
 

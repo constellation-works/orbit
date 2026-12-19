@@ -37,7 +37,7 @@ may be distinctive about it. Nothing here is committed scope.
    spend budget per mandate. A budget would let the rubric weigh slot time against question delay
    in the same unit.
 5. **Owner failover.** A resident runs on its workspace's owner. When the owner moves
-   ([owner-failover](../owner-failover/1_overview.md)), the mandate's lease and cadence need to move
+   ([owner-failover](../_archived/owner-failover/1_overview.md)), the mandate's lease and cadence need to move
    with it. The stateless cycle makes this mostly free; the lease handover is not designed.
 6. **Precedent-answered escalations.** A current corpus rule the operator marked auto can answer
    a decision request that names it ([decision channel design](../human-decision-channel/2_design.md));

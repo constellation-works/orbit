@@ -24,7 +24,7 @@ offline mutation, automatic authority movement, and multi-writer convergence are
 separate capabilities with different access and safety contracts.
 Explicit authority transfer, with on-change publication as its bootstrap channel and
 the publication branch as its fence, is proposed in
-[owner-failover](../owner-failover/1_overview.md). Multi-writer convergence stays
+[owner-failover](../_archived/owner-failover/1_overview.md). Multi-writer convergence stays
 rejected there.
 
 ## 1. Open Questions
@@ -32,19 +32,19 @@ rejected there.
 1. What freshness objective justifies the weekly routine's cadence and any
    further trigger, given observed task-loss and recovery needs? V1 ships an
    explicit command and a routine seeded disabled; a post-task-write hook is
-   excluded. [Owner failover §3](../owner-failover/2_design.md#3-cold-start-and-git-bootstrap)
+   excluded. [Owner failover §3](../_archived/owner-failover/2_design.md#3-cold-start-and-git-bootstrap)
    proposes on-change debounced publication, still outside write acknowledgement.
 2. Should an explicit authority transfer carry the last publication generation
    as a fencing token, and what evidence must the old owner provide before the
-   new owner can publish? [Owner failover §4](../owner-failover/2_design.md#4-the-ownership-epoch-and-the-fence-commit)
+   new owner can publish? [Owner failover §4](../_archived/owner-failover/2_design.md#4-the-ownership-epoch-and-the-fence-commit)
    proposes an ownership epoch carried by a compare-and-swap fence commit, with
-   [§7](../owner-failover/2_design.md#7-the-old-owner-rejoining) for the old
+   [§7](../_archived/owner-failover/2_design.md#7-the-old-owner-rejoining) for the old
    owner's rejoin.
 3. Is direct read-only rendering from fetched Git objects sufficient, or does
    offline inspection need a disposable indexed cache?
 4. What corpus size or fetch-latency threshold justifies checkpoint compaction,
    Git LFS, or an object-store attachment backend? Owner failover proposes
-   lease-guarded checkpoint compaction ([§3.2](../owner-failover/2_design.md#32-bounding-repository-growth)).
+   lease-guarded checkpoint compaction ([§3.2](../_archived/owner-failover/2_design.md#32-bounding-repository-growth)).
 5. Can access between workspaces that share one private repository be isolated?
    Git hosts generally grant read access per repository, not per branch. V1
    answers no: branch-scoped lineages keep independent authorities from
@@ -125,7 +125,7 @@ authority merely because a machine can clone or push.
 - [Remote Access design](../remote-access/2_design.md)
 - [Federated MCP design](../federated-mcp/2_design.md)
 - [State and backup runbook](../../runbooks/RB-17-state-and-backup.md)
-- [Owner Failover overview](../owner-failover/1_overview.md) (proposed)
+- [Owner Failover overview](../_archived/owner-failover/1_overview.md) (proposed)
 
 **External**
 

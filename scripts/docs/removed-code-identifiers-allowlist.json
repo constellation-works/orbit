@@ -26,7 +26,7 @@
   },
   {
     "identifier": "codebase_task_facts",
-    "doc": "docs/design/context-index/2_design.md",
+    "doc": "docs/design/_archived/context-index/2_design.md",
     "reason": "Names the SQLite table codebase_task_facts (retained as store schema v96), not the removed CodebaseFactsStoreBackend::codebase_task_facts trait method."
   },
   {
@@ -166,7 +166,7 @@
   },
   {
     "identifier": "audit_events",
-    "doc": "docs/design/owner-failover/2_design.md",
+    "doc": "docs/design/_archived/owner-failover/2_design.md",
     "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
   },
   {
@@ -276,7 +276,7 @@
   },
   {
     "identifier": "MAX",
-    "doc": "docs/design/owner-failover/2_design.md",
+    "doc": "docs/design/_archived/owner-failover/2_design.md",
     "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
   },
   {
@@ -851,7 +851,7 @@
   },
   {
     "identifier": "assignment",
-    "doc": "docs/design/eval-harness/2_design.md",
+    "doc": "docs/design/_archived/eval-harness/2_design.md",
     "reason": "Names the experiment arm assignment module or field, not the removed resident blind-review assignment helper."
   },
   {
@@ -1231,7 +1231,7 @@
   },
   {
     "identifier": "enabled",
-    "doc": "docs/design/cloud-dispatch/2_design.md",
+    "doc": "docs/design/_archived/cloud-dispatch/2_design.md",
     "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
   },
   {
@@ -1241,12 +1241,12 @@
   },
   {
     "identifier": "enabled",
-    "doc": "docs/design/context-index/2_design.md",
+    "doc": "docs/design/_archived/context-index/2_design.md",
     "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
   },
   {
     "identifier": "enabled",
-    "doc": "docs/design/eval-harness/2_design.md",
+    "doc": "docs/design/_archived/eval-harness/2_design.md",
     "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
   },
   {
@@ -1301,7 +1301,7 @@
   },
   {
     "identifier": "enabled",
-    "doc": "docs/design/orbit-hook/2_design.md",
+    "doc": "docs/design/_archived/orbit-hook/2_design.md",
     "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
   },
   {
@@ -1351,7 +1351,7 @@
   },
   {
     "identifier": "enabled",
-    "doc": "docs/design/symbol-risk-index/2_design.md",
+    "doc": "docs/design/_archived/symbol-risk-index/2_design.md",
     "reason": "Names an unrelated `enabled` setting, field or flag, not the removed lease policy `enabled` method."
   },
   {
