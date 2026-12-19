@@ -373,3 +373,62 @@ fn worktree_inventory_preserves_non_utf8_branch_with_modern_git() {
         Some(OsString::from_vec(b"refs/heads/fixture-\xff".to_vec()))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn list_worktrees_names_exit_code_when_git_fails_without_stderr() {
+    const TEST: &str = "list_worktrees_names_exit_code_when_git_fails_without_stderr";
+    run_listing_against_stub_git(TEST, "#!/bin/sh\nexit 3\n", |message| {
+        assert!(
+            message.ends_with("git exited 3 with no stderr"),
+            "the exit code must replace the blank detail: {message}"
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn list_worktrees_names_signal_when_git_is_killed_without_stderr() {
+    const TEST: &str = "list_worktrees_names_signal_when_git_is_killed_without_stderr";
+    run_listing_against_stub_git(TEST, "#!/bin/sh\nkill -KILL $$\n", |message| {
+        assert!(
+            message.ends_with("git was terminated by a signal"),
+            "a signal end must be named, not left as a blank detail: {message}"
+        );
+    });
+}
+
+/// Runs `test` in a child process whose `git` is a stub with `script`, and
+/// checks the error `list_worktrees` reports for it through `check`. PATH is
+/// process-global, so the stub is installed only in the child; the child sees
+/// the marker, runs the listing itself and applies `check`.
+#[cfg(unix)]
+fn run_listing_against_stub_git(test: &str, script: &str, check: impl FnOnce(&str)) {
+    use orbit_common::fs::git::list_worktrees;
+
+    const CHILD_VAR: &str = "ORBIT_TEST_SILENT_GIT_CHILD";
+    if std::env::var_os(CHILD_VAR).is_some() {
+        let workspace = TempDir::new().expect("workspace");
+        let error = list_worktrees(&orbit_common::Env::capture(), workspace.path())
+            .expect_err("a git that fails must fail the listing");
+        check(&error.to_string());
+        return;
+    }
+
+    let stub_dir = TempDir::new().expect("stub dir");
+    let stub = stub_dir.path().join("git");
+    std_fs::write(&stub, script).expect("write stub git");
+    std_fs::set_permissions(&stub, std_fs::Permissions::from_mode(0o755)).expect("stub executable");
+    let mut paths = vec![stub_dir.path().to_path_buf()];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let output_dir = TempDir::new().expect("child output dir");
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD_VAR, "1")
+        .env("PATH", std::env::join_paths(paths).expect("stub PATH"));
+    let output = run_child_test(&mut command, test, output_dir.path());
+    assert_child_test_passed(test, output.status, &output.stdout, &output.stderr);
+}
