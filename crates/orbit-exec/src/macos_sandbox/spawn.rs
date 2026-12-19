@@ -43,6 +43,9 @@ pub fn spawn_under_macos_sandbox(
     command
         .arg("-p")
         .arg(profile_text)
+        // `--` ends `sandbox-exec`'s own options, so a program named like
+        // `-Dkey=value` runs as the program rather than setting a parameter.
+        .arg("--")
         .arg(program)
         .args(args)
         // `env` is the complete child environment the caller composed from the

@@ -155,6 +155,63 @@ fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
     }
 }
 
+/// A relative rule matches no absolute path, so the kernel would enforce
+/// nothing for it: a relative deny would deny nothing. The compiler refuses
+/// the profile instead, for a deny and an allow in either list.
+#[cfg(unix)]
+#[test]
+fn macos_compiler_refuses_a_relative_rule() {
+    use orbit_common::OrbitError;
+    use orbit_exec::compile_macos_sandbox_profile;
+    use orbit_types::policy::ResolvedFsProfile;
+
+    let fixture = tempfile::tempdir().expect("fixture tempdir");
+    let workspace = fixture
+        .path()
+        .canonicalize()
+        .expect("canonical fixture root");
+    let ws = workspace.display();
+    let env = orbit_common::Env::from_vars([("HOME", workspace.as_os_str())]);
+    let cases = [
+        (
+            vec![format!("{ws}/**"), "!secrets/**".to_string()],
+            vec![format!("{ws}/**")],
+        ),
+        (
+            vec![format!("{ws}/**")],
+            vec![format!("{ws}/**"), "!.env".to_string()],
+        ),
+        (vec![format!("{ws}/**")], vec!["src/**".to_string()]),
+    ];
+    for (read, modify) in cases {
+        let relative = read
+            .iter()
+            .chain(&modify)
+            .map(|rule| rule.trim_start_matches('!'))
+            .find(|rule| !rule.starts_with('/'))
+            .expect("case holds a relative rule")
+            .to_string();
+        let profile = ResolvedFsProfile {
+            name: "relative".to_string(),
+            read,
+            modify,
+        };
+        match compile_macos_sandbox_profile(&env, &profile, "codex") {
+            Err(OrbitError::InvalidInput(message)) => assert!(
+                message.contains(&format!("`{relative}`")),
+                "the refusal must name the rule: {message}"
+            ),
+            other => panic!("relative rule `{relative}` must refuse the profile: {other:?}"),
+        }
+    }
+    let anchored = ResolvedFsProfile {
+        name: "anchored".to_string(),
+        read: vec![format!("{ws}/**"), format!("!{ws}/secrets/**")],
+        modify: vec![format!("{ws}/**"), format!("!{ws}/.env")],
+    };
+    compile_macos_sandbox_profile(&env, &anchored, "codex").expect("absolute rules compile");
+}
+
 #[cfg(unix)]
 #[test]
 fn linux_cache_mount_requires_an_allowed_directory() {

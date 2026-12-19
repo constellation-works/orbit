@@ -19,6 +19,8 @@
 //! `!path` rules from `denyRead` / `denyModify` are emitted as explicit
 //! `(deny file-read* (subpath ...))` / `(deny file-write* (subpath ...))`
 //! clauses appended after the broad allows so they win in last-match-wins.
+//! Each read deny carries a `(deny file-write-unlink ...)` on the same filter,
+//! so a read-denied entry cannot be renamed out of its deny and read.
 
 //!
 //! The `compile` submodule assembles SBPL profiles from resolved filesystem rules.

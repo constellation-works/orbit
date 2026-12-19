@@ -24,6 +24,7 @@ mod macos_audit;
 mod macos_audit_support;
 mod macos_compile;
 mod macos_provider;
+mod macos_read_deny;
 mod macos_sandbox;
 mod macos_spawn;
 mod path_identity;
