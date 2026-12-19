@@ -193,14 +193,13 @@ fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
     assert!(floor_reason("plugin.disable", &call(&[])).is_none());
 }
 
-/// An act that sets a consensus, acts, resident or credential key stays the
+/// An act that sets an acts, resident or credential key stays the
 /// operator's; other settings and tools are left to the table.
 #[test]
 fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
     for key in [
         "acts.machine_approval",
         "acts.allow",
-        "consensus.quorum",
         "resident.shift_start",
         "resident.seats",
         "execution.env.login_auth",
@@ -214,6 +213,8 @@ fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
         }
     }
     assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
+    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "consensus.quorum")])).is_none());
+    assert!(act_floor_reason("config.set", &call(&[("key", "consensus.quorum")])).is_none());
     assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
     assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
 }

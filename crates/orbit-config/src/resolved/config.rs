@@ -28,7 +28,6 @@ struct DocumentAdmissionOptions<'a> {
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
-    consensus: Option<crate::ConsensusSettings>,
     /// The global file's crews, when `acts.council` must resolve against
     /// them instead of the merged registry (a layered load).
     acts_crews: Option<&'a BTreeMap<String, Crew>>,
@@ -41,8 +40,6 @@ struct DocumentAdmissionOptions<'a> {
 pub(crate) struct LayeredInputs<'a> {
     /// The global layer's `workflow.resource_throttle.memory_high_percent`.
     pub(crate) global_memory_high_percent: u8,
-    /// The consensus settings, resolved per layer.
-    pub(crate) consensus: crate::ConsensusSettings,
     /// The global file's crews, when `acts.council` names any.
     pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
     /// The global file's human crews, when `acts.council` names any.
@@ -142,9 +139,6 @@ pub struct ResolvedConfig {
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
-    /// `[consensus]`: the operator's overrides of the resident consensus
-    /// lists, with the load warnings for floor calls listed weaker.
-    pub consensus: crate::ConsensusSettings,
 }
 
 impl ResolvedConfig {
@@ -186,7 +180,6 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
-            consensus: crate::ConsensusSettings::default(),
         }
     }
 
@@ -225,7 +218,6 @@ impl ResolvedConfig {
                 } else {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
-                consensus: None,
                 acts_crews: None,
                 acts_human_crews: None,
             },
@@ -252,7 +244,6 @@ impl ResolvedConfig {
     ) -> Result<Self, OrbitError> {
         let LayeredInputs {
             global_memory_high_percent,
-            consensus,
             acts_crews,
             acts_human_crews,
         } = layers;
@@ -269,7 +260,6 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Global(
                     global_memory_high_percent,
                 ),
-                consensus: Some(consensus),
                 acts_crews,
                 acts_human_crews,
             },
@@ -296,7 +286,6 @@ impl ResolvedConfig {
                 scoped: true,
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
-                consensus: None,
                 acts_crews: None,
                 acts_human_crews: None,
             },
@@ -380,19 +369,6 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
-        let consensus = match options.consensus {
-            Some(consensus) => consensus,
-            None => {
-                let consensus =
-                    crate::consensus_policy::consensus_from_document(&document, config_path)?;
-                if options.emit_compatibility_warnings {
-                    for warning in consensus.warnings() {
-                        tracing::warn!(path = %config_path.display(), "{warning}");
-                    }
-                }
-                consensus
-            }
-        };
 
         let SnapshotProjection {
             pr,
@@ -428,7 +404,6 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
-            consensus,
         })
     }
 

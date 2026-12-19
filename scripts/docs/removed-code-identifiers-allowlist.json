@@ -1858,5 +1858,350 @@
     "identifier": "renew",
     "doc": "docs/design/_archived/path-leases/2_design.md",
     "reason": "Archived design of the removed path-leases feature; it names the removed code as history."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/_archived/resident-consensus/1_overview.md",
+    "reason": "The archived resident-consensus design documents the removed `[consensus]` table as history."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design documents the removed `[consensus]` table as history."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/human-decision-channel/specs/decision-routing.md",
+    "reason": "Design documentation describes the historical `[consensus]` design; runtime and config docs no longer document it."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/operations-as-data/2_design.md",
+    "reason": "Design documentation describes the historical `[consensus]` design; runtime and config docs no longer document it."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/operator-act/2_design.md",
+    "reason": "Design documentation describes the historical `[consensus]` design; runtime and config docs no longer document it."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/operator-command-form/2_design.md",
+    "reason": "Design documentation describes the historical `[consensus]` design; runtime and config docs no longer document it."
+  },
+  {
+    "identifier": "consensus",
+    "doc": "docs/design/resident-orchestrator/specs/mandate-and-authority.md",
+    "reason": "Design documentation describes the historical `[consensus]` design; runtime and config docs no longer document it."
+  },
+  {
+    "identifier": "leader",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design names the removed `leader` field as history."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-decisions-acts.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/config/13-operations.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design names the removed `quorum` field as history."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/design/activity-job/2_design.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/design/activity-job/specs/auto-task-step.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/design/operator-act/1_overview.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "docs/design/operator-act/2_design.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "plugin/skills/orbit/references/tool-surface-decisions-acts.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "quorum",
+    "doc": "website/src/content/docs/reference/job-yaml.md",
+    "reason": "Names the unrelated act-council or approval `quorum` threshold, not the removed `[consensus].quorum` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/authorization.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/orchestration-dispatch.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/automation-routines.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-experiments.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/operational-logs-cost.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/workspace-tuning-rollout.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/resident-cycle-authority.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-capability-map.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-decisions-acts.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/config/02-machine.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/config/13-operations.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/config/14-extensions.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/crew-ladder/1_scope.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/decision-assistance/1_scope.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/decision-assistance/2_evaluation.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/decision-assistance/specs/delivery-quality.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/decision-assistance/specs/precedent-decisions.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/resident-consensus/1_overview.md",
+    "reason": "The archived resident-consensus design names the removed `shadow` field as history."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/resident-consensus/2_design.md",
+    "reason": "The archived resident-consensus design names the removed `shadow` field as history."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/visual-review/1_scope.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/_archived/visual-review/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/auto-concurrency/1_overview.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/auto-concurrency/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/backlog-forecast/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/experiments/1_overview.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/experiments/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/human-decision-channel/specs/decision-routing.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/operator-act/1_overview.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/operator-act/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/policy-sandbox/specs/restricted-access.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "docs/runbooks/RB-09-forecast-accuracy.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-orchestrate/references/authorization.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-orchestrate/references/orchestration-dispatch.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-setup/references/automation-routines.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-setup/references/configuration-experiments.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-setup/references/operational-logs-cost.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit-setup/references/workspace-tuning-rollout.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit/references/resident-cycle-authority.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit/references/tool-surface-capability-map.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "plugin/skills/orbit/references/tool-surface-decisions-acts.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/how-to/continuous-delivery.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/how-to/dashboard/analytics.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/how-to/experiments.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/reference/cli.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "shadow",
+    "doc": "website/src/content/docs/reference/resident-authority.md",
+    "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
   }
 ]

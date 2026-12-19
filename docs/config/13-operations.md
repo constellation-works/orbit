@@ -1,14 +1,14 @@
 ---
 type: context
-summary: "Operational settings and fixed limits: store retention, worktree reclamation, operator acts, CI retries, residents, consensus lists, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep."
+summary: "Operational settings and fixed limits: store retention, worktree reclamation, operator acts, CI retries, residents, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep."
 created_date: 2026-12-10
-reader: "an operator configuring housekeeping, operator acts, residents, consensus or CI retries, or checking fixed operational limits"
+reader: "an operator configuring housekeeping, operator acts, residents or CI retries, or checking fixed operational limits"
 question: "what operational settings can I change, and what limits are fixed?"
 ---
 
 # Operational settings and limits
 
-This page lists the operational settings you can change in `config.toml` and the fixed limits Orbit enforces for housekeeping, operator acts, failing-job warnings, fleet notices, the GitHub run-log cache, the security alert sweep and resident consensus.
+This page lists the operational settings you can change in `config.toml` and the fixed limits Orbit enforces for housekeeping, operator acts, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep.
 
 A *workspace* is a repository registered with Orbit. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md). *Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. A *routine* or *auto-task* is scheduled work Orbit starts for you.
 
@@ -21,7 +21,6 @@ A *resident* is a long-running agent mandate that oversees a workspace in schedu
 - [Configure operator acts](#configure-operator-acts)
 - [Retry CI infrastructure failures and auto-archive sweep tasks](#retry-ci-infrastructure-failures-and-auto-archive-sweep-tasks)
 - [Configure resident seats and default rights](#configure-resident-seats-and-default-rights)
-- [Control resident actions with consensus lists](#control-resident-actions-with-consensus-lists)
 - [Check fixed housekeeping bounds and log rotation](#check-fixed-housekeeping-bounds-and-log-rotation)
 - [Read failing-job warnings](#read-failing-job-warnings)
 - [Check fleet notice limits](#check-fleet-notice-limits)
@@ -203,7 +202,7 @@ The table says who may approve an act while the operator is away. With `machine_
 
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
-- An `orbit` act on the operator-only floor (see [The operator-only floor](#the-operator-only-floor)), or one that sets a `consensus.*`, `acts.*` or `resident.*` key or a credential key.
+- An `orbit` act that grants or widens resident rights, answers a `resident_authority` decision request, grants a script, changes the plugin apply-tool allowlist, registers a decision channel, enables a plugin from the dashboard, or sets an `acts.*` or `resident.*` key or a credential key.
 - A `script` act whose approval would first grant the script ("Grant and run").
 - A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override. The name is checked after the shell removes quotes and backslashes, and a word containing `ORBIT_` anywhere counts: `ORB\IT_OPERATOR=1 true`, `'ORB''IT_OPERATOR=1' true` and `"ORB""IT_OPERATOR=1" true` all name it.
 - A `free_form` act whose shell words cannot be read, so its eligibility is not established. That covers a `$` or backtick the shell would expand outside single quotes, such as `echo "$HOME"` or `echo $HOME`; an unclosed quote; a trailing backslash; and a control character. Single quotes keep `$` literal, so `echo '$HOME'` is read normally. The floor refuses no other character: a redirect, a glob or `&&` alone does not put a line on it.
@@ -441,84 +440,6 @@ enabled = false
 - Adding a right, or writing one into a config file that does not hold it yet (even when the global file already supplies it), applies at once only from a native human terminal (`ORBIT_OPERATOR=1`, outside agent context).
 - Any other caller attempting to widen rights raises a `resident_authority` decision request and leaves config unchanged until the human answers.
 - Narrowing rights applies immediately for any caller allowed to write config.
-
-<a id="consensus--resident-consensus-lists"></a>
-
-## Control resident actions with consensus lists
-
-Consensus lists decide whether a resident write or tagged decision proceeds alone, waits for peer approval, or goes straight to the operator. See [resident consensus](../design/_archived/resident-consensus/2_design.md).
-
-```toml
-[consensus]
-quorum = "majority"   # or "all"
-leader = []           # seats preferred as leader, in order
-shadow = true
-
-[consensus.tools]
-quorum_approval = ["orbit.task.update status=done"]
-
-[consensus.decisions]
-quorum_approval = ["irreversible", "spend"]
-operator_only = ["authority"]
-```
-
-Only the operator edits `[consensus]`, directly in `config.toml`. `orbit config set` does not write these keys.
-
-| Key | Default | What it does |
-|---|---|---|
-| `consensus.quorum` | `"majority"` | Votes needed to settle a quorum panel: `"majority"` (more than half) or `"all"` (every voter). Recorded when the panel opens |
-| `consensus.leader` | `[]` | Preferred leader seats, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start, not from an elected holder |
-| `consensus.shadow` | `true` | While true, peers record verdicts or ballots and the operator decides. While false, a leader verdict or quorum settles the request. Recorded when the request opens |
-| `consensus.tools.<list>` | `[]` | Selectors placed in `<list>`. Each selector sits in one list |
-| `consensus.decisions.<list>` | `[]` | Decision tags placed in `<list>`. Each tag sits in one list; `election` is built in and refused here |
-
-### How writes are classified and routed
-
-Orbit checks the mandate's rights before classifying a resident write into one of four lists. The cycle's action row (`consensus`) and log record the classification.
-
-| List | What happens |
-|---|---|
-| `no_approval` | Proceeds without a consensus hold (`orbit.resident.checkpoint` always proceeds without a hold) |
-| `leader_approval` | Returns `consensus_held`, opens a `consensus_call` request, and waits for a peer leader verdict when seated |
-| `quorum_approval` | Returns `consensus_held`, opens a `consensus_call` request, and goes to every other seat in a group of at least three seats |
-| `operator_only` | Returns `consensus_held`, opens a `consensus_call` request, and goes straight to the operator |
-
-Unseated requests also go straight to the operator.
-
-### Deadlines, disputes and elections
-
-- The leader has one hour to record a verdict, and a quorum panel has two hours.
-- A split vote, any dissent under `quorum = "all"`, or two hours without a result sends the request and its tally to the operator.
-- A seat can dispute a peer settlement. If the call has not run, the request moves up one list and extends its expiry to at least 72 hours after the latest dispute; moving onto the leader list also starts a new hour.
-- If a disputed call already ran, the dispute appears under `consensus_disputes` in `orbit resident digest`.
-- A seat can call a leader election citing a disputed request with `answer = "elect"`. The winner holds the lease until the end of its shift, even against a seat named in `consensus.leader`.
-
-### Tagged resident decisions
-
-`[consensus.decisions]` maps decision tags to the same four lists.
-
-- A seated cycle raises a tagged request with `orbit.decision` action `raise`, `gate = "consensus_decision"` and its own mandate task ID.
-- Unknown tags are refused. An empty tag list uses `leader_approval`, and multiple tags use the strictest list.
-- Readers can add tags to an open request. Core records `no_approval` decisions in the checkpoint and the resident digest.
-- `election` is built in, so no list in either file may hold it. A config file listing `election` fails to load, naming the file and entry, until removed.
-
-### Selectors, defaults and layering
-
-A tool selector is an operation ID plus optional `name=value` pairs matched against the call's named input, where `*` matches any value the call sets.
-
-- The operation must be a catalogued write, and each name must be one of its inputs. Anything else fails load naming the entry.
-- Across global and workspace files, `[consensus.tools]` and `[consensus.decisions]` layer by entry rather than replacing whole arrays.
-- Duplicate selectors or decision tags within either file are refused. When the same entry appears in both files, the workspace list wins; all other entries from both files remain.
-- Every catalogued write ships a default list. Catalog job invocation and run cancellation default to `no_approval`; `orbit.pipeline.invoke job_name=store_gc_pipeline`, `orbit.auto_task.add` and `orbit.auto_task.update` default to `leader_approval`.
-- An operation outside the catalogue (such as a plugin tool) needs `leader_approval`. Reads are never classified.
-- When multiple selectors match, the most specific wins: more pairs beat fewer, an exact value beats `*`, ties go to the stricter list, and file order does not matter.
-
-### The operator-only floor
-
-Some calls stay `operator_only` no matter what `[consensus]` lists say:
-
-- **Consensus-table floor:** granting or widening resident rights, a configuration write to an `acts` or `consensus` key, answering a `resident_authority` decision request, granting a script, allowing or revoking a plugin apply tool, registering a decision channel, and enabling a plugin from the dashboard. A selector placing any of these on a weaker list loads with a warning. An operator act on any of them stays the operator's under every `[acts]` table.
-- **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `acts.*`, `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
 
 ## Check fixed housekeeping bounds and log rotation
 

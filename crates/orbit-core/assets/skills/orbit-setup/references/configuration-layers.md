@@ -22,10 +22,7 @@ follow [workspace tuning](workspace-tuning-policy.md).
 
 Settings inherit per key: workspace overrides global, global fills omissions,
 built-in defaults fill the rest. Tables layer down to individual settings;
-scalars and arrays replace wholesale, except `[consensus.tools]` and
-`[consensus.decisions]`, whose entries layer by selector or decision tag: a
-workspace assignment replaces that entry's global list while unrelated entries
-from both files remain.
+scalars and arrays replace wholesale.
 
 **Three security-sensitive settings do not inherit** once a workspace policy
 file exists: `execution.codex.sandbox`, `execution.codex.approval_policy` and

@@ -1,10 +1,9 @@
-//! The floor: calls that are `operator_only` whatever `[consensus]` lists,
-//! and that an act only the operator approves whatever `[acts]` says.
+//! The floor: calls that are `operator_only` and that an act only the
+//! operator approves whatever `[acts]` says.
 //!
 //! Without it two residents, or a council's members, could approve each
 //! other into anything. The floor is code so that no configuration can
-//! lower it. It lives outside resident consensus, which still classifies
-//! through it.
+//! lower it.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -16,8 +15,6 @@ use super::authorization::{
 use super::consensus_policy::{Selector, SelectorValue, consensus_operation, is_derived_input};
 
 const GRANTING_RIGHTS: &str = "granting or widening resident rights";
-
-const CONSENSUS_CHANGE: &str = "changing the consensus configuration";
 
 const ACTS_CHANGE: &str = "changing the operator act configuration";
 
@@ -82,16 +79,6 @@ const FLOOR: &[FloorRule] = &[
         operation: DASHBOARD_RESIDENT_WRITE.id,
         input: FloorInput::Any,
         reason: GRANTING_RIGHTS,
-    },
-    FloorRule {
-        operation: DASHBOARD_CONFIG_SET.id,
-        input: FloorInput::Prefix("key", "consensus"),
-        reason: CONSENSUS_CHANGE,
-    },
-    FloorRule {
-        operation: CONFIG_SET_TOOL,
-        input: FloorInput::Prefix("key", "consensus"),
-        reason: CONSENSUS_CHANGE,
     },
     FloorRule {
         operation: DASHBOARD_CONFIG_SET.id,
@@ -233,7 +220,7 @@ pub fn act_call_floor_reason(operation: &str, input: &Value) -> Option<&'static 
 
 /// Why an act calling `operation` with these canonical inputs must be
 /// approved by the operator whatever the approval table says (operator acts
-/// §5, rule 1), if it must: the consensus floor, a presence-keyed tool-grant
+/// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant
 /// or `expected_enabled` field, and a setting the resident configuration floor
 /// keeps or any `resident.*` key.
 pub fn act_floor_reason(
@@ -268,8 +255,8 @@ pub(crate) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
 }
 
 /// Why a resident may never set configuration `key`, if it may not: the
-/// consensus configuration, seats, default rights, the keeper and credentials.
-/// Refused to a resident whatever its rights and whatever the lists say.
+/// acts configuration, seats, default rights, the keeper and credentials.
+/// Refused to a resident whatever its rights say.
 pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
     let key = key.trim().to_ascii_lowercase();
     let under = |root: &str| {
@@ -278,9 +265,6 @@ pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
                 .strip_prefix(root)
                 .is_some_and(|rest| rest.starts_with('.'))
     };
-    if under("consensus") {
-        return Some(CONSENSUS_CHANGE);
-    }
     if under("acts") {
         return Some(ACTS_CHANGE);
     }

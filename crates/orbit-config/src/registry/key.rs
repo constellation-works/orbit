@@ -25,6 +25,10 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "ignored: crew memory has been retired. Remove this key",
     ),
     (
+        "consensus",
+        "ignored: resident consensus has been removed. Remove this table",
+    ),
+    (
         // compat-until: 2026-11-03 (499c63001662)
         "operation.review_minutes",
         "translated to review.minutes, now the limit for one candidate's before-PR review; \
