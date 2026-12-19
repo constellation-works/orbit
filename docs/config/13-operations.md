@@ -436,7 +436,7 @@ enabled = false
 
 `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and `archive_superseded`.
 
-- `auto_task` authorizes definition add and update calls (not an immediate task mint) in covered workspaces when the cycle activity's tool policy admits them. Both `orbit.auto_task.add` and `orbit.auto_task.update` default to leader approval.
+- `auto_task` still parses in older authority records but grants nothing: a resident cycle does not call `orbit.auto_task.add` or `orbit.auto_task.update` itself, and neither operation mints a task. A direct call is refused as `resident_act_route`; the cycle raises the definition write as an `orbit` act instead, and Orbit runs the approved call itself.
 - Adding a right, or writing one into a config file that does not hold it yet (even when the global file already supplies it), applies at once only from a native human terminal (`ORBIT_OPERATOR=1`, outside agent context).
 - Any other caller attempting to widen rights raises a `resident_authority` decision request and leaves config unchanged until the human answers.
 - Narrowing rights applies immediately for any caller allowed to write config.
