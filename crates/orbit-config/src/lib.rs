@@ -238,11 +238,14 @@ pub fn load_machine_web_settings(global_root: &Path) -> Result<MachineWebSetting
 /// Global audit-store database path derived from the roots without loading or
 /// validating `config.toml`, so callers recording config refusals or running
 /// runtime-less inspection (`orbit migrate --dry-run`) still reach `orbit.db`
-/// when configuration fails admission [ORB-10016].
+/// when configuration fails admission [ORB-10016]. The retired `ORBIT_BACKEND`
+/// override is still refused from `env`, as `ResolvedConfig::load` refuses it.
 pub fn resolved_audit_db_path(
-    _env: &orbit_common::Env,
+    env: &orbit_common::Env,
     roots: &ConfigRoots,
 ) -> Result<PathBuf, OrbitError> {
+    let backend = env.orbit_backend().and_then(std::ffi::OsStr::to_str);
+    resolved::reject_retired_env_backend(backend)?;
     Ok(PersistenceConfig::default_for_roots(roots.global(), roots.workspace()).audit_db)
 }
 

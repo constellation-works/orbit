@@ -85,11 +85,7 @@ pub(super) fn reject_retired_backend_overrides(
     document: &toml::Value,
     env_value: Option<&str>,
 ) -> Result<(), OrbitError> {
-    if let Some(raw) = env_value.map(str::trim).filter(|value| !value.is_empty()) {
-        check_retired_backend_value(raw).map_err(|error| {
-            OrbitError::InvalidInput(format!("{RETIRED_BACKEND_ENV} is retired: {error}"))
-        })?;
-    }
+    reject_retired_env_backend(env_value)?;
     let Some(value) = config_document::config_value_at_path(document, "runtime.backend") else {
         return Ok(());
     };
@@ -100,6 +96,17 @@ pub(super) fn reject_retired_backend_overrides(
     })?;
     check_retired_backend_value(raw)
         .map_err(|error| OrbitError::InvalidInput(format!("[runtime] {error}")))
+}
+
+/// [ORB-10801] The `ORBIT_BACKEND` half of [`reject_retired_backend_overrides`],
+/// checked on its own by callers that must not load `config.toml`.
+pub(crate) fn reject_retired_env_backend(env_value: Option<&str>) -> Result<(), OrbitError> {
+    if let Some(raw) = env_value.map(str::trim).filter(|value| !value.is_empty()) {
+        check_retired_backend_value(raw).map_err(|error| {
+            OrbitError::InvalidInput(format!("{RETIRED_BACKEND_ENV} is retired: {error}"))
+        })?;
+    }
+    Ok(())
 }
 
 /// A crew naming a retired provider (`cursor`, `pi`, `opencode`) fails to

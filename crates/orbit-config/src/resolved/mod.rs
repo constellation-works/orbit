@@ -33,5 +33,5 @@ pub use execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy, OwnerJobOrigin
 #[cfg(test)]
 mod tests;
 
-pub(crate) use compatibility::warn_compatibility_keys;
+pub(crate) use compatibility::{reject_retired_env_backend, warn_compatibility_keys};
 pub(crate) use crew::{crews_from_raw, human_crews_from_raw};
