@@ -50,13 +50,18 @@ pub struct ResidentEffectiveAuthority {
     pub workspaces: Vec<String>,
 }
 
-/// A warning for each held right that grants nothing since resident
-/// consensus was removed: `config` and `auto_task` still parse, so a mandate
-/// that lists them loads, but a resident raises those writes as `orbit` acts.
+/// Whether `right` is retired: `config` and `auto_task` still parse, so a
+/// mandate and its grant history that list them load, but they grant nothing,
+/// because a resident raises those writes as `orbit` acts.
+pub(crate) fn is_retired_right(right: ResidentRight) -> bool {
+    matches!(right, ResidentRight::Config | ResidentRight::AutoTask)
+}
+
+/// A warning for each retired right in `rights`.
 pub(crate) fn retired_right_warnings(rights: &[ResidentRight]) -> Vec<String> {
     rights
         .iter()
-        .filter(|right| matches!(right, ResidentRight::Config | ResidentRight::AutoTask))
+        .filter(|right| is_retired_right(**right))
         .map(|right| {
             format!(
                 "the `{}` right grants nothing: a resident raises that write as an `orbit` act, \
