@@ -337,10 +337,9 @@ fn requeue_keeps_the_published_owner_refusals() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 }
 
-/// Any newer `task_pr_pipeline` execution refuses requeue regardless of
-/// whether its host `push` and `pr_open` checkpoints name a different
-/// publication or the exact same publication as the source handoff.
-fn requeue_refuses_a_newer_different_publication() {
+/// Any newer cancelled `task_pr_pipeline` execution refuses requeue, even
+/// when its host `push` reuses the source handoff's exact publication.
+fn requeue_refuses_a_newer_cancelled_run_even_with_host_reuse_receipt() {
     for (label, pr, head) in [
         ("different PR", "18", Some("old-head")),
         ("different head", "17", Some("different-head")),
@@ -381,8 +380,8 @@ fn requeue_refuses_a_newer_different_publication() {
                     original["pr_url"].as_str().unwrap().to_string(),
                     original["branch"].as_str().unwrap().to_string(),
                     original["target_base_sha"].as_str().unwrap().to_string(),
-                    original["push"]["decision"].as_str().unwrap().to_string(),
-                    original["push"]["remote_sha_before"].clone(),
+                    "reused_current".to_string(),
+                    json!(head),
                 )
             } else {
                 (
@@ -476,9 +475,13 @@ fn requeue_refuses_a_newer_different_publication() {
             let pushed = &recorded.pipeline["push"];
             let opened = &recorded.pipeline["pr_open"];
             assert_eq!(pushed["phase"], "push", "{label}");
-            assert_eq!(pushed["decision"], original["push"]["decision"], "{label}");
+            assert_eq!(pushed["decision"], "reused_current", "{label}");
             assert_eq!(pushed["branch"], original["branch"], "{label}");
             assert_eq!(pushed["local_sha"], original["head_sha"], "{label}");
+            assert_eq!(
+                pushed["remote_sha_before"], original["head_sha"],
+                "{label}: host reused the already-published head"
+            );
             assert_eq!(opened["phase"], "pr_open", "{label}");
             assert_eq!(opened["pr_number"], original["pr_number"], "{label}");
             assert_eq!(opened["pr_url"], original["pr_url"], "{label}");
@@ -1654,7 +1657,7 @@ crate::scenario_table!(
     a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable,
     operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request,
     requeue_keeps_the_published_owner_refusals,
-    requeue_refuses_a_newer_different_publication,
+    requeue_refuses_a_newer_cancelled_run_even_with_host_reuse_receipt,
     requeue_names_the_held_completion_resume,
     changed_or_discarded_candidates_are_refused_with_a_discard_exit,
     a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe,
