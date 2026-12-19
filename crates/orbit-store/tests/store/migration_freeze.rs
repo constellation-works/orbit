@@ -347,8 +347,8 @@ fn pre_lease_reservation_row_holds_its_file_after_upgrade() {
     drop(Store::open(&path).unwrap());
     let conn = Connection::open(&path).unwrap();
     // Rewind to the shape before v61 and drop every reservation column that
-    // v61, v66 and v67 added, so the reopen replays v61 through v115 over a
-    // legacy row.
+    // v61, v65, v66 and v67 added, so the reopen replays v61 through v115 over
+    // a legacy row.
     rewind(&conn, 61);
     conn.execute_batch(
         "DROP INDEX idx_task_reservations_kind_release;
@@ -366,6 +366,7 @@ fn pre_lease_reservation_row_holds_its_file_after_upgrade() {
          ALTER TABLE task_reservations DROP COLUMN queued_files_json;
          ALTER TABLE task_reservations DROP COLUMN queued_at;
          ALTER TABLE task_reservations DROP COLUMN queue_kind;
+         ALTER TABLE task_reservations DROP COLUMN notice_cursor;
          INSERT INTO task_reservations(
              reservation_id, workspace_orbit_dir, workspace_id, task_ids_json, files_json,
              actor, created_at, expires_at, scope
@@ -373,6 +374,34 @@ fn pre_lease_reservation_row_holds_its_file_after_upgrade() {
                    'operator', '2026-01-01T00:00:01Z', '2099-01-01T00:00:00Z', 'files');",
     )
     .unwrap();
+    let seeded: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('task_reservations')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        seeded,
+        [
+            "reservation_id",
+            "workspace_orbit_dir",
+            "workspace_id",
+            "task_ids_json",
+            "files_json",
+            "actor",
+            "created_at",
+            "expires_at",
+            "released_at",
+            "owner_run_id",
+            "owner_metadata_json",
+            "release_reason",
+            "release_metadata_json",
+            "scope",
+            "claim_token",
+        ],
+        "the seeded reservation has the pre-v61 columns, without the v65 notice cursor"
+    );
     drop(conn);
 
     let store = reservation_repository(&root, Store::open(&path).unwrap());
