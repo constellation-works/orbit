@@ -589,12 +589,16 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     paths.extend(git_paths);
 
     // The child runs fixture and engine Git subprocesses, so host Git
-    // configuration must not reach it (STD-03 §R20): inherited authority
-    // and GIT_*/ORBIT_* variables are scrubbed, HOME is disposable with
-    // the controlled fixture .gitconfig, and system configuration is
-    // off. Engine VCS children clear GIT_* except GIT_CONFIG_NOSYSTEM=1
-    // and retain HOME, so system configuration stays off and that
-    // .gitconfig is the configuration their Git actually reads.
+    // configuration must not reach it (STD-03 §R20). The parent removes
+    // inherited authority and every ORBIT_*, GIT_* and GH_* variable before
+    // it spawns the child. configure_child then sets GIT_ALLOW_PROTOCOL=file
+    // and GIT_CEILING_DIRECTORIES, and HOME is disposable with the controlled
+    // fixture .gitconfig. This fixture sets GIT_CONFIG_NOSYSTEM=1 itself.
+    // The engine's native Git runner drops only GIT_DIR, GIT_CONFIG, other
+    // GIT_CONFIG_* variables and LANGUAGE, so the protocol and ceiling
+    // settings reach its Git. It keeps GIT_CONFIG_NOSYSTEM only when the value
+    // is exactly "1"; any other value is dropped and system configuration
+    // applies again. The fixture's shim asserts that exact value.
     let home_guard = crate::git_fixture::isolated_home(sandbox.path());
     let home = home_guard.path().to_path_buf();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
