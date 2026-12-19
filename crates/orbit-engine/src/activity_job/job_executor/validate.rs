@@ -217,18 +217,29 @@ fn refuse_auto_task_steps(job: &JobV2) -> Result<(), DispatchError> {
 /// [ORB-11325] Reject a job whose `when:` / `break_when:` reads
 /// `steps.<id>.output` for a step that may be skipped.
 ///
-/// `condition::evaluate_bool_expr` parses the whole expression before it
-/// renders any operand and renders each operand on its own. Within a
-/// group, `&&` stops at a false atom, so later atoms in that group do not
-/// render; `||` still evaluates later groups after a true one, so their
-/// operands render unconditionally. Either way a reference can render on
-/// a branch where the referenced step was skipped, and a step
-/// skipped by `when:` records no output at all, so a reference to it fails
-/// with `template.rs`'s "no data recorded for step" error — and fails on
-/// exactly the branch where the referenced step would have been skipped,
-/// which is the branch an author is least likely to exercise first. See
-/// design doc §8.2 for the working alternative and the workarounds that do
-/// not help.
+/// `condition::evaluate_bool_expr` splits the expression on `||` up
+/// front, then splits each group on `&&` and identifies each atom's
+/// comparison operator only as it evaluates it, rendering each visited
+/// operand on its own. Splitting is not rendering: `&&` short-circuits
+/// within every group — after a false atom, later atoms in that group
+/// never render, including in a group visited after an earlier true
+/// `||` group (`true || false && <missing>` is true) — while `||` does
+/// not short-circuit across groups: every group is still visited, so a
+/// lone later atom renders even after a true group (`true ||
+/// <missing>` errors). A reference therefore renders whenever every
+/// preceding atom in its group is true, which can be a branch where the
+/// referenced step was skipped. This check stays deliberately
+/// conservative and does not try to prove a reference unreachable
+/// behind a false `&&` atom: `validate_job` scans every
+/// `steps.<id>.output` reference in every `when:` / `break_when:`
+/// syntactically, up front, so `&&` short-circuiting cannot bypass the
+/// guard on the branches where the preceding atoms are true. A step
+/// skipped by `when:` records no output at all, so a reference to it
+/// fails with `template.rs`'s "no data recorded for step" error — and
+/// fails on exactly the branch where the referenced step would have
+/// been skipped, which is the branch an author is least likely to
+/// exercise first. See design doc §8.2 for the working alternative and
+/// the workarounds that do not help.
 ///
 /// [ORB-11346] "May be skipped" is inherited, not local: `step::run_step`
 /// returns before running any body when a guard is false, so every step
