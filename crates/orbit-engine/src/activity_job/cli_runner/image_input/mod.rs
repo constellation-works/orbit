@@ -7,10 +7,12 @@
 //! At launch a fresh canary is rendered and staged first, beside copies of
 //! the requested images, in a private directory under the run's scratch
 //! directory; only those scratch paths reach the prompt or argv. After the
-//! provider finishes, a result that does not return the canary code is
-//! `image_not_seen`. A delivery fails the step, so work is not treated as
-//! having seen its images. The check is audited either way, and two misses
-//! in a row hold the crew for visual purposes.
+//! provider finishes, that invocation's result is checked against its
+//! canary and audited either way. A result that does not return the canary
+//! code is `image_not_seen` and fails the step, so work is not treated as
+//! having seen its images. Each invocation is admitted and verified on its
+//! own: admission uses the request, the crew's `vision` setting, and the
+//! executor's declaration, and reads no prior canary result.
 
 mod canary;
 
