@@ -29,7 +29,12 @@ fn run_dir(root: &Path, name: &str, record: &str) -> (PathBuf, UnixListener) {
 
 #[test]
 fn the_sweep_removes_only_run_directories_whose_owner_is_confirmed_gone() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    // A short parent keeps the socket path under SUN_LEN; macOS's default
+    // TMPDIR alone is long enough to overflow it.
+    let temp = tempfile::Builder::new()
+        .prefix("orbit-")
+        .tempdir_in("/tmp")
+        .expect("tempdir");
     let root = temp.path().canonicalize().expect("canonical root");
     let gone = reaped_pid();
 
