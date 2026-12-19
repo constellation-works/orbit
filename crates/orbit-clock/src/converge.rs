@@ -330,7 +330,11 @@ pub(super) fn installed_clock_unit_at(
 }
 
 /// One warning line for a pass running from a binary the installed unit does
-/// not name, or `None` when the two agree.
+/// not name, or `None` when the two agree on the canonical `orbit clock tick`
+/// invocation. A same-path unit that still invokes the hidden `orbit sweep`
+/// compatibility alias also warns, naming `orbit clock repair`; a
+/// `SafetyStale` unit produces no warning from this function (doctor and
+/// status report it instead).
 ///
 /// Diagnostic only: a host without a home directory, a readable unit, or a
 /// resolvable executable gets no warning rather than a failed sweep.
