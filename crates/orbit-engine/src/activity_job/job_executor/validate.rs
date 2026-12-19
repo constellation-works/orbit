@@ -415,9 +415,9 @@ fn check_expr_output_refs(
             )
         };
         return Err(DispatchError::JobValidation(format!(
-            "step `{referencing_step}` reads `steps.{referenced_step}.output`, but {cause} — a \
-             `when:` or `break_when:` condition may only read the output of a step that always \
-             runs"
+            "step `{referencing_step}` reads `steps.{referenced_step}.output`, but {cause} — \
+             the referenced step must not be skippable independently of the reader: it must \
+             always run, or every skip guard on it must also guard the reader"
         )));
     }
     Ok(())
