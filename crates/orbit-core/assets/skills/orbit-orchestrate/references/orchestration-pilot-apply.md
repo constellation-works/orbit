@@ -13,9 +13,12 @@ string. Prepare treats omitted or empty as the registered workspace base branch,
 else `workflow.base_branch`, and pins one `source_revision`, preserving primary
 HEAD, index, dirty and untracked files.
 
-A supplied non-empty `source_revision` (a full commit ID) resolves directly,
-skipping the explicit base-branch refresh from `origin`. Without one and with
-an `origin` remote, prepare fetches that landing branch from origin and pins
+A supplied non-empty `source_revision` (a full hexadecimal object ID that
+resolves to a commit; names and abbreviations are refused) resolves directly to
+its canonical commit ID, peeling an annotated tag, and inspection receives that
+commit. It skips the explicit base-branch refresh from `origin`.
+
+Without one and with an `origin` remote, prepare fetches that landing branch from origin and pins
 the commit that run's own fetch read, reported as `origin/<base>`; a remote
 failure stops manual preparation without a pinned source. Without an `origin`
 remote it resolves `refs/heads/<base>`, likewise skipping the explicit

@@ -38,10 +38,13 @@ spec:
     still qualify for a fresh pilot. Metadata edits alone do not release it.
     In a Git workspace this step pins one verified source revision without
     changing the primary HEAD, index, or working files, including dirty and
-    untracked content. A non-empty `source_revision` must be a full commit ID
-    that resolves to a commit; it is pinned as given, skipping the explicit
-    base-branch refresh from `origin`, as when a state trigger supplies the
-    revision it selected. Without one, and when the workspace has an `origin`
+    untracked content. A non-empty `source_revision` must be a full hexadecimal
+    object ID that resolves to a commit; names and abbreviated IDs are refused.
+    An annotated-tag object ID peels to its commit, and an uppercase ID
+    resolves to its lowercase form. Preparation pins the resulting canonical
+    commit ID, which inspection receives, skipping the explicit base-branch
+    refresh from `origin`, as when a state trigger supplies the revision it
+    selected. Without one, and when the workspace has an `origin`
     remote, preparation fetches the base branch from origin and pins the commit
     that fetch read; a failure of that fetch stops preparation before any agent
     call. Without one and without `origin`, preparation pins the local base
