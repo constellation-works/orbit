@@ -2232,3 +2232,81 @@ fn a_negated_glob_rule_expands_to_its_existing_matches() {
         "a negated wildcard rule must expand from its stripped static prefix"
     );
 }
+
+/// A byte that is not UTF-8 text is one character no rule can spell: every
+/// wildcard covers it and no literal does, U+FFFD included. `?` is one
+/// character, however many bytes encode it, or one such byte. The paths an
+/// expansion returns keep their bytes.
+#[test]
+fn a_non_utf8_name_is_covered_by_a_wildcard_and_by_no_literal() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().to_path_buf();
+    let bytes = root.join(OsStr::from_bytes(b"caf\xe9.env"));
+    let named = root.join("caf\u{fffd}.env");
+    let two_stray = root.join(OsStr::from_bytes(b"caf\xe9\xe9.env"));
+    let cut_short = root.join(OsStr::from_bytes(b"caf\xe2\x82.env"));
+    let euro = root.join("caf\u{20ac}.env");
+    for path in [&bytes, &named, &two_stray, &cut_short, &euro] {
+        fs::write(path, "").expect("write fixture file");
+    }
+    let expand =
+        |tail: &str| existing_glob_matches(&[format!("{}/{tail}", root.display())]).expect(tail);
+
+    assert_eq!(
+        expand("*.env"),
+        [&bytes, &named, &two_stray, &cut_short, &euro]
+            .into_iter()
+            .cloned()
+            .collect()
+    );
+    assert_eq!(expand("caf\u{fffd}.env"), [named.clone()].into());
+    assert_eq!(expand("*\u{fffd}.env"), [named.clone()].into());
+    assert_eq!(expand("caf\0.env"), [].into());
+    assert_eq!(
+        expand("caf?.env"),
+        [bytes.clone(), named.clone(), euro.clone()].into()
+    );
+    assert_eq!(
+        expand("caf??.env"),
+        [two_stray.clone(), cut_short.clone()].into()
+    );
+}
+
+/// An ordered list that denies every `.env` and then allows the file really
+/// named with U+FFFD does not allow its sibling whose name is not UTF-8, and
+/// a file whose own name holds a backslash is one name to `*.env`.
+#[test]
+fn an_ordered_write_exception_tells_a_non_utf8_name_from_its_sibling() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (_temp, workspace) = fresh_workspace();
+    let bytes = workspace.join(OsStr::from_bytes(b"caf\xe9.env"));
+    let named = workspace.join("caf\u{fffd}.env");
+    let backslash = workspace.join("a\\b.env");
+    let resolved = profile(vec![
+        subtree(&workspace),
+        deny(format!("{}/*.env", workspace.display())),
+        exact(&named),
+    ]);
+
+    assert_eq!(
+        linux_bwrap_write_grant_diagnostic(&resolved, &named).expect("diagnose named"),
+        None
+    );
+    assert!(
+        linux_bwrap_write_grant_diagnostic(&resolved, &bytes)
+            .expect("diagnose bytes")
+            .is_some_and(|reason| reason.contains("*.env")),
+        "the non-UTF-8 sibling stays denied"
+    );
+    assert!(
+        linux_bwrap_write_grant_diagnostic(&resolved, &backslash)
+            .expect("diagnose backslash")
+            .is_some_and(|reason| reason.contains("*.env")),
+        "a backslash name stays one segment under `*.env`"
+    );
+}

@@ -17,6 +17,10 @@
 //! A newline is not a separator. `*`, `?`, and `**` match a newline inside a
 //! path segment; only `/` bounds `*` and `?`.
 //!
+//! A NUL written in a rule matches nothing. The Linux sandbox matches each
+//! byte of a path that is not part of UTF-8 text as one NUL, so only `*`,
+//! `?` and `**` cover such a byte and no literal spells it.
+//!
 //! All inputs are normalized to forward-slash separators and stripped of
 //! leading `./`. Paths that escape the workspace (`..`, `~`, absolute) are
 //! rejected as `PolicyError::Invalid`.
@@ -34,6 +38,11 @@ use super::PolicyError;
 /// is the compiled-size limit, and 512 bytes of the costliest operator
 /// (`?`, a Unicode class) stay far below it.
 const UNCOMPILED_VALIDATION_MAX_BYTES: usize = 512;
+
+/// The pattern a NUL written in a rule translates to: a class that matches
+/// nothing. No path holds a NUL, and a path matched with one in place of a
+/// byte that is not UTF-8 text must not be named by any literal.
+const MATCHES_NOTHING: &str = r"[^\s\S]";
 
 /// Normalize a workspace-relative path for glob matching.
 ///
@@ -164,8 +173,8 @@ pub(crate) fn validate_glob_rule(rule: &str) -> Result<(), regex::Error> {
 }
 
 /// Translate a glob pattern into an *unanchored* regex body, honoring the
-/// segment-aware operators (`**/`, `**`, `*`, `?`) and escaping every other
-/// character. Callers wrap the result in anchors (`^`…`$`) and any suffix.
+/// segment-aware operators (`**/`, `**`, `*`, `?`), translating a NUL to a
+/// class that matches nothing and escaping every other character. Callers wrap the result in anchors (`^`…`$`) and any suffix.
 fn translate_glob_body(rule: &str) -> String {
     let chars: Vec<char> = rule.chars().collect();
     let mut index = 0usize;
@@ -189,6 +198,12 @@ fn translate_glob_body(rule: &str) -> String {
 
         if chars[index] == '?' {
             pattern.push_str("[^/]");
+            index += 1;
+            continue;
+        }
+
+        if chars[index] == '\0' {
+            pattern.push_str(MATCHES_NOTHING);
             index += 1;
             continue;
         }
