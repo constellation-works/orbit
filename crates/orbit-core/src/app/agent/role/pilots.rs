@@ -12,7 +12,8 @@
 //! at least two priced tasks and a positive median) and cuts the ranking in
 //! the proportions the pilots assigned, so calibration measures within-model
 //! ordering rather than crew-routing price gaps between models. Only placed
-//! tasks support calibration; missing tiers, prices, implementing models or
+//! tasks support calibration; missing tiers, prices, a single recorded
+//! implementing model across all attempts (including cross-model retries), or
 //! within-model distributions are not misses. Cost is never a term.
 //!
 //! The warning terms grade every assessment, held or clean, by how it
@@ -69,11 +70,11 @@ const TERMS: &[Term] = &[
             "Placed tasks whose assessed complexity matches their observed tier, per 100 ",
             "placed tasks. The observed tier ranks tasks by implementation cost relative to ",
             "their implementing model's median cost, removing crew-routing price gaps between ",
-            "models. Tasks without a tier, a priced implementation, a recorded implementing ",
-            "model, or a model with at least two priced tasks and a positive median are ",
-            "unmeasured. Equal ratios spanning a tier boundary are also unmeasured; below the ",
-            "requested minimum placement support this term is provisional ",
-            "and not scored.",
+            "models. Tasks without a tier, a priced implementation, a single recorded implementing ",
+            "model across all attempts (excluding cross-model retries), or a model with at least ",
+            "two priced tasks and a positive median are unmeasured. Equal ratios spanning a tier ",
+            "boundary are also unmeasured; below the requested minimum placement support this term ",
+            "is provisional and not scored.",
         ),
         group: "credit",
     },
@@ -499,15 +500,21 @@ fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     })
 }
 
-/// The implementing model of a task: the model recorded on its final attempt
-/// (the landed one), else on its last attempt.
+/// The single implementing model recorded across all of a task's attempts.
+/// `None` when there are no attempts, any attempt has no recorded model, or
+/// attempts ran on more than one model (so cross-model retry spend never
+/// enters or skews one model's cost distribution).
 fn implementing_model(task: &TaskFacts) -> Option<&str> {
-    task.final_attempt
-        .and_then(|index| task.attempts.get(index))
-        .or_else(|| task.attempts.last())
-        .and_then(|attempt| attempt.runner.model.as_deref())
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
+    let mut models = task.attempts.iter().map(|attempt| {
+        attempt
+            .runner
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    });
+    let model = models.next()??;
+    models.all(|other| other == Some(model)).then_some(model)
 }
 
 /// Share of variance in the raw implementation-cost ranking explained by
@@ -571,10 +578,10 @@ fn assessed_in_window(facts: &AgentFacts, window: WindowBounds) -> Vec<(&Graded,
 }
 
 /// Each placed task's assessed and observed tier: the window's assessed
-/// tasks with a tier, a priced implementation, a recorded implementing model,
-/// and a model with at least [`MIN_MODEL_TASKS`] priced tasks and a positive
-/// median, ranked by `cost / model_median` and cut into tiers in the
-/// proportions they were assessed at.
+/// tasks with a tier, a priced implementation, a single recorded implementing
+/// model across all attempts, and a model with at least [`MIN_MODEL_TASKS`]
+/// priced tasks and a positive median, ranked by `cost / model_median` and cut
+/// into tiers in the proportions they were assessed at.
 fn place_observed_tiers<'a>(
     facts: &AgentFacts,
     assessed: &[(&'a Graded, &'a TaskFacts)],
