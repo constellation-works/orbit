@@ -2,15 +2,12 @@
 
 //! Retry classification for source-inspection failures [ORB-14091].
 //!
-//! Deterministic validation, slot ownership, a missing commit or parent object,
-//! and a read-only checkout violation are permanent. Slot exhaustion and git or
-//! filesystem IO stay retryable, and so does a history read that a permission,
-//! IO, lock or signal failure interrupts. The short-revision case is driven
-//! through the job retry wrapper, which is the caller that decides whether a
+//! Deterministic validation, slot ownership, a missing commit, and a
+//! read-only checkout violation are permanent. Slot exhaustion and git or
+//! filesystem IO stay retryable. The short-revision case is driven through
+//! the job retry wrapper, which is the caller that decides whether a
 //! task-pilot dispatch runs again.
 
-use orbit_common::OrbitError;
-use orbit_common::fs::git::{GIT_BULK_COPY_TIMEOUT, GitCommandOutput};
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_common::test_env::{assert_child_test_passed, run_child_test};
 use serde_json::json;
@@ -23,67 +20,11 @@ use tempfile::tempdir;
 use super::test_support::write_executable;
 use crate::activity_job::cli_runner::inspection::SourceInspection;
 use crate::activity_job::dispatcher::DispatchError;
-use crate::context::{DeliverySettings, VcsEnvironment};
 
 /// Set in the re-executed child to the directory holding the stub `git`.
 const STUB_GIT_DIR_ENV: &str = "ORBIT_TEST_INSPECTION_STUB_GIT_DIR";
 
-/// A full object id that no repository in these tests holds.
-const PARENT_OBJECT: &str = "b5d332c3e84e74657b80124823cbc406cb74b89d";
-
 const STALLED_COPY_CHILD: &str = "activity_job::cli_runner::tests::inspection::stalled_full_ancestry_copy_leaves_a_reusable_slot";
-
-/// Runs real Git for every command except the history probes under test, so
-/// the checkout is built exactly as in production. The probes answer with a
-/// scripted outcome. That reproduces a Git failure shape (a signal exit, an
-/// unreadable object, a shallow root) without depending on host permissions.
-struct ScriptedHistory {
-    inner: orbit_common::Env,
-    /// Exit code of `git log` (`None` for a signal) and its stderr.
-    log_code: Option<i32>,
-    log_stderr: String,
-    /// Whether `git rev-parse --is-shallow-repository` answers `true`.
-    shallow: bool,
-}
-
-impl VcsEnvironment for ScriptedHistory {
-    fn command_inputs(&self) -> &orbit_common::Env {
-        VcsEnvironment::command_inputs(&self.inner)
-    }
-
-    fn git_common_dir(&self, workspace: &Path) -> Result<PathBuf, OrbitError> {
-        VcsEnvironment::git_common_dir(&self.inner, workspace)
-    }
-
-    fn native_git_within(
-        &self,
-        workspace: &Path,
-        args: &[&str],
-        deadline: Duration,
-    ) -> Result<GitCommandOutput, OrbitError> {
-        if self.shallow && args.contains(&"--is-shallow-repository") {
-            return Ok(GitCommandOutput {
-                success: true,
-                code: Some(0),
-                stdout: "true\n".to_string(),
-                stderr: String::new(),
-            });
-        }
-        if args.contains(&"log") {
-            return Ok(GitCommandOutput {
-                success: false,
-                code: self.log_code,
-                stdout: String::new(),
-                stderr: self.log_stderr.clone(),
-            });
-        }
-        VcsEnvironment::native_git_within(&self.inner, workspace, args, deadline)
-    }
-
-    fn delivery_settings(&self) -> DeliverySettings {
-        VcsEnvironment::delivery_settings(&self.inner)
-    }
-}
 
 #[test]
 fn missing_commit_and_slot_ownership_are_permanent() {
@@ -110,43 +51,6 @@ fn missing_commit_and_slot_ownership_are_permanent() {
             Some("reviewer"),
         ),
         "does not name a commit",
-    );
-
-    // A parent that Git cannot read is permanent, and the refusal names the pin
-    // and the object. A shallow root stops traversal at the boundary, which is
-    // permanent too [ORB-39045].
-    let missing_parent = ScriptedHistory {
-        inner: orbit_common::Env::capture(),
-        log_code: Some(128),
-        log_stderr: format!(
-            "error: Could not read {PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {revision}\n"
-        ),
-        shallow: false,
-    };
-    let error = SourceInspection::create(&missing_parent, &repo, &revision, GIT_BULK_COPY_TIMEOUT)
-        .err()
-        .expect("a missing parent refuses the lease");
-    assert_permanent_error(
-        &error,
-        &format!(
-            "pinned revision {revision} is missing history ({PARENT_OBJECT} could not be read"
-        ),
-    );
-
-    let shallow_root = ScriptedHistory {
-        inner: orbit_common::Env::capture(),
-        log_code: None,
-        log_stderr: String::new(),
-        shallow: true,
-    };
-    let error = SourceInspection::create(&shallow_root, &repo, &revision, GIT_BULK_COPY_TIMEOUT)
-        .err()
-        .expect("a shallow checkout refuses the lease");
-    assert_permanent_error(
-        &error,
-        &format!(
-            "pinned revision {revision} is missing history (the inspection checkout is shallow"
-        ),
     );
 
     let held = SourceInspection::from_input(
@@ -206,60 +110,6 @@ fn slot_exhaustion_and_git_io_stay_retryable() {
         ),
         "git rev-parse --verify -q",
     );
-
-    // A history read that a permission, IO, lock or signal failure interrupts
-    // has not proven a parent missing. It stays retryable and never reads as
-    // missing history [ORB-39045]. A separate repository keeps its pool clear
-    // of the blocking file below.
-    let history = temp.path().join("history");
-    let history_revision = init_repo(&history);
-    for (case, log_code, log_stderr) in [
-        (
-            "permission denied",
-            Some(128),
-            format!(
-                "error: unable to open loose object {PARENT_OBJECT}: Permission denied\nerror: Could not read {PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {history_revision}\n"
-            ),
-        ),
-        (
-            "input/output error",
-            Some(128),
-            format!(
-                "error: unable to read object {PARENT_OBJECT}: Input/output error\nerror: Could not read {PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {history_revision}\n"
-            ),
-        ),
-        (
-            "lock",
-            Some(128),
-            format!(
-                "error: Could not read {PARENT_OBJECT}\nfatal: Unable to create '{}/.git/index.lock': File exists.\n",
-                history.display()
-            ),
-        ),
-        (
-            "signal",
-            None,
-            format!(
-                "error: Could not read {PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {history_revision}\n"
-            ),
-        ),
-    ] {
-        let env = ScriptedHistory {
-            inner: orbit_common::Env::capture(),
-            log_code,
-            log_stderr,
-            shallow: false,
-        };
-        let error =
-            SourceInspection::create(&env, &history, &history_revision, GIT_BULK_COPY_TIMEOUT)
-                .err()
-                .unwrap_or_else(|| panic!("{case}: the failed history read refuses the lease"));
-        assert_retryable_error(&error, "git log -s --pretty=format:");
-        assert!(
-            !error.to_string().contains("missing history"),
-            "{case}: {error}"
-        );
-    }
 
     let repo = temp.path().join("repo");
     let revision = init_repo(&repo);

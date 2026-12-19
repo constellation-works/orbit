@@ -84,7 +84,7 @@ This keeps the recorded decision "Narrowing is free, widening needs the human" (
 
 ## 5. What wakes a resident today
 
-A mandate is due when its wake digest changed, its planned `next_wake` came, the heartbeat elapsed, its sweep elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)).
+A mandate is due when its wake digest changed, the heartbeat elapsed, its sweep elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)). Its planned `next_wake` is a reason of its own only when the latest cycle's own checkpoint plan, clamped between the cadence floor and the heartbeat, falls strictly before the heartbeat; with no usable checkpoint of its own (none, or one that ended `incomplete`) the heartbeat is the planned check. A plan clamped to the heartbeat adds no reason, so that heartbeat can take the unchanged skip when its guards pass ([§7](#7-floor-heartbeat-and-sweep)).
 
 | In the digest | Not in the digest |
 |---|---|

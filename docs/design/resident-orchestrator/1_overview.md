@@ -89,12 +89,17 @@ resident that quietly works around a gap hides it. The manager digest and fricti
   `orbit.resident.grant`, relay and control.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.
-- **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
-  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
-  (which defaults to the heartbeat). A heartbeat fire, or a heartbeat with a coincident sweep, records
-  an `unchanged` checkpoint without a model only when the watched baseline is unchanged, applicable
-  skip guards pass and (for the sweep) a complete qualifying attention read matches the last complete
-  read. An incomplete sweep read starts a model cycle and keeps the last complete digest as baseline.
+- **Fire** — the clock tick at which a mandate is due: something it acts on changed, its heartbeat
+  elapsed, its sweep elapsed or its planned next wake came, never faster than its cadence floor
+  (which defaults to the heartbeat). A planned wake is an independent reason only when the latest
+  cycle's own checkpoint plan, clamped between the floor and the heartbeat, falls strictly before the
+  heartbeat; with no usable checkpoint of its own (none, or one that ended `incomplete`) the
+  heartbeat is the planned check. A plan clamped to the heartbeat adds no reason of its own, so that
+  heartbeat fire can still take the unchanged skip. A heartbeat fire, or a heartbeat with a coincident
+  sweep, records an `unchanged` checkpoint without a model only when the watched baseline is
+  unchanged, applicable skip guards pass and (for the sweep) a complete qualifying attention read
+  matches the last complete read. An incomplete sweep read starts a model cycle and keeps the last
+  complete digest as baseline.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment

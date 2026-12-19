@@ -25,7 +25,77 @@ const FETCH_TIMEOUT_HOLD_CHILD: &str =
 const KILLED_LOOKUP_CHILD: &str =
     "admission_audit::inspection::a_commit_lookup_killed_by_a_signal_stays_retryable";
 
+const TRANSIENT_ANCESTRY_CHILD: &str =
+    "admission_audit::inspection::transient_ancestry_failures_retry_at_task_pilot";
+
 const KILL_VERIFY_MARKER: &str = "kill-verify";
+
+const LOG_STDERR_MARKER: &str = "log-stderr";
+
+const LOG_CODE_MARKER: &str = "log-code";
+
+const LOG_KILL_MARKER: &str = "log-kill";
+
+const LOG_CALLS_MARKER: &str = "log-calls";
+
+/// A full object id that no repository in these tests holds.
+const MISSING_PARENT_OBJECT: &str = "b5d332c3e84e74657b80124823cbc406cb74b89d";
+
+fn retried_task_pilot_job(max_attempts: u32) -> JobV2 {
+    let asset = load_activity_asset(include_str!(
+        "../../../../orbit-core/assets/activities/task_pilot.yaml"
+    ))
+    .expect("task_pilot asset");
+    assert_eq!(asset.name, "task_pilot");
+    let ActivityV2Spec::AgentLoop(spec) = asset.spec.spec.clone() else {
+        panic!("task_pilot is an agent loop");
+    };
+    assert_eq!(asset.spec.fs_profile.as_deref(), Some("reviewer"));
+
+    JobV2 {
+        schema_version: 2,
+        state: JobScheduleState::Enabled,
+        owns_task_worktree: false,
+        checkout: None,
+        task_delivery: None,
+        default_input: None,
+        recovery_activity: None,
+        resolved_recovery_activity: None,
+        failure_activity: None,
+        resolved_failure_activity: None,
+        final_recovery_activity: None,
+        resolved_final_recovery_activity: None,
+        steering_gate: None,
+        max_active_runs: 1,
+        kind: JobKind::Workflow,
+        expire_when: None,
+        steps: vec![JobV2Step {
+            id: "pilot".to_string(),
+            stage: None,
+            when: None,
+            retry: Some(RetrySpec {
+                max_attempts,
+                initial_backoff_ms: 1,
+                backoff_cap_ms: 1,
+                backoff_strategy: BackoffStrategy::Linear,
+            }),
+            recovery_activity: None,
+            resolved_recovery_activity: None,
+            wait_until: None,
+            expire_when: None,
+            reuse_when: None,
+            require_result: None,
+            body: JobV2StepBody::Target(TargetStep {
+                spec: ActivityV2Spec::AgentLoop(spec),
+                activity_name: Some("task_pilot".to_string()),
+                input_schema_json: Some(asset.spec.input_schema_json.clone()),
+                fs_profile: asset.spec.fs_profile.clone(),
+                default_input: None,
+                timeout_seconds: 0,
+            }),
+        }],
+    }
+}
 
 /// [ORB-14091] A task-pilot dispatch configured to retry still stops after
 /// the first attempt when `inspection_revision` is a 7-character id. The
@@ -51,59 +121,7 @@ fn short_inspection_revision_fails_a_retried_task_pilot_once() {
             calls.display()
         ),
     );
-    let asset = load_activity_asset(include_str!(
-        "../../../../orbit-core/assets/activities/task_pilot.yaml"
-    ))
-    .expect("task_pilot asset");
-    assert_eq!(asset.name, "task_pilot");
-    let ActivityV2Spec::AgentLoop(spec) = asset.spec.spec.clone() else {
-        panic!("task_pilot is an agent loop");
-    };
-    assert_eq!(asset.spec.fs_profile.as_deref(), Some("reviewer"));
-
-    let job = JobV2 {
-        schema_version: 2,
-        state: JobScheduleState::Enabled,
-        owns_task_worktree: false,
-        checkout: None,
-        task_delivery: None,
-        default_input: None,
-        recovery_activity: None,
-        resolved_recovery_activity: None,
-        failure_activity: None,
-        resolved_failure_activity: None,
-        final_recovery_activity: None,
-        resolved_final_recovery_activity: None,
-        steering_gate: None,
-        max_active_runs: 1,
-        kind: JobKind::Workflow,
-        expire_when: None,
-        steps: vec![JobV2Step {
-            id: "pilot".to_string(),
-            stage: None,
-            when: None,
-            retry: Some(RetrySpec {
-                max_attempts: 3,
-                initial_backoff_ms: 1,
-                backoff_cap_ms: 1,
-                backoff_strategy: BackoffStrategy::Linear,
-            }),
-            recovery_activity: None,
-            resolved_recovery_activity: None,
-            wait_until: None,
-            expire_when: None,
-            reuse_when: None,
-            require_result: None,
-            body: JobV2StepBody::Target(TargetStep {
-                spec: ActivityV2Spec::AgentLoop(spec),
-                activity_name: Some("task_pilot".to_string()),
-                input_schema_json: Some(asset.spec.input_schema_json.clone()),
-                fs_profile: asset.spec.fs_profile.clone(),
-                default_input: None,
-                timeout_seconds: 0,
-            }),
-        }],
-    };
+    let job = retried_task_pilot_job(3);
     let audit = persisted_writer(
         &temp.path().join("audit"),
         "job-short-inspection",
@@ -287,6 +305,199 @@ fn a_commit_lookup_killed_by_a_signal_stays_retryable() {
         return;
     }
     run_child_with_stub_git(KILLED_LOOKUP_CHILD);
+}
+
+/// [ORB-39045] Permission, IO, lock and signal failures during the ancestry
+/// walk do not prove a parent object is missing. Through task-pilot job
+/// dispatch they stay retryable, exhaust configured step retries, never read as
+/// missing history, and never start the provider.
+#[test]
+fn transient_ancestry_failures_retry_at_task_pilot() {
+    if !super::run_isolated(concat!(
+        module_path!(),
+        "::transient_ancestry_failures_retry_at_task_pilot"
+    )) {
+        return;
+    }
+    if let Some(stub_dir) = std::env::var_os(STUB_GIT_DIR_ENV) {
+        let stub_dir = Path::new(&stub_dir);
+        let temp = tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        let revision = super::orchestrator_env::init_repo(&repo);
+        let calls = temp.path().join("provider-calls");
+        let script = temp.path().join("claude");
+        write_executable(
+            &script,
+            &format!(
+                "#!/bin/sh\nprintf x >> '{}'\ncat > /dev/null\nprintf '%s\\n' '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{}},\"error\":null}}'\n",
+                calls.display()
+            ),
+        );
+        let max_attempts = 2_u32;
+        let job = retried_task_pilot_job(max_attempts);
+        let host = TestHost::with_command(script.display().to_string());
+        let log_stderr_path = stub_dir.join(LOG_STDERR_MARKER);
+        let log_code_path = stub_dir.join(LOG_CODE_MARKER);
+        let log_kill_path = stub_dir.join(LOG_KILL_MARKER);
+        let log_calls_path = stub_dir.join(LOG_CALLS_MARKER);
+
+        let cases = [
+            (
+                "permission-denied",
+                Some(128),
+                format!(
+                    "error: unable to open loose object {MISSING_PARENT_OBJECT}: Permission denied\nerror: Could not read {MISSING_PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {revision}\n"
+                ),
+            ),
+            (
+                "io-error",
+                Some(128),
+                format!(
+                    "error: unable to read object {MISSING_PARENT_OBJECT}: Input/output error\nerror: Could not read {MISSING_PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {revision}\n"
+                ),
+            ),
+            (
+                "lock",
+                Some(128),
+                format!(
+                    "error: Could not read {MISSING_PARENT_OBJECT}\nfatal: Unable to create '{}/.git/index.lock': File exists.\n",
+                    repo.display()
+                ),
+            ),
+            (
+                "signal",
+                None,
+                format!(
+                    "error: Could not read {MISSING_PARENT_OBJECT}\nfatal: Failed to traverse parents of commit {revision}\n"
+                ),
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case, exit_code, stderr) in cases {
+            fs::write(&log_stderr_path, &stderr).expect("write log stderr");
+            match exit_code {
+                Some(code) => {
+                    fs::write(&log_code_path, code.to_string()).expect("write log exit code");
+                    let _ = fs::remove_file(&log_kill_path);
+                }
+                None => {
+                    fs::write(&log_kill_path, "").expect("enable log kill");
+                    let _ = fs::remove_file(&log_code_path);
+                }
+            }
+            let _ = fs::remove_file(&log_calls_path);
+
+            let job_id = format!("job-ancestry-{case}");
+            let audit = persisted_writer(
+                &temp.path().join(format!("audit-{case}")),
+                &job_id,
+                "claude:test",
+            );
+            let error = execute_job_with_resume(
+                &job,
+                json!({
+                    "task_ids": ["ORB-1"],
+                    "workspace_path": repo,
+                    "base_branch": "agent-main",
+                    "inspection_revision": revision,
+                    "source_revision": revision,
+                    "partition_index": 0,
+                }),
+                &job_id,
+                audit.clone(),
+                &host,
+                None,
+            )
+            .expect_err("transient ancestry failure fails after exhausting retries");
+            match &error {
+                DispatchError::CliInvocationFailed(message) => {
+                    if error.is_non_retryable() {
+                        failures.push(format!(
+                            "{case}: transient ancestry failure must stay retryable: {error}"
+                        ));
+                    }
+                    if !message.contains("git log -s --pretty=format:") {
+                        failures.push(format!("{case}: missing git log context: {message}"));
+                    }
+                    if message.contains("missing history") {
+                        failures.push(format!(
+                            "{case}: transient ancestry failure must not read as missing history: {message}"
+                        ));
+                    }
+                }
+                other => failures.push(format!(
+                    "{case}: expected retryable CliInvocationFailed, got {other}"
+                )),
+            }
+            let log_calls = fs::read_to_string(&log_calls_path)
+                .unwrap_or_default()
+                .len();
+            if log_calls != max_attempts as usize {
+                failures.push(format!(
+                    "{case}: expected git log probe on every attempt ({max_attempts}), got {log_calls}"
+                ));
+            }
+            if calls.exists() {
+                failures.push(format!(
+                    "{case}: provider must not launch when ancestry probe fails"
+                ));
+            }
+            let events = audit.events_snapshot().expect("audit events");
+            let starts = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        &event.kind,
+                        V2AuditEventKind::ActivityStarted { activity_name, .. }
+                            if activity_name == "pilot"
+                    )
+                })
+                .count();
+            if starts != max_attempts as usize {
+                failures.push(format!(
+                    "{case}: expected {max_attempts} pilot attempts, got {starts}"
+                ));
+            }
+            let retries = events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        &event.kind,
+                        V2AuditEventKind::StepRetry { step_id, .. }
+                            if step_id == "pilot"
+                    )
+                })
+                .count();
+            if retries != (max_attempts - 1) as usize {
+                failures.push(format!(
+                    "{case}: expected {} step retries, got {retries}",
+                    max_attempts - 1
+                ));
+            }
+            match events.iter().rev().find_map(|event| match &event.kind {
+                V2AuditEventKind::StepFinished {
+                    step_id,
+                    error_message,
+                    ..
+                } if step_id == "pilot" => error_message.as_deref(),
+                _ => None,
+            }) {
+                Some(finished) if finished.contains("missing history") => failures.push(format!(
+                    "{case}: transient ancestry failure must not read as missing history: {finished}"
+                )),
+                Some(_) => {}
+                None => failures.push(format!("{case}: missing pilot StepFinished error message")),
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "transient ancestry failure(s):\n{}",
+            failures.join("\n")
+        );
+        return;
+    }
+    run_child_with_stub_git(TRANSIENT_ANCESTRY_CHILD);
 }
 
 #[test]
@@ -586,11 +797,21 @@ fn run_child_with_stub_git(test: &str) {
     let clocked = quote_posix_arg(&stub_dir.path().join("clocked-fetch").display().to_string());
     let ready = quote_posix_arg(&stub_dir.path().join("fetch-ready").display().to_string());
     let release = quote_posix_arg(&stub_dir.path().join("fetch-release").display().to_string());
+    let log_stderr = quote_posix_arg(
+        &stub_dir
+            .path()
+            .join(LOG_STDERR_MARKER)
+            .display()
+            .to_string(),
+    );
+    let log_code = quote_posix_arg(&stub_dir.path().join(LOG_CODE_MARKER).display().to_string());
+    let log_kill = quote_posix_arg(&stub_dir.path().join(LOG_KILL_MARKER).display().to_string());
+    let log_calls = quote_posix_arg(&stub_dir.path().join(LOG_CALLS_MARKER).display().to_string());
     let git_path = quote_posix_arg(&real_git_path().display().to_string());
     write_executable(
         &stub_dir.path().join("git"),
         &format!(
-            "#!/bin/sh\ncase \" $* \" in\n  *\" fetch \"*) if [ -e {clocked} ]; then : > {ready}; read go < {release}; else sleep \"$(cat {delay})\"; fi ;;\n  *\" --verify \"*) [ -e {kill} ] && kill -9 $$ ;;\nesac\nexec {git_path} \"$@\"\n"
+            "#!/bin/sh\ncase \" $* \" in\n  *\" fetch \"*) if [ -e {clocked} ]; then : > {ready}; read go < {release}; else sleep \"$(cat {delay})\"; fi ;;\n  *\" --verify \"*) [ -e {kill} ] && kill -9 $$ ;;\n  *\" log -s --pretty=format: \"*) if [ -e {log_stderr} ]; then printf x >> {log_calls}; cat {log_stderr} >&2; [ -e {log_kill} ] && kill -9 $$; exit \"$(cat {log_code})\"; fi ;;\nesac\nexec {git_path} \"$@\"\n"
         ),
     );
     let mut paths = vec![stub_dir.path().to_path_buf()];
