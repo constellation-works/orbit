@@ -1008,12 +1008,20 @@ fn a_retired_consensus_request_is_offered_by_no_queue() {
         "{:?}",
         digest.expiring
     );
-    let attention = orbit_core::adapter::tool_execution::run_tool(
+    let attention = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
         &fx.runtime,
         "orbit.attention",
         json!({}),
+        None,
+        None,
+        orbit_core::adapter::command::ToolEntryPoint::Mcp,
+        orbit_types::tool::ToolSessionContext {
+            effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
+            ..Default::default()
+        },
     )
-    .unwrap();
+    .unwrap()
+    .value;
     assert!(
         !attention.to_string().contains(&request.id),
         "{attention}"

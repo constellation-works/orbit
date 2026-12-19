@@ -336,7 +336,7 @@ fn a_new_checkpoint_refuses_consensus_decisions_and_a_stored_one_still_reads() {
             json!({"id": mandate, "comment": record.to_string()})
         };
         let error = call(&fx.runtime, tool, input, McpCapability::Agent).unwrap_err();
-        assert!(error.contains("consensus_decisions"), "{tool}: {error}");
+        assert!(error.contains("records no consensus decisions"), "{tool}: {error}");
         assert_eq!(
             task::get_task_comments(fx.runtime.stored(), &mandate)
                 .unwrap()
