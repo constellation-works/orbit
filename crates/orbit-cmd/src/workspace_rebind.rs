@@ -1,9 +1,7 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_LOCAL_TIMEOUT, decode_worktree_porcelain, run_git, run_git_bytes_within,
-};
+use orbit_common::fs::git::{list_worktrees, run_git};
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_core::app::workspace::workspace_live_run_ids;
@@ -337,18 +335,10 @@ fn reject_managed_worktrees(
     target: &Path,
     old: &WorkspaceCheckout,
 ) -> Result<(), OrbitError> {
-    let listing = run_git_bytes_within(
-        env,
-        target,
-        &["worktree", "list", "--porcelain", "-z"],
-        GIT_LOCAL_TIMEOUT,
-    )?;
-    if !listing.status.success() {
-        return Err(refused(
-            "cannot inspect Git worktrees; resolve the Git error before rebinding",
-        ));
-    }
-    let records = decode_worktree_porcelain(&listing.stdout).map_err(|_| {
+    // `list_worktrees` prefers `--porcelain -z` and falls back to the
+    // line-delimited listing on Git without `-z` (< 2.36), refusing
+    // ambiguous legacy output. Any failure keeps the same refusal.
+    let records = list_worktrees(env, target).map_err(|_| {
         refused("cannot inspect Git worktrees; resolve the Git error before rebinding")
     })?;
     let old_managed = old.orbit_dir.join("state/worktrees");
