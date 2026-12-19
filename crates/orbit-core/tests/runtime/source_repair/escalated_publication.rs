@@ -604,8 +604,9 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     );
 }
 
-/// While a run is still live, `blocked_next_step` never points at a failing
-/// plain backlog move and instead names `orbit run cancel`.
+/// While a run is still live, `requeue` refuses because the run has not
+/// stopped yet and `blocked_next_step` never points at a failing plain backlog
+/// move and instead names `orbit run cancel`.
 fn live_run_refusal_and_next_step_name_cancel() {
     let (mut f, _, _) = escalated_completion_fixture();
     f.source.state = JobRunState::Running;
@@ -613,7 +614,21 @@ fn live_run_refusal_and_next_step_name_cancel() {
     published_owner::save_run(&f, &f.source);
 
     let error = refused(&f, false, "live run");
-    assert!(!error.is_empty());
+    assert!(
+        error.contains(&format!(
+            "cannot be requeued yet: its run {} is still running, so a failure handoff may still publish a candidate",
+            f.source.run_id
+        )),
+        "the requeue refusal says the live run may still publish: {error}"
+    );
+    assert!(
+        error.contains("Nothing was changed; requeue it once the run has stopped"),
+        "the requeue refusal says nothing changed: {error}"
+    );
+    assert!(
+        !error.contains("requeue again when they pass"),
+        "the refusal does not tell the operator to requeue a live run: {error}"
+    );
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");

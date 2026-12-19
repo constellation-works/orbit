@@ -279,8 +279,7 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
 
 /// Completion retries inherit the publisher's checkpoints without running
 /// worktree setup again. Admission would still see the original publisher.
-#[test]
-fn completion_retry_cannot_requeue_under_a_different_publication_owner() {
+pub(super) fn completion_retry_cannot_requeue_under_a_different_publication_owner() {
     let mut f = Fixture::new();
     publication(&mut f);
     f.source.state = JobRunState::Failed;

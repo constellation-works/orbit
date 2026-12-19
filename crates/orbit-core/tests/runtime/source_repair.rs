@@ -157,7 +157,7 @@ use crew_redraw::{
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 };
 use discarded_successors::{
-    discard_across_successors_keeps_every_refusal, discard_survives_unpublished_held_successors,
+    discard_across_successors_keeps_every_refusal, discard_survives_unpublished_stopped_successors,
     unbound_published_candidate_resume_holds_the_run,
 };
 use failed_successors::{
@@ -184,6 +184,7 @@ use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_own
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
+    completion_retry_cannot_requeue_under_a_different_publication_owner,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
@@ -1069,6 +1070,7 @@ crate::scenario_table!(
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
+    completion_retry_cannot_requeue_under_a_different_publication_owner,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 );
 
@@ -1106,7 +1108,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     cancelled_source_repair_scenarios_07,
     legacy_publication_behind_a_stopped_successor_cannot_start_fresh,
-    discard_survives_unpublished_held_successors,
+    discard_survives_unpublished_stopped_successors,
 );
 
 crate::scenario_table!(

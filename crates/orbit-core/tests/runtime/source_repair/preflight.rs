@@ -85,18 +85,15 @@ fn unset_crew_source_refuses_before_any_admission_effect() {
         error.contains("crew `fixture`") && error.contains(CREW_SOURCE),
         "{error}"
     );
-    assert!(
-        !error.contains("fixture-secret-never-print"),
-        "names only: {error}"
-    );
     assert_eq!(
         snapshot(&f),
         before,
         "a crew that cannot start must not reserve, charge, readmit, link, submit or change source"
     );
-    // The same request is admitted once its source is held.
+    // The same request is admitted once its source is held, without recording the value.
+    let secret = "fixture-secret-never-print";
     f.runtime
-        .apply_child_env_defaults(&[(CREW_SOURCE.into(), "fixture-secret-never-print".into())]);
+        .apply_child_env_defaults(&[(CREW_SOURCE.into(), secret.into())]);
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -104,6 +101,27 @@ fn unset_crew_source_refuses_before_any_admission_effect() {
     )
     .unwrap();
     assert_eq!(admitted["completion"], "review", "{admitted}");
+    assert!(
+        !admitted.to_string().contains(secret),
+        "admitted response must not expose crew env value"
+    );
+    let after = serde_json::to_string(&snapshot(&f)).unwrap();
+    assert!(
+        !after.contains(secret),
+        "task, history, run records and source state must not expose crew env value"
+    );
+    let admitted_state = serde_json::to_string(
+        &orbit_core::app::run::read_run_state(
+            f.runtime.stored(),
+            admitted["run_id"].as_str().unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !admitted_state.contains(secret),
+        "admitted run state must not expose crew env value"
+    );
 }
 
 fn mixed_crew_pool_refuses_before_any_admission_effect() {

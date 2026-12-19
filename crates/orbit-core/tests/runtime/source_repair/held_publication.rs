@@ -618,7 +618,7 @@ fn unrelated_source_repair_refusal_does_not_name_the_requeue_route() {
     let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
     assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
 
-    // A source that is not a delivery run of this task.
+    // An unbound, still-live delivery run of this task.
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.task.resume_delivery",
@@ -742,7 +742,7 @@ fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::p
 
     let repair_yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr_pipeline\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - {id: worktree, target: 'activity:worktree_setup', default_input: {task_ids: '{{ input.task_ids }}', base: '{{ input.base_branch }}', base_sync: '{{ input.base_sync }}'}}\n    - {id: resume_candidate, target: 'activity:candidate_resume', default_input: {job_run_id: '{{ steps.worktree.output.job_run_id }}', task_ids: '{{ input.task_ids }}', workspace_path: '{{ steps.worktree.output.workspace_path }}', base_sha: '{{ steps.worktree.output.base_sha }}', prior_job_run_id: '{{ steps.worktree.output.prior_job_run_id }}'}}\n    - id: implement_bundle\n      when: \"{{ steps.resume_candidate.output.implement }} == true\"\n      loop:\n        items: \"{{ input.task_ids }}\"\n        max_iterations: 1\n        steps:\n          - id: implement_one\n            target: activity:agent_implement\n            default_input:\n              task_id: \"{{ item }}\"\n              workspace_path: \"{{ steps.worktree.output.workspace_path }}\"\n              repo_root: \"{{ steps.worktree.output.workspace_path }}\"\n              base_sha: \"{{ steps.worktree.output.base_sha }}\"\n              resume_candidate: \"{{ steps.resume_candidate.output.repair }}\"\n";
     std::fs::write(jobs_dir.join("task_pr_pipeline.yaml"), repair_yaml).unwrap();
-    // Reinstall the worker launcher to avoid a bare exit-0 stub; we run the worker in-process.
+    // Stub out the spawned worker launcher with exit 0; the test runs the worker in-process.
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
 }
 
@@ -800,6 +800,7 @@ fn assert_captured_prompt_carries_diagnosis(
 
 fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     use orbit_core::app::task::TaskUpdateParams;
+    use orbit_engine::ReviewGate;
     use orbit_types::workflow::{PR_AUTO_FIX_BUDGET, source_repair_reservations};
 
     let mut f = held_completion_fixture();
@@ -864,16 +865,16 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     assert_eq!(reservations[0].attempt, 1);
     assert_eq!(reservations[0].binding.pull_request, "17");
 
-    // Verify PR budget decreased by 1 (and adding 2 auto-fix attempts exhausts it).
+    // Verify PR budget decreased by 1 by persisting the remaining auto-fix
+    // attempts and driving the next admission through `admit_pr_auto_fix`.
     assert_eq!(
         orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
             .unwrap()
             .len(),
         runs_before + 1
     );
-    let mut exhausted_history = history.clone();
-    for i in 0..(PR_AUTO_FIX_BUDGET - 1) {
-        exhausted_history.push(orbit_types::task::TaskHistoryEntry {
+    let prior_attempts: Vec<_> = (0..(PR_AUTO_FIX_BUDGET - 1))
+        .map(|i| orbit_types::task::TaskHistoryEntry {
             actor: None,
             at: Utc::now(),
             by: "system".into(),
@@ -897,31 +898,36 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
             decision: None,
             surface: None,
             caller: None,
-        });
-    }
-    let remaining_budget = PR_AUTO_FIX_BUDGET.saturating_sub(
-        source_repair_reservations(&exhausted_history)
-            .unwrap()
-            .len() as u32,
-    );
-    let decision = orbit_types::workflow::decide_pr_auto_fix(
-        &orbit_types::workflow::pr_auto_fix_attempts(&exhausted_history, "17"),
-        &orbit_types::workflow::PrAutoFixClaim {
-            pr_number: "17",
-            head_sha: &f.head,
+        })
+        .collect();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: prior_attempts,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let admission = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .admit_pr_auto_fix(&orbit_engine::PrAutoFixRequest {
+            run_id: repair_run_id.into(),
+            task_ids: vec![f.task.clone()],
+            pr_number: "17".into(),
+            head_sha: f.head.clone(),
             blocker: orbit_types::workflow::PrAutoFixBlocker::FailedChecks,
-            run_id: "next-run",
-        },
-        remaining_budget,
-        "fixture",
-        "fixture",
-    );
+            allowed_crews: Value::Null,
+        })
+        .unwrap();
     assert!(
         matches!(
-            decision,
-            orbit_types::workflow::PrAutoFixDecision::Exhausted(_)
+            admission,
+            orbit_engine::PrAutoFixAdmission::Decided {
+                decision: orbit_types::workflow::PrAutoFixDecision::Exhausted(_),
+                source_repairs: 1,
+            }
         ),
-        "expected PR budget to reflect the spent source repair: {decision:?}"
+        "expected PR auto-fix admission to be exhausted after the spent source repair: {admission:?}"
     );
 
     execute_pending_repair_worker(&f, repair_run_id);

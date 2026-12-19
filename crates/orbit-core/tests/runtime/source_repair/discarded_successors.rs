@@ -2,7 +2,7 @@
 //! stopped without publishing.
 //!
 //! A publisher's candidate is discarded through the operator route, the next
-//! attempt implements fresh because of it and stops held without a PR, and
+//! attempt implements fresh because of it and stops without a PR, and
 //! the attempt after that must still implement fresh without another discard,
 //! reusing neither the discarded head nor its PR. Every link of that chain is
 //! proven from host checkpoints; anything else keeps the legacy-publication
@@ -87,9 +87,9 @@ fn adopt(f: &Fixture, run: &JobRun, setup: &Value) -> Result<Value, String> {
     .map_err(|error| error.to_string())
 }
 
-/// Checkpoint the attempt's adoption and stop it held, before any commit or
-/// publication, as `crew_ownership_mismatch` stopped the incident's attempt.
-fn hold(f: &Fixture, run: &mut JobRun, resumed: Value) {
+/// Checkpoint the attempt's adoption and stop it failed, before any commit or
+/// publication.
+fn stop(f: &Fixture, run: &mut JobRun, resumed: Value) {
     checkpoint(f, &run.run_id, ADOPTION_STEP, "resume_candidate", resumed);
     run.state = JobRunState::Failed;
     run.pid = None;
@@ -112,10 +112,10 @@ fn clean(setup: &Value) -> String {
     )
 }
 
-/// F2026-11-023: discard, a fresh held attempt, then an attempt that must
-/// still implement fresh, and another after a restart and a second held
+/// F2026-11-023: discard, a fresh stopped attempt, then an attempt that must
+/// still implement fresh, and another after a restart and a second stopped
 /// attempt.
-pub(super) fn discard_survives_unpublished_held_successors() {
+pub(super) fn discard_survives_unpublished_stopped_successors() {
     let f = Fixture::new();
     keep_publisher_candidate(&f);
     let refs = task::get_task(f.runtime.stored(), &f.task)
@@ -127,19 +127,20 @@ pub(super) fn discard_survives_unpublished_held_successors() {
     .unwrap();
     discard(&f);
 
-    let (mut held, setup, resumed) = attempt(&f);
+    let (mut stopped, setup, resumed) = attempt(&f);
     assert_eq!(setup["prior_job_run_id"], f.source.run_id);
     let resumed = resumed.unwrap();
     assert_fresh(&resumed, "first successor");
     assert_eq!(resumed["reason_code"], "candidate_discarded");
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     assert_eq!(resumed["source_sha"], f.head);
-    hold(&f, &mut held, resumed);
+    stop(&f, &mut stopped, resumed);
 
     let (mut following, setup, resumed) = attempt(&f);
-    assert_eq!(setup["prior_job_run_id"], held.run_id);
-    let resumed = resumed
-        .unwrap_or_else(|error| panic!("the discard still governs after a held attempt: {error}"));
+    assert_eq!(setup["prior_job_run_id"], stopped.run_id);
+    let resumed = resumed.unwrap_or_else(|error| {
+        panic!("the discard still governs after a stopped attempt: {error}")
+    });
     assert_fresh(&resumed, "following attempt");
     assert_eq!(
         clean(&setup),
@@ -149,13 +150,13 @@ pub(super) fn discard_survives_unpublished_held_successors() {
     // A restart replays the adoption step on the same run.
     let replayed = adopt(&f, &following, &setup).unwrap();
     assert_eq!(replayed, resumed, "a restarted adoption decides the same");
-    hold(&f, &mut following, resumed);
+    stop(&f, &mut following, resumed);
 
     let (_, setup, resumed) = attempt(&f);
     assert_eq!(setup["prior_job_run_id"], following.run_id);
     assert_fresh(
-        &resumed.unwrap_or_else(|error| panic!("second held attempt: {error}")),
-        "after two held attempts",
+        &resumed.unwrap_or_else(|error| panic!("second stopped attempt: {error}")),
+        "after two stopped attempts",
     );
 
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
@@ -216,7 +217,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             }
             (_, resumed) => resumed.unwrap_or_else(|error| panic!("{case}: {error}")),
         };
-        hold(&f, &mut held, resumed.clone());
+        stop(&f, &mut held, resumed.clone());
         let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &held.run_id)
             .unwrap()
             .unwrap();
@@ -364,7 +365,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     discard(&f);
     let (mut held, _setup, resumed) = attempt(&f);
     let resumed = resumed.expect("the discarded publication implements fresh once");
-    hold(&f, &mut held, resumed);
+    stop(&f, &mut held, resumed);
     let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &held.run_id)
         .unwrap()
         .unwrap();
