@@ -331,3 +331,76 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
     // The step is recorded: reopening applies nothing further.
     drop(Store::open(&path).unwrap());
 }
+
+/// A reservation row written before v61 added the lease columns reads back as
+/// an exclusive task reservation after the upgrade: the v61 `kind` default
+/// makes it a task reservation, and the public conflict check names it as the
+/// holder of its file. The schema and listing checks do not seed such a row.
+#[test]
+fn pre_lease_reservation_row_holds_its_file_after_upgrade() {
+    use orbit_store::contract::{TaskLockConflict, TaskLockHolder, TaskReservationCheckParams};
+    if !migration_freeze_isolated("pre_lease_reservation_row_holds_its_file_after_upgrade") {
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    let path = root.join("pre-lease.sqlite");
+    drop(Store::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    // Rewind to the shape before v61 and drop every reservation column that
+    // v61, v66 and v67 added, so the reopen replays v61 through v115 over a
+    // legacy row.
+    rewind(&conn, 61);
+    conn.execute_batch(
+        "DROP INDEX idx_task_reservations_kind_release;
+         ALTER TABLE task_reservations DROP COLUMN kind;
+         ALTER TABLE task_reservations DROP COLUMN mode;
+         ALTER TABLE task_reservations DROP COLUMN principal;
+         ALTER TABLE task_reservations DROP COLUMN principal_class;
+         ALTER TABLE task_reservations DROP COLUMN machine_id;
+         ALTER TABLE task_reservations DROP COLUMN priority;
+         ALTER TABLE task_reservations DROP COLUMN tags_json;
+         ALTER TABLE task_reservations DROP COLUMN base_branch;
+         ALTER TABLE task_reservations DROP COLUMN bound_branch;
+         ALTER TABLE task_reservations DROP COLUMN heartbeat_at;
+         ALTER TABLE task_reservations DROP COLUMN token_id;
+         ALTER TABLE task_reservations DROP COLUMN queued_files_json;
+         ALTER TABLE task_reservations DROP COLUMN queued_at;
+         ALTER TABLE task_reservations DROP COLUMN queue_kind;
+         INSERT INTO task_reservations(
+             reservation_id, workspace_orbit_dir, workspace_id, task_ids_json, files_json,
+             actor, created_at, expires_at, scope
+         ) VALUES ('reservation-legacy', 'fixture', NULL, '[\"T-1\"]', '[\"file:shared.txt\"]',
+                   'operator', '2026-01-01T00:00:01Z', '2099-01-01T00:00:00Z', 'files');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = reservation_repository(&root, Store::open(&path).unwrap());
+    let active = store
+        .inspect_active_task_reservations("fixture", None)
+        .unwrap();
+    assert_eq!(
+        active
+            .iter()
+            .map(|row| row.reservation_id.as_str())
+            .collect::<Vec<_>>(),
+        ["reservation-legacy"],
+        "a pre-lease row reads back as an active task reservation"
+    );
+    let check = store
+        .check_task_reservation_conflicts(TaskReservationCheckParams {
+            workspace_orbit_dir: "fixture".into(),
+            workspace_id: None,
+            requested_files: vec!["file:shared.txt".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        check.conflicts,
+        [TaskLockConflict {
+            file: "file:shared.txt".into(),
+            held_by: TaskLockHolder::Reservation,
+            held_by_id: "reservation-legacy".into(),
+        }],
+        "a pre-lease reservation stays an exclusive holder of its file"
+    );
+}
