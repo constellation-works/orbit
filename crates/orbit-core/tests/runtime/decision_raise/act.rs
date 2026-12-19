@@ -367,9 +367,12 @@ fn retired_consensus_fields_are_refused_before_any_write() {
     .to_string();
     assert!(refused.contains("unknown field 'consensus'"), "{refused}");
     assert!(refused.contains("orbit.decision"), "{refused}");
-    let listed =
-        orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.friction.list", json!({}))
-            .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.friction.list",
+        json!({}),
+    )
+    .unwrap();
     assert!(!listed.to_string().contains(body), "{listed}");
 }
 
