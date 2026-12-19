@@ -31,7 +31,7 @@ the new head with the same `.orbit` tree and parent-relative patch.
 - **Proof fails** (a commit dropped, squashed away, or its debt no longer
   identifiable): the consumer **stalls**. Evaluation suspends, one friction lists
   the unmapped obligations, and the tick prints one `stalled: history_diverged`
-  line instead of an error every 60 seconds. Only an operator resumes it.
+  line instead of an error on every tick. Only an operator resumes it.
 
 Frictions are deduped per rewrite, so repeated ticks and the sibling consumer
 on the same branch share one record.

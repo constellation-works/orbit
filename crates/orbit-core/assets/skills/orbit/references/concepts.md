@@ -115,7 +115,8 @@ schedules only cron routines whose job is `worktree_gc_pipeline` or
 `store_gc_pipeline`.
 
 **Sweep** — the stateless tick. `orbit clock tick` evaluates due routines and
-auto-tasks on this host. An OS clock unit invokes `orbit clock tick` every minute.
+auto-tasks on this host. An OS clock unit invokes `orbit clock tick` at the
+configured host cadence, one minute by default.
 
 **Auto-task** — a definition (`.orbit/auto_tasks/*.yaml`) that *mints a task* on
 its own schedule. The host clock tick evaluates due definitions directly, so
