@@ -265,6 +265,11 @@ until a human grants rights on that assignment. You can still narrow or widen
 a keeper-opened shift the same way as any other mandate. See
 [Where authority starts](/reference/resident-authority/#where-authority-starts).
 
+`config` and `auto_task` in `resident.default_rights` still parse but grant
+nothing. A resident raises a config change, an auto-task definition or store
+GC as an act instead; see
+[Raise a config, auto-task or store GC act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act).
+
 ## Who may call control
 
 `control` needs a capability on the calling session: `agent`, `operator` or

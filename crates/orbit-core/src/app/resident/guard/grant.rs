@@ -215,7 +215,12 @@ fn check_resident_cycle_grant_for(
                 ),
             ));
         }
-        ResidentCallClass::ActRoute => return Err(act_route_refusal(format!("`{tool}`"))),
+        ResidentCallClass::ActRoute => {
+            return Err(act_route_refusal(
+                format!("`{tool}`"),
+                "the act council or the operator",
+            ));
+        }
         ResidentCallClass::Gated(right) => {
             refuse_act_routed_job(tool, input)?;
             require_right(&grant, tool, right)?;
@@ -276,20 +281,23 @@ pub(super) fn refuse_act_routed_job(tool: &str, input: &Value) -> Result<(), Orb
     if tool == "orbit.pipeline.invoke"
         && input.get("job_name").and_then(Value::as_str).map(str::trim) == Some(STORE_GC_JOB)
     {
-        return Err(act_route_refusal(format!("`{tool}` of `{STORE_GC_JOB}`")));
+        return Err(act_route_refusal(
+            format!("`{tool}` of `{STORE_GC_JOB}`"),
+            "the operator",
+        ));
     }
     Ok(())
 }
 
 /// Why a cycle may not make `what` itself: it raises the call as an `orbit`
-/// act, which the act council or the operator approves and Orbit then runs.
-fn act_route_refusal(what: String) -> OrbitError {
+/// act, which `approver` approves and Orbit then runs.
+fn act_route_refusal(what: String, approver: &str) -> OrbitError {
     refused(
         RESIDENT_ACT_ROUTE,
         format!(
             "a resident cycle does not call {what}; raise it as an `orbit` act: call \
              `orbit.decision` action `raise` with the call in the recommended option's `acts`, \
-             and the act council or the operator approves it"
+             and {approver} approves it"
         ),
     )
 }

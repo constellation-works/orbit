@@ -231,8 +231,10 @@ itself. A direct `orbit.config.set`, `orbit.auto_task` action `add` or
     `input: {}`.
 - Omit `task_id` and Orbit files a holder task. Record the request ID in the
   checkpoint and wait. Under `[acts] machine_approval = "on"` the act council
-  releases it at the `acts.orbit` threshold; under `shadow` or `off` the
-  operator approves it. Orbit runs the approved call, so never repeat it.
+  releases a config change or an auto-task definition at the `acts.orbit`
+  threshold; under `shadow` or `off` the operator approves it. Store GC always
+  runs on the operator's approval. Orbit runs the approved call, so never
+  repeat it.
 - The operator keeps config keys under `acts.*`, `resident.*` and credentials,
   and any act carrying `granted_tools` or `expected_enabled`.
 
