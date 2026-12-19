@@ -79,8 +79,8 @@ pub(super) fn held_on_forge_observation(run: &JobRun) -> bool {
     run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && run.state == JobRunState::Held
         && source_owner_is_gone(run)
-        && run.steps.last().and_then(|step| step.error_code.as_deref())
-            == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code())
+        && crate::app::run::held_refusal(run)
+            == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable)
 }
 
 /// A publication the next run may adopt: a stopped failed, cancelled, or
