@@ -1,6 +1,6 @@
 //! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown.
 //!
-//! Imports `api`, `assets`, `browser_launch`, `connect`, `health`, `heap`, `lease`,
+//! Imports `api`, `assets`, `browser_launch`, `connect`, `health`, `heap`,
 //! `press_binding`, `shutdown`, `state`, and composition/core crates.
 
 use axum::Router;
@@ -24,8 +24,6 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 
-#[cfg(unix)]
-use crate::lease_intake;
 use crate::{api, assets, browser_launch, health, heap, permalink, press_binding, state};
 
 // Compatibility shims for names serve still calls. Retirement: import `connect`
@@ -44,11 +42,6 @@ pub(crate) use crate::shutdown::shutdown_signal;
 /// cooperate, so the process still exits on its own instead of relying on
 /// systemd's SIGKILL.
 const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(10);
-
-/// The former `lease.intake.peer_user` default (unset), fixed when the key
-/// was removed [ORB-22808]: the OS user Orbit Web's lease intake socket
-/// accepts. With none, Orbit Web serves no intake socket.
-const LEASE_INTAKE_PEER_USER: Option<&str> = None;
 
 /// How often the dashboard checks for a replacement or a pending switch.
 const LIFECYCLE_INTERVAL: Duration = Duration::from_secs(5);
@@ -315,9 +308,6 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     } else {
         None
     };
-    // Before the TCP bind, so a refused intake peer user stops startup.
-    let mut lease_intake = bind_lease_intake(state.global_root())?;
-    let intake_state = state.clone();
 
     let addr = SocketAddr::new(args.host, args.port);
     // A dashboard that took over from a replaced image already has its tab.
@@ -337,7 +327,6 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         .build()
         .map_err(|e| OrbitError::Execution(format!("tokio runtime: {e}")))?;
 
-    let intake_socket = lease_intake.as_mut();
     let serve_result = tokio_runtime.block_on(async move {
         // On Unix, register before binding or announcing readiness. Axum spawns
         // its shutdown future separately: a health request can otherwise finish
@@ -360,27 +349,6 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         if !no_open {
             browser_launch::open_with_ticket(press_dir.as_deref(), &url);
         }
-
-        #[cfg(unix)]
-        let intake_task = match intake_socket {
-            Some(socket) => {
-                let accept = socket.serve(intake_state, lease_intake::IntakeLimits::default())?;
-                #[allow(
-                    clippy::print_stdout,
-                    reason = "the operator reads the lease intake socket path from stdout when the server binds it"
-                )]
-                {
-                    println!(
-                        "Lease intake socket listening on {}",
-                        socket.path().display()
-                    );
-                }
-                Some(tokio::spawn(accept))
-            }
-            None => None,
-        };
-        #[cfg(not(unix))]
-        let _ = (intake_socket, intake_state);
 
         // Shared with `drain_with_grace_period` below: the grace-period timer
         // must not start until shutdown is actually requested, so the signal
@@ -417,7 +385,9 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         };
         let app = heap::trim_after_requests(app);
         #[cfg(unix)]
-        let private_app = app.clone().layer(axum::Extension(api::AuthenticatedForward));
+        let private_app = app
+            .clone()
+            .layer(axum::Extension(api::AuthenticatedForward));
         #[cfg(unix)]
         let private = async move {
             let Some((listener, _directory)) = write_socket else {
@@ -437,15 +407,8 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         #[cfg(unix)]
         let drain = async { tokio::try_join!(drain, private).map(|_| ()) };
 
-        let drained = drain_with_grace_period(drain, shutdown_notify, SHUTDOWN_GRACE_PERIOD).await;
-        #[cfg(unix)]
-        if let Some(task) = intake_task {
-            task.abort();
-        }
-        drained
+        drain_with_grace_period(drain, shutdown_notify, SHUTDOWN_GRACE_PERIOD).await
     });
-    // Removes the socket file before a handover exec binds it again.
-    drop(lease_intake);
     // Both exits below — returning, and the handover exec, which keeps this
     // process's children running unreaped under the new image — need every
     // host tunnel child stopped first. Requests have drained, so none is in use.
@@ -464,30 +427,6 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         ));
     }
     Ok(())
-}
-
-/// Bind the lease intake socket when there is an intake peer user; `None`
-/// when there is none.
-#[cfg(unix)]
-fn bind_lease_intake(
-    global_root: &Path,
-) -> Result<Option<lease_intake::LeaseIntakeSocket>, OrbitError> {
-    let Some(peer_user) = LEASE_INTAKE_PEER_USER else {
-        return Ok(None);
-    };
-    lease_intake::LeaseIntakeSocket::bind(global_root, peer_user).map(Some)
-}
-
-#[cfg(not(unix))]
-fn bind_lease_intake(_global_root: &Path) -> Result<Option<()>, OrbitError> {
-    match LEASE_INTAKE_PEER_USER {
-        Some(_) => Err(OrbitError::InvalidInput(
-            "a lease intake peer user needs a Unix host: the lease intake socket checks its \
-             peer's user through the kernel"
-                .to_string(),
-        )),
-        None => Ok(None),
-    }
 }
 
 /// Stop the runtime without waiting for in-flight blocking tasks to finish.

@@ -2,7 +2,7 @@
 title: Process Inventory — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-07
+updated_date: 2026-12-18
 last_validated: 2026-12-07
 status: Draft
 stage: building
@@ -49,7 +49,7 @@ Orbit knows its live processes for one purpose and its listeners for none.
 - **Runs are recorded.** `job_runs` stores `pid` and `pid_start_time`, and `orbit
   doctor` reports orphaned runs (`job-runs`).
 - **Listeners have no durable inventory.** Orbit opens listeners on at least six
-  paths, and keeps a seventh, lease intake, disabled (the table in
+  paths (the table in
   [2_design.md §1](./2_design.md#1-what-exists-today)). A process
   knows its own, and the dashboard serves two of its own through the host API. Nothing
   lists them all. The dashboard's loopback listener is unauthenticated by design, so

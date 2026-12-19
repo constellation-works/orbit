@@ -5,9 +5,8 @@ metadata:
 spec:
   type: deterministic
   description: >
-    Check whether a bundle's context files conflict with in-flight task locks,
-    active task reservation records or hard path leases without claiming any
-    files.
+    Check whether a bundle's context files conflict with in-flight task locks
+    or active task reservation records without claiming any files.
   input_schema_json:
     type: object
     required: [task_ids]

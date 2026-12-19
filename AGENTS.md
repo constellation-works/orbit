@@ -36,7 +36,7 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 ## Code
 
 - Layering, scoping: [`ARCHITECTURE.md`](ARCHITECTURE.md). Reusable patterns: [`docs/design-patterns/`](docs/design-patterns/).
-- `[workspace.lints]` warns on `unwrap`/`expect`. Propagate `OrbitError` across crates. Use `tracing`. No `print!` or locks across `.await`. `missing_docs` warns in `orbit-auth`, `orbit-cli` (binary), `orbit-clock`, `orbit-common`, `orbit-config`, `orbit-web` and `orbit-desktop`. Other library roots opt out.
+- `[workspace.lints]` warns on `unwrap`/`expect`. Propagate `OrbitError` across crates. Use `tracing`. No `print!` or locks across `.await`. `missing_docs` warns in `orbit-cli` (binary), `orbit-clock`, `orbit-common`, `orbit-config`, `orbit-web` and `orbit-desktop`. Other library roots opt out.
 - Default to `pub(crate)`, `.workspace = true` deps, bounded channels, typed `thiserror` variants.
 - Prefer the fewest moving parts: delete dead code and stale docs together; compatibility only for an external contract or persisted format.
 - Past ~800 lines, split a file with more than one responsibility along those; don't scatter closely related code.

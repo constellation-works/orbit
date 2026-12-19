@@ -154,7 +154,7 @@ impl TaskV2Store {
             bundle.envelope.context_creation_sealed_at = creation_sealed_at;
             self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
             pending.finish();
-            self.publish_task_index_and_lease_notices(&bundle.envelope, &fields.event_note)?;
+            self.publish_task_index(&bundle.envelope, &fields.event_note)?;
             Ok(AtomicTaskMutationOutcome::Applied)
         })
     }
@@ -219,10 +219,7 @@ impl TaskV2Store {
             }
             self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
             pending.finish();
-            self.publish_task_index_and_lease_notices(
-                &bundle.envelope,
-                "task tool names migration",
-            )?;
+            self.publish_task_index(&bundle.envelope, "task tool names migration")?;
             Ok(true)
         })
     }
@@ -303,10 +300,7 @@ impl TaskV2Store {
                 bundle.envelope.context_creation_sealed_at = sealed_at;
                 self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
                 pending.finish();
-                self.publish_task_index_and_lease_notices(
-                    &bundle.envelope,
-                    "task document update",
-                )?;
+                self.publish_task_index(&bundle.envelope, "task document update")?;
             } else {
                 pending.finish();
             }
@@ -538,7 +532,7 @@ impl TaskV2Store {
             bundle.envelope.updated_at = now;
             self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
             pending.finish();
-            self.publish_task_index_and_lease_notices(&bundle.envelope, "task history update")?;
+            self.publish_task_index(&bundle.envelope, "task history update")?;
         } else {
             pending.finish();
         }

@@ -13,7 +13,7 @@
 #             reference page, so those prefixes are not a docs-only run.
 #             scripts/*/test-* self-tests execute or digest RELEASING.md,
 #             docs/runbooks/RB-15-release.md,
-#             npm/README.md, docs/agents/records/qa/path-leases-listener-sudo.md and
+#             npm/README.md and
 #             docs/design/task-pilot/specs/instruction-core.md (read by
 #             scripts/pilot-fixtures/test-pilot-fixtures.py), and
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
@@ -84,14 +84,12 @@ docs_only() {
       crates/* | plugin/*) return 1 ;;
       # Executed by test-release-promotion.py (RELEASING.md and RB-15-release.md);
       # copied and digested by the test-qa-full-sweep.py self-test (check_npm_package.py RUNTIME_FILES).
-      # test-path-leases-listener-sudo.py executes the listener-sudo recipe.
       # ci-guardrails.sh also runs its self-tests for docs/standards/*,
       # AGENTS.md and CLAUDE.md (test_ci_gates_reject_modified_vendored_standards).
       # scripts/pilot-fixtures/test-pilot-fixtures.py reads the task-pilot
       # instruction-core spec.
       # These are not FILE_READERS entries.
       RELEASING.md | docs/runbooks/RB-15-release.md | npm/* | \
-        docs/agents/records/qa/path-leases-listener-sudo.md | \
         docs/design/task-pilot/specs/instruction-core.md | \
         docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
       *.md)

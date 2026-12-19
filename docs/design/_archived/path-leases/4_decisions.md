@@ -2,9 +2,9 @@
 title: Path Leases — Decisions
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-10-30
+updated_date: 2026-12-18
 last_validated: 2026-10-30
-status: Draft
+status: Deprecated
 feature: path-leases
 doc_role: decisions
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Path Leases — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
 Phase 1 decisions name their implementation tasks on the `Recorded` line. Later-phase
 proposals remain inside this Draft design and gain task references when filed.
@@ -188,7 +188,7 @@ is not a sufficient deployment.
   in a home the operator cannot write.
 - The deployment contract for "agents cannot mint tokens" is the prerequisite above. The
   disposable-guest recipe
-  [path-leases-listener-sudo.md](../../agents/records/qa/path-leases-listener-sudo.md) shows a warmed
+  `path-leases-listener-sudo.md` (a QA recipe removed with path leases) shows a warmed
   timestamp being reused and the unattended denial under `timestamp_timeout=0`.
 - Rejected alternatives: treating "sudo asks for a password" as the boundary; requiring the
   documented command to include `sudo -k`; scoping `timestamp_timeout=0` only to the listener

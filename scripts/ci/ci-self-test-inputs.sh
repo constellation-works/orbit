@@ -11,7 +11,6 @@ is_self_test_input() {
       .config/nextest.toml | \
       crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml | \
       install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
-      docs/agents/records/qa/path-leases-listener-sudo.md | \
       docs/standards/* | AGENTS.md | CLAUDE.md | \
       plugin/* | npm/* | .agents/* | .claude-plugin/* | scripts/pilot-fixtures/* | \
       crates/orbit-core/assets/activities/task_pilot.yaml | \

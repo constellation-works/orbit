@@ -223,7 +223,7 @@ impl TaskV2Store {
             b.envelope.context_creation_sealed_at = creation_sealed_at;
             self.bundle_store.rewrite_envelope(id, &b.envelope)?;
             pending.finish();
-            self.publish_task_index_and_lease_notices(&b.envelope, "desktop task mutation")?;
+            self.publish_task_index(&b.envelope, "desktop task mutation")?;
             Ok(AtomicTaskMutationOutcome::Applied)
         })
     }

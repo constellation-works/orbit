@@ -111,8 +111,7 @@ pub(in crate::app::codebase) struct LockDenial {
     /// The files the request conflicted on.
     pub(in crate::app::codebase) files: Vec<Anchor>,
     /// Each conflicting file and a holder of it: the task whose context lock
-    /// held it, each task the holding reservation named, or the hard lease
-    /// by its id.
+    /// held it, or each task the holding reservation named.
     pub(in crate::app::codebase) holders: Vec<(Anchor, String)>,
 }
 
@@ -160,21 +159,6 @@ pub(in crate::app::codebase) fn scan(
     let mut facts = Vec::with_capacity(tasks.len());
     let mut landed_scan =
         include_landed.then(|| crate::app::codebase::landed::Scanner::new(runtime.base()));
-    let notice_bases: std::collections::BTreeSet<_> = if include_landed {
-        runtime
-            .stored()
-            .stores()
-            .task_reservations()
-            .inspect_active_leases(
-                &runtime.base().paths().orbit_dir.to_string_lossy(),
-                Some(&runtime.base().workspace_id()?),
-            )?
-            .into_iter()
-            .filter_map(|lease| lease.base_branch)
-            .collect()
-    } else {
-        Default::default()
-    };
     for task in tasks {
         let id = task.id.to_string();
         let task_settlements = settlements.get(&id).map(Vec::as_slice).unwrap_or_default();
@@ -219,34 +203,6 @@ pub(in crate::app::codebase) fn scan(
                     paths: entry.facts.landed_paths.clone()?,
                 })
             });
-        if let (Some(landed), Some(scanner)) = (&landed, &landed_scan) {
-            for base in &notice_bases {
-                if scanner.base_contains(base, &landed.commit) {
-                    let landing = orbit_store::contract::LeaseLandedNoticeParams {
-                        workspace_id: runtime.base().workspace_id()?,
-                        workspace_orbit_dir: runtime
-                            .base()
-                            .paths()
-                            .orbit_dir
-                            .to_string_lossy()
-                            .into_owned(),
-                        commit: landed.commit.clone(),
-                        task_id: id.clone(),
-                        base_branch: base.clone(),
-                        landed_at: landed.at.to_rfc3339(),
-                        paths: landed
-                            .paths
-                            .iter()
-                            .map(|path| format!("file:{path}"))
-                            .collect(),
-                    };
-                    runtime
-                        .stored()
-                        .sqlite_store()?
-                        .write(|tx| tx.lease_notice().put_landed(&landing))?;
-                }
-            }
-        }
         let no_diff = is_no_diff_expected(&task.tags);
         let pilot = (landed.is_some() && !no_diff)
             .then(|| {

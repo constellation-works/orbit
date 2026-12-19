@@ -47,7 +47,6 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/settings.css"),
     include_str!("../assets/dashboard/css/fleet.css"),
     include_str!("../assets/dashboard/css/plugins.css"),
-    include_str!("../assets/dashboard/css/leases.css"),
     include_str!("../assets/dashboard/css/notices.css"),
 );
 
@@ -645,11 +644,6 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/plugin-page.js",
         JS,
         include_bytes!("../assets/dashboard/js/plugin-page.js"),
-    ),
-    (
-        "/static/js/leases.js",
-        JS,
-        include_bytes!("../assets/dashboard/js/leases.js"),
     ),
     (
         "/static/js/notices.js",

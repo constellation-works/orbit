@@ -185,18 +185,6 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             release_metadata_json: None,
         })
         .expect("release by owner");
-    let leases_before = traced_len();
-    store
-        .inspect_active_leases("/ws", Some("ws"))
-        .expect("inspect leases");
-    let lease_hits = hits.lock().expect("scan hits")[leases_before..].to_vec();
-    assert!(
-        lease_hits
-            .iter()
-            .any(|(sql, _)| sql.contains("heartbeat_at") && sql.contains("expires_at >")),
-        "the trace must observe the inspect_active_leases read, not only Store::write() queries"
-    );
-    store.list_active_leases("/ws", None).expect("list leases");
     store
         .show_workspace_claim("/ws", Some("ws"))
         .expect("show claim");

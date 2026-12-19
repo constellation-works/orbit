@@ -1890,16 +1890,16 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         selected = self.pull_request("crates/orbit-tools/src/lib.rs").removeprefix("affected:").split(",")
         self.assertTrue({"orbit-mcp", "orbit-cli", "orbit-tools"} <= set(selected), selected)
         self.assertEqual(self.pull_request("website/src/content/docs/reference/config.md"),
-                         "affected:orbit-auth,orbit-cli,orbit-exec,orbit-policy,orbit-store")
+                         "affected:orbit-cli,orbit-exec,orbit-policy,orbit-store")
         # The retired resident-mandates page has no Cargo reader, so it is docs-only.
         self.assertEqual(self.pull_request("website/src/content/docs/reference/resident-mandates.md"), "docs")
         # The live environment and scripted-QA recipes still select orbit-cli's tests.
         for path in ("docs/config/01-environment.md", "docs/development/qa.md"):
             self.assertEqual(self.pull_request(path),
-                             "affected:orbit-auth,orbit-cli,orbit-exec,orbit-policy,orbit-store")
+                             "affected:orbit-cli,orbit-exec,orbit-policy,orbit-store")
         # A path no crate reads runs the always-run crates alone.
         self.assertEqual(self.pull_request("scripts/qa/qa-full-sweep-inventory.json"),
-                         "affected:orbit-auth,orbit-exec,orbit-policy,orbit-store")
+                         "affected:orbit-exec,orbit-policy,orbit-store")
         # The unit-test ratchet's baseline is read only by its always-run
         # guard, and no CI job reads the plugin's eval cases.
         for path in ("scripts/test-guards/unit-test-baseline.json",
@@ -1912,13 +1912,13 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                      "scripts/docs/removed-code-identifiers-allowlist.json",
                      "plugin/evals/README.md",
                      "plugin/evals/file-task/graders/add-has-acceptance.md"):
-            self.assertEqual(self.pull_request(path), "affected:orbit-auth,orbit-exec,orbit-policy,orbit-store")
+            self.assertEqual(self.pull_request(path), "affected:orbit-exec,orbit-policy,orbit-store")
         self.assertEqual(self.pull_request("scripts/test-guards/unit-test-baseline.json", "crates/orbit-store/src/lib.rs"),
                          self.pull_request("crates/orbit-store/src/lib.rs"))
         # The UX rules, their lib helpers, README and Node tests have no
         # Cargo reader. The sweep script is also read by orbit-core tests.
         # run.mjs is undeclared and stays a full run.
-        always_run = "affected:orbit-auth,orbit-exec,orbit-policy,orbit-store"
+        always_run = "affected:orbit-exec,orbit-policy,orbit-store"
         self.assertEqual(self.pull_request("scripts/qa/test-qa-full-sweep.py"), core_scope)
         self.assertEqual(self.pull_request("scripts/ux-rules/cli/mcp-cli-parity.mjs"), always_run)
         self.assertEqual(self.pull_request("scripts/ux-rules/tests/implementer-detail-browser.test.mjs"),
@@ -1929,13 +1929,10 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.pull_request("scripts/ux-rules/ui/cramped-wrap.mjs"), always_run)
         self.assertEqual(self.pull_request("scripts/ux-rules/run.mjs"), "full")
         # Markdown that a scripts/test-* self-test reads is code too: test-release-promotion.py
-        # executes RELEASING.md's procedures, test-qa-full-sweep.py digests npm/README.md,
-        # and test-path-leases-listener-sudo.py executes the listener-sudo recipe.
+        # executes RELEASING.md's procedures and test-qa-full-sweep.py digests npm/README.md.
         self.assertEqual(self.pull_request("RELEASING.md"), "full")
         self.assertEqual(self.pull_request("RELEASING.md", "README.md"), "full")
         self.assertEqual(self.pull_request("npm/README.md"), "full")
-        self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
-        self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md", "README.md"), "full")
         # test-pilot-fixtures.py reads the task-pilot instruction-core spec.
         spec = "docs/design/task-pilot/specs/instruction-core.md"
         self.assertEqual(self.pull_request(spec), "full")
@@ -1946,7 +1943,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
             self.assertEqual(self.pull_request(path), "full", path)
             self.assertEqual(self.pull_request(path, "README.md"), "full", path)
         self.assertEqual(self.pull_request("RELEASING.md", "crates/orbit-cli/src/main.rs"),
-                         "affected:orbit-auth,orbit-cli,orbit-exec,orbit-policy,orbit-store")
+                         "affected:orbit-cli,orbit-exec,orbit-policy,orbit-store")
         # A listing that disagrees with the reported count is not trusted.
         self.assertEqual(self.pull_request("docs/guide.md", count=2), "full")
         self.assertEqual(self.classify("pull_request", {}, PR="7"), "full", "an API error runs the full gate")
@@ -1955,9 +1952,9 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         engine_scope = self.pull_request("crates/orbit-engine/src/lib.rs")
         selections = {
             "leaf crate": (["crates/orbit-cli/src/main.rs", "docs/guide.md"],
-                           "affected:orbit-auth,orbit-cli,orbit-exec,orbit-policy,orbit-store"),
+                           "affected:orbit-cli,orbit-exec,orbit-policy,orbit-store"),
             "mid-graph crate": (["crates/orbit-mcp/src/lib.rs"],
-                                "affected:orbit-auth,orbit-cli,orbit-cmd,orbit-exec,orbit-mcp,orbit-policy,"
+                                "affected:orbit-cli,orbit-cmd,orbit-exec,orbit-mcp,orbit-policy,"
                                 "orbit-store,orbit-web"),
             "core crate": (["crates/orbit-types/src/lib.rs"], "full"),
             "workspace-level file": (["crates/orbit-cli/src/main.rs", "Cargo.lock"], "full"),
@@ -1968,10 +1965,10 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
             "path no crate owns": (["crates/orbit-retired/src/lib.rs"], "full"),
             # Read across crates by tests the dependency graph cannot see.
             "cross-crate fixture": (["crates/orbit-web/assets/dashboard/vendor/marked.umd.js"],
-                                    "affected:orbit-auth,orbit-cli,orbit-cmd,orbit-exec,orbit-mcp,orbit-policy,"
+                                    "affected:orbit-cli,orbit-cmd,orbit-exec,orbit-mcp,orbit-policy,"
                                     "orbit-store,orbit-web"),
             "cross-crate asset": (["crates/orbit-core/assets/activities/task_pilot.yaml"],
-                                  "affected:orbit-auth,orbit-cli,orbit-cmd,orbit-core,orbit-engine,orbit-exec,"
+                                  "affected:orbit-cli,orbit-cmd,orbit-core,orbit-engine,orbit-exec,"
                                   "orbit-policy,orbit-runtime,orbit-store,orbit-web"),
         }
         for case, (paths, mode) in selections.items():
@@ -2010,8 +2007,6 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.push("RELEASING.md"), "full")
         self.assertEqual(self.push("README.md", "RELEASING.md"), "full")
         self.assertEqual(self.push("npm/README.md"), "full")
-        self.assertEqual(self.push("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
-        self.assertEqual(self.push("README.md", "docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
         self.assertEqual(self.push("docs/design/task-pilot/specs/instruction-core.md"), "full")
         for path in ("docs/standards/STD-01-cli-surface/STD-01.md", "AGENTS.md", "CLAUDE.md"):
             self.assertEqual(self.push(path), "full", path)

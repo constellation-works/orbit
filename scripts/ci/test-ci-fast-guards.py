@@ -517,7 +517,7 @@ exec {shlex.quote(sys.executable)} "$@"
             "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
             ".config/nextest.toml",
             "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
-            "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
+            "install.sh", "RELEASING.md",
             "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
             "crates/orbit-core/assets/activities/task_pilot.yaml",
             "docs/design/task-pilot/specs/instruction-core.md",
@@ -680,32 +680,6 @@ done
                         self.assertTrue(
                             (self.guard_calls / "test-release-readiness-adapter.py").exists())
             target.unlink()
-
-    def test_listener_sudo_recipe_selects_self_tests_and_ordinary_docs_do_not(self):
-        """A recipe-only edit runs the executable fixture. Ordinary Markdown does not."""
-        self.prepare_ci()
-        self.init_ci_git()
-        # The crate commit is the base, so the only candidate input is the file below.
-        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
-        ordinary = self.root / "docs/guide.md"
-        ordinary.parent.mkdir(parents=True, exist_ok=True)
-        ordinary.write_text("# guide\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path="docs/guide.md", flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(False)
-                self.assertFalse((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
-        ordinary.unlink()
-        recipe = self.root / "docs/agents/records/qa/path-leases-listener-sudo.md"
-        recipe.parent.mkdir(parents=True, exist_ok=True)
-        recipe.write_text("# recipe\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path=recipe.name, flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True)
-                self.assertTrue((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
 
     def test_vendored_standards_inputs_select_self_tests_and_ordinary_docs_do_not(self):
         """A docs/standards, AGENTS.md or CLAUDE.md-only edit runs the self-tests."""
@@ -3070,8 +3044,6 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("install.sh", {"release/test-installer-security.sh"}, ()),
         ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
-        ("docs/agents/records/qa/path-leases-listener-sudo.md",
-         {"qa/test-path-leases-listener-sudo.py"}, ()),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
         ("docs/design/task-pilot/specs/instruction-core.md",

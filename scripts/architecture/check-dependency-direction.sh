@@ -60,11 +60,6 @@ allowed_internal_deps() {
       # Its dev-only self dependency enables the `test-support` feature.
       echo "orbit-common orbit-store orbit-types"
       ;;
-    orbit-auth)
-      # Credential code only: no HTTP framework, runtime handle or Orbit store,
-      # so its surfaces (CLI, listener) wrap it rather than the reverse.
-      echo "orbit-common orbit-types"
-      ;;
     orbit-search)
       echo "orbit-common orbit-types"
       ;;
@@ -106,11 +101,11 @@ allowed_internal_deps() {
       echo "orbit-common orbit-mcp orbit-registry orbit-tools orbit-types"
       ;;
     orbit-web)
-      # Lease token scopes and startup machine settings are host-local inputs.
+      # Startup machine settings are host-local inputs.
       # It reaches a workspace only through orbit-core's apps, so it has no
       # edge to orbit-runtime, orbit-store or orbit-engine.
       # Its dev-only self dependency enables the `test-support` feature.
-      echo "orbit-auth orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-web"
+      echo "orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-web"
       ;;
     orbit-cli)
       # The executable assembles MCP and Web feature crates with Registry state
@@ -296,14 +291,14 @@ for raw_path in sys.argv[2:]:
     for target, groups in data.get("target", {}).items():
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
             check_group(manifest, f"target.{target}.{section}", groups.get(section, {}))
-    # Only the four SQLite-owning crates may depend on `rusqlite` in production
+    # Only the three SQLite-owning crates may depend on `rusqlite` in production
     # (`[dependencies]` / `[build-dependencies]`).
-    if crate_name not in ("orbit-store", "orbit-search", "orbit-auth", "orbit-common"):
+    if crate_name not in ("orbit-store", "orbit-search", "orbit-common"):
         for section in ("dependencies", "build-dependencies"):
             if any(is_rusqlite(name, value) for name, value in data.get(section, {}).items()):
                 print(
                     f"{manifest}: {section}.rusqlite is forbidden outside "
-                    "orbit-store, orbit-search, orbit-auth and orbit-common"
+                    "orbit-store, orbit-search and orbit-common"
                 )
                 failed = True
         for target, groups in data.get("target", {}).items():
@@ -311,7 +306,7 @@ for raw_path in sys.argv[2:]:
                 if any(is_rusqlite(name, value) for name, value in groups.get(section, {}).items()):
                     print(
                         f"{manifest}: target.{target}.{section}.rusqlite is forbidden outside "
-                        "orbit-store, orbit-search, orbit-auth and orbit-common"
+                        "orbit-store, orbit-search and orbit-common"
                     )
                     failed = True
 
@@ -1687,7 +1682,7 @@ fi
 # admitters and choices its key table calls. Those modules read TOML through
 # document::paths and leave snapshot projections to registry/settings, so none
 # names the registry; its crate-root re-exports count as the same edge.
-config_registry_names='registry|AutoConcurrencySettings|CONFIG_KEY_REGISTRY|ConfigKeyDescriptor|ConfigKeyTier|ConfigSection|ConfigSnapshot|ExperimentSettings|ExploreBriefSettings|ExploreSettings|LeaseListenerSettings|LeaseListenerTlsSettings|MachineSettings|MidRunSteeringSettings|NoticeKindHours|NoticeSettings|RegressionRiskSettings|ResourceThrottleSettings|WorkerContainmentSettings|admit_config_key|admit_settable_config_key|config_key_options|describe_config_key|immutable_key_note|is_global_only_key'
+config_registry_names='registry|AutoConcurrencySettings|CONFIG_KEY_REGISTRY|ConfigKeyDescriptor|ConfigKeyTier|ConfigSection|ConfigSnapshot|ExperimentSettings|ExploreBriefSettings|ExploreSettings|MachineSettings|MidRunSteeringSettings|NoticeKindHours|NoticeSettings|RegressionRiskSettings|ResourceThrottleSettings|WorkerContainmentSettings|admit_config_key|admit_settable_config_key|config_key_options|describe_config_key|immutable_key_note|is_global_only_key'
 for module in alias.rs seeding.rs crew operation provider_limit; do
   if ! super_chains_into "$config_src" "$module" "$config_registry_names" crate-root; then
     echo "orbit-config ${module} must not name the registry; read TOML through document::paths"
@@ -2576,14 +2571,13 @@ PY
   fi
 fi
 
-# [ORB-25492] orbit-web: api and serve sit above state, projections, lease and
+# [ORB-25492] orbit-web: api and serve sit above state, projections and
 # the leaves, including runtime_memo. Production code in the lower modules
 # names neither api nor serve.
 # [ORB-38722] host_tunnels sits below state (sharing HostApiErrorCode through
 # the host_api_error leaf), so host_tunnels.rs must not name state, and
 # host_api_error.rs names none of api, serve, state or host_tunnels.
-# lease may name api::leases; it must not name serve. A missing scan root fails
-# closed. Tests are skipped inside module_paths_into.
+# A missing scan root fails closed. Tests are skipped inside module_paths_into.
 web_src="$repo_root/crates/orbit-web/src"
 for module in \
   state projections.rs connect.rs host_tunnels.rs health.rs \
@@ -2599,10 +2593,6 @@ if ! module_paths_into "$web_src" host_tunnels.rs state; then
 fi
 if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnels'; then
   echo "orbit-web host_api_error.rs must not name api, serve, state or host_tunnels"
-  fail=1
-fi
-if ! module_paths_into "$web_src" lease serve; then
-  echo "orbit-web lease must not name serve"
   fail=1
 fi
 
