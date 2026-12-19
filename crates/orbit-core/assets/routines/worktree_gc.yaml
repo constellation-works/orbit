@@ -1,4 +1,4 @@
-# Default worktree garbage-collection routine [ORB-10374].
+# Default worktree garbage-collection routine.
 # Seeded enabled in a newly initialized workspace; set `enabled: false` to
 # stop unattended reclamation. A workspace seeded earlier keeps its setting.
 schemaVersion: 1
