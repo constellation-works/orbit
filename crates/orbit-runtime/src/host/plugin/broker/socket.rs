@@ -159,6 +159,12 @@ fn sweep_orphaned_in(broker_root: &Path) {
                 owner_pid = pid,
                 "kept a plugin broker directory whose owner could not be described"
             ),
+            Err(Kept::Failed(error)) => tracing::warn!(
+                target: "orbit.plugin_broker",
+                dir = %dir.display(),
+                error = %error,
+                "could not remove an orphaned plugin broker directory"
+            ),
             Err(kept) => tracing::warn!(
                 target: "orbit.plugin_broker",
                 dir = %dir.display(),
