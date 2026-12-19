@@ -514,13 +514,41 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     }
 
     let sandbox = tempfile::tempdir().unwrap();
+    let tmp = sandbox.path().join("tmp");
+    fs::create_dir(&tmp).unwrap();
+    // Point a scratch system config at a missing redirect for the fixture's
+    // local repository paths. Git ignores GIT_CONFIG_SYSTEM whenever
+    // GIT_CONFIG_NOSYSTEM=1, so injecting it at the Git boundary proves both
+    // fixture setup and engine native Git keep system configuration off.
+    let mut prefixes = vec![tmp.clone()];
+    if let Ok(canonical_tmp) = tmp.canonicalize()
+        && canonical_tmp != tmp
+    {
+        prefixes.push(canonical_tmp);
+    }
+    let missing_redirect = sandbox.path().join("missing-system-redirect");
+    let escape_config = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut system_config_body = format!(
+        "[url \"{}/\"]\n",
+        escape_config(&missing_redirect.display().to_string())
+    );
+    for prefix in prefixes {
+        system_config_body.push_str(&format!(
+            "\tinsteadOf = \"{}/\"\n",
+            escape_config(&prefix.display().to_string())
+        ));
+    }
+    let system_config = sandbox.path().join("system.gitconfig");
+    fs::write(&system_config, system_config_body).unwrap();
+    let system_config_literal = serde_json::to_string(&system_config).unwrap();
+
     let bin = sandbox.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let real_git = serde_json::to_string(&real_git_path()).unwrap();
     executable(
         &bin.join("git"),
         &format!(
-            "#!/usr/bin/env python3\nimport os, sys\nreal_git = {real_git}\nargs = sys.argv[1:]\nif 'fetch' in args:\n    args.insert(args.index('fetch') + 1, '--depth=1')\nos.execv(real_git, [real_git, *args])\n"
+            "#!/usr/bin/env python3\nimport os, sys\nreal_git = {real_git}\nassert os.environ.get('GIT_CONFIG_NOSYSTEM') == '1', os.environ.get('GIT_CONFIG_NOSYSTEM')\nos.environ['GIT_CONFIG_SYSTEM'] = {system_config_literal}\nargs = sys.argv[1:]\nif 'fetch' in args:\n    args.insert(args.index('fetch') + 1, '--depth=1')\nos.execv(real_git, [real_git, *args])\n"
         ),
     );
     let mut paths = vec![bin];
@@ -532,12 +560,11 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     // configuration must not reach it (STD-03 §R20): inherited authority
     // and GIT_*/ORBIT_* variables are scrubbed, HOME is disposable with
     // the controlled fixture .gitconfig, and system configuration is
-    // off. Engine VCS children clear GIT_* but retain HOME, so that
+    // off. Engine VCS children clear GIT_* except GIT_CONFIG_NOSYSTEM=1
+    // and retain HOME, so system configuration stays off and that
     // .gitconfig is the configuration their Git actually reads.
     let home_guard = crate::git_fixture::isolated_home(sandbox.path());
     let home = home_guard.path().to_path_buf();
-    let tmp = sandbox.path().join("tmp");
-    fs::create_dir(&tmp).unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     orbit_common::test_env::clear_inherited_authority(|name| {
         command.env_remove(name);

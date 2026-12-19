@@ -117,12 +117,19 @@ const HOW = [
   "A clean assessment whose task is promoted and later blocked on a decision that blocked-task triage proposed is a missed scope block. Confirmed, dismissed and missed warnings are rated per 100 settled assessments, held or clean, and stay provisional below the window's warning minimum support.",
 ];
 
-const hint = ({ scorecard } = {}) => {
+function explainedCostRanking(scorecard) {
   const explained = scorecard && scorecard.observed_tier && scorecard.observed_tier.cost_ranking_model_explained;
-  const routingNote = typeof explained === "number" && Number.isFinite(explained)
+  return typeof explained === "number" && Number.isFinite(explained) ? explained : null;
+}
+
+const hint = ({ scorecard } = {}) => {
+  const explained = explainedCostRanking(scorecard);
+  const routingNote = explained !== null
     ? ` In this window, the implementing model explains ${Math.round(explained * 100)}% of the raw cost ranking.`
     : "";
   return `Rows are the tier each task was assessed at; columns are the tier its implementation cost relative to its implementing model's median cost placed it in, after cutting the window's ranking in the proportions the pilots assigned. Normalizing within each model removes crew-routing price gaps between cheap and expensive models.${routingNote} The diagonal earns tier calibration. Too easy: assessed below the observed tier. Too hard: assessed above it. Tasks without a tier, a priced implementation, a recorded implementing model, or at least two priced tasks on that model (with a positive median) are not placed.`;
 };
 
-export const pilotsPanel = { title: "Tier calibration", hint, render, banner, how: HOW };
+const hash = ({ scorecard } = {}) => explainedCostRanking(scorecard);
+
+export const pilotsPanel = { title: "Tier calibration", hint, hash, render, banner, how: HOW };
