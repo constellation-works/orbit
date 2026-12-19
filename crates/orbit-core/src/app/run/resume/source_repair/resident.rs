@@ -119,16 +119,10 @@ pub(super) fn submit_resident_quota_completion(
         return Err(refuse("completion quota hold already has a resumed run"));
     }
     let mut plan = plan_job_run_resume(rt, source_id)?;
-    if plan.source.state != JobRunState::Held
-        || !matches!(
-            plan.source
-                .steps
-                .last()
-                .and_then(|step| step.error_code.as_deref())
-                .and_then(DeliveryRefusal::from_error_code),
-            Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
-        )
-        || plan.checkpoint_batch_id.as_deref() != Some(source_id)
+    if !matches!(
+        crate::app::run::held_refusal(&plan.source),
+        Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
+    ) || plan.checkpoint_batch_id.as_deref() != Some(source_id)
     {
         return Err(refuse(
             "completion quota hold no longer describes the stopped run",

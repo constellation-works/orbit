@@ -395,14 +395,18 @@ fn registry_crew_projection(
 ) -> Option<ResolvedCrewProjection> {
     let explicit = explicit_task_crew(task);
     let selected = explicit
-        .filter(|name| registry.crews.iter().any(|crew| crew.name == *name))
+        .filter(|name| {
+            let base = orbit_types::identity::crew_reference_base(name);
+            registry.crews.iter().any(|crew| crew.name == base)
+        })
         .or(registry.default_crew.as_deref())?;
+    let base = orbit_types::identity::crew_reference_base(selected);
     registry
         .crews
         .iter()
-        .find(|crew| crew.name == selected)
+        .find(|crew| crew.name == base)
         .map(|crew| ResolvedCrewProjection {
-            name: crew.name.clone(),
+            name: selected.to_string(),
             model: crew.model.clone(),
         })
 }

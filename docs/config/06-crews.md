@@ -109,10 +109,10 @@ written.
 |---|---|---|---|
 | `claude` | `claude` | `opus` (`opus`), `sonnet` (`sonnet`), `haiku` (`haiku`), `fable` (`claude-fable-5-2`) | `opus` |
 | `codex` | `codex` | `astra` (`gpt-6.3-astra`), `sol` (`gpt-6.2-sol`), `terra` (`gpt-6.1-terra`), `luna` (`gpt-6-luna`) | `astra` |
-| `antigravity` | `agy` | `neon` (`gemini-4-neon-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `neon` |
+| `antigravity` | `agy` | `neon` (`gemini-4-neon-high`), `helium` (`gemini-helium-high`), `hydrogen` (`gemini-4-hydrogen-high`), `carbon` (`gemini-4-carbon-high`) | `neon` |
 | `grok` | `grok` | `grok` (`grok-4.7`) | `grok` |
 | `copilot` | `copilot` | `copilot` (`claude-sonnet-5`) | `copilot` |
-| `muse` | `muse` | `muse-spark` (`muse-spark-1.3`), `muse-wonder` (`muse-wonder-1.0`), `muse-wonder-full` (`muse-wonder-full-1.0`) | `muse-spark` |
+| `muse` | `muse` | `muse-ember` (`muse-ember-1.1`), `muse-spark` (`muse-spark-1.3`), `muse-wonder` (`muse-wonder-1.0`), `muse-wonder-full` (`muse-wonder-full-1.0`) | `muse-ember` |
 
 `opus`, `sonnet` and `haiku` are Claude CLI aliases. They follow the installed CLI's
 current release. `fable` is pinned to the Fable 5.2 model ID instead, because the CLI's

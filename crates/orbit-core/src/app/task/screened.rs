@@ -156,13 +156,22 @@ pub(crate) fn add_task_screened_guarded(
         task::authorize_files_with_existing_parents(rt.base(), &params.context_files)?
     };
     let creation_warnings = automatic_creation_warnings(&params.context_creation, screen);
-    let parent_warning = params
-        .parent_id
-        .as_deref()
-        .filter(|parent_id| task::get_task(rt.stored(), parent_id).is_err())
-        .map(|parent_id| {
-            format!("parent task '{parent_id}' was not found; creating subtask anyway")
-        });
+    let parent_warning = params.parent_id.as_deref().and_then(|parent_id| {
+        task::get_task(rt.stored(), parent_id)
+            .err()
+            .map(|error| match error {
+                OrbitError::NotFound {
+                    kind: orbit_common::NotFoundKind::Task,
+                    ref id,
+                    ..
+                } if id == parent_id => {
+                    format!("parent task '{parent_id}' was not found; creating subtask anyway")
+                }
+                error => format!(
+                    "parent task '{parent_id}' could not be read: {error}; creating subtask anyway"
+                ),
+            })
+    });
     let dependency_warnings = unreadable_dependency_warnings(rt.stored(), &params.dependencies);
     let requested_context_files = params.context_files.clone();
 

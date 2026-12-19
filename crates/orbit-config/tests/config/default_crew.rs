@@ -104,7 +104,7 @@ fn default_crew_admission_and_provenance_do_not_depend_on_file_presence() {
         // ORB-18120: the removed antigravity and muse crew names map to their
         // replacement built-in crews.
         Some("antigravity") => ("neon", ConfigValueSourceKind::Environment),
-        Some("muse") => ("muse-spark", ConfigValueSourceKind::Environment),
+        Some("muse") => ("muse-ember", ConfigValueSourceKind::Environment),
         _ => (
             shipped
                 .workflow_default_crew
@@ -198,5 +198,73 @@ fn default_crew_refuses_a_lone_claude_crew_without_a_fallback() {
             "[workflow].default_crew must be set when defining [crews.*]; choose one of: claude"
         ),
         "wrong refusal: {message}"
+    );
+}
+
+#[test]
+fn workspace_review_seeding_names_muse_ember_and_legacy_crews_still_load() {
+    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    for (families, expected_timing, expected_pool, expected_comment_fragment) in [
+        (
+            vec!["muse"],
+            "before_landing",
+            vec!["muse-ember"],
+            "luna, haiku and muse-ember",
+        ),
+        (vec![], "off", Vec::new(), "luna, haiku or muse-ember"),
+    ] {
+        let global = tempfile::tempdir().expect("global tempdir");
+        let workspace = tempfile::tempdir().expect("workspace tempdir");
+        let seed = orbit_config::ConfigSeed::from_families(families);
+        orbit_config::seed_default_config(&global.path().join("config.toml"), Some(&seed))
+            .expect("seed global config");
+        let roots = ConfigRoots::new(global.path(), workspace.path());
+        orbit_config::seed_workspace_review(&env, &roots, orbit_types::workflow::ShipMode::Pr)
+            .expect("seed workspace review");
+        let body =
+            std::fs::read_to_string(workspace.path().join("config.toml")).expect("read workspace");
+        assert!(
+            !body.contains("muse-spark"),
+            "seeded workspace config must not mention muse-spark:\n{body}"
+        );
+        assert!(
+            body.contains(expected_comment_fragment),
+            "expected `{expected_comment_fragment}` in:\n{body}"
+        );
+        let table: toml::Table = body.parse().expect("valid workspace TOML");
+        assert_eq!(table["review"]["timing"].as_str(), Some(expected_timing));
+        let pool: Vec<&str> = table["workflow"]["purpose_crews"]["pre_landing_review"]
+            .as_array()
+            .expect("pre_landing_review pool")
+            .iter()
+            .map(|entry| entry.as_str().expect("crew name"))
+            .collect();
+        assert_eq!(pool, expected_pool);
+    }
+
+    let global = tempfile::tempdir().expect("global tempdir");
+    let workspace = tempfile::tempdir().expect("workspace tempdir");
+    default_crew_write_config(
+        global.path(),
+        "[workflow]\ndefault_crew = \"muse-spark\"\nlow_complexity_crews = [\"muse-spark\"]\nmedium_complexity_crews = [\"hydrogen\"]\n",
+    );
+    let loaded = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+        .expect("existing config naming muse-spark and hydrogen still loads");
+    assert_eq!(loaded.default_crew.as_deref(), Some("muse-spark"));
+    assert_eq!(
+        loaded.crews["muse-spark"].assignment.model,
+        "muse-spark-1.3"
+    );
+    assert_eq!(
+        loaded.crews["hydrogen"].assignment.model,
+        "gemini-4-hydrogen-high"
+    );
+    assert_eq!(
+        loaded.crews["muse-ember"].assignment.model,
+        "muse-ember-1.1"
+    );
+    assert_eq!(
+        loaded.crews["helium"].assignment.model,
+        "gemini-helium-high"
     );
 }

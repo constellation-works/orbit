@@ -1818,7 +1818,7 @@ fn rewrite_checkpoint(
 
 /// Log remote git verbs, and whether the landing-admission lock probe's
 /// marker file existed when the verb ran.
-fn install_fetch_log(f: &Fixture, marker: &Path, log: &Path) {
+pub(super) fn install_fetch_log(f: &Fixture, marker: &Path, log: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let bin = f._root.path().join("bin");
     let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
@@ -1838,7 +1838,7 @@ fn install_fetch_log(f: &Fixture, marker: &Path, log: &Path) {
     std::fs::write(log, "").unwrap();
 }
 
-fn fetch_lines(log: &Path) -> Vec<String> {
+pub(super) fn fetch_lines(log: &Path) -> Vec<String> {
     std::fs::read_to_string(log)
         .unwrap_or_default()
         .lines()

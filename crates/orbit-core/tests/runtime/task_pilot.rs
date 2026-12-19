@@ -47,6 +47,7 @@ mod review_evidence;
 mod settlement;
 mod source_moves;
 mod standalone_repilot;
+mod supplied_revision;
 
 use chrono::{Duration, Utc};
 use orbit_automation::delivery::digest;

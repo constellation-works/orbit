@@ -22,7 +22,10 @@ use orbit_types::task::{
     resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
-use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
+    LandingCompletedNote,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
@@ -282,6 +285,13 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
         .iter()
         .rev()
         .find(|entry| entry.to_status == Some(TaskStatus::Done))?;
+    if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
+        let evidence = ExternalMergeSettlementEvidence::from_history_entry(entry)?;
+        return Some(LandingResolution {
+            commit: evidence.merge_commit,
+            pr_number: Some(evidence.pr_number),
+        });
+    }
     let note = entry.note.as_deref()?;
     if entry.event == FINAL_RECOVERY_COMPLETED_EVENT {
         return Some(LandingResolution {

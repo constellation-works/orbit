@@ -337,16 +337,77 @@ fn requeue_keeps_the_published_owner_refusals() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 }
 
-/// A newer publication must not be silently associated with the old owner.
+/// Any newer `task_pr_pipeline` execution refuses requeue regardless of
+/// whether its host `push` and `pr_open` checkpoints name a different
+/// publication or the exact same publication as the source handoff.
 fn requeue_refuses_a_newer_different_publication() {
-    for (pr, head) in [("18", "old-head"), ("17", "different-head")] {
+    for (label, pr, head) in [
+        ("different PR", "18", Some("old-head")),
+        ("different head", "17", Some("different-head")),
+        ("same publication control", "17", None),
+    ] {
         let (f, _) = escalated_handoff_fixture(None, None);
+        let original = &f.state.failure_activity_checkpoint.as_ref().unwrap().output;
+        let base_branch = f
+            .source
+            .input
+            .as_ref()
+            .and_then(|input| input.get("base_branch"))
+            .and_then(Value::as_str)
+            .unwrap();
+        assert_eq!(base_branch, "main");
+        let same_publication = head.is_none();
+        let head = head.unwrap_or(f.head.as_str());
+        let (pr_number, pr_url, branch, base_sha, push_decision, remote_sha_before) =
+            if same_publication {
+                assert_eq!(original["pr_number"], pr);
+                assert_eq!(original["branch"], f.branch);
+                assert_eq!(original["head_sha"], f.head);
+                assert_eq!(original["target_base_sha"], f.base);
+                assert_eq!(original["push"]["phase"], "push");
+                assert_eq!(original["push"]["branch"], f.branch);
+                assert_eq!(original["push"]["local_sha"], f.head);
+                assert!(matches!(
+                    original["push"]["decision"].as_str(),
+                    Some(
+                        "performed_create"
+                            | "performed_fast_forward"
+                            | "performed_force_with_lease"
+                            | "reused_current"
+                    )
+                ));
+                (
+                    original["pr_number"].as_str().unwrap().to_string(),
+                    original["pr_url"].as_str().unwrap().to_string(),
+                    original["branch"].as_str().unwrap().to_string(),
+                    original["target_base_sha"].as_str().unwrap().to_string(),
+                    original["push"]["decision"].as_str().unwrap().to_string(),
+                    original["push"]["remote_sha_before"].clone(),
+                )
+            } else {
+                (
+                    pr.to_string(),
+                    format!("https://github.com/owner/repository/pull/{pr}"),
+                    f.branch.clone(),
+                    f.base.clone(),
+                    if pr == "17" {
+                        "performed_fast_forward".to_string()
+                    } else {
+                        "performed_create".to_string()
+                    },
+                    if pr == "17" {
+                        json!(f.head)
+                    } else {
+                        Value::Null
+                    },
+                )
+            };
         let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
                 Utc::now(),
-                Some(json!({"task_ids":[f.task]})),
+                Some(json!({"task_ids":[f.task],"base_branch":base_branch})),
                 None,
             )
             .unwrap();
@@ -359,15 +420,94 @@ fn requeue_refuses_a_newer_different_publication() {
             newer.input.clone().unwrap(),
         );
         orbit_core::app::run::write_run_state(f.runtime.stored(), &newer.run_id, &state).unwrap();
+        let push_index = step_index(&f, "push");
+        let pr_open_index = step_index(&f, "pr_open");
         checkpoint(
             &f,
             &newer.run_id,
-            8,
-            "pr_open",
-            json!({"pr_number": pr, "head_sha": head}),
+            push_index,
+            "push",
+            json!({
+                "phase": "push",
+                "decision": push_decision,
+                "local_sha": head,
+                "branch": branch,
+                "remote_sha_before": remote_sha_before,
+            }),
         );
-        let message = refused(&f, false, "different newer publication");
-        assert!(message.contains("newer execution"), "{message}");
+        let reused = pr_number == "17";
+        checkpoint(
+            &f,
+            &newer.run_id,
+            pr_open_index,
+            "pr_open",
+            json!({
+                "phase": "pr_open",
+                "decision": if reused { "reused" } else { "performed" },
+                "pr_created": !reused,
+                "pr_reused": reused,
+                "pr_number": pr_number,
+                "pr_url": pr_url,
+                "head": branch,
+                "base": base_branch,
+                "base_ref": "origin/main",
+                "base_sha": base_sha,
+            }),
+        );
+        if same_publication {
+            let recorded = orbit_core::app::run::read_run_state(f.runtime.stored(), &newer.run_id)
+                .unwrap()
+                .unwrap();
+            assert!(recorded.published_through_pipeline(), "{label}");
+            assert!(
+                matches!(
+                    recorded.successful_checkpoint(push_index, "push"),
+                    orbit_types::workflow::SuccessfulCheckpoint::Recorded(_)
+                ),
+                "{label}: push checkpoint must be authenticated success"
+            );
+            assert!(
+                matches!(
+                    recorded.successful_checkpoint(pr_open_index, "pr_open"),
+                    orbit_types::workflow::SuccessfulCheckpoint::Recorded(_)
+                ),
+                "{label}: pr_open checkpoint must be authenticated success"
+            );
+            let pushed = &recorded.pipeline["push"];
+            let opened = &recorded.pipeline["pr_open"];
+            assert_eq!(pushed["phase"], "push", "{label}");
+            assert_eq!(pushed["decision"], original["push"]["decision"], "{label}");
+            assert_eq!(pushed["branch"], original["branch"], "{label}");
+            assert_eq!(pushed["local_sha"], original["head_sha"], "{label}");
+            assert_eq!(opened["phase"], "pr_open", "{label}");
+            assert_eq!(opened["pr_number"], original["pr_number"], "{label}");
+            assert_eq!(opened["pr_url"], original["pr_url"], "{label}");
+            assert_eq!(opened["head"], original["branch"], "{label}");
+            assert_eq!(opened["base"], base_branch, "{label}");
+            assert_eq!(opened["base_ref"], "origin/main", "{label}");
+            assert_eq!(opened["base_sha"], original["target_base_sha"], "{label}");
+            assert_eq!(
+                git(
+                    &f.repo,
+                    &["rev-parse", "--verify", &format!("{head}^{{commit}}")]
+                ),
+                head,
+                "{label}: head commit must exist"
+            );
+            assert_eq!(
+                git(
+                    &f.repo,
+                    &["rev-parse", "--verify", &format!("{base_sha}^{{commit}}")]
+                ),
+                base_sha,
+                "{label}: base commit must exist"
+            );
+        }
+        let message = refused(&f, false, label);
+        assert!(
+            message.contains("newer execution makes publication association ambiguous"),
+            "{label}: {message}"
+        );
     }
 }
 
@@ -1525,10 +1665,10 @@ crate::scenario_table!(
     a_refused_publication_is_recorded_once,
     a_requeue_without_a_receipt_refuses_an_unbound_pull_request,
     a_repeated_operator_requeue_keeps_one_preservation_record,
-    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit
+    a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit,
+    advanced_sync_base_failure_handoff_requeues_exact_candidate
 );
 
-#[test]
 fn advanced_sync_base_failure_handoff_requeues_exact_candidate() {
     let (f, synchronized_head) = advanced_base_handoff_fixture();
     let prepared = &f.state.pipeline["prepare_branch"];

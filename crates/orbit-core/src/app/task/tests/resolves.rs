@@ -7,7 +7,10 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
-use orbit_types::task::{TaskRelation, TaskRelationType, TaskStatus};
+use orbit_types::task::{TaskDecision, TaskRelation, TaskRelationType, TaskStatus};
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
+};
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
@@ -140,6 +143,156 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         );
     }
     assert_eq!(show(&settled), settled);
+
+    // Settled: a reopened target stays open, and its body gains nothing twice.
+    let resolved_body = show(&described).body;
+    crate::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.update",
+        json!({"id": described.id, "status": "open"}),
+    )
+    .expect("human reopens target");
+    write("A write after settlement resolves nothing.");
+    let reopened = show(&described);
+    assert_eq!(reopened.status, FrictionStatus::Open);
+    assert_eq!(reopened.body, resolved_body);
+}
+
+/// Both settlement writers emit this typed transition; its targets retain landing evidence.
+#[test]
+fn external_merge_resolves_named_targets_with_landing_evidence() {
+    if !enter_isolated_child(
+        module_path!(),
+        "external_merge_resolves_named_targets_with_landing_evidence",
+    ) {
+        return;
+    }
+    let (_root, runtime) = test_runtime();
+    let frictions = FrictionStore::open(
+        runtime.stored().sqlite_store().expect("store"),
+        runtime.base().workspace_id().expect("workspace id"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
+    )
+    .expect("friction store");
+    let add = |status| {
+        frictions
+            .add(FrictionAddParams {
+                actor: None,
+                model: "codex".to_string(),
+                title: None,
+                body: "Original report".to_string(),
+                tags: vec!["tooling".to_string()],
+                status,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: Utc::now(),
+            })
+            .expect("add friction")
+            .record
+    };
+    let described = add(FrictionStatus::Open);
+    let criterion = add(FrictionStatus::Open);
+    let related = add(FrictionStatus::Open);
+    let settled = add(FrictionStatus::Resolved);
+    let targets = [&described, &criterion, &related];
+    let show = |record: &FrictionRecord| -> FrictionRecord {
+        frictions.show(&record.id).unwrap().unwrap().record
+    };
+
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Landing resolves its frictions".to_string(),
+            description: format!("Fix {}; {} is already settled.", described.id, settled.id),
+            acceptance_criteria: vec![format!("Friction {} is resolved.", criterion.id)],
+            relations: vec![TaskRelation {
+                relation_type: TaskRelationType::Resolves,
+                target: related.id.clone(),
+                regression: None,
+            }],
+            plan: "1) implement 2) validate".to_string(),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .expect("add task");
+    runtime
+        .engine_host()
+        .apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .expect("to review");
+    let commit = "e".repeat(40);
+    runtime
+        .engine_host()
+        .apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Done),
+                expected_status: Some(TaskStatus::Review),
+                status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
+                status_note: Some(format!(
+                    "settled from pull request #42, merged into agent-main at \
+                     2026-12-19T00:00:00Z as {commit} outside Orbit"
+                )),
+                status_decision: Some(TaskDecision::ExternalMergeSettled(
+                    ExternalMergeSettlementEvidence {
+                        pr_number: 42,
+                        base_branch: "agent-main".into(),
+                        merge_commit: commit.clone(),
+                    },
+                )),
+                ..Default::default()
+            },
+        )
+        .expect("external merge settlement commits");
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
+        TaskStatus::Done
+    );
+    let write = |comment: &str| {
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(comment.to_string()),
+                ..Default::default()
+            },
+            Some("codex".to_string()),
+            None,
+        )
+        .expect("write to the done task");
+    };
+    for target in targets {
+        let resolved = show(target);
+        assert_eq!(resolved.status, FrictionStatus::Resolved);
+        assert_eq!(resolved.resolved_by_task.as_deref(), Some(task.id.as_str()));
+        let appended = resolved.body.strip_prefix(&target.body).expect("body kept");
+        assert!(
+            appended.contains(&format!("commit {commit}; PR #42")),
+            "{appended}"
+        );
+    }
+    assert_eq!(show(&settled), settled);
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    for target in targets {
+        assert!(
+            history
+                .iter()
+                .any(|entry| entry.event == "friction_resolved_on_landing"
+                    && entry
+                        .note
+                        .as_deref()
+                        .is_some_and(|note| note.contains(&target.id)
+                            && note.contains(&commit)
+                            && note.contains("pr=#42"))),
+            "{history:?}"
+        );
+    }
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
     let resolved_body = show(&described).body;

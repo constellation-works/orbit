@@ -535,6 +535,9 @@ fn a_held_target_short_circuits_the_approval_without_reading_the_forge() {
 
     hold_on_forge_observation(&mut f);
     let log = forge_script(&f, "exit 1");
+    let git_marker = f._root.path().join("git-marker");
+    let git_log = f._root.path().join("git-remote.log");
+    super::handoff_landing::install_fetch_log(&f, &git_marker, &git_log);
     let error = approve(&f, &request_id).unwrap_err();
 
     let OrbitError::DecisionRefused { code, message } = &error else {
@@ -549,6 +552,11 @@ fn a_held_target_short_circuits_the_approval_without_reading_the_forge() {
         "{message}"
     );
     assert_eq!(forge_calls(&log), 0, "the candidate was not authenticated");
+    assert_eq!(
+        super::handoff_landing::fetch_lines(&git_log),
+        Vec::<String>::new(),
+        "the remote was not contacted"
+    );
 }
 
 fn assert_answered_refusal(error: &OrbitError) {

@@ -9,7 +9,9 @@
 //! that guard's own output. Stdout itself carries no guard markers.
 
 use orbit_common::security::release::sha256_hex;
+use regex::Regex;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use super::diagnostic::normalized_lines;
 
@@ -50,9 +52,10 @@ impl GuardReport {
         if command.trim() != COMMAND {
             return None;
         }
-        let mut complete = !format!("{stdout}\n{stderr}")
-            .to_ascii_lowercase()
-            .contains("truncated")
+        let mut complete = !stdout
+            .lines()
+            .chain(stderr.lines())
+            .any(is_stream_truncation_marker)
             && !stdout.lines().any(|line| {
                 let lower = line.to_ascii_lowercase();
                 lower.contains("error:") || lower.contains("failed")
@@ -150,22 +153,61 @@ impl GuardReport {
         ))
     }
 
-    /// Each failed guard with its first diagnostic line, for the step error.
+    /// Each failed guard with its first non-advisory diagnostic line, for the
+    /// step error. Advisory `warning:` and `canon check: notice:` lines are
+    /// skipped so a fatal finding is reported; when every line is advisory
+    /// the first line is kept.
     pub(in crate::executor::automation::vcs) fn describe(&self) -> String {
         const SHOWN: usize = 8;
         let mut parts: Vec<String> = self
             .failed
             .iter()
             .take(SHOWN)
-            .map(|guard| match guard.lines.first() {
-                Some(first) => format!("{} (exit {}): {first}", guard.name, guard.exit),
-                None => format!("{} (exit {}): no diagnostic line", guard.name, guard.exit),
+            .map(|guard| {
+                match guard
+                    .lines
+                    .iter()
+                    .find(|line| !is_advisory_diagnostic(line))
+                    .or(guard.lines.first())
+                {
+                    Some(first) => format!("{} (exit {}): {first}", guard.name, guard.exit),
+                    None => format!("{} (exit {}): no diagnostic line", guard.name, guard.exit),
+                }
             })
             .collect();
         if self.failed.len() > SHOWN {
             parts.push(format!("and {} more", self.failed.len() - SHOWN));
         }
         format!("failed guards: {}", parts.join("; "))
+    }
+}
+
+/// Advisory diagnostics carry no failure: a leading `warning:` or
+/// `canon check: notice:` line precedes the fatal finding.
+fn is_advisory_diagnostic(line: &str) -> bool {
+    let lowered = line.trim_start().to_ascii_lowercase();
+    lowered.starts_with("warning:") || lowered.starts_with("canon check: notice:")
+}
+
+/// A genuine stream truncation marker, with the same shape
+/// `baseline/diagnostic.rs` treats as omitted evidence. Incidental `truncated`
+/// prose in otherwise complete output does not count.
+fn is_stream_truncation_marker(line: &str) -> bool {
+    static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
+    let pattern = PATTERN
+        .get_or_init(|| {
+            Regex::new(concat!(
+                r"^\[(?:stdout|stderr) truncated: ",
+                r"(?:kept \d+\+\d+ of \d+ bytes, \d+ omitted",
+                r"|selected \d+ of \d+ nextest failure blocks",
+                r"|\d+ bytes omitted)\]$",
+            ))
+            .ok()
+        })
+        .as_ref();
+    match pattern {
+        Some(pattern) => pattern.is_match(line.trim()),
+        None => line.trim().contains("truncated"),
     }
 }
 

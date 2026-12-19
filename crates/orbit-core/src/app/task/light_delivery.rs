@@ -25,8 +25,9 @@ use crate::runtime::Run;
 
 /// This owner's light-delivery decisions for a claimed `task_id`'s
 /// handed-off candidate, judged in its own checkout against its own
-/// allow-list [ORB-16855]. A candidate that changes nothing, or a task
-/// that carries neither tag, has none.
+/// allow-list [ORB-16855]. A candidate that changes nothing has no decisions.
+/// Tasks carrying a light-delivery tag or a configured review-skip tag receive
+/// the corresponding decisions.
 pub(crate) fn owner_light_delivery(
     rt: &Run,
     task_id: &str,

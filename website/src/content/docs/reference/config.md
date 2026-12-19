@@ -61,9 +61,9 @@ Several differ from the built-in defaults listed under
   | Claude only | `haiku` | `sonnet` | `opus` | `fable` |
 
   Other providers add to these pools. Grok appends `grok` to `medium`.
-  Antigravity (`agy`) appends `hydrogen` to `medium`, `neon` to `hard`, and
+  Antigravity (`agy`) appends `helium` to `medium`, `neon` to `hard`, and
   `carbon` to `xhard` (nothing to `low`).
-  Muse appends `muse-spark` to `low`, `muse-wonder` to `medium` and
+  Muse appends `muse-ember` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
   and omits a pool left empty, except `final_recovery`, which it writes as `[]`
@@ -73,12 +73,12 @@ Several differ from the built-in defaults listed under
   | Purpose | Members |
   |---|---|
   | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium` |
-  | `task_pilot` | `luna@high`, `haiku@high`, `muse-spark@high` |
-  | `failure_recovery` | `luna`, `haiku`, `muse-spark`, `grok` |
-  | `auto_fix` | `luna`, `haiku`, `muse-spark` |
+  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high` |
+  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok` |
+  | `auto_fix` | `luna`, `haiku`, `muse-ember` |
   | `final_recovery` | `sol`, `muse-wonder`, `opus@medium` |
   | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok` |
-  | `pre_landing_review` | `luna`, `haiku`, `muse-spark` |
+  | `pre_landing_review` | `luna`, `haiku`, `muse-ember` |
 
 - **Other keys.**
 
