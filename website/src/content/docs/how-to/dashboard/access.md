@@ -87,6 +87,8 @@ These actions need operator capability:
 - Task recovery actions, **Run pilot**, **Triage**, **Fix PR**, **Waive readiness**, **Skip pilot**, pilot-admission holds, post-deploy **Mark met**, and distributed-claim actions.
 - Notices, experiments, residents, and decision answers that grant script, resident, or plugin
   apply authority.
+- **Doctor** remediations, **Attention** next-step write actions, and blocked-task next-step write
+  actions.
 - Any answer to an `act_request` decision, including one whose option carries no acts. Approving
   an option that carries acts runs its calls with operator authority.
 
