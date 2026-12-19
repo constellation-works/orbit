@@ -10,7 +10,9 @@ use orbit_engine::{
 use orbit_store::Store;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider, V2AuditEventKind};
 use serde_json::{Value, json};
+use std::ffi::CString;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -542,9 +544,22 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     fs::write(&system_config, system_config_body).unwrap();
     let system_config_literal = serde_json::to_string(&system_config).unwrap();
 
+    let host_git = real_git_path();
+    let shadow_bin = sandbox.path().join("shadow-bin");
+    fs::create_dir(&shadow_bin).unwrap();
+    let shadow_git = shadow_bin.join("git");
+    fs::copy(&host_git, &shadow_git).unwrap();
+    // The current owner has no execute permission, despite a group execute
+    // bit. Root can still run the copied Git because an execute bit is set.
+    fs::set_permissions(&shadow_git, fs::Permissions::from_mode(0o010)).unwrap();
+    let mut git_paths = vec![shadow_bin];
+    git_paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let real_git = serde_json::to_string(&real_git_path_in(&git_paths)).unwrap();
+
     let bin = sandbox.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    let real_git = serde_json::to_string(&real_git_path()).unwrap();
     executable(
         &bin.join("git"),
         &format!(
@@ -552,9 +567,7 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
         ),
     );
     let mut paths = vec![bin];
-    paths.extend(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    ));
+    paths.extend(git_paths);
 
     // The child runs fixture and engine Git subprocesses, so host Git
     // configuration must not reach it (STD-03 §R20): inherited authority
@@ -704,16 +717,31 @@ fn executable(path: &Path, body: &str) {
 }
 
 fn real_git_path() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    let paths: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    real_git_path_in(&paths)
+}
+
+fn real_git_path_in(paths: &[PathBuf]) -> PathBuf {
+    paths
+        .iter()
         .map(|dir| dir.join("git"))
-        // Normal subprocess lookup skips non-executable files; mirror it so
-        // a stale `git` file earlier in PATH cannot shadow the real Git.
+        // Match the effective identity that will invoke this path in Python.
         .find(|candidate| {
-            candidate.metadata().is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            })
+            candidate
+                .metadata()
+                .is_ok_and(|metadata| metadata.is_file() && executable_by_invoking_user(candidate))
         })
         .expect("executable git on PATH")
+}
+
+fn executable_by_invoking_user(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is NUL-terminated and AT_EACCESS checks the effective
+    // credentials used by the Python wrapper's `os.execv` call.
+    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
