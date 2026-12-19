@@ -470,6 +470,9 @@ fn plain_run_history_header_keeps_job_id_under_a_job_filter() {
         "persist a run row",
     );
 
+    // Wait until the fixture worker settles. A run still `pending` or `running`
+    // has no error yet, so the ERROR column would appear between the two header
+    // reads below; `wait_for_runs` in output_goldens.rs waits the same way.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let job_id = loop {
         let output = workspace.run(
@@ -477,16 +480,17 @@ fn plain_run_history_header_keeps_job_id_under_a_job_filter() {
             "poll fixture run history",
         );
         let history: Value = serde_json::from_slice(&output.stdout).expect("run history JSON");
-        if let Some(job_id) = history["runs"]
+        let settled = history["runs"]
             .as_array()
             .and_then(|runs| runs.first())
-            .and_then(|run| run["job_id"].as_str())
-        {
+            .filter(|run| !matches!(run["state"].as_str(), Some("pending" | "running")))
+            .and_then(|run| run["job_id"].as_str());
+        if let Some(job_id) = settled {
             break job_id.to_string();
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "fixture run did not persist: {history}"
+            "fixture run did not settle: {history}"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
