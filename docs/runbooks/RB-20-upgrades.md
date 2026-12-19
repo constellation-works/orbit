@@ -149,7 +149,15 @@ The check downloads no release archive and does not converge workspace state.
 
 Migration runs before managed-asset sync because a layout migration can move the directories those assets live in. `clock repair` waits for the workspace steps and runs only after they succeed, so the clock is not re-armed while the workspace this update runs in is half-migrated. A failed workspace step therefore skips `clock repair` and leaves the installed clock unit unchanged.
 
-That ordering covers only the workspace `orbit update` runs in. Other registered workspaces are migrated by hand ([Verify the upgrade](#verify-the-upgrade)), and until they are, the clock still ticks at the configured cadence (60 seconds by default; `orbit clock status` shows it). A workspace that cannot open fails on each tick: its scheduled routines miss their runs and the tick prints a `load error` line for it, while the healthy workspaces still run. A load error by itself does not fail the tick. The tick exits nonzero only when no registered workspace opens or its time budget runs out, so a host whose only workspace is half-migrated fails every tick.
+That ordering covers only the workspace `orbit update` runs in. Other registered workspaces are migrated by hand ([Verify the upgrade](#verify-the-upgrade)), and until they are, the clock still ticks at the configured cadence (60 seconds by default; `orbit clock status` shows it).
+
+Once a tick renders a sweep outcome, it exits nonzero only for that outcome's two failure flags: `no_workspace_loaded` and `deadline_exceeded` (the time budget ran out). Workspace discovery in a rendered outcome falls into three cases:
+
+- **Some workspaces open.** Each load error prints a `load error` line on stderr, the failed workspace's scheduled routines miss their runs, and the healthy workspaces still run. Load errors by themselves do not fail the tick.
+- **No workspace opens.** When discovery reports load errors but opens none, the tick prints one aggregate line instead of a line per workspace — `sweep.no_workspace_loaded: orbit <version> loaded 0/<n> workspaces; first error [<workspace>]: <message>` — and `no_workspace_loaded` makes the tick exit nonzero. So a host whose only workspace is half-migrated fails every tick this way.
+- **No workspaces are discovered.** With no discovered workspaces and no load errors, there is no `no_workspace_loaded` aggregate, and the tick can exit successfully.
+
+A failure before a sweep outcome is available is separate: the command propagates the error and exits nonzero without rendering an outcome, so neither flag applies. For example, a malformed `clock.toml` fails while the tick reads its configured options, before workspace discovery, even when the workspaces are healthy and the deadline has not run out.
 
 `clock repair` is host state, so it runs even outside an initialized workspace. The bundled Bubblewrap step is host state too. Unlike `clock repair`, it is not skipped when an earlier step failed: it runs after `clock repair` either way.
 
