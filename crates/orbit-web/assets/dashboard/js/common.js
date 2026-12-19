@@ -1259,8 +1259,9 @@ export function setBadgeDescription(node, text) {
   else host.removeAttribute("aria-description");
 }
 
-// The phone bar has room for the figure. Keep its full wording in the
-// accessible name and on the labelled rail.
+// Keep the compact reading ready for the phone bar and the full wording in the
+// accessible name and on the labelled rail. Drain also reveals the full
+// wording in the phone bar whenever its slot has room.
 export function setRailCountText(node, full, compact) {
   node.replaceChildren(
     el("span", { class: "rail-count-full", text: full }),
