@@ -796,8 +796,10 @@ host whose `[acts]` table cannot be read. The floor
 (`crates/orbit-common/src/governance/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
-`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too. These
-points stand short of the text above:
+`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too, as are
+`orbit.task.add`/`update` and `orbit.auto_task.add`/`update` calls carrying `granted_tools` and
+`orbit.auto_task.add`/`update` calls carrying `expected_enabled` (key presence, including empty
+lists, empty strings, `false` and `null`). These points stand short of the text above:
 
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.

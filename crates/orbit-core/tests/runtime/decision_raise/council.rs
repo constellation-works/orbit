@@ -1067,6 +1067,230 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
     assert_eq!(council.status(&other_target), TaskStatus::Rejected);
 }
 
+/// An `orbit.auto_task` act (`add` or `update`) carrying `granted_tools` or
+/// `expected_enabled` stays the operator's under `machine_approval = "on"`,
+/// while the same calls without those fields keep the `[acts]` threshold.
+fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let workspace = council.fx.runtime.base().workspace_id().unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": "existing-chore",
+            "description": "Before act",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Recurring work"},
+            "workspace": workspace,
+        }),
+    )
+    .unwrap();
+
+    let operator_cases = [
+        (
+            "add-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "add",
+                    "name": "granted-chore",
+                    "schedule": {"every_minutes": 60},
+                    "template": {"title": "Granted work"},
+                    "granted_tools": ["orbit.decision:list"],
+                    "workspace": workspace,
+                },
+                "reason": "Add a chore with a tool grant.",
+            }),
+            "granting tools to a task or auto-task",
+        ),
+        (
+            "update-clear-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "granted_tools": [],
+                    "workspace": workspace,
+                },
+                "reason": "Clear the chore's tool grants.",
+            }),
+            "granting tools to a task or auto-task",
+        ),
+        (
+            "update-expected-enabled",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "expected_enabled": false,
+                    "enabled": true,
+                    "workspace": workspace,
+                },
+                "reason": "Toggle the chore with CAS.",
+            }),
+            "toggling an auto-task with expected_enabled",
+        ),
+    ];
+
+    for (label, act, floor_reason) in operator_cases {
+        let holder = council.fx.task(&format!("Auto-task floor {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "operator", "{label}: {card}");
+        assert!(
+            card["reason"].as_str().unwrap_or("").contains(floor_reason),
+            "{label}: {card}"
+        );
+        let run = council.council_run(&holder, &format!("council-at-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(
+            seated["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains(floor_reason),
+            "{label}: {seated}"
+        );
+    }
+
+    let plain_cases = [
+        (
+            "add-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "add",
+                    "name": "plain-chore",
+                    "schedule": {"every_minutes": 60},
+                    "template": {"title": "Plain work"},
+                    "workspace": workspace,
+                },
+                "reason": "Add a chore without tool grants.",
+            }),
+        ),
+        (
+            "update-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.auto_task",
+                "input": {
+                    "action": "update",
+                    "name": "existing-chore",
+                    "enabled": false,
+                    "workspace": workspace,
+                },
+                "reason": "Disable the chore without expected_enabled.",
+            }),
+        ),
+    ];
+    for (label, act) in plain_cases {
+        let holder = council.fx.task(&format!("Auto-task plain {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "quorum", "{label}: {card}");
+        let run = council.council_run(&holder, &format!("council-at-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], true, "{label}: {seated}");
+        assert_eq!(seated["approval"], "quorum", "{label}: {seated}");
+    }
+}
+
+/// An `orbit.task.add` or `orbit.task.update` act carrying `granted_tools`
+/// stays the operator's under `machine_approval = "on"`, while the same calls
+/// without `granted_tools` keep the `[acts]` threshold.
+fn task_tool_grants_stay_with_the_operator() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let target = council.fx.task("Task target", "sol");
+    let workspace = council.fx.runtime.base().workspace_id().unwrap();
+
+    let operator_cases = [
+        (
+            "add-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.add",
+                "input": {
+                    "title": "Granted task",
+                    "description": "Created by an act with a grant.",
+                    "complexity": "low",
+                    "granted_tools": ["orbit.decision:list"],
+                    "workspace": workspace,
+                },
+                "reason": "Add a task with a tool grant.",
+            }),
+        ),
+        (
+            "update-clear-grant",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.update",
+                "input": {
+                    "id": target,
+                    "granted_tools": [],
+                },
+                "reason": "Clear the task's tool grants.",
+            }),
+        ),
+    ];
+    for (label, act) in operator_cases {
+        let holder = council.fx.task(&format!("Task floor {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "operator", "{label}: {card}");
+        assert!(
+            card["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("granting tools to a task or auto-task"),
+            "{label}: {card}"
+        );
+        let run = council.council_run(&holder, &format!("council-task-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(
+            seated["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("granting tools to a task or auto-task"),
+            "{label}: {seated}"
+        );
+    }
+
+    let plain_cases = [
+        (
+            "add-plain",
+            json!({
+                "kind": "orbit",
+                "tool": "orbit.task.add",
+                "input": {
+                    "title": "Plain task",
+                    "description": "Created by an act without a grant.",
+                    "complexity": "low",
+                    "workspace": workspace,
+                },
+                "reason": "Add a task without tool grants.",
+            }),
+        ),
+        ("update-plain", rejects(&target)),
+    ];
+    for (label, act) in plain_cases {
+        let holder = council.fx.task(&format!("Task plain {label}"), "dk");
+        let request = council.raise(&holder, json!([act]));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "quorum", "{label}: {card}");
+        let run = council.council_run(&holder, &format!("council-task-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], true, "{label}: {seated}");
+        assert_eq!(seated["approval"], "quorum", "{label}: {seated}");
+    }
+}
+
 /// A council that does not settle within two hours hands the request up.
 fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
     let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
@@ -1848,6 +2072,8 @@ crate::scenario_table!(
     a_ballot_from_a_run_that_is_not_the_requests_council_is_refused,
     a_quorum_approves_as_act_council_and_no_person_is_the_writer,
     a_council_approved_act_on_a_floor_operation_is_refused,
+    auto_task_tool_grants_and_expected_enabled_stay_with_the_operator,
+    task_tool_grants_stay_with_the_operator,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
     a_council_approved_line_cannot_reach_another_registered_workspaces_state,
