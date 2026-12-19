@@ -514,11 +514,7 @@ pub use self::unix::{forward_host_routed_callback, recheck_run_binding_on_host_r
 pub(crate) const PLUGIN_HOST_ROUTE_FD: i32 = 4;
 
 /// Decision callbacks run on the host, which owns channel and task state.
-const DECISION_CALLBACK_TOOLS: [&str; 3] = [
-    "orbit.decision.digest",
-    "orbit.decision.submit",
-    orbit_common::governance::decision::PLUGIN_RAISE_TOOL,
-];
+const DECISION_CALLBACK_TOOLS: [&str; 2] = ["orbit.decision.digest", "orbit.decision.submit"];
 
 /// Largest request frame the host reads. A submission's raw message is
 /// bounded at 256 KiB before JSON escaping.

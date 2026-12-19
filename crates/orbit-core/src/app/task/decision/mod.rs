@@ -33,7 +33,6 @@ mod candidate_disposition;
 mod council;
 mod handoff_landing;
 mod listing;
-mod plugin_raise;
 mod precedent;
 mod query;
 pub(super) mod raise;
@@ -67,7 +66,6 @@ pub(crate) use listing::{
     list_decision_requests_with_warnings, open_decision_summaries_json,
     open_decisions_compact_json, search_decision_history,
 };
-pub(crate) use plugin_raise::is_plugin_decision_holder;
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
 pub(crate) use query::{
@@ -77,9 +75,8 @@ pub(crate) use query::{
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
-    decision_human_crew,
+    decision_human_crew, has_open_plugin_decision, is_plugin_decision_holder,
 };
-pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;

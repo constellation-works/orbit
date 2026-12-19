@@ -174,15 +174,11 @@ above. These commands are CLI only:
 
 ## Decisions raised by a plugin
 
-An enabled plugin can ask a human to decide what to do with one of its own
-objects. Grant the plugin `orbit.decision.plugin_raise` in its manifest's
-`spec.permissions.orbit_tools`. The call must come from the plugin's
-authenticated callback in the workspace; Orbit identifies the plugin from the
-callback. The resulting request has the `plugin_request` gate. It does not
-require a decision channel, although a channel can deliver and submit answers.
+`orbit.decision.plugin_raise` has been removed. Plugins raise decisions through
+`orbit.decision` action `raise` with a task.
 
-First, the operator must allow the plugin's apply tool on the host, outside an
-agent run or plugin callback:
+For existing `plugin_request` entries, the operator manages host-local consent
+for the plugin's apply tool outside an agent run or plugin callback:
 
 ```bash
 orbit decision apply-tool allow inventory.apply_decision
@@ -196,25 +192,6 @@ answers, and is pinned to the installed plugin's manifest digest. A changed
 manifest suspends the consent; inspect the upgrade and allow the tool again to
 consent to the new digest.
 
-From the plugin callback, call `orbit.decision.plugin_raise` with input like:
-
-```json
-{
-  "subject": "item-42",
-  "summary": "Should this item be published?",
-  "answers": [
-    {"id": "publish", "label": "Publish", "consequence": "The item becomes visible."},
-    {"id": "hold", "label": "Hold", "consequence": "The item stays private."}
-  ],
-  "recommended": "hold",
-  "apply": {
-    "tool": "inventory.apply_decision",
-    "input": {"item_id": "item-42"},
-    "revision": "v3"
-  }
-}
-```
-
 To prevent future answers from admitting an apply with this tool, revoke
 consent on the host:
 
@@ -222,22 +199,10 @@ consent on the host:
 orbit decision apply-tool revoke inventory.apply_decision
 ```
 
-| Field | Rules |
-|---|---|
-| `subject` | Required. A stable plugin object identifier, 1–128 printable characters. |
-| `task_id` | Optional. Attaches the request to an open task. Omit it to use the plugin's holder task. |
-| `summary` | Required. Up to 600 characters. |
-| `answers` | Two to four objects, each with a unique `id` matching `[a-z][a-z0-9_]{0,31}`. Trimmed `label` and `consequence` must be nonempty, single-line and at most 240 characters. |
-| `recommended` | Optional. When present, names one of the answer IDs. |
-| `apply` | Required. Names the allowed plugin `tool`, `revision` (1–128 printable characters) and pinned `input` (a JSON object of at most 8 KiB with no top-level `decision` key). |
-
-When the tool runs, Orbit adds a top-level `decision` key carrying the request
-ID, answer, revision, human, answer surface and note. The plugin should check
-the revision before changing its object.
-
-Raising again for the same plugin, subject and revision on the same task returns
-the open request; a new revision replaces it. A workspace permits at most 50
-open plugin requests, and each plugin at most 20.
+When an existing plugin request is answered and its apply tool runs, Orbit adds
+a top-level `decision` key carrying the request ID, answer, revision, human,
+answer surface and note. The plugin should check the revision before changing
+its object.
 
 To withdraw the open request, call the same tool with only the subject,
 `withdraw: true`, and the same `task_id` if one was supplied:

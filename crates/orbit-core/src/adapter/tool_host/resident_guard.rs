@@ -149,7 +149,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
-            | DecisionVerb::PluginRaise
             | DecisionVerb::CouncilReport
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke

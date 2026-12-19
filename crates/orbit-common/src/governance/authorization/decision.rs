@@ -77,7 +77,6 @@ impl AuthorizationDenial {
                 | "orbit.drain.claims"
                 | "orbit.decision.submit"
                 | "orbit.decision.digest"
-                | "orbit.decision.plugin_raise"
                 | "orbit.script.revoke"
                 | "orbit.task.delete"
                 | "orbit.auto_task.delete"

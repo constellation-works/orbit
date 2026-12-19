@@ -146,14 +146,8 @@ impl McpBackend {
         let mut allowed_tools = self.spec.allowed_tools(ctx);
         allowed_tools.sort();
         allowed_tools.dedup();
-        let requested_by = orbit_types::workflow::tool_allowed(
-            orbit_common::governance::decision::PLUGIN_RAISE_TOOL,
-            &allowed_tools,
-        )
-        .then(|| PluginCallbackSession::spawning_writer(ctx))
-        .flatten();
         Ok(SessionKey {
-            requested_by,
+            requested_by: None,
             decision: ctx.decision_apply.as_ref().map(|decision| {
                 (
                     decision.request_id.clone(),

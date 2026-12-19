@@ -6,8 +6,7 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
 use super::{DecisionListProfile, DecisionListQuery, DecisionSubmitCaller, DecisionSubmitParams};
-use super::{TaskPluginApplyPort, ToolCall};
-use super::{decision_request_json, raise_plugin_decision};
+use super::{ToolCall, decision_request_json};
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -79,9 +78,6 @@ pub(super) fn dispatch(
             value["deduplicated"] = json!(raised.deduplicated);
             Ok(value)
         }
-        DecisionVerb::PluginRaise => raise_plugin_decision(runtime, input.as_value(), |plugin| {
-            crate::app::port::TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
-        }),
         DecisionVerb::Digest => {
             let caller = submit_caller(runtime.base(), session_context, agent, model)?;
             let digest =
