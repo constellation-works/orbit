@@ -48,8 +48,6 @@ mod ledger;
 mod mutation_receipts;
 #[path = "allocation_admission/ordering.rs"]
 mod ordering;
-#[path = "allocation_admission/path_leases.rs"]
-mod path_leases;
 #[path = "publication/pending.rs"]
 mod pending;
 #[path = "plugin_page_digest.rs"]

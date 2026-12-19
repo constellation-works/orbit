@@ -97,12 +97,11 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [User Interface](./user-interface/1_overview.md) | File compact viewports phase 4, scope selects in the header at wide (no task yet) | gemini |
 | [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
-### Parked (3)
+### Parked (2)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Conflict Budget](./conflict-budget/1_overview.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Path Leases](./path-leases/1_overview.md) | Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases | claude |
 | [Performance admission](./performance-admission/1_overview.md) | Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget. | codex |
 
 ### Archived
@@ -118,6 +117,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Explore Brief](./_archived/explore-brief/1_scope.md) |
 | [Finding Verification](./_archived/finding-verification/1_overview.md) |
 | [Hidden Acceptance](./_archived/hidden-acceptance/1_scope.md) |
+| [Path Leases](./_archived/path-leases/1_overview.md) |
 | [Project Learnings](./_archived/project-learnings/1_overview.md) |
 | [Ux Rules](./_archived/ux-rules/1_scope.md) |
 | [Visual Review](./_archived/visual-review/1_scope.md) |

@@ -7,7 +7,6 @@ mod branch_observation;
 mod commit_check;
 mod handoff;
 mod landing;
-mod lease_notices;
 mod lifecycle;
 mod owner_wave;
 mod perf_lane;

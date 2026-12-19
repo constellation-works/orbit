@@ -5,8 +5,8 @@ use orbit_common::OrbitError;
 /// How many reservations with a possibly stale owner one grant reconciles.
 pub const STALE_OWNER_RECONCILE_LIMIT: usize = 32;
 
-/// A task reservation or hard-lease grant that has validated its request and
-/// resolved its surface, and has not yet judged conflicts on it.
+/// A task reservation grant that has validated its request and resolved its
+/// surface, and has not yet judged conflicts on it.
 ///
 /// A reservation whose owner run is gone would refuse the grant, and whether
 /// a run is gone is a job use case, not a lock mechanism. So the caller

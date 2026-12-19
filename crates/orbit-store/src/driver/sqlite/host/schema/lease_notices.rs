@@ -27,3 +27,12 @@ pub(super) fn apply_lease_notices(conn: &Connection) -> Result<(), OrbitError> {
         CREATE INDEX IF NOT EXISTS lease_notices_dir_seq ON lease_notices(workspace_orbit_dir, seq);"
     ).map_err(sqlite_store_error)
 }
+
+/// v115: drop the lease notice table with the removed path leases. The lease
+/// columns on `task_reservations` stay: dropping them would rewrite the whole
+/// table, and nothing reads or writes them any more. A row a lease left
+/// behind keeps `kind = 'lease'`, which no reservation query selects.
+pub(super) fn apply_remove_path_leases(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch("DROP TABLE IF EXISTS lease_notices")
+        .map_err(sqlite_store_error)
+}

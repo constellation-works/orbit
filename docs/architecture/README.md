@@ -100,7 +100,6 @@ The layering rules and the crate dependency table live in [`ARCHITECTURE.md`](..
 | Crate | Page |
 | --- | --- |
 | orbit-agent | [orbit-agent.md](./orbit-agent.md) |
-| orbit-auth | [orbit-auth.md](./orbit-auth.md) |
 | orbit-automation | [orbit-automation.md](./orbit-automation.md) |
 | orbit-cli | [orbit-cli.md](./orbit-cli.md) |
 | orbit-clock | [orbit-clock.md](./orbit-clock.md) |

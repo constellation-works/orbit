@@ -310,7 +310,6 @@ fn blocking_lock_holders(
             TaskLockHolder::Reservation => {
                 reservations.insert(conflict.held_by_id.clone());
             }
-            TaskLockHolder::Lease => {}
         }
     }
     if reservations.is_empty() {

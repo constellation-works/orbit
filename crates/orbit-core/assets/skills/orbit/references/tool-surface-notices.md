@@ -7,8 +7,7 @@ Contents:
 ## Fleet notices
 
 A fleet notice is a short note every agent and operator in its scope should see
-until it stops being true. It is not a lease notice: lease notices are events on
-one path lease. The kinds are a `warn` (the operator is needed: it names the exact
+until it stops being true. The kinds are a `warn` (the operator is needed: it names the exact
 ask), an `incident` (something is broken now), `maintenance` (planned work to
 hold off or plan around) or `info`.
 

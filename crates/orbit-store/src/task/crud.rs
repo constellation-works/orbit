@@ -326,14 +326,11 @@ impl TaskV2Store {
 
         if key.is_some() {
             let (bundle, replayed) = self.bundle_store.create_or_recover_action_bundle(&bundle)?;
-            self.publish_task_index_and_lease_notices(
-                &bundle.envelope,
-                "idempotent task creation",
-            )?;
+            self.publish_task_index(&bundle.envelope, "idempotent task creation")?;
             return Ok((super::task_from_bundle(bundle), replayed));
         }
         self.bundle_store.create_bundle(&bundle)?;
-        self.publish_task_index_and_lease_notices(&bundle.envelope, "task creation")?;
+        self.publish_task_index(&bundle.envelope, "task creation")?;
         Ok((super::task_from_bundle(bundle), false))
     }
 

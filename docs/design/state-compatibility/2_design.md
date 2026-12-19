@@ -2,7 +2,7 @@
 title: State Compatibility — Design
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-12-08
+updated_date: 2026-12-18
 last_validated: 2026-11-03
 status: Draft
 feature: state-compatibility
@@ -342,20 +342,14 @@ Pre-ledger clients have no version fence, so future entries must preserve their
 table contracts throughout the support window. Root validation, permissions
 and sandbox protections are unchanged.
 
-## 11 Search index and lease token ledgers
+## 11 Search index ledger
 
-`semantic.db` and `lease-tokens.db` each record versions in their own
+`semantic.db` records versions in its own
 `schema_meta` using `orbit_common::storage::sqlite::ledger`. The search
 baseline adopts the unversioned lexical tables and indexes, including the
 older full-text layouts that the lexical index previously upgraded at open.
 Newer compatible indexes open read-only. A read-only observation can still
 use a pre-ledger index without adopting it.
-
-The lease-token baseline uses `user_version` to recognize the schema on the
-first writable open. It applies any remaining legacy steps in the same
-transaction as the baseline ledger row. Version 3 stays in `user_version`
-for pre-ledger listeners, while the ledger tracks subsequent versions.
-The listener store still requires writable storage and refuses newer schemas.
 
 ## 12 Concerns & Honest Limitations
 

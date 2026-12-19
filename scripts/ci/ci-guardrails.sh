@@ -930,7 +930,6 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/ci/test-ci-repack-nextest.py"
   run_guard "$repo_root/scripts/build/test-cpu-utilisation.py"
   run_guard "$repo_root/scripts/build/test-gitignore-bytecode.py"
-  run_guard "$repo_root/scripts/qa/test-path-leases-listener-sudo.py"
   run_guard "$repo_root/scripts/build/test-bench-build-budget.py"
   run_guard "$repo_root/scripts/dashboard/test-web-memory-soak.py"
   drain_pool

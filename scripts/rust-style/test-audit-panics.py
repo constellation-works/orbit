@@ -32,7 +32,7 @@ class PanicInventoryTests(unittest.TestCase):
                     for member in members}
         report = self.audit(SCRIPTS.parents[1])
         self.assertEqual(set(report['per_crate']), expected)
-        for name in ('orbit-auth', 'orbit-automation', 'orbit-config', 'orbit-runtime', 'orbit-types'):
+        for name in ('orbit-automation', 'orbit-config', 'orbit-runtime', 'orbit-types'):
             self.assertIn(name, report['per_crate'])
         critical = {'orbit-engine', 'orbit-agent', 'orbit-tools', 'orbit-exec'}
         self.assertLessEqual(set(report['blast_radius_sites']), critical)

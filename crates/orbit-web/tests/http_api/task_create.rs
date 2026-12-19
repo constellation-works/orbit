@@ -137,7 +137,6 @@ fn workspace_listing_keeps_bindings_and_never_migrates_the_registry() {
                     "creation_binding",
                     "id",
                     "is_default",
-                    "lease_enabled",
                     "name",
                     "orbit_dir",
                     "owner_machine_id",

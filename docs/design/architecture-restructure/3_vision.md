@@ -2,7 +2,7 @@
 title: Architecture Restructure — Vision
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-06
+updated_date: 2026-12-18
 last_validated: 2026-11-26
 status: Accepted
 feature: architecture-restructure
@@ -42,7 +42,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
    - A (recommended): concrete repositories behind `Snapshot` and `Tx`; rules move to the calling operation. This is STD-02 §R40 and §R42, and the layout he settled for the template.
    - B: keep the traits and only move the SQL. Smaller, and it leaves operation-named methods and rules in persistence, the deviation [ORB-27886] recorded.
 6. **Five SQLite databases: merge or keep?**
-   - A (recommended): keep the five files, with one layout, one ordered schema list each and one migration mechanism. The files are separate for reasons that still hold: `orbit.db` and the task index are global, the search index is per workspace, the lease tokens belong to the listener user, and the recovery authority is isolated on purpose.
+   - A (recommended): keep the five files, with one layout, one ordered schema list each and one migration mechanism. The files are separate for reasons that still hold: `orbit.db` and the task index are global, the search index is per workspace, and the recovery authority is isolated on purpose.
    - B: merge what can be merged into `orbit.db`. One file is simpler to reason about, and it is a data migration across every host with no behaviour to show for it.
 7. **Existing table names.**
    - A (recommended): keep them and record the deviation from STD-12 §R1; new tables are singular. Most of about 88 tables are plural, and a rename is a schema step per table across hosts that run different versions, with every statement edited.

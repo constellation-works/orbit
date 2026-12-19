@@ -48,7 +48,7 @@ function markWorkspaceSelectorScope(fleetWide) {
 
 // Retired Drain and auto-drain links are
 // normalized in place so Back never gets trapped on a redirect.
-const TABS = ["tasks", "attention", "jobs", "leases", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
+const TABS = ["tasks", "attention", "jobs", "fleet", "diagnostics", "analytics", "operations", "knowledge", "plugins", "config"];
 const DIAG_SUBTABS = ["incidents", "doctor"];
 // Health › Incidents views: `#diagnostics/incidents[/events|/errors]`.
 const INCIDENTS_VIEWS = ["incidents", "events", "errors"];
@@ -83,7 +83,6 @@ const RAIL_LABELS = {
   tasks: "Tasks",
   attention: "Attention",
   jobs: "Jobs",
-  leases: "Leases",
   fleet: "Fleet",
   diagnostics: "Health",
   analytics: "Analytics",

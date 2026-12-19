@@ -9,7 +9,7 @@
 //! and writes the row of an invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
 //! `config`, `doctor`, `drain`,
-//! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
+//! `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`,
 //! `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`,
 //! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
 //! `update` open no workspace, so they have no `exec` and their surfaces call
@@ -34,7 +34,6 @@ pub mod gc;
 pub mod host;
 pub mod inventory;
 mod invocation;
-pub mod lease;
 pub mod notice;
 pub mod plugin;
 pub(crate) mod port;

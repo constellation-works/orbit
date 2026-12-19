@@ -25,9 +25,7 @@ const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 /// The header an enrolled browser sends its press token in.
 pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
 
-/// No environment mutation in the parent: managed authority is removed only on the child command.
-/// Asks the server child to open its workspace with path leases enabled.
-const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
+// No environment mutation in the parent: managed authority is removed only on the child command.
 
 /// Holds the aggregate row hydration and projection budgets open (`"1"`), so a loaded runner
 /// cannot degrade a row a test reads full-row fields from.
@@ -385,12 +383,6 @@ impl Fixture {
         )
     }
 
-    /// A server whose workspace opens with path leases enabled, which no
-    /// configuration can do [ORB-22808].
-    pub(super) fn server_with_leases(&self, operator: bool) -> Server {
-        self.server_with_envs(operator, &[(LEASES_ENABLED, std::ffi::OsStr::new("1"))])
-    }
-
     /// A server with extra environment for the server child.
     pub(super) fn server_with_envs(
         &self,
@@ -625,14 +617,6 @@ impl Fixture {
                     .put(&self.runtime.base().workspace_id().unwrap(), run, None)
             })
             .unwrap();
-    }
-}
-
-/// The fixed lease policy with path leases enabled.
-pub(super) fn leases_enabled() -> orbit_core::runtime::stored::locks::lease::LeasePolicy {
-    orbit_core::runtime::stored::locks::lease::LeasePolicy {
-        enabled: true,
-        ..orbit_core::runtime::stored::locks::lease::LeasePolicy::FIXED
     }
 }
 
@@ -977,12 +961,6 @@ pub(super) fn serve_fixture() {
         install_selection_barrier(parties.parse().expect("selection barrier parties"));
     }
     let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).expect("fixture root"));
-    if std::env::var(LEASES_ENABLED).as_deref() == Ok("1") {
-        orbit_core::runtime::stored::locks::lease::install_test_lease_policy(
-            &root.join("repo/.orbit"),
-            leases_enabled(),
-        );
-    }
     // Ordinary fixtures launch a harmless stub; replay fixtures execute only
     // their disposable sleep job through the real worker.
     if std::env::var("ORBIT_HTTP_REPLAY_WORKER").as_deref() == Ok("1") {

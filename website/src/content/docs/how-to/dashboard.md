@@ -84,7 +84,6 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
-| **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. Hidden when path leases are off. |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](/how-to/dashboard/analytics/#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](/how-to/dashboard/analytics/#agents)**, and **Experiments**. |
 | **[Automation](/how-to/dashboard/automation/#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |

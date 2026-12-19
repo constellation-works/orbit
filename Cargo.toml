@@ -1,7 +1,6 @@
 [workspace]
 members = [
   "crates/orbit-agent",
-  "crates/orbit-auth",
   "crates/orbit-automation",
   "crates/orbit-cli",
   "crates/orbit-clock",
@@ -99,11 +98,6 @@ jsonschema = { version = "0.64.1", default-features = false, features = ["idna"]
 libc = "0.2"
 rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "trace"] }
 reqwest = { version = "0.12", features = ["blocking", "json"] }
-# Native lease-listener TLS; select ring explicitly rather than a process default.
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
-tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
-# Throwaway TLS certificates in boundary regression fixtures only.
-rcgen = "0.14"
 # The code a phone scans to enrol on a dashboard; no dependencies of its own.
 qrcodegen = "1.8"
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }
