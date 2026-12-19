@@ -183,10 +183,13 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         "explicit denied status remains higher priority than a hold-shaped message"
     );
 
+    // [ORB-39178] `OrbitError::CapabilityRefused` renders `destination capability
+    // refused: ...`; recorded with failure status it is a denial, not a fault.
     for message in [
         "policy denied: operation is not permitted",
         "capability denied: required capability is missing",
         "permission denied: access is restricted",
+        "destination capability refused: viewing shadow agreement requires the operator",
     ] {
         assert_eq!(
             classify_failure(

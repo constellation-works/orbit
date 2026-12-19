@@ -66,7 +66,12 @@ const DOCTOR_SURFACE: &str = "doctor";
 /// Message fragments that mark a refusal rather than a failure. A refusal
 /// recorded with `status = failure` (some surfaces translate late) still
 /// classifies as a denial so the two populations do not blur.
-const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permission denied"];
+const DENIAL_MARKERS: &[&str] = &[
+    "policy denied",
+    "capability denied",
+    "permission denied",
+    "destination capability refused",
+];
 
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
