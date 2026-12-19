@@ -393,6 +393,23 @@ pub struct ProcessStartKey {
     pub starttime: u64,
 }
 
+/// Whether a pid names a process, and which one.
+///
+/// A caller that removes something because its owner is gone acts on
+/// [`ProcessPresence::Gone`] alone: a process that could not be described may
+/// still be running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessPresence {
+    /// The kernel has no process with this pid.
+    Gone,
+    /// A process has this pid, with this start key. It may be a later process
+    /// than the one a caller remembers.
+    Running(ProcessStartKey),
+    /// A process may have this pid: it could not be described, or the pid is
+    /// not one a process can have.
+    Unknown,
+}
+
 /// One live process in a worker's tree, named so a reused pid is not the
 /// process sampled last time.
 ///
@@ -665,6 +682,30 @@ impl SessionTree {
 /// The start key for `pid`, when the kernel still describes that process.
 pub fn process_start_key(pid: u32) -> Option<ProcessStartKey> {
     inspect_process(pid).map(|(starttime, _ppid)| ProcessStartKey { pid, starttime })
+}
+
+/// Whether `pid` names a process now, and which.
+///
+/// `Gone` only when the kernel itself says no such process exists; a lookup
+/// that fails for any other reason is `Unknown`.
+#[cfg(unix)]
+pub fn process_presence(pid: u32) -> ProcessPresence {
+    // Zero and negative numbers name process groups to `kill`.
+    let Some(raw) = libc::pid_t::try_from(pid).ok().filter(|raw| *raw > 0) else {
+        return ProcessPresence::Unknown;
+    };
+    // Safety: signal 0 delivers nothing; the call only looks the pid up.
+    let found = unsafe { libc::kill(raw, 0) } == 0;
+    if !found && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        return ProcessPresence::Gone;
+    }
+    process_start_key(pid).map_or(ProcessPresence::Unknown, ProcessPresence::Running)
+}
+
+/// Without `kill(pid, 0)` no lookup can prove a process gone.
+#[cfg(not(unix))]
+pub fn process_presence(pid: u32) -> ProcessPresence {
+    process_start_key(pid).map_or(ProcessPresence::Unknown, ProcessPresence::Running)
 }
 
 /// The start key and parent pid of `pid`, read together so a caller walking
