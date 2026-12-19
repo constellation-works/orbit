@@ -25,8 +25,12 @@ created_date: 2026-10-05
 Inspect the claim state on the owner to recover a distributed-drain follower review when artifact calls fail:
 
 ```bash
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'
+ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"state":"active"}'
 ```
+
+Filter to active claims with `state: "active"`, or to one task with `task_id`
+(for a claim that may already have settled); an unfiltered listing also
+includes settled history and may be large.
 
 Contents:
 
