@@ -510,6 +510,17 @@ pub(super) fn dispatch_config(command: Commands, context: DispatchContext<'_>) -
     }
 }
 
+pub(super) fn dispatch_sweep(command: Commands, context: DispatchContext<'_>) -> CommandOut {
+    match command {
+        Commands::Sweep(command) => command.execute_without_runtime(
+            context.root_override,
+            context.workspace_selector,
+            context.env,
+        ),
+        _ => dispatch_mismatch("Sweep"),
+    }
+}
+
 pub(super) fn dispatch_clock(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
         Commands::Clock(command) => command.execute_without_runtime(

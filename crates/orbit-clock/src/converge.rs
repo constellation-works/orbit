@@ -346,10 +346,16 @@ pub(super) fn clock_unit_drift_warning_at(
     running: &Path,
 ) -> Option<String> {
     let installed = installed_clock_unit_at(home, platform)?;
-    // A unit that runs this binary through the legacy alias is reported by
-    // `orbit doctor` and `orbit clock status`; it is not a wrong-binary tick.
+    // A unit that runs this binary through the legacy alias still needs repair
+    // to move to `orbit clock tick`; safety settings stay with doctor/status.
     let drift = match clock_unit_drift(&installed, running)? {
-        ClockUnitDrift::InvocationStale | ClockUnitDrift::SafetyStale => return None,
+        ClockUnitDrift::InvocationStale => {
+            return Some(format!(
+                "warning: the installed clock unit {} still invokes the legacy `orbit sweep` instead of `orbit clock tick`. Run `orbit clock repair` to rewrite it.",
+                installed.unit_path.display()
+            ));
+        }
+        ClockUnitDrift::SafetyStale => return None,
         drift => drift,
     };
     Some(format!(

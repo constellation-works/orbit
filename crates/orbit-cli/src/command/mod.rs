@@ -152,6 +152,9 @@ pub enum Commands {
     // ── hidden compatibility commands ──
     #[command(hide = true)]
     Skill(skill::SkillCommand),
+    // Compatibility spelling of `orbit clock tick` for pre-upgrade scheduler units.
+    #[command(hide = true)]
+    Sweep(clock::ClockTickArgs),
 }
 
 #[cfg(test)]

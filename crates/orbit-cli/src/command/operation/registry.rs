@@ -360,6 +360,23 @@ impl Commands {
                 }
                 operation
             }
+            Commands::Sweep(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta(
+                        "clock",
+                        Some("tick"),
+                        Some("clock"),
+                        Some("host"),
+                    )),
+                    None,
+                    dispatch_sweep,
+                );
+                operation.rotates_jsonl_on_start = true;
+                operation.is_clock_tick = true;
+                operation.participant_role = orbit_common::fs::generation::ParticipantRole::Clock;
+                operation
+            }
             Commands::Routine(command) => {
                 use crate::command::routine::RoutineSubcommand;
                 // The two governed verbs open a runtime so the routine app's

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::support::MockRunner;
-use crate::converge::{ClockUnitConvergence, ClockUnitDrift, converge_clock_unit_with};
+use crate::converge::{
+    ClockUnitConvergence, ClockUnitDrift, clock_unit_drift_warning_at, converge_clock_unit_with,
+};
 use crate::install::{write_launchd_unit, write_systemd_units};
 use crate::manager::{ClockPlatform, ManagerCommandOutput};
 use crate::path::clock_reload_pending_path;
@@ -204,4 +206,154 @@ fn same_binary_with_unsafe_recovery_settings_is_rewritten_and_stays_paused() {
         |_| Ok("1.0.0".into()),
     );
     assert_eq!(inspected.verdict, ClockUnitVerdict::Matching);
+    assert_same_path_legacy_unit_warns_and_repairs_while_preserving_paused_state();
+}
+
+fn write_legacy_unit(platform: ClockPlatform, home: &Path, program: &Path) {
+    match platform {
+        ClockPlatform::Systemd => {
+            let dir = home.join(".config/systemd/user");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("orbit-sweep.service"),
+                format!(
+                    "[Service]\nType=oneshot\nTimeoutStartSec=10min\nKillMode=mixed\nExecStart=\"{}\" sweep\n",
+                    program.display()
+                ),
+            )
+            .unwrap();
+        }
+        ClockPlatform::Launchd => {
+            let dir = home.join("Library/LaunchAgents");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("com.orbit.sweep.plist"),
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                     <plist version=\"1.0\"><dict>\n\
+                     <key>Label</key><string>com.orbit.sweep</string>\n\
+                     <key>ProgramArguments</key><array><string>{}</string><string>sweep</string></array>\n\
+                     </dict></plist>\n",
+                    program.display()
+                ),
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn assert_same_path_legacy_unit_warns_and_repairs_while_preserving_paused_state() {
+    use crate::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
+
+    let cases = [
+        (
+            ClockPlatform::Systemd,
+            false,
+            failed("disabled\n", ""),
+            vec![],
+        ),
+        (
+            ClockPlatform::Systemd,
+            true,
+            Ok(ManagerCommandOutput {
+                success: true,
+                exit_code: Some(0),
+                stdout: "enabled\n".to_string(),
+                stderr: String::new(),
+            }),
+            vec![Ok(true), Ok(true)],
+        ),
+        (
+            ClockPlatform::Launchd,
+            false,
+            failed("", "Could not find service \"com.orbit.sweep\" in domain\n"),
+            vec![],
+        ),
+        (
+            ClockPlatform::Launchd,
+            true,
+            Ok(ManagerCommandOutput {
+                success: true,
+                exit_code: Some(0),
+                stdout: "com.orbit.sweep\n".to_string(),
+                stderr: String::new(),
+            }),
+            vec![Ok(true), Ok(true)],
+        ),
+    ];
+
+    for (platform, was_enabled, probe, runs) in cases {
+        let fixture = DriftFixture::new(platform);
+        write_legacy_unit(platform, fixture.home.path(), &fixture.current);
+
+        let (unit_path, program, legacy_before) =
+            discover_clock_unit_program(fixture.home.path(), platform)
+                .expect("legacy unit installed")
+                .expect("legacy unit parses");
+        assert_eq!(program, fixture.current, "{platform:?}");
+        assert!(legacy_before, "{platform:?}: expected legacy invocation");
+
+        let warning = clock_unit_drift_warning_at(fixture.home.path(), platform, &fixture.current)
+            .expect("same-path legacy unit must warn on manual tick");
+        assert!(
+            warning.contains("orbit sweep")
+                && warning.contains("orbit clock tick")
+                && warning.contains("orbit clock repair")
+                && !warning.contains("not this binary"),
+            "{platform:?}: unexpected drift warning: {warning}"
+        );
+
+        let runner = MockRunner::with_probes(vec![probe], runs);
+        let outcome = converge_clock_unit_with(
+            fixture.root.path(),
+            &fixture.current,
+            platform,
+            &runner,
+            fixture.home.path(),
+        )
+        .expect("converge legacy unit");
+        let ClockUnitConvergence::Rewritten(rewrite) = outcome else {
+            panic!("{platform:?}: legacy same-path unit must be rewritten: {outcome:?}");
+        };
+        assert_eq!(rewrite.drift, ClockUnitDrift::InvocationStale);
+        assert_eq!(
+            rewrite.reactivated, was_enabled,
+            "{platform:?}: paused unit must stay paused; enabled unit must reload"
+        );
+        assert!(rewrite.manual_steps.is_empty(), "{platform:?}");
+
+        let (_, rewritten_program, legacy_after) =
+            discover_clock_unit_program(fixture.home.path(), platform)
+                .expect("rewritten unit installed")
+                .expect("rewritten unit parses");
+        assert_eq!(rewritten_program, fixture.current, "{platform:?}");
+        assert!(
+            !legacy_after,
+            "{platform:?}: rewritten unit must use clock tick"
+        );
+
+        let contents = fs::read_to_string(&unit_path).unwrap();
+        assert!(
+            contents.contains("clock") && contents.contains("tick"),
+            "{platform:?}: rewritten unit must invoke clock tick:\n{contents}"
+        );
+        assert!(
+            clock_unit_drift_warning_at(fixture.home.path(), platform, &fixture.current).is_none(),
+            "{platform:?}: repaired unit must stop warning"
+        );
+        let inspected = inspect_clock_unit_at(
+            fixture.home.path(),
+            platform,
+            &RunningBinary {
+                path: fixture.current.clone(),
+                version: "1.0.0".into(),
+            },
+            |_| Ok("1.0.0".into()),
+        );
+        assert_eq!(
+            inspected.verdict,
+            ClockUnitVerdict::Matching,
+            "{platform:?}"
+        );
+    }
 }
