@@ -292,6 +292,27 @@ fn is_delivery_outcome(message: &str) -> bool {
         .find_map(|prefix| message.split_once(prefix).map(|(_, reason)| reason))
     }
 
+    // The reason after an `action` refusal wrapper that leads the failure
+    // text, past dispatch wrappers only (`execution failed: `,
+    // `v2 job dispatch: `, `deterministic action <name> failed: `): a
+    // wrapper quoted after another failure's own prefix, such as captured
+    // stderr in a plugin tool's diagnostic, does not lead and never matches.
+    fn anchored_refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
+        let mut rest = message.trim_start();
+        loop {
+            if let Some(reason) = [
+                format!("deterministic action `{action}` refused: "),
+                format!("deterministic action {action} refused: "),
+            ]
+            .iter()
+            .find_map(|prefix| rest.strip_prefix(prefix.as_str()))
+            {
+                return Some(reason);
+            }
+            rest = strip_dispatch_wrapper(rest)?.trim_start();
+        }
+    }
+
     if let Some(reason) = refusal(message, "review_gate_settle") {
         return ["reject", "incomplete"].iter().any(|verdict| {
             reason
@@ -305,7 +326,11 @@ fn is_delivery_outcome(message: &str) -> bool {
     // requeues for repair. The audit row keeps this refusal text, not a
     // typed code. The outcome must follow the anchored refusal reason: a
     // forge/transport fault that merely quotes the outcome stays unexpected.
-    if let Some(reason) = refusal(message, "handoff_land") {
+    // [ORB-39800] The refusal wrapper itself must also lead (past dispatch
+    // wrappers), so a complete refusal quoted after another failure's own
+    // prefix — a plugin tool replaying captured landing output — stays
+    // unexpected.
+    if let Some(reason) = anchored_refusal(message, "handoff_land") {
         return reason.starts_with("handoff_land: pull request #")
             && reason.contains("cannot be merged (status check")
             && (reason.contains(

@@ -978,4 +978,41 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
             "a quoted outcome or a failed (not refused) handoff_land stays unexpected: {quoted}"
         );
     }
+
+    // [ORB-39800] A complete prior `handoff_land` refusal quoted after
+    // another failure's own prefix is not this row's refusal: a plugin tool
+    // replaying captured landing output names its own failure first, so the
+    // quoted wrapper does not lead the failure text.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: \
+             handoff_land: pull request #15521 cannot be merged (status check \
+             'Check / Clippy / Test' failed); classified `candidate`: failed checks \
+             on head abc123; {requeue_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_land` failed: \
+             execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action handoff_land refused: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a complete handoff_land refusal quoted after another failure stays unexpected: {quoted}"
+        );
+    }
 }
