@@ -1856,6 +1856,22 @@ class InlineCratePathRules(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(len(self.findings(source)), 1)
 
+    def test_block_comment_suppression_needs_a_two_word_reason(self):
+        bare = "pub fn bare() {\n    let _ = crate::a::b::Item; /* style-guard: inline-crate-path: */\n}\n"
+        one_word = (
+            "pub fn one() {\n"
+            "    let _ = crate::a::b::Item; /* style-guard: inline-crate-path: collide */\n"
+            "}\n"
+        )
+        nested = (
+            "pub fn nested() {\n"
+            "    let _ = crate::a::b::Item; /* outer /* inner */ style-guard: inline-crate-path: x */\n"
+            "}\n"
+        )
+        for source in (bare, one_word, nested):
+            with self.subTest(source=source):
+                self.assertEqual(len(self.findings(source)), 1)
+
     def test_not_equal_is_not_a_macro_invocation(self):
         source = "pub fn compared(item: crate::a::b::Item) -> bool {\n    item != crate::a::b::Item\n}\n"
         self.assertEqual([row for _path, row, _rule, _message in self.findings(source)], [1, 2])
