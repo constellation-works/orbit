@@ -38,6 +38,7 @@ use super::role::pilot_warnings;
 use crate::Task;
 use crate::app::codebase::{PilotRuns, actor_kind};
 use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
+use crate::app::task::pilot::observe_task_pilot_comments;
 use crate::app::task::{self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord};
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -187,11 +188,7 @@ pub(crate) fn task_recorded_crews(rt: &Base, task: &Task) -> Map<String, Value> 
 }
 
 fn piloted_hands(rt: &Host, row: &TaskRow) -> Vec<Hand> {
-    let comments = match crate::app::task::pilot::observe_task_pilot_comments(
-        rt.stored(),
-        &row.task.id,
-        &row.comments,
-    ) {
+    let comments = match observe_task_pilot_comments(rt.stored(), &row.task.id, &row.comments) {
         Ok(comments) => comments,
         Err(error) => {
             tracing::warn!(task_id = %row.task.id, %error, "pilot hands: assessment unreadable");

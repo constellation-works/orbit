@@ -17,10 +17,12 @@ use orbit_types::workflow::{JobRun, RESIDENT_CYCLE_JOB, RESIDENT_TAG};
 
 use super::limit as limits;
 use super::resident_port::NoticeResidentPort;
+use crate::app::port::NoticeResident;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
+use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
 use crate::runtime::run_input::carried_task_ids;
 
 /// What the tool layer knows about a notice caller.
@@ -248,7 +250,7 @@ pub(crate) fn resident_cycle_mandate_of_run(
 /// after twice the heartbeat, the same silence the stall check uses. A
 /// mandate that cannot be read falls back to the agent expiry.
 fn resident_notice_poster(rt: &Run, task_id: &str) -> ResidentNoticePoster {
-    let status_line_ttl = match crate::app::port::NoticeResident(rt).heartbeat_minutes(task_id) {
+    let status_line_ttl = match NoticeResident(rt).heartbeat_minutes(task_id) {
         Some(minutes) => Duration::minutes(2 * i64::from(minutes)),
         None => Duration::hours(i64::from(limits::MAX_EXPIRY_HOURS_AGENT)),
     };
@@ -294,7 +296,7 @@ pub(super) fn resolve_notice_poster(
         && (has_managed_binding
             || rt.base().env().orbit_managed_run_context().is_some()
             || rt.base().env().orbit_plugin_broker().is_some()
-            || crate::runtime::plugin::sandbox_mask::plugin_trees_masked(&rt.base().global_root()))
+            || plugin_trees_masked(&rt.base().global_root()))
     {
         return Err(OrbitError::notice_refused(
             NoticeRefusalCode::PosterUnidentified,

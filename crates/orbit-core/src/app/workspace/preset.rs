@@ -36,11 +36,16 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::app::auto_task::auto_task_show;
+use crate::app::auto_task::auto_task_toggle;
 use crate::app::plugin::plugin_seeded_definitions;
 use crate::app::routine::checkout_edit_report;
 use crate::app::routine::set_routine_enabled;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::runtime::Run;
+use crate::runtime::plugin::config::validate_plugin_config;
+use crate::runtime::plugin::discovery::host_plugin_registry;
+use crate::runtime::plugin::discovery::workspace_plugin_registry;
 use crate::unit::store_opener::StoreOpener;
 
 /// Largest preset file Orbit reads.
@@ -267,8 +272,7 @@ impl WorkspacePreset {
             return Ok(());
         }
         let store = opener.open_read_only(&config.persistence.audit_db)?;
-        let (_registry, load) =
-            crate::runtime::plugin::discovery::host_plugin_registry(global_root, &store, sections)?;
+        let (_registry, load) = host_plugin_registry(global_root, &store, sections)?;
         for (namespace, key) in touched {
             let Some(plugin) = load
                 .registered
@@ -279,9 +283,7 @@ impl WorkspacePreset {
             else {
                 continue;
             };
-            if let Err(message) =
-                crate::runtime::plugin::config::validate_plugin_config(plugin, sections)
-            {
+            if let Err(message) = validate_plugin_config(plugin, sections) {
                 return Err(OrbitError::InvalidInput(format!(
                     "preset '{}' sets `{key}`, which `orbit config set` refuses: {message}",
                     self.name
@@ -546,9 +548,8 @@ pub(super) fn enable_preset_definitions(
     }
     let mut changed = Vec::new();
     for name in &preset.enable_auto_tasks {
-        let before = crate::app::auto_task::auto_task_show(rt.base(), name)?
-            .is_some_and(|definition| definition.enabled);
-        crate::app::auto_task::auto_task_toggle(rt, name, true)?;
+        let before = auto_task_show(rt.base(), name)?.is_some_and(|definition| definition.enabled);
+        auto_task_toggle(rt, name, true)?;
         if !before {
             changed.push(name.clone());
         }
@@ -729,7 +730,7 @@ fn active_plugin_job_files(
     // the staged effective sections; otherwise the on-disk sections apply.
     let plugin_sections = staged_plugin_sections.unwrap_or(&config.plugins);
     let store = opener.open_read_only(&config.persistence.audit_db)?;
-    let (_registry, load) = crate::runtime::plugin::discovery::workspace_plugin_registry(
+    let (_registry, load) = workspace_plugin_registry(
         global_root,
         workspace_orbit_root,
         &store,

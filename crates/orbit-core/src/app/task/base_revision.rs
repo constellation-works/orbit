@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::TaskRunReadPort;
+use crate::app::port::TaskJob;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -27,7 +28,7 @@ pub(crate) enum TreeEntryKind {
 /// tag-instruction and experiment reads to a different revision
 /// with no trace of the substitution.
 pub(crate) fn run_base_revision(rt: &Run, run_id: &str) -> Result<String, String> {
-    let state = match crate::app::port::TaskJob(rt).stored_run_state(run_id) {
+    let state = match TaskJob(rt).stored_run_state(run_id) {
         Ok(state) => state,
         Err(error) => {
             tracing::warn!(

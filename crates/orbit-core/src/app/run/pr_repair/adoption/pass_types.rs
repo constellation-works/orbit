@@ -3,6 +3,9 @@ use orbit_types::workflow::{JobRun, PrAutoFixBlocker};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+use crate::runtime::task_pr_forge::BaseBranchChecks;
+use crate::runtime::task_pr_forge::PullRequestBlockers;
+
 /// Delivery leaves read for one candidate task, newest first, to find the
 /// newest one that carries only that task. A leaf that carries several tasks
 /// is no task's own, so a few are read past.
@@ -77,10 +80,7 @@ pub(in crate::app::run::pr_repair) struct PassReads {
     /// The activity catalog's load result, once read.
     pub(super) catalog: Option<Result<(), String>>,
     /// Each base branch's check answer, once read.
-    pub(super) bases: std::collections::BTreeMap<
-        String,
-        Result<Option<crate::runtime::task_pr_forge::BaseBranchChecks>, String>,
-    >,
+    pub(super) bases: std::collections::BTreeMap<String, Result<Option<BaseBranchChecks>, String>>,
 }
 
 impl PassReads {
@@ -107,7 +107,7 @@ pub(in crate::app::run::pr_repair) enum BlockerRead {
     /// The forge could read the pull request's blockers (or determined it is
     /// no longer open). Boxed so this enum stays under clippy's
     /// `large_enum_variant` threshold, as the blocker record grows.
-    Complete(Option<Box<crate::runtime::task_pr_forge::PullRequestBlockers>>),
+    Complete(Option<Box<PullRequestBlockers>>),
     /// GitHub is still calculating this pull request's mergeability. This is
     /// local to that candidate and must not defer the rest of the pass.
     MergeabilityUnknown,

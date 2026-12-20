@@ -14,8 +14,15 @@ use super::checkpoint::{
     run_task_ids, state_belongs_to,
 };
 use super::parsing::{observe_commit, observe_landing, parse_commit_output, summarize};
+use crate::app::port::JobAutomation;
+use crate::app::run::ClaimedLeaf;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
+use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::read_run_state;
+use crate::app::run::record::query::list_job_runs_filtered_backend;
+use crate::app::run::show_job_run_observed;
+use crate::app::run::v2_job_by_name_cached;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -134,7 +141,7 @@ pub(crate) fn observe_run_delivery_for_task(
     task: &orbit_types::task::Task,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = bounded_id(run_id, "run_id")?;
-    let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
+    let run = show_job_run_observed(rt.stored(), run_id)?;
     if !run_task_ids(&run).contains(&task.id.as_str()) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver task '{}' in this workspace",
@@ -159,11 +166,11 @@ pub(crate) fn observe_run_delivery_for_task(
 /// leaf, so only this side can answer for it.
 pub(crate) fn observe_claimed_leaf_delivery(
     rt: &Run,
-    leaf: &crate::app::run::ClaimedLeaf,
+    leaf: &ClaimedLeaf,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = leaf.binding.bound_run_id.as_str();
     let task_id = leaf.claim.task_id.as_str();
-    let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
+    let run = show_job_run_observed(rt.stored(), run_id)?;
     if !run_task_ids(&run).contains(&task_id) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver its claimed task"
@@ -189,7 +196,7 @@ pub(super) fn project_stored_delivery(
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = run.run_id.as_str();
     let shape = delivery_shape(rt, run, definitions)?;
-    let state = crate::app::run::read_run_state(rt.stored(), run_id)?;
+    let state = read_run_state(rt.stored(), run_id)?;
     let (repository, repository_unavailable) = match repository() {
         Ok(identity) => (Some(identity), None),
         Err(reason) => (None, Some(reason)),
@@ -277,13 +284,9 @@ pub(super) fn run_definition(
     job_id: &str,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<JobV2>, OrbitError> {
-    match crate::app::run::read_run_definition_snapshot(rt.base(), run_id)? {
+    match read_run_definition_snapshot(rt.base(), run_id)? {
         Some((job, _)) => Ok(Some(job)),
-        None => Ok(crate::app::run::v2_job_by_name_cached(
-            rt,
-            &definitions.jobs,
-            job_id,
-        )),
+        None => Ok(v2_job_by_name_cached(rt, &definitions.jobs, job_id)),
     }
 }
 
@@ -349,7 +352,7 @@ pub(super) fn inherited_commit(
         }
         hops += 1;
         // This query is scoped by the answering runtime's workspace.
-        let parent = crate::app::run::show_job_run_observed(rt.stored(), &parent_id)
+        let parent = show_job_run_observed(rt.stored(), &parent_id)
             .map_err(|_| DeliveryEvidenceGap::OwnershipMismatch)?;
         if parent.job_id != run.job_id || !run_task_ids(&parent).contains(&task_id) {
             return Err(DeliveryEvidenceGap::OwnershipMismatch);
@@ -362,7 +365,7 @@ pub(super) fn inherited_commit(
             return Err(DeliveryEvidenceGap::CheckpointInconsistent);
         }
         let parent = super::execution::delivery_execution_records(rt.stored(), &parent, &shape)?;
-        let state = crate::app::run::read_run_state(rt.stored(), &parent_id)
+        let state = read_run_state(rt.stored(), &parent_id)
             .ok()
             .flatten()
             .ok_or(DeliveryEvidenceGap::StateMissing)?;
@@ -423,7 +426,7 @@ fn find_task_delivery_with_task_id(
     // Filter submitted task bindings before hydrating run inputs, newest
     // first. No global cap: newer non-delivery jobs must not hide the
     // latest delivery run. Steps are not needed to choose the run.
-    let runs = crate::app::run::record::query::list_job_runs_filtered_backend(
+    let runs = list_job_runs_filtered_backend(
         rt.stored(),
         &JobRunQuery {
             task_id: Some(task.id.clone()),
@@ -473,7 +476,7 @@ pub(crate) fn observe_codebase_task_delivery(
         &scan.definitions,
     )?
     .ok_or_else(|| no_task_delivery_run(task_id))?;
-    let run = crate::app::run::show_job_run_observed(rt.stored(), &run_id)?;
+    let run = show_job_run_observed(rt.stored(), &run_id)?;
     if !run_task_ids(&run).contains(&task_id) {
         return Err(OrbitError::InvalidInput(format!(
             "run '{run_id}' did not deliver task '{task_id}' in this workspace"
@@ -496,7 +499,7 @@ pub(crate) fn observe_codebase_task_delivery(
 /// first, from one listing without steps.
 pub(super) fn delivery_runs_by_task(rt: &Stored) -> Result<RunsByTask, OrbitError> {
     let mut by_task = RunsByTask::new();
-    let runs = crate::app::run::record::query::list_job_runs_filtered_backend(
+    let runs = list_job_runs_filtered_backend(
         rt,
         &JobRunQuery {
             include_steps: false,
@@ -531,7 +534,7 @@ pub(super) fn delivery_repository(rt: &Run) -> Result<String, String> {
         #[cfg(feature = "test-support")]
         DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
 
-        crate::app::port::JobAutomation(rt)
+        JobAutomation(rt)
             .source_repository()
             .map_err(|error| one_line_unavailable_reason(&error.to_string()))
     })

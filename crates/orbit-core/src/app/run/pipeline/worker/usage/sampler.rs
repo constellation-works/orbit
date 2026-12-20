@@ -46,6 +46,7 @@ use std::thread::{self, JoinHandle};
 use super::tree::TreeSampler;
 use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
+use crate::app::run::pipeline::worker::class_capture::delivery_resource_class;
 use crate::app::run::pipeline::worker::scope::ScopeUsage;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::{
@@ -512,9 +513,7 @@ fn start_process_tree_sampler(
     run: &JobRun,
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
-    let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-        rt, run, adopted,
-    )?;
+    let class = delivery_resource_class(rt, run, adopted)?;
     let store: Arc<Store> = Arc::new(rt.sqlite_store().ok()?);
     let workspace_id = rt.base().workspace_id().ok()?;
     ResourceSamplerThread::spawn(
@@ -546,9 +545,7 @@ pub(crate) fn start_resource_sampler_in(
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
     let scope = scope.filter(|scope| scope.belongs_to_run(&run.run_id))?;
-    let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-        rt, run, adopted,
-    )?;
+    let class = delivery_resource_class(rt, run, adopted)?;
     let store: Arc<Store> = Arc::new(rt.sqlite_store().ok()?);
     let workspace_id = rt.base().workspace_id().ok()?;
     ResourceSamplerThread::spawn(

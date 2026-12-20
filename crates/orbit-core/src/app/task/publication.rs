@@ -7,6 +7,10 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::path::PathBuf;
 
 use super::{Outcome, Publication, PublicationSource};
+use crate::app::task::inspect_task_publication;
+use crate::app::task::publish_bound_task_publication;
+use crate::app::task::record_task_publication_source;
+use crate::app::task::restore_task_publication;
 use crate::app::task::{
     PublicationInspectRequest, PublicationRestoreMode, PublicationRestoreRequest,
 };
@@ -16,7 +20,7 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
     match command {
         Publication::Publish { policy } => {
             let workspace_id = selected_workspace_id(runtime)?;
-            crate::app::task::publish_bound_task_publication(runtime, &policy)?
+            publish_bound_task_publication(runtime, &policy)?
                 .map(|published| Outcome::Published(Box::new(published)))
                 .ok_or_else(|| {
                     OrbitError::WorkspaceError(format!(
@@ -25,11 +29,10 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
                 })
         }
         Publication::Status => status(runtime),
-        Publication::Inspect(source) => crate::app::task::inspect_task_publication(
-            runtime,
-            inspect_request(runtime, &source, "inspect"),
-        )
-        .map(|inspection| Outcome::Inspected(Box::new(inspection))),
+        Publication::Inspect(source) => {
+            inspect_task_publication(runtime, inspect_request(runtime, &source, "inspect"))
+                .map(|inspection| Outcome::Inspected(Box::new(inspection)))
+        }
         Publication::Restore {
             source,
             allow_identical_retry,
@@ -39,12 +42,12 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
                 .workspace_runtime_binding()
                 .map(|binding| binding.task_partition_id.clone())
                 .map_or_else(|| runtime.workspace_id(), Ok)?;
-            crate::app::task::record_task_publication_source(
+            record_task_publication_source(
                 runtime,
                 &task_workspace_id,
                 &source.source_repository_fingerprint,
             )?;
-            crate::app::task::restore_task_publication(
+            restore_task_publication(
                 runtime,
                 PublicationRestoreRequest {
                     task_workspace_id,
@@ -76,7 +79,7 @@ fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
         })?;
     let inspection = match binding.last_success_commit {
         None => None,
-        Some(_) => Some(crate::app::task::inspect_task_publication(
+        Some(_) => Some(inspect_task_publication(
             runtime,
             PublicationInspectRequest {
                 workspace_id: binding.workspace_id.clone(),

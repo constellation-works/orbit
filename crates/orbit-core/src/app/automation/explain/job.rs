@@ -17,6 +17,8 @@ use serde::Serialize;
 
 use super::ExplainedDefinition;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::port::AutomationAutoTask;
+use crate::app::run::show_job_catalog_entry;
 use crate::runtime::Host;
 
 /// The `orbit.automation.explain` payload for `job:<name>`.
@@ -157,7 +159,7 @@ pub(super) fn explain_job_auto_task_steps(
     rt: &Host,
     name: &str,
 ) -> Result<JobStepsExplain, OrbitError> {
-    let entry = crate::app::run::show_job_catalog_entry(rt, name)?;
+    let entry = show_job_catalog_entry(rt, name)?;
     let now = Utc::now();
     let checked = check_job_waits(&entry.spec, now).map_err(|error| {
         OrbitError::InvalidInput(format!(
@@ -256,7 +258,7 @@ fn explained_auto_task_target(rt: &Host, name: &str) -> ExplainedAutoTaskTarget 
         target.error = Some(error);
         target
     };
-    let path = match crate::app::port::AutomationAutoTask(rt).auto_task_discovery_path(name) {
+    let path = match AutomationAutoTask(rt).auto_task_discovery_path(name) {
         Ok(Some(path)) => path,
         Ok(None) => return target,
         Err(error) => return unreadable(target, error.to_string()),
@@ -266,12 +268,11 @@ fn explained_auto_task_target(rt: &Host, name: &str) -> ExplainedAutoTaskTarget 
         Ok(bytes) => bytes,
         Err(error) => return unreadable(target, format!("read {}: {error}", path.display())),
     };
-    let definition =
-        match crate::app::port::AutomationAutoTask(rt).validated_auto_task_definition(name) {
-            Ok(Some(definition)) => definition,
-            Ok(None) => return target,
-            Err(error) => return unreadable(target, error.to_string()),
-        };
+    let definition = match AutomationAutoTask(rt).validated_auto_task_definition(name) {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return target,
+        Err(error) => return unreadable(target, error.to_string()),
+    };
     target.resolution = "resolved";
     target.completion = definition.completion.clone().map(|contract| {
         let adapter_grant = match rt.stored().script_status(&contract.adapter) {
@@ -279,16 +280,15 @@ fn explained_auto_task_target(rt: &Host, name: &str) -> ExplainedAutoTaskTarget 
             Ok(None) => "missing".to_string(),
             Err(_) => "unreadable".to_string(),
         };
-        let accepted_history =
-            match crate::app::port::AutomationAutoTask(rt).auto_task_completion_history(name) {
-                AutoTaskAcceptedHistory::Latest(receipt) => {
-                    ExplainedAcceptedHistory::Latest { receipt }
-                }
-                AutoTaskAcceptedHistory::Missing => ExplainedAcceptedHistory::Missing,
-                AutoTaskAcceptedHistory::Unreadable(error) => {
-                    ExplainedAcceptedHistory::Unreadable { error }
-                }
-            };
+        let accepted_history = match AutomationAutoTask(rt).auto_task_completion_history(name) {
+            AutoTaskAcceptedHistory::Latest(receipt) => {
+                ExplainedAcceptedHistory::Latest { receipt }
+            }
+            AutoTaskAcceptedHistory::Missing => ExplainedAcceptedHistory::Missing,
+            AutoTaskAcceptedHistory::Unreadable(error) => {
+                ExplainedAcceptedHistory::Unreadable { error }
+            }
+        };
         ExplainedCompletion {
             contract,
             adapter_grant,

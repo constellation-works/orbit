@@ -13,6 +13,7 @@ use orbit_types::workflow::handoff::{HandoffDelivery, LandingAttemptState};
 use super::candidate::settlement_authors;
 use super::persistence::write_external_merge_settlement_as;
 use super::{ExternalMergeSettlement, SETTLEABLE_STATUSES, names_delivery, refused};
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::Run;
@@ -106,10 +107,7 @@ pub(super) fn check_recovered_merge(
     landing: &MergedPullRequest,
 ) -> Result<(), OrbitError> {
     let id = task.id.as_str();
-    if crate::app::port::TaskWorkspaceAuto(rt)
-        .live_leaf_task_ids()?
-        .contains(id)
-    {
+    if TaskWorkspaceAuto(rt).live_leaf_task_ids()?.contains(id) {
         return Err(refused(
             id,
             "a live owner drain leaf still carries this task",

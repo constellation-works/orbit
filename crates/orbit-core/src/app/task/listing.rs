@@ -8,6 +8,7 @@ use orbit_types::task::{
 use serde_json::{Map, Value, json};
 
 use super::input::{parse_optional_task_origin, parse_task_type};
+use crate::app::port::TaskAutomation;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldProjection;
 use crate::app::task::{self, parse_task_status};
@@ -16,6 +17,7 @@ use crate::app::task::{
     task_listing_field_json,
 };
 use crate::app::tool_fields::parse_task_priority;
+use crate::migrate::task_bundle::unindexed_task_bundle_count;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -141,8 +143,7 @@ pub(super) fn list(runtime: &Run, input: &OperationInput) -> Result<Value, Orbit
     let mut warnings = Vec::new();
     let mut tasks = Vec::with_capacity(page.items.len());
     let pilot = std::cell::OnceCell::new();
-    let pilot_state =
-        || *pilot.get_or_init(|| crate::app::port::TaskAutomation(runtime).task_pilot_state());
+    let pilot_state = || *pilot.get_or_init(|| TaskAutomation(runtime).task_pilot_state());
     for row in page.items {
         let value = match &fields {
             None => {
@@ -159,7 +160,7 @@ pub(super) fn list(runtime: &Run, input: &OperationInput) -> Result<Value, Orbit
                     os_readout.insert_into(&row.task, &mut object);
                     object.insert(
                         "pilot_warnings".into(),
-                        json!(crate::app::task::pilot::task_pilot_warning_findings(
+                        json!(task::pilot::task_pilot_warning_findings(
                             runtime.stored(),
                             &row.task,
                             &row.comments,
@@ -204,7 +205,7 @@ pub(super) fn list(runtime: &Run, input: &OperationInput) -> Result<Value, Orbit
         payload["warnings"] = json!(warnings);
     }
     if empty {
-        let unindexed = crate::migrate::task_bundle::unindexed_task_bundle_count(runtime.stored())?;
+        let unindexed = unindexed_task_bundle_count(runtime.stored())?;
         if unindexed > 0 {
             payload["unindexed_bundle_count"] = json!(unindexed);
         }

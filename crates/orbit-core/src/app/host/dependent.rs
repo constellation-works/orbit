@@ -16,6 +16,7 @@ use std::path::Path;
 use super::{HostDependents, PullDrainDependent, PullDrains, ReplicaDependent};
 use crate::app::run::JobRunListParams;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::list_job_runs_observed;
 
 impl HostDependents {
     pub fn is_empty(&self) -> bool {
@@ -103,7 +104,7 @@ fn pull_drains_in(
     let mut drains = Vec::new();
     for state in [JobRunState::Running, JobRunState::Pending] {
         let runs = core.host().and_then(|host| {
-            crate::app::run::list_job_runs_observed(
+            list_job_runs_observed(
                 host,
                 JobRunListParams {
                     job_id: Some(PULL_DRAIN_JOB.to_string()),

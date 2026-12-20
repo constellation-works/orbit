@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use crate::adapter::tool_execution::run_tool;
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{self, TaskAddParams};
 use crate::app::task::{TaskListResultPolicy, TaskListResultProfile};
@@ -26,7 +27,7 @@ fn empty_projections_are_compact_or_rejected() {
             TaskListResultProfile::Default,
         );
         policy.apply_compact_hint(&mut input);
-        match crate::adapter::tool_execution::run_tool(&runtime, "orbit.task.list", input) {
+        match run_tool(&runtime, "orbit.task.list", input) {
             Ok(output) => {
                 let result = policy.finalize(output);
                 let rows = result["tasks"].as_array().unwrap();

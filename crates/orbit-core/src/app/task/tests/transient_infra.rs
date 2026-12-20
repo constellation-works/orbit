@@ -13,6 +13,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
@@ -49,7 +50,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         &runtime,
         &run.run_id,
         JobRunState::Interrupted,

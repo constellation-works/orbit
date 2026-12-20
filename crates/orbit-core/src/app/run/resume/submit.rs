@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use super::ResumePlan;
 use super::{plan_completion_repair_resume, plan_job_run_resume};
+use crate::app::run::held_refusal;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::submit_persisted_pipeline_run;
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinition};
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -245,8 +248,7 @@ fn prepare_checkpoint_resume(
     mut plan: ResumePlan,
     recovery: Option<MergeQuotaRecovery>,
 ) -> Result<ResumePlan, OrbitError> {
-    let quota_held =
-        crate::app::run::held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+    let quota_held = held_refusal(&plan.source) == Some(DeliveryRefusal::MergeQuotaUnsent);
     if let Some(recovery) = recovery {
         if !quota_held
             || plan.checkpoint_batch_id.as_deref() != Some(&recovery.batch_id)
@@ -306,11 +308,11 @@ pub(super) fn submit_planned_resume(
     // Settle orphans first: a lineage run whose worker died (a host reboot)
     // still reads as running and would otherwise refuse the resume that
     // exists to recover it.
-    crate::app::run::reconcile_stale_job_runs(rt, Some(&job_id))?;
+    reconcile_stale_job_runs(rt, Some(&job_id))?;
     let pinned = plan.pinned_definition.clone();
     let input = plan.input.clone();
     match &pinned {
-        Some(pinned) => crate::app::run::submit_persisted_pipeline_run(
+        Some(pinned) => submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 definition: SubmittedDefinition::Snapshot {
@@ -321,7 +323,7 @@ pub(super) fn submit_planned_resume(
                 ..PipelineSubmission::catalog(&job_id, input, actor)
             },
         ),
-        None => crate::app::run::submit_persisted_pipeline_run(
+        None => submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 resume: Some(plan),

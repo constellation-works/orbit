@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::admission::criteria_digest;
+use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
 use crate::runtime::Stored;
 
@@ -61,7 +62,7 @@ pub(crate) fn pilot_post_deploy(
     let Some((_, receipt)) = super::pilot_receipts(comments).next() else {
         return Ok(Vec::new());
     };
-    let audit = crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)?;
+    let audit = task_pilot_audit(rt, &task.id, receipt)?;
     requirements_from_audit(task, &audit)
 }
 

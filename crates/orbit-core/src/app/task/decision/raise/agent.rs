@@ -9,9 +9,13 @@ use orbit_types::task::{
 };
 
 use super::plugin::question_key;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::decision::ActAllows;
+use crate::app::task::decision::ActRaiser;
 use crate::app::task::decision::act;
+use crate::app::task::decision::listing::list_decision_requests;
 use crate::app::task::decision::precedent::auto_answer_from_precedent;
 use crate::app::task::decision::query::get_task_decision_requests;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
@@ -81,7 +85,7 @@ pub(crate) struct DecisionRaiseInput<'a> {
     /// MCP session id (`origin_session_id`), when raised over an MCP session.
     pub(crate) mcp_session: Option<String>,
     /// Who raised it, as a pre-approved line's `by` reads it.
-    pub(crate) raiser: crate::app::task::decision::ActRaiser<'a>,
+    pub(crate) raiser: ActRaiser<'a>,
 }
 
 impl DecisionRaiseInput<'_> {
@@ -158,7 +162,7 @@ impl DecisionRaiseInput<'_> {
         // written: an act that cannot run as written refuses the raise.
         let bound = act::bind_option_acts(
             rt,
-            &crate::app::port::TaskJob(rt),
+            &TaskJob(rt),
             &agent_decision_options_in_answer_order(&options),
         )?;
         for (answer, acts) in answers.iter_mut().zip(bound) {
@@ -227,10 +231,7 @@ impl DecisionRaiseInput<'_> {
                 if let Some(ref tid) = task_id {
                     check_target(tid, &task::get_task(rt.stored(), tid)?)?;
                 }
-                let open: Vec<DecisionRequest> =
-                    crate::app::task::decision::listing::list_decision_requests(
-                        rt, None, None, false,
-                    )?
+                let open: Vec<DecisionRequest> = list_decision_requests(rt, None, None, false)?
                     .into_iter()
                     .filter(|request| {
                         is_agent_raised(request) && request.state == DecisionRequestState::Open
@@ -420,8 +421,7 @@ impl DecisionRaiseInput<'_> {
         // With every lock released, a line a live `[[acts.allow]]` entry
         // releases settles in this call.
         if gate == DecisionGate::ActRequest {
-            raised.request =
-                crate::app::task::decision::ActAllows(rt).settle_raise(raised.request, raiser);
+            raised.request = ActAllows(rt).settle_raise(raised.request, raiser);
         }
         Ok(raised)
     }
@@ -451,7 +451,7 @@ pub fn raise_agent_decision_request(
         topic: params.topic,
         filer: params.filer,
         mcp_session: None,
-        raiser: crate::app::task::decision::ActRaiser::default(),
+        raiser: ActRaiser::default(),
     }
     .raise()
 }

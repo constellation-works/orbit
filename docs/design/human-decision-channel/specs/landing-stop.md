@@ -174,14 +174,16 @@ nothing routes requests to a resident seat anymore. A landing-stop request there
 operator directly unless an act council is enabled under `[acts]`. These options declare no kind,
 so they read as `unknown`. That is deliberate, and it is not what routes the request any more: the
 discard option always carries an act, so core assigns the `act_request` gate at raise (§3, §7).
-Operator-only approval is the default (`acts.machine_approval = "off"`, the default, or
-`acts.orbit = "operator"`): then the answer is the operator's press, and each act an answer names
-is the operator's — source repair of failed checks, discarding a published candidate, and a
-merge by hand. When `acts.machine_approval` is `"shadow"` or `"on"` and `acts.orbit` is not
-`"operator"`, an enabled act council can sit on a landing-stop `act_request` (under `shadow`) or
-approve it (under `on`) when its recommended option carries a non-floor `orbit.task.recover`
-act, which the repair and discard options carry (§7); under `on` the council's approval answers
-the request and applies that act.
+Operator-only approval is the default because `acts.machine_approval` defaults to `"off"`:
+then the answer is the operator's press, and each act an answer names is the operator's —
+source repair of failed checks, discarding a published candidate, and a merge by hand.
+(`acts.orbit` accepts only the council thresholds `"single"`, `"quorum"`, or `"all"`,
+defaulting to `"single"`.) When `acts.machine_approval` is `"shadow"` or `"on"` (with
+`acts.council` configured and the workspace `act-council` routine enabled), an enabled act
+council can sit on a landing-stop `act_request` (under `shadow`) or approve it (under `on`)
+when its recommended option carries a non-floor `orbit.task.recover` act, which the repair
+and discard options carry (§7); under `on` the council's approval answers the request and
+applies that act.
 
 ## 5. One per pull request and head
 

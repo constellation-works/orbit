@@ -88,6 +88,8 @@ use pipeline::{
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
+// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
+use crate::app::task::current_task_write_provenance;
 
 pub use crate::app::task::pilot::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
@@ -369,6 +371,17 @@ pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use delivery_attention::{delivery_attention, delivery_attention_map};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use exec::{
+    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pilot_submit::submit_explicit_task_pilot;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use pipeline::auto_drain_submission_receipt;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 #[doc(hidden)]
@@ -387,18 +400,6 @@ pub use pipeline::{
     WorkerReapPhase, install_worker_reap_hook, pipeline_worker_observer_completed,
     pipeline_workers_spawned,
 };
-// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use exec::{
-    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
-};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
@@ -568,7 +569,7 @@ pub(crate) fn stamp_run_starter(
         actor.routine = Some(name.clone());
         Box::new(actor)
     } else {
-        crate::app::task::current_task_write_provenance()
+        current_task_write_provenance()
             .and_then(|provenance| provenance.actor)
             .unwrap_or_else(|| Box::new(local_actor()))
     };

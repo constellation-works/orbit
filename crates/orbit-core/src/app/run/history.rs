@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use super::{Command, Operation, RunRead};
+use crate::app::run::read_job_run_list_states;
+use crate::app::run::run_root_cause;
 use crate::app::run::{
     JobRunListParams, JobRunListStates, JobRunOrder, fold_run_incidents, job_run_task_ids,
     run_error_step,
@@ -212,7 +214,7 @@ impl Command<'static, RunHistory> {
             move |core| {
                 let rt = core.run()?;
                 let runs = read.list(rt, params)?;
-                let states = crate::app::run::read_job_run_list_states(rt.stored(), &runs)?;
+                let states = read_job_run_list_states(rt.stored(), &runs)?;
                 let failures =
                     failures.then(|| failure_rows(rt, read, &runs, &states.for_runs(&runs)));
                 Ok(RunHistory {
@@ -341,7 +343,7 @@ fn root_facts(
 }
 
 fn facts_of(runtime: &Stored, run: &JobRun) -> FailureFacts {
-    let step = crate::app::run::run_root_cause(runtime, &run.run_id)
+    let step = run_root_cause(runtime, &run.run_id)
         .ok()
         .flatten()
         .and_then(|cause| cause.step)

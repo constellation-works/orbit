@@ -1,7 +1,10 @@
 use orbit_common::OrbitError;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::adapter::tool_execution::run_tool;
+use crate::app::run::set_grant_classification_override;
 use crate::app::task;
+use crate::app::task::records::FAIL_NEXT_UPDATE;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Fault injection: the crew provenance write after the insert fails once.
@@ -20,8 +23,7 @@ fn creation_provenance_failure_keeps_one_task() {
             .filter(|entry| entry.event == "crew_assigned")
             .count()
     };
-    let fail_next_update =
-        || crate::app::task::records::FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
+    let fail_next_update = || FAIL_NEXT_UPDATE.with(|fail| fail.set(true));
 
     for (key, digest) in [
         (None, None),
@@ -268,7 +270,7 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
     .expect_err("the default classification of an unclassified tool is mutating");
     assert_unliftable_refusal(&refused.to_string(), "orbit.task.show");
 
-    let _classification = crate::app::run::set_grant_classification_override(
+    let _classification = set_grant_classification_override(
         "orbit.task.show",
         orbit_common::governance::authorization::ToolGrantClassification {
             grantability: orbit_common::governance::authorization::ToolGrantability::Grantable,
@@ -424,7 +426,7 @@ fn canonical_complexity_names_are_case_insensitive() {
         ("XHard", "xhard"),
         ("EaSy", "low"),
     ] {
-        let result = crate::adapter::tool_execution::run_tool(
+        let result = run_tool(
             &runtime,
             "orbit.task.add",
             serde_json::json!({

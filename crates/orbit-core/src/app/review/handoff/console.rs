@@ -14,10 +14,13 @@ use super::console_json::{
     claim_json, handoff_json, mutation_json, phase_from_label, settled_claim_summary_json,
 };
 use super::inspection::{ClaimFacts, ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims};
+use crate::app::port::JobDrain;
 use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
+use crate::app::task::claim_recovery_targets;
+use crate::app::task::ensure_claim_recovery_target;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -308,7 +311,7 @@ pub fn approve_handoff_as_operator(
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         candidate: accepted.handoff.candidate.clone(),
         required_commands: accepted.required_commands.clone(),
-        owner_completion_authority: crate::app::port::JobDrain(rt).handoff_completion_authority(),
+        owner_completion_authority: JobDrain(rt).handoff_completion_authority(),
         // Acceptance observed the review's base and repository; the store
         // rechecks the review evidence the handoff pinned without them.
         review: None,
@@ -427,7 +430,7 @@ pub fn recover_claim_as_operator<'a>(
     // already revoked skips the check, so an identical request replays
     // its receipt even after the task moved on.
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
-        crate::app::task::ensure_claim_recovery_target(
+        ensure_claim_recovery_target(
             rt,
             &task::get_task(rt.stored(), &claim.claim.task_id)?,
             status,
@@ -499,7 +502,7 @@ fn claim_recover_targets_json(
     let Ok(task) = task::get_task(rt.stored(), &claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
-    let targets = crate::app::task::claim_recovery_targets(rt, &task);
+    let targets = claim_recovery_targets(rt, &task);
     Ok(serde_json::json!(
         targets.iter().map(ToString::to_string).collect::<Vec<_>>()
     ))

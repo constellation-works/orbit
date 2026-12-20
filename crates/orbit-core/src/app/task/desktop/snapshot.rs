@@ -13,6 +13,7 @@ use super::authorization::{
 };
 use super::review::desktop_current_pull_request;
 use super::validation::invalid;
+use crate::app::port::TaskReview;
 use crate::app::task::TaskReviewPort;
 use crate::app::task::task_status_transition_allowed;
 use crate::runtime::Run;
@@ -43,7 +44,7 @@ pub(crate) fn desktop_task_snapshot_page(
         write_disabled_reason,
     } = rt.stored().stores().tasks().read_desktop_task(id)?;
     let (review_projection, review_reason) =
-        match crate::app::port::TaskReview(rt).task_review_evidence(&task, &artifacts) {
+        match TaskReview(rt).task_review_evidence(&task, &artifacts) {
             Ok(Some(value)) => {
                 let bytes = serde_json::to_string(&value)
                     .map_err(|error| OrbitError::Execution(error.to_string()))?;

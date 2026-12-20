@@ -13,6 +13,7 @@ use super::{
     newest_single_task_delivery_run, read_run_state, run_display_steps,
 };
 use crate::app::task::TaskRow;
+use crate::app::task::why_stuck_next_steps;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -43,8 +44,7 @@ pub(super) fn attach_why_stuck(
         return Ok(());
     }
     let landing = landing_review(runtime.stored(), run.as_ref());
-    let next_steps =
-        crate::app::task::why_stuck_next_steps(runtime.host(), detail.get("next_step"));
+    let next_steps = why_stuck_next_steps(runtime.host(), detail.get("next_step"));
     detail.insert(
         "why_stuck".to_string(),
         json!({

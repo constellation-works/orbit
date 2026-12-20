@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 
+use crate::app::port::JobDrain;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::runtime::Run;
@@ -11,7 +12,7 @@ use crate::runtime::Run;
 /// follower handoffs, without changing claim or landing authority.
 pub fn repair_missing_handoff_pr_refs(rt: &Run) -> Result<Vec<String>, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let boundary = crate::app::port::JobDrain(rt).owner_task_coordination()?;
+    let boundary = JobDrain(rt).owner_task_coordination()?;
     let mut repaired = Vec::new();
     for task in task::list_tasks_filtered(
         rt.stored(),

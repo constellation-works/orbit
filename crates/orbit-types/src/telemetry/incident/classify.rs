@@ -313,7 +313,13 @@ fn is_delivery_outcome(message: &str) -> bool {
         }
     }
 
-    if let Some(reason) = refusal(message, "review_gate_settle") {
+    // [ORB-39884] The review-gate wrapper must lead like the landing one
+    // below: a failed check's log excerpt inside a recorded `handoff_land`
+    // requeue can quote a non-verdict review refusal, and an unanchored
+    // lookup would return false before the anchored requeue is considered;
+    // a quoted verdict inside an unrelated failure is not primary evidence
+    // either.
+    if let Some(reason) = anchored_refusal(message, "review_gate_settle") {
         return ["reject", "incomplete"].iter().any(|verdict| {
             reason
                 .strip_prefix(&format!("review_gate_blocked: verdict {verdict}"))

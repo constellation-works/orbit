@@ -12,10 +12,12 @@ use super::{
     ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
 use crate::app::exec::{Caller, Session};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ProposalCaptureCaller;
 use crate::app::task::TaskRiskinessEstimator;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::pilot::record_pilot_admission_as_human;
 use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
@@ -230,13 +232,8 @@ fn apply(
                 .map(|settlement| outcome(Outcome::Settled(vec![settlement])))
         }
         DashboardAction::PilotAdmission { id, record, actor } => {
-            crate::app::task::pilot::record_pilot_admission_as_human(
-                runtime,
-                &id,
-                &record,
-                actor.to_string(),
-            )
-            .map(|task| outcome(Outcome::Task(Box::new(task))))
+            record_pilot_admission_as_human(runtime, &id, &record, actor.to_string())
+                .map(|task| outcome(Outcome::Task(Box::new(task))))
         }
         DashboardAction::PostDeploy { id, record, actor } => {
             task::record_post_deploy_as_human(runtime, &id, &record, actor.to_string())
@@ -352,7 +349,7 @@ pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
             let TaskPageRunReads {
                 delivery_attention,
                 run_branches,
-            } = crate::app::port::TaskJob(runtime).task_page_run_reads(&rows)?;
+            } = TaskJob(runtime).task_page_run_reads(&rows)?;
             let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)
@@ -395,7 +392,7 @@ fn pages(
             let TaskPageRunReads {
                 delivery_attention,
                 run_branches,
-            } = crate::app::port::TaskJob(runtime).task_page_run_reads(&page.items)?;
+            } = TaskJob(runtime).task_page_run_reads(&page.items)?;
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));

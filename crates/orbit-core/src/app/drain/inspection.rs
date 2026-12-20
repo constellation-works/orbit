@@ -9,7 +9,11 @@ use crate::app::exec::Operation;
 use crate::app::run::{Command, WaitingTasks};
 use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
 use crate::unit::distributed::LeafSettlement;
+use crate::unit::distributed::hydrate_leaf_run_evidence;
+use crate::unit::distributed::leaf_settlements;
 use crate::unit::distributed::{FollowerRunObserver, LeafHydrationReport, LeafHydrationRequest};
+use crate::unit::workspace_auto::forecast_accuracy_selected;
+use crate::unit::workspace_auto::workspace_auto_readiness_with_statuses;
 
 /// Read forecast accuracy for a selection.
 pub fn accuracy<'a>(
@@ -19,9 +23,7 @@ pub fn accuracy<'a>(
     Command::new(
         Operation::command("run", "profiles")
             .target(Some("host"), Some("resource_profiles".into())),
-        move |core| {
-            crate::unit::workspace_auto::forecast_accuracy_selected(core.stored()?, selection, at)
-        },
+        move |core| forecast_accuracy_selected(core.stored()?, selection, at),
     )
 }
 
@@ -32,7 +34,7 @@ pub fn settlements<'a>(
 ) -> Command<'a, Vec<LeafSettlement>> {
     Command::new(
         Operation::command("run", "settlements").target(Some("execution_claim"), None),
-        move |core| crate::unit::distributed::leaf_settlements(core.stored()?, since, reconcile),
+        move |core| leaf_settlements(core.stored()?, since, reconcile),
     )
 }
 
@@ -49,13 +51,7 @@ pub fn readiness<'a>(
         move |core| {
             let rt = core.run()?;
             let (payload, statuses) =
-                crate::unit::workspace_auto::workspace_auto_readiness_with_statuses(
-                    rt,
-                    ids,
-                    concurrency,
-                    limit,
-                    crews,
-                )?;
+                workspace_auto_readiness_with_statuses(rt, ids, concurrency, limit, crews)?;
             Ok((
                 payload,
                 WaitingTasks {
@@ -95,7 +91,7 @@ pub fn hydrate<'a, O: FollowerRunObserver>(
                 }
             };
             let (request, observer) = make_observer(root, caller)?;
-            crate::unit::distributed::hydrate_leaf_run_evidence(rt, &request, &observer)
+            hydrate_leaf_run_evidence(rt, &request, &observer)
         },
     )
 }

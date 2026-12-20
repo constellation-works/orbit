@@ -63,6 +63,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::app::task;
+use crate::app::task::current_run_requeue_stands;
 use crate::app::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -454,7 +455,7 @@ fn shelved_candidate_resumes(rt: &Stored, task: &Task) -> bool {
     let Ok(history) = task::get_task_history(rt, &task.id) else {
         return true;
     };
-    if crate::app::task::current_run_requeue_stands(task, &history) {
+    if current_run_requeue_stands(task, &history) {
         return true;
     }
     for entry in history.iter().rev() {

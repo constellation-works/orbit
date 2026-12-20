@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use super::RESIDENT_CHECKPOINT_TOOL;
 use super::grant::{refused, subject_of};
 use super::scope::{ResidentCall, ResidentCallAdmission};
+use crate::app::resident::step::append_resident_history;
 use crate::app::task;
 use crate::runtime::{Run, Stored};
 
@@ -242,7 +243,7 @@ fn append_resident_action_row(
 ) -> Result<(), OrbitError> {
     let note = serde_json::to_string(row)
         .map_err(|error| OrbitError::Execution(format!("serialize action row: {error}")))?;
-    crate::app::resident::step::append_resident_history(rt, task_id, RESIDENT_ACTION_EVENT, note)
+    append_resident_history(rt, task_id, RESIDENT_ACTION_EVENT, note)
 }
 
 /// Record how a ledgered write ended. The key travels back in the

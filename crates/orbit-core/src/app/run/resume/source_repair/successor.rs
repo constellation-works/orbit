@@ -3,6 +3,8 @@
 use orbit_types::workflow::{SourceRepairSuccessor, is_claimed_run};
 
 use super::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
 use crate::app::task::RetainedCandidate;
@@ -40,7 +42,7 @@ pub(super) fn repairable_published_source(
                 // the task either: the run it resumed failed again, and the
                 // receipt it inherited keeps final recovery from running twice.
                 || (source.state == JobRunState::Failed
-                    && crate::app::run::read_run_state(rt.stored(), &source.run_id)?
+                    && read_run_state(rt.stored(), &source.run_id)?
                         .is_some_and(|state| {
                         super::inline_publication::resumed_in_place_publication(
                             source, &state, task,
@@ -70,8 +72,8 @@ pub(super) fn observe_source_successor(
         .job_run_id
         .as_deref()
         .ok_or_else(|| refuse("newer task binding missing"))?;
-    let current = crate::app::run::get_job_run_backend(rt.stored(), id)?
-        .ok_or_else(|| refuse("newer execution missing"))?;
+    let current =
+        get_job_run_backend(rt.stored(), id)?.ok_or_else(|| refuse("newer execution missing"))?;
     let mut members = vec![observe_successor_member(rt, source, task, &current)?];
     for older in successor_chain(rt.stored(), source, task, &current, admitted)? {
         members.push(observe_successor_member(rt, source, task, &older)?);
@@ -208,8 +210,7 @@ fn successor_chain(
                     "newer execution makes publication association ambiguous",
                 ));
             }
-            crate::app::run::get_job_run_backend(rt, &run.run_id)?
-                .ok_or_else(|| refuse("newer execution missing"))
+            get_job_run_backend(rt, &run.run_id)?.ok_or_else(|| refuse("newer execution missing"))
         })
         .collect()
 }
@@ -263,8 +264,8 @@ pub(super) fn observe_successor_member(
             "newer failed execution has no settled final recovery",
         ));
     }
-    let state = crate::app::run::read_run_state(rt.stored(), id)?
-        .ok_or_else(|| refuse("newer checkpoints missing"))?;
+    let state =
+        read_run_state(rt.stored(), id)?.ok_or_else(|| refuse("newer checkpoints missing"))?;
     if failed && super::adoption_conflict::is_blocked_adoption_conflict_handoff(&state) {
         let definition = source_repair_definition(rt.host(), successor)?;
         super::adoption_conflict::authenticate_blocked_adoption_conflict(
@@ -432,11 +433,11 @@ pub(super) fn source_successor_unchanged(
     let Some(expected) = &binding.superseded else {
         return Ok(true);
     };
-    let source = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
     let mut task = task::get_task(rt.stored(), &binding.task_id)?;
     task.job_run_id = Some(expected.run_id.clone());
-    let state = crate::app::run::read_run_state(rt.stored(), &source.run_id)?
+    let state = read_run_state(rt.stored(), &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     if source.state == JobRunState::Failed && inline_publication::kept_inline_publication(&state) {
         return Ok(observe_inline_repair_lineage(

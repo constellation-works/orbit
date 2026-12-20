@@ -3,6 +3,8 @@ use super::{
     Outcome, Reporter, ToolContext, ToolInvocationPort, Value, add, json, list,
     redact_sensitive_env_json, rehome, resolve, scope, show, stats, tags, update,
 };
+use crate::app::tool_call::dashboard_session;
+use crate::runtime::stored::friction::store_for;
 
 impl Command {
     /// The command for `verb`, called with `input`.
@@ -203,7 +205,7 @@ impl App for FrictionApp {
                 let spec = FrictionVerb::List.spec();
                 let parsed = spec.parse_input_fields(fields)?;
                 spec.require_input_fields(&parsed)?;
-                let store = crate::runtime::stored::friction::store_for(core.stored()?)?;
+                let store = store_for(core.stored()?)?;
                 let items = redact_sensitive_env_json(list::list(
                     core.stored()?,
                     &store,
@@ -276,7 +278,7 @@ impl App for FrictionApp {
                             FrictionVerb::Add => add::add(core.stored()?, &input, model),
                             FrictionVerb::List => list::list(
                                 core.stored()?,
-                                &crate::runtime::stored::friction::store_for(core.stored()?)?,
+                                &store_for(core.stored()?)?,
                                 &input,
                                 hub_granted,
                             ),
@@ -298,9 +300,9 @@ impl App for FrictionApp {
                         // The trusted label lives in the tool context, never in the
                         // fields a caller controls.
                         let session_context = match core.caller() {
-                            Caller::Session(_) => crate::app::tool_call::dashboard_session(
-                                core.caller().is_dashboard_operator(),
-                            ),
+                            Caller::Session(_) => {
+                                dashboard_session(core.caller().is_dashboard_operator())
+                            }
                             _ => Default::default(),
                         };
                         let tool_context = ToolContext {

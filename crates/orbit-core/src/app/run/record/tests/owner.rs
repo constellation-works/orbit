@@ -8,6 +8,8 @@ use orbit_common::process::identity::{
     process_is_alive,
 };
 
+#[cfg(any(target_os = "linux", unix))]
+use crate::app::run::record;
 #[cfg(unix)]
 use crate::app::run::record::owner::{
     OwnerIdentity, ProviderStop, classify_run_owner_with_probes, stop_provider_process,
@@ -130,11 +132,8 @@ fn signal_owner_in_foreign_pid_namespace_never_signals_the_local_process() {
     let owner = orbit_common::test_env::spawn_unrelated_process();
     let token = format!("{STABLE_TOKEN_PREFIX}pidns=foreign:Sun Aug  2 20:13:45 2026");
     assert_eq!(
-        crate::app::run::record::owner::signal_run_owner_process(&owner_run(
-            Some(owner.pid()),
-            Some(token)
-        ))
-        .unwrap(),
+        record::owner::signal_run_owner_process(&owner_run(Some(owner.pid()), Some(token)))
+            .unwrap(),
         "foreign_pid_namespace"
     );
     assert!(orbit_common::process::identity::process_is_alive(
@@ -150,8 +149,7 @@ fn signal_owner_after_exit_returns_already_exited() {
     let pid = owner.pid();
     drop(owner);
     assert_eq!(
-        crate::app::run::record::owner::signal_run_owner_process(&owner_run(Some(pid), None))
-            .unwrap(),
+        record::owner::signal_run_owner_process(&owner_run(Some(pid), None)).unwrap(),
         "already_exited"
     );
 }

@@ -13,7 +13,10 @@ use crate::app::notice::authority::{
     MandateNoticePoster, NoticeCaller, NoticePoster, resident_control_line_poster,
     resolve_notice_poster,
 };
+#[cfg(feature = "test-support")]
+use crate::app::notice::test_support::notice_post_time;
 use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, refuse};
+use crate::app::port::NoticeResident;
 use crate::runtime::Run;
 
 /// What a post did, and the notice it left.
@@ -215,7 +218,7 @@ fn post_notice_as(
 ) -> Result<(NoticePostResult, bool), OrbitError> {
     audit.poster = Some(poster.class);
     #[cfg(feature = "test-support")]
-    let now = crate::app::notice::test_support::notice_post_time();
+    let now = notice_post_time();
     #[cfg(not(feature = "test-support"))]
     let now = chrono::Utc::now();
     let post = validate_notice_post(rt.stored(), poster, request)?;
@@ -223,7 +226,7 @@ fn post_notice_as(
     if post.status_line
         && poster.run_id.is_some()
         && let Some(task_id) = poster.task_id.as_deref()
-        && !crate::app::port::NoticeResident(rt).control_permits_cycling(task_id)?
+        && !NoticeResident(rt).control_permits_cycling(task_id)?
     {
         // An admitted cycle may still report and checkpoint after
         // pause, takeover or stop. Keep the manager's final status,

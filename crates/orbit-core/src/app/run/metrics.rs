@@ -2,6 +2,7 @@ use super::reliability::pipeline_reliability_sharing_reads;
 use super::summary::aggregate;
 use super::{Command, JobDefinitionReads, Operation};
 use crate::app::run::JobRunListParams;
+use crate::app::run::list_job_runs;
 
 pub use super::reliability::{
     ActivityCount, ActivityRole, BucketGranularity, BucketOutcomeRow, JobOutcomeRow,
@@ -44,7 +45,7 @@ impl<'a> Command<'a, KnowledgeStatsSummary> {
         Self::new(
             Operation::dashboard_read("run", "knowledge-metrics"),
             move |core| {
-                let runs = crate::app::run::list_job_runs(
+                let runs = list_job_runs(
                     core.run()?,
                     JobRunListParams {
                         limit: Some(limit),

@@ -48,6 +48,8 @@ use super::owner::{
 };
 use super::state_write::RunStateCreation;
 use super::types::{JobRunCancelOutcome, JobRunCancelResult, UnstoppedChild, UnstoppedLeaf};
+use crate::app::port::JobDrain;
+use crate::app::port::JobPullSettlement;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{JobDrainPort, JobPullSettlementPort};
 use crate::runtime::Run;
@@ -235,8 +237,8 @@ fn request_graceful_drain_cancel(
     );
     // Settlements already recorded go out now; the drain releases its
     // own unlaunched claims on its next pass.
-    result.pull_settlements = crate::app::port::JobPullSettlement(rt).settle_workspace_pulls();
-    result.waiting_leaves = crate::app::port::JobDrain(rt).drain_claimed_leaves(&run.run_id)?;
+    result.pull_settlements = JobPullSettlement(rt).settle_workspace_pulls();
+    result.waiting_leaves = JobDrain(rt).drain_claimed_leaves(&run.run_id)?;
     Ok(result)
 }
 
@@ -352,7 +354,7 @@ fn force_cancel_pull_drain<F>(
 where
     F: FnOnce(&JobRun) -> Result<String, OrbitError>,
 {
-    let carried = crate::app::port::JobDrain(rt)
+    let carried = JobDrain(rt)
         .drain_carried_admissions(&run.run_id)?
         .into_iter()
         .map(|record| (record.destination, record.request.request_id))
@@ -426,8 +428,7 @@ where
     // Whatever never launched goes back to the owner's backlog under the
     // same cause; recorded settlements, the releases above among them,
     // are delivered.
-    result.pull_settlements =
-        crate::app::port::JobPullSettlement(rt).settle_carried_pulls(still_carried()?, &cause);
+    result.pull_settlements = JobPullSettlement(rt).settle_carried_pulls(still_carried()?, &cause);
     Ok(result)
 }
 
@@ -460,7 +461,7 @@ fn stop_released_leaf(
             "not stopped: {why}; its claim stays with the owner"
         ));
     }
-    let settling = crate::app::port::JobPullSettlement(rt)
+    let settling = JobPullSettlement(rt)
         .record_stopped_leaf_release(
             record,
             leaf,

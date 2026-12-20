@@ -14,12 +14,19 @@ use serde_json::{Value, json};
 
 use super::begin::append_system_resident_checkpoint;
 use crate::app::notice::resident_cycle_mandate_of_run;
+use crate::app::resident::assignment::settle_resident_handoff;
 use crate::app::resident::comment::{
     format_checkpoint_refusal_error, is_checkpoint_comment_json, sanitize_refusal_message,
 };
+use crate::app::resident::control::hand_off_stopped_resident;
+use crate::app::resident::cycle::clear_resident_live_cycle;
 use crate::app::resident::cycle::live_cycle_from_history;
+use crate::app::resident::due::record_resident_wake_settled;
 use crate::app::resident::due::{checkpoints, cycle_grant};
 use crate::app::resident::guard::action_rows;
+use crate::app::resident::resident_mandate_from_artifact;
+use crate::app::resident::worktree::discard_resident_cycle_worktree;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::{Run, Stored};
@@ -43,12 +50,10 @@ pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError
         "unknown: the cycle ended without a valid checkpoint",
         None,
     )?;
-    crate::app::resident::cycle::clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
+    clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
     // observe saw, so the cycle's own actions may wake it once more.
-    if let Err(error) =
-        crate::app::resident::due::record_resident_wake_settled(rt, &task_id, &live.cycle)
-    {
+    if let Err(error) = record_resident_wake_settled(rt, &task_id, &live.cycle) {
         tracing::warn!(
             task_id = %task_id,
             cycle = %live.cycle,
@@ -57,19 +62,14 @@ pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError
         );
     }
     // The agent handed off, or the mandate was stopped while this cycle ran.
-    let handoff = match crate::app::resident::assignment::settle_resident_handoff(
-        rt,
-        &task_id,
-        Utc::now(),
-    )? {
+    let handoff = match settle_resident_handoff(rt, &task_id, Utc::now())? {
         Some(handoff) => handoff.outcome,
-        None => crate::app::resident::control::hand_off_stopped_resident(rt, &task_id)?,
+        None => hand_off_stopped_resident(rt, &task_id)?,
     };
     // The cycle is closed. Git's refusal of a registered worktree, or an
     // unregistered directory this run cannot prove it created, keeps the
     // directory and is reported; it does not fail finalization.
-    let worktree_removal_error =
-        crate::app::resident::worktree::discard_resident_cycle_worktree(rt.base(), run_id);
+    let worktree_removal_error = discard_resident_cycle_worktree(rt.base(), run_id);
     let mut finished = json!({
         "task_id": task_id,
         "finalized": true,
@@ -92,7 +92,7 @@ fn resolve_synthesized_checkpoint_error(
     cycle: &ResidentLiveCycle,
     fallback: &str,
 ) -> String {
-    if let Ok(Some(state)) = crate::app::run::read_run_state(rt, &cycle.run_id)
+    if let Ok(Some(state)) = read_run_state(rt, &cycle.run_id)
         && let Some(refusal) = state
             .resident_checkpoint_refusal
             .as_ref()
@@ -237,8 +237,8 @@ pub(crate) fn synthesize_resident_checkpoint(
             }
             let history = task::get_task_history(rt.stored(), task_id)?;
             let grant = cycle_grant(&history, &cycle.cycle);
-            let mandate = crate::app::resident::resident_mandate_from_artifact(rt, task_id)?
-                .map_err(OrbitError::InvalidInput)?;
+            let mandate =
+                resident_mandate_from_artifact(rt, task_id)?.map_err(OrbitError::InvalidInput)?;
             let actions = action_rows(&history, &cycle.cycle)
                 .into_iter()
                 .take(50)

@@ -1,14 +1,27 @@
 use super::*;
+use crate::app::port::JobAutoConcurrency;
+use crate::app::port::JobAutoTask;
 use crate::app::port::JobGc;
+use crate::app::port::JobReview;
 use crate::app::run::JobGcPort;
+use crate::app::run::admit_submission_binding;
 use crate::app::run::catalog::check_auto_task_job;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_state;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::resolve_ci_sweep_input;
 use crate::app::run::run_definition_snapshot_path;
+use crate::app::run::seed_v2_pipeline_run;
+use crate::app::run::stamp_run_starter;
+use crate::app::run::validate_pilot_string_task_ids_input;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::refuse_resolved_repair;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::singular_task_id_from_input;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -84,7 +97,7 @@ pub(super) fn record_submission_audit(
     log_best_effort(
         operation,
         run_id.unwrap_or_default(),
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             rt,
             "pipeline.invoke",
             run_id,
@@ -145,7 +158,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     } = submission;
     rt.base().ensure_registered_record_workspace()?;
     if admission.is_none() {
-        crate::app::run::stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
+        stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
     }
     // The removed trusted-host admission key must never authorize a new
     // process. Refusing it here — on the single path every submission
@@ -183,7 +196,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // path every submission surface funnels through, and its input key is
     // removed so no stored input, resume or child inherits it.
     let mut input = input;
-    let mut run_binding = crate::app::run::admit_submission_binding(
+    let mut run_binding = admit_submission_binding(
         rt,
         &mut input,
         operator_binding,
@@ -195,7 +208,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     let mut catalog_path = None;
     let spec = match &definition {
         SubmittedDefinition::Catalog => {
-            crate::app::run::load_v2_job_asset_by_name(rt.host(), job_name).map(|(path, spec)| {
+            load_v2_job_asset_by_name(rt.host(), job_name).map(|(path, spec)| {
                 catalog_path = Some(path);
                 spec
             })
@@ -209,11 +222,11 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if !spec.auto_task_steps().is_empty() {
             check_auto_task_job(job_name, Path::new(job_name), spec, Utc::now())?;
         }
-        crate::app::run::validate_pilot_string_task_ids_input(rt.host(), job_name, spec, &input)?;
+        validate_pilot_string_task_ids_input(rt.host(), job_name, spec, &input)?;
         delivery::normalize_delivery_input(spec, &mut input)?;
     }
     let reuse_admission = resume.is_some() && !source_repair;
-    crate::app::port::JobAutoConcurrency(rt.host()).install_auto_concurrency(
+    JobAutoConcurrency(rt.host()).install_auto_concurrency(
         job_name,
         &mut input,
         reuse_admission || replay_source_run_id.is_some(),
@@ -223,7 +236,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // child inherits its parent's snapshot, an ordinary delivery
     // submission captures the effective policy once, and ordinary input
     // naming the key is refused.
-    crate::app::port::JobReview(rt.stored()).install_review_admission(
+    JobReview(rt.stored()).install_review_admission(
         job_name,
         &mut input,
         admission.map(|admission| admission.parent_run_id.as_str()),
@@ -253,7 +266,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if job_name == "ci_failure_sweep_pipeline"
             && matches!(definition, SubmittedDefinition::Catalog)
         {
-            crate::app::run::resolve_ci_sweep_input(rt.base(), &spec, &mut input)?;
+            resolve_ci_sweep_input(rt.base(), &spec, &mut input)?;
         }
 
         // Selection, durable insertion and crew write-back share the same
@@ -268,7 +281,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     orbit_types::workflow::TASK_LANDING_PIPELINE_JOB
                         | orbit_types::workflow::TASK_PILOT_PIPELINE_JOB
                 )
-                .then(|| crate::runtime::run_input::singular_task_id_from_input(&input))
+                .then(|| singular_task_id_from_input(&input))
                 .flatten()
             })
             .filter(|_| !rt.stored().task().held_by_owner())
@@ -488,13 +501,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // admission and keeps its state.
         let delivered = (|| -> Result<ChildSubmission, OrbitError> {
             if seed_after_insert {
-                crate::app::run::seed_v2_pipeline_run(
-                    rt.host(),
-                    &run,
-                    &input,
-                    resume,
-                    trigger.clone(),
-                )?;
+                seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger.clone())?;
             }
             // The transaction's outcome, rather than the run's
             // pending/running state, decides initialization. A retry may
@@ -531,7 +538,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             log_best_effort(
                 "reconcile stale job runs",
                 &run.run_id,
-                crate::app::run::reconcile_stale_job_runs(rt, Some(job_name)),
+                reconcile_stale_job_runs(rt, Some(job_name)),
             );
             let active_runs = rt
                 .stored()
@@ -616,7 +623,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 .ok()
                 .and_then(ChildSubmission::run_id)
                 .unwrap_or_default(),
-            crate::app::run::record_pipeline_audit(
+            record_pipeline_audit(
                 rt.stored(),
                 "pipeline.resume",
                 result.as_ref().ok().and_then(ChildSubmission::run_id),
@@ -655,8 +662,7 @@ fn freeze_auto_task_submission(
     spec: &JobV2,
     submitted_at: chrono::DateTime<Utc>,
 ) -> Result<(), OrbitError> {
-    if let Some(checkpoint) =
-        crate::app::run::read_run_state(rt.stored(), run_id)?.and_then(|state| state.auto_task)
+    if let Some(checkpoint) = read_run_state(rt.stored(), run_id)?.and_then(|state| state.auto_task)
     {
         return write_run_definition_snapshot(rt.base(), run_id, &checkpoint.frozen_job);
     }
@@ -682,7 +688,7 @@ fn freeze_auto_task_submission(
             ));
         }
     };
-    crate::app::port::JobAutoTask(rt).freeze_job_auto_task_run(run_id, &yaml, submitted_at)
+    JobAutoTask(rt).freeze_job_auto_task_run(run_id, &yaml, submitted_at)
 }
 
 /// Refuse to start a task an auto-task job step minted while its step no
@@ -692,7 +698,7 @@ fn refuse_step_bound_start(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
     let Ok(task) = task::get_task(rt.stored(), task_id) else {
         return Ok(());
     };
-    match crate::app::port::JobAutoTask(rt)
+    match JobAutoTask(rt)
         .step_bound_start_hold(&task, &|| task::get_task_history(rt.stored(), task_id))
     {
         Some(hold) => Err(OrbitError::InvalidInput(format!(

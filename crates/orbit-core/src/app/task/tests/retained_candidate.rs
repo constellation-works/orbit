@@ -6,6 +6,7 @@ use orbit_types::task::TaskStatus;
 use std::process::Command;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::app::task::retained_candidate::CANDIDATE_STATUS_LIMIT_OVERRIDE;
@@ -179,7 +180,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
             .jobs()
             .write_run_state(&run.run_id, &state)
             .expect("state");
-        crate::app::run::finalize_job_run_with_reservation_cleanup(
+        finalize_job_run_with_reservation_cleanup(
             &runtime,
             &run.run_id,
             JobRunState::Interrupted,

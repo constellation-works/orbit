@@ -25,6 +25,7 @@ use super::{
     BLOCKED_TASK_RECOVERY_JOB, EPISODE_KEY_FIELD, MAX_ACTIVE_BLOCKED_RECOVERIES,
     MAX_EPISODE_AGE_HOURS, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME, recovery_checkout_path,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
 use crate::app::task::RetryKey;
@@ -127,7 +128,7 @@ pub fn run_blocked_task_recovery_tick(
     now: DateTime<Utc>,
 ) -> Result<BlockedRecoveryTick, OrbitError> {
     run_blocked_task_recovery_tick_with(rt, now, &mut |input| {
-        crate::app::port::TaskJob(rt).submit_routine_run(
+        TaskJob(rt).submit_routine_run(
             BLOCKED_TASK_RECOVERY_JOB,
             input,
             SYSTEM_ACTOR_LABEL,
@@ -275,7 +276,7 @@ pub(crate) fn prepare_blocked_task_recovery(
     let task = task::get_task(rt.stored(), &input.task_id)?;
     let failed_run = match &episode.failed_run_id {
         Some(run_id) if rt.stored().task_run_is_local(&task) => {
-            crate::app::port::TaskJob(rt).stored_job_run(run_id)?
+            TaskJob(rt).stored_job_run(run_id)?
         }
         _ => None,
     };
@@ -346,9 +347,9 @@ fn episode_candidate(rt: &Run, input: &BlockedRecoveryInput) -> RetainedCandidat
         }
     };
     let failed_run = match &input.failed_run_id {
-        Some(run_id) if rt.stored().task_run_is_local(&task) => crate::app::port::TaskJob(rt)
-            .stored_job_run(run_id)
-            .unwrap_or_default(),
+        Some(run_id) if rt.stored().task_run_is_local(&task) => {
+            TaskJob(rt).stored_job_run(run_id).unwrap_or_default()
+        }
         _ => None,
     };
     task::retained_candidate(
@@ -519,7 +520,7 @@ fn backstop_unpreservable_publisher(
     let Some(publisher) = publisher.filter(|id| id != recovery_run_id) else {
         return Ok(None);
     };
-    let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(&publisher)? else {
+    let Some(run) = TaskJob(rt).stored_job_run(&publisher)? else {
         return Ok(task.github_pr_number().map(|number| {
             (
                 publisher.clone(),
@@ -530,7 +531,7 @@ fn backstop_unpreservable_publisher(
             )
         }));
     };
-    let state = crate::app::port::TaskJob(rt).stored_run_state(&publisher)?;
+    let state = TaskJob(rt).stored_run_state(&publisher)?;
     let published = state.as_ref().is_some_and(|state| {
         state.published_through_pipeline()
             || failure_handoff_published(state.failure_activity_checkpoint.as_ref())
@@ -538,9 +539,7 @@ fn backstop_unpreservable_publisher(
     if !published {
         return Ok(None);
     }
-    let detail = match crate::app::port::TaskJob(rt)
-        .published_requeue_identity_refusal(&task, &publisher)?
-    {
+    let detail = match TaskJob(rt).published_requeue_identity_refusal(&task, &publisher)? {
         Some(refusal) => format!(
             "its source fails the owner-source identity the next run authenticates ({})",
             refusal.code()

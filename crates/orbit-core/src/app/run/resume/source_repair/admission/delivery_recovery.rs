@@ -1,4 +1,14 @@
 use super::*;
+use crate::app::port::JobReview;
+use crate::app::run::TaskPort;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_state;
+use crate::app::run::resume::source_repair::adoption::admitted_repair_crew;
+use crate::app::run::resume::source_repair::adoption::admitted_task_matches;
+use crate::app::run::resume::source_repair::base_only_merge::verify_bound_base_only_merge;
+use crate::app::run::resume::source_repair::inline_publication::kept_inline_publication;
+use crate::app::run::resume::source_repair::inline_publication::requires_fresh_rework_authority;
 
 /// Who starts a delivery recovery leaf.
 pub(crate) enum DeliveryRecoveryAuthority<'a> {
@@ -182,20 +192,19 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
     };
-    let (source_id, source) = match crate::app::run::TaskPort(rt)
-        .held_review_decision_completion_retry(task, bound_id)?
-    {
-        Some((retry_id, retry, _)) => (retry_id, retry),
-        None => {
-            let Some(source) = crate::app::run::get_job_run_backend(rt.stored(), bound_id)? else {
-                return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
-            };
-            (bound_id.to_string(), source)
-        }
-    };
+    let (source_id, source) =
+        match TaskPort(rt).held_review_decision_completion_retry(task, bound_id)? {
+            Some((retry_id, retry, _)) => (retry_id, retry),
+            None => {
+                let Some(source) = get_job_run_backend(rt.stored(), bound_id)? else {
+                    return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
+                };
+                (bound_id.to_string(), source)
+            }
+        };
     let source_id = source_id.as_str();
     let source_state = Some(source.state);
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), source_id)? else {
+    let Some(state) = read_run_state(rt.stored(), source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     };
     if !repairable_published_source(rt.host(), &source, &task.id)? {
@@ -206,10 +215,7 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     }
-    let inline = source.state == JobRunState::Failed
-        && crate::app::run::resume::source_repair::inline_publication::kept_inline_publication(
-            &state,
-        );
+    let inline = source.state == JobRunState::Failed && kept_inline_publication(&state);
     let adopt_retained_edits = if inline {
         if observe_source_repair(rt, source_id, &task.id, false, false, false).is_ok() {
             false
@@ -233,9 +239,7 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     if !status_admitted {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     }
-    if crate::app::run::resume::source_repair::inline_publication::requires_fresh_rework_authority(
-        &source, &state,
-    ) {
+    if requires_fresh_rework_authority(&source, &state) {
         Ok(ConflictSourceRepairRoute::ReworkRequired {
             adopt_retained_edits,
         })
@@ -252,8 +256,7 @@ pub(in crate::app::run::resume::source_repair) fn source_rework_policy(
     actor: &str,
     provenance: &str,
 ) -> Result<String, OrbitError> {
-    let mut definition =
-        crate::app::run::load_v2_job_asset_by_name(rt.host(), workflow::TASK_PR_PIPELINE_JOB)?.1;
+    let mut definition = load_v2_job_asset_by_name(rt.host(), workflow::TASK_PR_PIPELINE_JOB)?.1;
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,
         &rt.host()
@@ -262,7 +265,7 @@ pub(in crate::app::run::resume::source_repair) fn source_rework_policy(
     )
     .map_err(|e| refuse(e.to_string()))?;
     let mut fresh = json!({"task_ids":[]});
-    crate::app::port::JobReview(rt.stored()).install_review_admission(
+    JobReview(rt.stored()).install_review_admission(
         workflow::TASK_PR_PIPELINE_JOB,
         &mut fresh,
         None,
@@ -291,8 +294,8 @@ pub(crate) fn validate_source_repair_admission(rt: &Run, run_id: &str) -> Result
             "claimed executions cannot apply operator source repair",
         ));
     }
-    let run = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
-        .ok_or_else(|| refuse("repair run missing"))?;
+    let run =
+        get_job_run_backend(rt.stored(), run_id)?.ok_or_else(|| refuse("repair run missing"))?;
     let record: SourceRepairAdmission = serde_json::from_value(
         run.input
             .as_ref()
@@ -303,31 +306,28 @@ pub(crate) fn validate_source_repair_admission(rt: &Run, run_id: &str) -> Result
     .map_err(|e| refuse(e.to_string()))?;
     let binding = &record.binding;
     let task = task::get_task(rt.stored(), &binding.task_id)?;
-    let source = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
+    let state = read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt.host(), &source)?;
-    if crate::app::run::resume::source_repair::inline_publication::requires_fresh_rework_authority(
-        &source, &state,
-    ) && (record
-        .unmet_acceptance
-        .as_deref()
-        .is_none_or(|s| s.trim().is_empty())
-        || record.policy_digest.as_deref()
-            != Some(
-                source_rework_policy(rt, &record.authorized_by, &record.authorizer_provenance)?
-                    .as_str(),
-            ))
+    if requires_fresh_rework_authority(&source, &state)
+        && (record
+            .unmet_acceptance
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+            || record.policy_digest.as_deref()
+                != Some(
+                    source_rework_policy(rt, &record.authorized_by, &record.authorizer_provenance)?
+                        .as_str(),
+                ))
     {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::ReworkAuthorityChanged,
         ));
     }
     if source.state == JobRunState::Failed
-        && crate::app::run::resume::source_repair::inline_publication::kept_inline_publication(
-            &state,
-        )
+        && kept_inline_publication(&state)
         && binding.superseded.is_none()
     {
         return Err(refuse_authority(
@@ -335,10 +335,7 @@ pub(crate) fn validate_source_repair_admission(rt: &Run, run_id: &str) -> Result
         ));
     }
     retained_patch_unchanged(rt.host(), binding)?;
-    crate::app::run::resume::source_repair::base_only_merge::verify_bound_base_only_merge(
-        &rt.base().paths().repo_root,
-        binding,
-    )?;
+    verify_bound_base_only_merge(&rt.base().paths().repo_root, binding)?;
     if !source_successor_unchanged(rt, binding, run_id)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::SuccessorChanged,
@@ -355,14 +352,14 @@ pub(crate) fn validate_source_repair_admission(rt: &Run, run_id: &str) -> Result
             SourceRepairAuthorityRefusal::SourceEvidenceChanged,
         ));
     }
-    if !crate::app::run::resume::source_repair::adoption::admitted_task_matches(
+    if !admitted_task_matches(
         &task,
         &task::get_task_history(rt.stored(), &task.id)?,
         run_id,
         record.authorized_at,
         &binding.task_digest,
         run.created_at,
-        crate::app::run::resume::source_repair::adoption::admitted_repair_crew(&run),
+        admitted_repair_crew(&run),
     )? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::TaskMeaningChanged,

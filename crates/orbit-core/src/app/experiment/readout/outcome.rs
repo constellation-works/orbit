@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::metrics::{failed_check_heads, landing, regressions};
 use crate::app::agent::{self as agents, ExecutionMode, task_execution_modes};
 use crate::app::codebase;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::runtime::Stored;
 
@@ -118,9 +119,7 @@ pub(super) fn admitted_crew_pool(
         // An unreadable checkpoint leaves admission evidence
         // unavailable for this run rather than failing the readout.
         if (selection.is_none() || pools.is_none())
-            && let Some(state) = crate::app::run::read_run_state(rt, &run.run_id.to_string())
-                .ok()
-                .flatten()
+            && let Some(state) = read_run_state(rt, &run.run_id.to_string()).ok().flatten()
         {
             if selection.is_none() {
                 selection = state.crew_selection.filter(|selection| {

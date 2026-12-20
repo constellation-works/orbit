@@ -23,8 +23,11 @@ use crate::app::doctor::activity_catalog::{
 };
 use crate::app::routine::RETIRED_ROUTINE_FILES;
 use crate::app::routine::{ShippedShape, shipped_shape_of};
+use crate::app::run::DEFAULT_JOB_FILES;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
+use crate::skill_catalog::SkillCatalogDoctorStatus;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetOutcome, ManagedAssetReconcileMode,
     load_managed_asset_manifest, reconcile_managed_assets_in_mode, resolve_confined_asset_path,
@@ -55,14 +58,8 @@ pub(super) fn diagnose_workspace_catalog_copies(
     kind: ArtifactKind,
 ) -> Vec<ArtifactFinding> {
     let (dir, files) = match kind {
-        ArtifactKind::Activity => (
-            &runtime.paths().activities_dir,
-            crate::runtime::assets::DEFAULT_ACTIVITY_FILES,
-        ),
-        ArtifactKind::Job => (
-            &runtime.paths().jobs_dir,
-            crate::app::run::DEFAULT_JOB_FILES,
-        ),
+        ArtifactKind::Activity => (&runtime.paths().activities_dir, DEFAULT_ACTIVITY_FILES),
+        ArtifactKind::Job => (&runtime.paths().jobs_dir, DEFAULT_JOB_FILES),
         _ => return Vec::new(),
     };
     let manifest_path = dir.join(MANAGED_ASSET_MANIFEST_FILE);
@@ -615,8 +612,8 @@ fn collect_faults(runtime: &Host, catalog: &ManagedCatalog) -> (usize, Vec<LoadF
         let scanned = rows.len();
         for row in rows {
             match row.status {
-                crate::skill_catalog::SkillCatalogDoctorStatus::Ok => {}
-                crate::skill_catalog::SkillCatalogDoctorStatus::Warning => {
+                SkillCatalogDoctorStatus::Ok => {}
+                SkillCatalogDoctorStatus::Warning => {
                     faults.push(LoadFault {
                         name: row.skill_id,
                         path: row.path,
@@ -624,7 +621,7 @@ fn collect_faults(runtime: &Host, catalog: &ManagedCatalog) -> (usize, Vec<LoadF
                         detail: row.message,
                     });
                 }
-                crate::skill_catalog::SkillCatalogDoctorStatus::Error => {
+                SkillCatalogDoctorStatus::Error => {
                     faults.push(LoadFault {
                         name: format!("{}/SKILL.md", row.skill_id),
                         path: row.path.join("SKILL.md"),

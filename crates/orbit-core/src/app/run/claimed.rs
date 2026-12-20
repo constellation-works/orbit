@@ -20,7 +20,9 @@ use orbit_types::workflow::{
     HostValidationGates, JobRunState, ValidationGateSource, ValidationGates,
 };
 
+use crate::app::port::JobExperiment;
 use crate::app::run::JobExperimentPort;
+use crate::app::run::read_run_state;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -152,7 +154,7 @@ pub(crate) fn authorize_claimed_leaf(
         .as_ref()
         .and_then(|receipt| receipt.claim.clone())
         .ok_or_else(|| refused("claimed leaf has no admitted claim"))?;
-    crate::app::port::JobExperiment(rt).validate_job_experiment_capture(
+    JobExperiment(rt).validate_job_experiment_capture(
         admission
             .receipt
             .as_ref()
@@ -265,7 +267,7 @@ pub(crate) fn claimed_leaf_in_final_recovery(
         .jobs()
         .get_job_run(run_id)?
         .is_some_and(|run| run.state == JobRunState::Running);
-    let deciding = crate::app::run::read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
+    let deciding = read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
         state.final_recovery.is_some_and(|checkpoint| {
             checkpoint.key.run_id == run_id
                 && checkpoint.task_id == leaf.claim.task_id

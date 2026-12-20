@@ -13,7 +13,11 @@ use serde_json::{Value, json};
 use super::scheduler::open_auto_task_instances_from_tasks;
 use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
 use crate::Task;
+use crate::app;
 use crate::app::auto_task::ScheduleDisplayState;
+use crate::app::automation::automation_summary;
+use crate::app::automation::consumer_key;
+use crate::app::automation::inspect_auto_task_with_open_instance;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -143,7 +147,7 @@ pub(crate) fn auto_task_condition_document(
     runtime: &Host,
     definition: &AutoTaskDefinition,
 ) -> Option<Value> {
-    match crate::app::automation::auto_task_condition_listing(runtime, definition) {
+    match app::automation::auto_task_condition_listing(runtime, definition) {
         Ok(listing) => listing.map(|listing| serde_json::to_value(listing).unwrap_or(Value::Null)),
         Err(error) => Some(json!({"unavailable": error.to_string()})),
     }
@@ -163,7 +167,7 @@ fn last_fire_json(
     }
     // A condition mints through its fire records, never the slot cursor.
     if matches!(definition.schedule, AutoTaskSchedule::Condition { .. }) {
-        let listing = crate::app::automation::auto_task_condition_listing(runtime, definition)
+        let listing = app::automation::auto_task_condition_listing(runtime, definition)
             .ok()
             .flatten();
         let fire = listing
@@ -220,8 +224,7 @@ fn delivery_last_fire_json(
 ) -> Result<Value, OrbitError> {
     // Without a registered machine identity this host owns no delivery
     // consumer, so it cannot have a delivery fire to report.
-    let Ok(consumer) = crate::app::automation::consumer_key(runtime, "auto-task", &definition.name)
-    else {
+    let Ok(consumer) = consumer_key(runtime, "auto-task", &definition.name) else {
         return Ok(Value::Null);
     };
     let store = runtime.sqlite_store()?;
@@ -375,15 +378,9 @@ fn http_listing_json(
             {
                 json!({"reason":"state_unavailable","error":error.to_string()})
             } else {
-                match crate::app::automation::inspect_auto_task_with_open_instance(
-                    runtime,
-                    definition,
-                    now,
-                    open_duplicate,
-                ) {
-                    Ok(diagnostic) => {
-                        crate::app::automation::automation_summary(&json!(diagnostic))
-                    }
+                match inspect_auto_task_with_open_instance(runtime, definition, now, open_duplicate)
+                {
+                    Ok(diagnostic) => automation_summary(&json!(diagnostic)),
                     Err(error) => json!({"reason":"state_unavailable","error":error.to_string()}),
                 }
             },
@@ -406,7 +403,7 @@ fn http_listing_json(
         "automation": automation,
         // A condition definition's ownership, arm counts, stall and last
         // fire and skip.
-        "condition": match crate::app::automation::auto_task_condition_listing(
+        "condition": match app::automation::auto_task_condition_listing(
             runtime.host(),
             definition,
         ) {

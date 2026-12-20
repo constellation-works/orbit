@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::app::update::channel::InstallChannel;
+use crate::app::update::channel::release_archive_name;
+use crate::app::update::converge;
+use crate::app::update::converge::DEFAULT_PROBE_TIMEOUT;
 use crate::app::update::source::ReleaseSource;
 use crate::app::update::{UpdateEnvironment, UpdateRequest, UpdateWorkspace};
 
@@ -123,7 +126,7 @@ impl Fixture {
     pub fn publish_archive(&self, version: &str, archive: &[u8]) {
         let directory = self.mirror.join(format!("v{version}"));
         std::fs::create_dir_all(&directory).expect("release directory");
-        let asset = crate::app::update::channel::release_archive_name(TEST_TARGET);
+        let asset = release_archive_name(TEST_TARGET);
         std::fs::write(directory.join(&asset), archive).expect("write archive");
 
         let digest = orbit_common::security::release::sha256_hex(archive);
@@ -164,7 +167,7 @@ impl Fixture {
                 root_argument: Some(workspace_root),
             }),
             bundled_bwrap_installed: false,
-            probe_timeout: crate::app::update::converge::DEFAULT_PROBE_TIMEOUT,
+            probe_timeout: DEFAULT_PROBE_TIMEOUT,
         }
     }
 
@@ -172,11 +175,8 @@ impl Fixture {
     pub fn installed_reports(&self) -> String {
         format!(
             "orbit {}",
-            crate::app::update::converge::probe_version(
-                &self.executable,
-                crate::app::update::converge::DEFAULT_PROBE_TIMEOUT,
-            )
-            .expect("run installed binary")
+            converge::probe_version(&self.executable, DEFAULT_PROBE_TIMEOUT,)
+                .expect("run installed binary")
         )
     }
 

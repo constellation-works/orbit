@@ -7,7 +7,9 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::task_bundle_scan_result;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -380,7 +382,7 @@ pub fn decision_request_shown(
                 let mut value = decision_request_json(&request);
                 super::act::attach_act_cards(
                     rt.host(),
-                    &crate::app::port::TaskJob(rt),
+                    &TaskJob(rt),
                     &request,
                     &mut value,
                     &|act| {
@@ -591,8 +593,7 @@ fn scan_decision_projections(
             None => {
                 let read = super::query::get_task_decision_requests_for_scan(rt, &id, derive);
                 let (requests, observed_at) = if tolerate_corrupt {
-                    let Some(requests) =
-                        crate::app::task::task_bundle_scan_result(read, &mut listing.warnings)?
+                    let Some(requests) = task_bundle_scan_result(read, &mut listing.warnings)?
                     else {
                         continue;
                     };

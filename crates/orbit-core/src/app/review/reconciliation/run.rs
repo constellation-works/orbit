@@ -25,6 +25,8 @@ use serde_json::{Value, json};
 use super::observe::observe;
 use super::submit::bind_attempt_run;
 use super::{Change, RECONCILIATION_AUDIT, update_reconciliation};
+use crate::app::run::get_job_run_backend;
+use crate::app::run::record_pipeline_audit;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
@@ -55,7 +57,7 @@ fn authenticate(
     run_id: Option<&str>,
 ) -> Result<Admitted, OrbitError> {
     let run_id = run_id.ok_or_else(|| refused("a reconciliation step must run inside its run"))?;
-    let run = crate::app::run::get_job_run_backend(runtime, run_id)?
+    let run = get_job_run_backend(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} is not recorded")))?;
     let admission = run
         .input
@@ -739,7 +741,7 @@ fn conclude(runtime: &Run, record: &ReviewReconciliation, run_id: &str) -> Resul
         },
         None,
     )?;
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         runtime.stored(),
         RECONCILIATION_AUDIT,
         Some(run_id),

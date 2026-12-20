@@ -42,6 +42,7 @@ use super::{
     VALIDATION_TOOL_WARNINGS,
 };
 use crate::app::task;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::runtime::Stored;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
@@ -180,7 +181,7 @@ pub(super) fn plan(
     source_revision: Option<&str>,
     request: &RecheckRequest,
 ) -> Result<RecheckPlan, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?;
+    let comments = get_task_pilot_comments(runtime, &task.id)?;
     let Some((comment, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(RecheckPlan::full("no_prior_assessment", None));
     };

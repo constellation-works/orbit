@@ -12,11 +12,24 @@ use super::{
     RunListProfile,
 };
 use crate::ShipMode;
+use crate::app::run::CompletionPolicy;
+use crate::app::run::activity_invocation_evidence;
+use crate::app::run::agent_invoke_result;
+use crate::app::run::list_job_runs;
+use crate::app::run::read_job_run_list_states;
+use crate::app::run::read_run_state;
+use crate::app::run::resolve_ship_mode;
+use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_observed;
+use crate::app::run::source_repair_request;
+use crate::app::run::submit_resume_run;
 use crate::app::run::{
     ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
     run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
 };
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
+use crate::app::task::land_task_pull_request;
+use crate::app::task::refresh_task_pull_request;
 use crate::app::tool_fields::serialize_error;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -81,7 +94,7 @@ fn dispatch(
         ),
         WorkflowVerb::RunList => list(runtime, input),
         WorkflowVerb::RunResume if input.get("source_repair").is_some() => {
-            crate::app::run::source_repair_request(runtime, session, &input)
+            source_repair_request(runtime, session, &input)
         }
         WorkflowVerb::RunResume => resume(runtime, input, agent, model),
         WorkflowVerb::RunObserve => show(runtime, input, true),
@@ -94,7 +107,7 @@ fn dispatch(
                 "task_id",
             )?;
             let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
-            let landing = crate::app::task::land_task_pull_request(runtime, &id, Some(&actor))?;
+            let landing = land_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(landing).map_err(serialize_error("serialize landing"))
         }
         WorkflowVerb::Refresh => {
@@ -104,8 +117,7 @@ fn dispatch(
                 "task_id",
             )?;
             let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
-            let refresh =
-                crate::app::task::refresh_task_pull_request(runtime.host(), &id, Some(&actor))?;
+            let refresh = refresh_task_pull_request(runtime.host(), &id, Some(&actor))?;
             serde_json::to_value(refresh).map_err(serialize_error("serialize refresh"))
         }
     }
@@ -128,7 +140,7 @@ fn ship(
     let explicit = optional_string(&input, "mode")?
         .map(|raw| ShipMode::parse(&raw))
         .transpose()?;
-    let mode = crate::app::run::resolve_ship_mode(
+    let mode = resolve_ship_mode(
         runtime.base(),
         explicit,
         ShipModeResolutionProfile::BoundRuntimeOnly,
@@ -146,7 +158,7 @@ fn ship(
             task_ids: &task_ids,
             // [ORB-11187] Completion authority is an operator decision made at the
             // CLI; this tool surface does not advertise or accept it.
-            completion: crate::app::run::CompletionPolicy::Review,
+            completion: CompletionPolicy::Review,
             allowed_crews: &allowed_crews,
             actor: Some(&actor),
             claim_token: claim_token.as_deref(),
@@ -188,21 +200,18 @@ pub(super) fn review_layer(
 fn show(runtime: &Run, input: Value, observed: bool) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let run = if observed {
-        crate::app::run::show_job_run_observed(runtime.stored(), &id)?
+        show_job_run_observed(runtime.stored(), &id)?
     } else {
-        crate::app::run::show_job_run(runtime, &id)?
+        show_job_run(runtime, &id)?
     };
-    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
-        .ok()
-        .flatten();
+    let state = read_run_state(runtime.stored(), &run.run_id).ok().flatten();
     let recovery = runtime
         .stored()
         .collect_run_recovery_attempts(&run.run_id)
         .ok();
     // An unreadable invocation store shows every activity as `unavailable`,
     // never as a failed read of the run.
-    let evidence = crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
-        .unwrap_or_default();
+    let evidence = activity_invocation_evidence(runtime.stored(), &run.run_id).unwrap_or_default();
     let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
     let mut value = run_json_enriched(
         runtime.stored(),
@@ -218,7 +227,7 @@ fn show(runtime: &Run, input: Value, observed: bool) -> Result<Value, OrbitError
         .unwrap_or_else(|_| RunExecutionProgress::unavailable());
     // [ORB-13899] One run, so the invocation also gets its child's evidence:
     // live progress, and the output reference a failed step never checkpoints.
-    value["agent_invocation"] = serde_json::to_value(crate::app::run::agent_invoke_result(
+    value["agent_invocation"] = serde_json::to_value(agent_invoke_result(
         &run,
         state.as_ref(),
         progress.provider_processes.last(),
@@ -265,7 +274,7 @@ fn list(runtime: &Run, input: Value) -> Result<Value, OrbitError> {
             )
         })
         .transpose()?;
-    let runs = crate::app::run::list_job_runs(
+    let runs = list_job_runs(
         runtime,
         RunListProfile::Workflow.params(RunListFilter {
             states,
@@ -300,7 +309,7 @@ fn project_workflow_run_list(
         .iter()
         .map(|run| run.run_id.clone())
         .collect::<Vec<_>>();
-    let states = crate::app::run::read_job_run_list_states(runtime, runs).unwrap_or_default();
+    let states = read_job_run_list_states(runtime, runs).unwrap_or_default();
     let recoveries = runtime
         .collect_run_recovery_attempts_for_runs(&run_ids)
         .map(|page| page.by_run_id)
@@ -330,8 +339,7 @@ fn resume(
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
-    let invoke =
-        crate::app::run::submit_resume_run(runtime, &id, Some(&actor), claim_token.as_deref())?;
+    let invoke = submit_resume_run(runtime, &id, Some(&actor), claim_token.as_deref())?;
     Ok(ResumeSubmissionReceipt::new(&invoke, &id, ResumeSubmissionProfile::Envelope).to_json())
 }
 

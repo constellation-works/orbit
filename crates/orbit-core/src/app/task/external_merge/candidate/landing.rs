@@ -13,9 +13,13 @@ use super::refresh::{
     BlockedRecoveryContext, Candidate, DeliveryLanding, Replacement, RevokedHandoff,
     delivery_target_branch, released_claim_pull_requests_with_claims,
 };
+use crate::app::port;
+use crate::app::port::TaskReview;
 use crate::app::task;
+use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::external_merge::model::BacklogDelivery;
 use crate::app::task::external_merge::persistence::owner_publication_revision;
+use crate::app::task::external_merge::refusal::refused;
 use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError,
 };
@@ -135,7 +139,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         let Some(owner_revision) = owner_publication_revision(rt, &task, None)? else {
             return Ok(None);
         };
-        let Some(proof) = crate::app::port::TaskJob(rt).stopped_publication_identity(&task)? else {
+        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
             return Ok(None);
         };
         return Ok(matching
@@ -153,13 +157,10 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
     }
     if candidate.revoked.is_none()
         && candidate.backlog_delivery.is_none()
-        && let Some(proof) = crate::app::port::TaskJob(rt).stopped_publication_identity(task)?
+        && let Some(proof) = port::TaskJob(rt).stopped_publication_identity(task)?
     {
         let number = proof.number.parse::<u64>().map_err(|_| {
-            SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
-                &task.id,
-                "publication PR number is invalid",
-            ))
+            SweepMergeError::other(refused(&task.id, "publication PR number is invalid"))
         })?;
         let Some(merged) = matching.find(|merged| {
             merged.pull.number == number
@@ -196,7 +197,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         if merged.head_sha != proof.head {
             let mut from = proof.head.as_str();
             if let Err(error) = verify(from) {
-                review = crate::app::port::TaskReview(rt)
+                review = TaskReview(rt)
                     .accepted_review_candidate(task, &proof)?
                     .map(Box::new);
                 let Some(cert) = review.as_ref().filter(|cert| {
@@ -249,9 +250,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
                     reason,
                 },
             ),
-            None => SweepMergeError::other(crate::app::task::external_merge::refusal::refused(
-                &task.id, &reason,
-            )),
+            None => SweepMergeError::other(refused(&task.id, &reason)),
         });
     }
     let identified: Vec<_> = matching
@@ -447,7 +446,7 @@ pub(in crate::app::task::external_merge) fn settlement_hold_detail(
             });
         }
     };
-    if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt.stored(), &task) {
+    if let Err(error) = ensure_post_deploy_criteria_met(rt.stored(), &task) {
         return Some(SettlementHold {
             code: MergeSettlementRefusalCode::SettlementRefused,
             message: error.to_string(),
@@ -498,7 +497,7 @@ pub(in crate::app::task::external_merge) fn settlement_hold_detail(
         && revoked.is_none()
         && !UnmetCriteriaReport::has_completion_hold(&history)
         && matches!(
-            crate::app::port::TaskJob(rt).delivery_run_authorized_completion(task_id),
+            port::TaskJob(rt).delivery_run_authorized_completion(task_id),
             Ok(false)
         );
     (!operator_merged).then_some(SettlementHold {

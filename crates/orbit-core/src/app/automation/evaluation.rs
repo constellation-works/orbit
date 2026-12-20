@@ -9,7 +9,11 @@ use orbit_types::workflow::{AutoTaskDefinition, RoutineDefinition};
 
 use super::{AutomationReviewPort, SourceCache, consumer_key, direct, ownership, provider, stall};
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::condition::evaluate_guard;
 use crate::app::automation::{members, source, task};
+use crate::app::port::AutomationAutoTask;
+use crate::app::port::AutomationReview;
+use crate::app::run::submit_automation_pipeline_run;
 use crate::runtime::Run;
 
 enum Action<'a> {
@@ -47,14 +51,8 @@ impl DeliveryHost for Host<'_> {
             ),
         };
         if let Some(when) = guard
-            && let Some(held) = crate::app::automation::condition::evaluate_guard(
-                self.runtime,
-                when,
-                clause,
-                carrier,
-                chrono::Utc::now(),
-            )
-            .describe()
+            && let Some(held) =
+                evaluate_guard(self.runtime, when, clause, carrier, chrono::Utc::now()).describe()
         {
             return Ok(Some(held));
         }
@@ -162,7 +160,7 @@ impl DeliveryHost for Host<'_> {
             // [ORB-11333] Accepted before-PR certificates become exclusions only
             // after the shared rule proves the landed trees; the evaluator then
             // applies them for review consumers alone.
-            crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
+            AutomationReview(self.runtime).certified_review_exclusions(
                 &self.source,
                 state,
                 &mut page,
@@ -199,7 +197,7 @@ impl DeliveryHost for Host<'_> {
             Action::Task(definition) => {
                 task::mint(self.runtime, definition, attempt).map_err(Into::into)
             }
-            Action::Job(definition) => crate::app::run::submit_automation_pipeline_run(
+            Action::Job(definition) => submit_automation_pipeline_run(
                 self.runtime,
                 definition.target.job_name(),
                 serde_json::json!({"automation":attempt}),
@@ -413,13 +411,11 @@ pub(super) fn auto_task_admission_deferral(
     // Before skip_if_open, and before the evaluator claims the batch. A
     // refusal after the claim would leave the consumer on batch_pending
     // with nothing minted.
-    if let Err(error) =
-        crate::app::port::AutomationAutoTask(runtime).auto_task_stale_contract_hold(definition)
-    {
+    if let Err(error) = AutomationAutoTask(runtime).auto_task_stale_contract_hold(definition) {
         return Ok(Some(error.to_string()));
     }
     if definition.dedupe == orbit_types::workflow::DedupePolicy::SkipIfOpen
-        && crate::app::port::AutomationAutoTask(runtime)
+        && AutomationAutoTask(runtime)
             .open_auto_task_instance_id(definition)?
             .is_some()
     {

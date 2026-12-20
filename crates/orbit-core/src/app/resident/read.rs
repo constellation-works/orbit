@@ -15,6 +15,8 @@ use super::{
     resident_cycle_routine_disabled_reason, resident_mandate_ended, resident_mandate_from_artifact,
     view,
 };
+use crate::app::notice::resident_status_line;
+use crate::app::notice::resident_status_lines;
 use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
@@ -169,7 +171,7 @@ pub(crate) fn resident_stall_in(
 /// once it has lapsed or been closed. `null` before the first line, or
 /// when the notices cannot be read.
 fn resident_status_line_json(rt: &Stored, task_id: &str) -> Value {
-    match crate::app::notice::resident_status_line(rt, task_id) {
+    match resident_status_line(rt, task_id) {
         Ok(Some(notice)) => status_line_notice_json(&notice),
         Ok(None) => Value::Null,
         Err(error) => {
@@ -269,11 +271,10 @@ pub fn list_resident_mandate_cards(
         tasks.push(task);
     }
     let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let status_lines =
-        crate::app::notice::resident_status_lines(rt.stored(), &ids).unwrap_or_else(|error| {
-            tracing::warn!(%error, "resident cards could not read status lines");
-            Default::default()
-        });
+    let status_lines = resident_status_lines(rt.stored(), &ids).unwrap_or_else(|error| {
+        tracing::warn!(%error, "resident cards could not read status lines");
+        Default::default()
+    });
     struct Card {
         shown: Value,
         task_id: String,

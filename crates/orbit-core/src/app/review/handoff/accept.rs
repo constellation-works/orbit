@@ -8,8 +8,11 @@ use orbit_store::contract::{
 use orbit_types::workflow::handoff::LandingStartRequest;
 use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
 
+use crate::app::port::JobDrain;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
+use crate::app::review::flaky::record_frictions;
+use crate::app::review::ledger::record_certificate;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::runtime::Host;
@@ -89,11 +92,7 @@ pub(crate) fn accept_task_handoff_outcome(
                 OrbitError::Execution(format!("decode accepted validation: {error}"))
             })?;
         if let Some(flaky) = &log.flaky {
-            crate::app::review::flaky::record_frictions(
-                rt.host(),
-                &accepted.handoff.task_id,
-                flaky,
-            )?;
+            record_frictions(rt.host(), &accepted.handoff.task_id, flaky)?;
         }
     }
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
@@ -103,15 +102,15 @@ pub(crate) fn accept_task_handoff_outcome(
 /// Record the certificate an accepted before-PR handoff pinned, read
 /// back through the claim journal's digest check.
 fn record_handoff_review_certificate(rt: &Run, claim_id: &str) -> Result<(), OrbitError> {
-    let Some(certificate) = crate::app::port::JobDrain(rt)
+    let Some(certificate) = JobDrain(rt)
         .owner_task_coordination()?
         .accepted_review_certificate(claim_id)?
     else {
         return Ok(());
     };
-    rt.stored().sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::record_certificate(tx, &rt.base().workspace_id()?, &certificate)
-    })
+    rt.stored()
+        .sqlite_store()?
+        .write(|tx| record_certificate(tx, &rt.base().workspace_id()?, &certificate))
 }
 
 /// Explicit review-state approval. Does not reuse the backlog grant validator.

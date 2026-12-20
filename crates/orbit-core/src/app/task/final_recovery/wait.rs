@@ -14,6 +14,7 @@ use super::FINAL_RECOVERY_REQUEUED_EVENT;
 use super::base_check::BaseCheckCache;
 use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
+use crate::app::port::TaskJob;
 use crate::app::task::provider_hold::MuseSuccesses;
 use crate::app::task::{
     self, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords,
@@ -177,8 +178,7 @@ impl RecoveryWaitMaintenance for Run {
                 }
                 let summary = format!("Final recovery's wait for {} expired.", wait.after);
                 let history = wait_history(&row.history);
-                let publication =
-                    crate::app::port::TaskJob(self).pipeline_wait_publication(&row.task)?;
+                let publication = TaskJob(self).pipeline_wait_publication(&row.task)?;
                 let raise =
                     RaisedDecision::review_wait_decision(publication, &summary, history, &row.task);
                 let request =

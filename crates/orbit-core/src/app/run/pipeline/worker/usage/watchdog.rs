@@ -18,9 +18,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::tree::TreeSampler;
+use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::pipeline::V2RunFinalizationOptions;
 use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
+use crate::app::run::watchdog_diagnostic_step;
 use crate::runtime::Run;
+use crate::runtime::host_resource::read_host_usage;
 
 // Separate from the five-second profile/host sampler: reduce overshoot without
 // changing profile accounting or scanning continuously on a shared host.
@@ -90,7 +93,7 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
                         tracing::error!(%error, "could not persist watchdog resource evidence");
                     }
                     let started_at = run.started_at.unwrap_or(run.scheduled_at);
-                    if let Err(error) = crate::app::run::watchdog_diagnostic_step(
+                    if let Err(error) = watchdog_diagnostic_step(
                         runtime.stored().stores().jobs(),
                         &run,
                         started_at,
@@ -106,7 +109,7 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
                     // The executing thread joins this watchdog before its own
                     // finalization, so it cannot turn killed-tool EOF into success.
                     let error = OrbitError::Execution(message);
-                    if let Err(error) = crate::app::run::finalize_v2_pipeline_run(
+                    if let Err(error) = finalize_v2_pipeline_run(
                         &runtime,
                         &run,
                         &run.input.clone().unwrap_or_default(),
@@ -151,12 +154,11 @@ fn watchdog_memory_bytes(limit: MemoryLimit) -> Result<Option<u64>, OrbitError> 
             amount.saturating_mul(1u64 << shift)
         }
         MemoryLimit::Percent(percent) => {
-            let host = crate::runtime::host_resource::read_host_usage(Path::new("/proc"))
-                .ok_or_else(|| {
-                    OrbitError::Execution(
-                        "cannot resolve watchdog memory limit from physical RAM".into(),
-                    )
-                })?;
+            let host = read_host_usage(Path::new("/proc")).ok_or_else(|| {
+                OrbitError::Execution(
+                    "cannot resolve watchdog memory limit from physical RAM".into(),
+                )
+            })?;
             ((u128::from(host.memory_total_bytes) * u128::from(percent)) / 100) as u64
         }
     };

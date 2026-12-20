@@ -6,6 +6,8 @@ use super::{
     NoticeRefusalCode, NoticeRow, NoticeScopeFilter, NoticeSelector, OrbitError, Run, Store,
     Stored, TaskNoticePort, Utc, notice_row, parse_notice_row, refuse, resident,
 };
+use crate::app::notice::authority::resolve_notice_poster;
+use crate::app::notice::read::linked_done_tasks;
 
 /// The longest close reason.
 const MAX_CLOSE_REASON_CHARS: usize = 240;
@@ -183,7 +185,7 @@ fn close_notice_unaudited(
     audit: &mut NoticeAudit,
 ) -> Result<NoticeCloseResult, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let poster = crate::app::notice::authority::resolve_notice_poster(rt, caller)?;
+    let poster = resolve_notice_poster(rt, caller)?;
     audit.poster = Some(poster.class);
     let reason = reason.trim();
     if reason.is_empty()
@@ -205,7 +207,7 @@ fn close_notice_unaudited(
                 .read()?
                 .notice()
                 .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-            let done = crate::app::notice::read::linked_done_tasks(rt.stored(), &rows);
+            let done = linked_done_tasks(rt.stored(), &rows);
             rows.into_iter()
                 .filter(|row| row.dedupe_key == *key)
                 .find(|row| {
@@ -225,7 +227,7 @@ fn close_notice_unaudited(
     })?;
     audit.target = Some(row.id.clone());
     let mut notice = parse_notice_row(&row)?;
-    let done = crate::app::notice::read::linked_done_tasks(rt.stored(), std::slice::from_ref(&row));
+    let done = linked_done_tasks(rt.stored(), std::slice::from_ref(&row));
     notice.resolve_effective_status(now, linked_done_at(&row, &done));
     if notice.status != EffectiveStatus::Open {
         return Ok(NoticeCloseResult {
@@ -311,7 +313,7 @@ pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
         .read()?
         .notice()
         .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-    let done = crate::app::notice::read::linked_done_tasks(rt, &rows);
+    let done = linked_done_tasks(rt, &rows);
     for task_id in done.keys() {
         materialize_notice_closures(rt, task_id)?;
     }

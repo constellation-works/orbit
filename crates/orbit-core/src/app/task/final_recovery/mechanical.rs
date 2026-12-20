@@ -34,6 +34,7 @@ use super::requeue_count::recent_requeues;
 use super::{
     FINAL_RECOVERY_CI_RERUN_EVENT, FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskDispatchPort;
@@ -44,6 +45,7 @@ use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::stored::friction::FrictionReach;
+use crate::runtime::stored::friction::store_for;
 
 /// Events that may own an inherited failure within the current block episode.
 const BASE_RED_EVENTS: [&str; 2] = [PR_AUTO_FIX_BASE_RED_EVENT, CI_BASE_SUSPECT_EVENT];
@@ -125,7 +127,7 @@ pub(super) fn plan_resume_run(
         let (recent, bound) = mechanical_bound(rt.stored(), task, STEP)?;
         // The resume path validates resumability before it inserts a run or
         // readmits the task, so its refusal changes nothing either.
-        let resumed_run_id = crate::app::port::TaskJob(rt)
+        let resumed_run_id = TaskJob(rt)
             .resume_failed_run(run_id, Some("final-recovery"), None)
             .map_err(|error| format!("{STEP} refused: {error}"))?;
         Ok(Plan {
@@ -321,8 +323,7 @@ pub(super) fn plan_friction_reported(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "friction_reported";
-        let store = crate::runtime::stored::friction::store_for(rt.stored())
-            .map_err(|error| format!("{STEP} refused: {error}"))?;
+        let store = store_for(rt.stored()).map_err(|error| format!("{STEP} refused: {error}"))?;
         let (record, filed) = match friction {
             FrictionRef::Existing(reference) => {
                 // The task's own workspace only: a report elsewhere answers

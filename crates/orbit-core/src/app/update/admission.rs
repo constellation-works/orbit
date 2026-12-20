@@ -9,6 +9,8 @@ use orbit_common::fs::generation::{
 };
 use std::path::{Path, PathBuf};
 
+use crate::unit::authority_ledger::layout_migration_fenced_authorities;
+
 #[cfg(test)]
 type ObservationHook = Box<dyn FnMut(&Path)>;
 
@@ -104,22 +106,19 @@ impl CandidatePins {
         }
         // Unknowable here means the migration's own fence refuses on the same
         // fault; keeping every pin is the side that cannot weaken it.
-        let fenced = match crate::unit::authority_ledger::layout_migration_fenced_authorities(
-            child_root,
-            shared_root,
-            layout_target,
-        ) {
-            Ok(fenced) => fenced,
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.update",
-                    root = %shared_root.display(),
-                    error = %error,
-                    "kept every generation pin: the layout migration's fence is unknown"
-                );
-                return Ok(unfenced);
-            }
-        };
+        let fenced =
+            match layout_migration_fenced_authorities(child_root, shared_root, layout_target) {
+                Ok(fenced) => fenced,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "orbit.update",
+                        root = %shared_root.display(),
+                        error = %error,
+                        "kept every generation pin: the layout migration's fence is unknown"
+                    );
+                    return Ok(unfenced);
+                }
+            };
         let targets = self
             .pins
             .iter()

@@ -34,6 +34,8 @@ use serde_json::Value;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
+use crate::unit::friction::can_widen;
+use crate::unit::friction::tool_hub_granted;
 use merge::merge_round_robin;
 
 pub use super::tool_call::Input;
@@ -122,7 +124,7 @@ impl App for SearchApp {
                         runtime,
                         verb,
                         input,
-                        crate::unit::friction::tool_hub_granted(runtime, &caller.session),
+                        tool_hub_granted(runtime, &caller.session),
                     )
                 },
             )?),
@@ -131,8 +133,7 @@ impl App for SearchApp {
                 core.run()?,
                 SearchRequestProfile::Http,
                 request,
-                core.caller().is_dashboard_operator()
-                    && crate::unit::friction::can_widen(core.stored()?),
+                core.caller().is_dashboard_operator() && can_widen(core.stored()?),
             )?),
         })
     }

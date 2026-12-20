@@ -10,6 +10,10 @@ use super::repilot;
 use super::run::{HUMAN_CREW_EXCLUSION, PR_FORGE_REMOTE_MISSING, Prep, Selection, task_snapshot};
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::app::task::pilot::drain_promotion::dispatched_child_pilot;
+use crate::app::task::pilot::drain_promotion::live_execution_claim_tasks;
+use crate::app::task::pilot::drain_promotion::reused_assessment_exclusion;
+use crate::app::task::pilot::pilot_assessable_status;
 
 impl Prep<'_> {
     /// Explicit selection: the named tasks, each checked against the
@@ -70,14 +74,13 @@ impl Prep<'_> {
         // already certified is reused, not assessed again. Operator explicit
         // runs are not children.
         let child =
-            crate::app::task::pilot::drain_promotion::dispatched_child_pilot(runtime, self.run_id)
-                .map_err(|error| self.fail(error))?;
+            dispatched_child_pilot(runtime, self.run_id).map_err(|error| self.fail(error))?;
         let mut kept = Vec::new();
         for task in selected
             .into_iter()
             .filter(|task| !self.stale_claimed.contains_key(&task.id))
         {
-            if !crate::app::task::pilot::pilot_assessable_status(task.status) {
+            if !pilot_assessable_status(task.status) {
                 excluded.record_with_status(
                     &task.id,
                     "status_not_eligible",
@@ -102,10 +105,7 @@ impl Prep<'_> {
                 Some("already_preparing")
             } else if child
                 && let Some(reason) =
-                    crate::app::task::pilot::drain_promotion::reused_assessment_exclusion(
-                        runtime, task,
-                    )
-                    .map_err(|error| self.fail(error))?
+                    reused_assessment_exclusion(runtime, task).map_err(|error| self.fail(error))?
             {
                 Some(reason)
             } else if self.forge_refused(&task.tags) {
@@ -146,8 +146,7 @@ impl Prep<'_> {
         });
 
         let claimed_tasks =
-            crate::app::task::pilot::drain_promotion::live_execution_claim_tasks(runtime.stored())
-                .map_err(|error| self.fail(error))?;
+            live_execution_claim_tasks(runtime.stored()).map_err(|error| self.fail(error))?;
         let mut selected = Vec::new();
         let mut stale_repilot_ids = BTreeSet::new();
         let mut excluded = ExcludedEvidence::default();

@@ -18,7 +18,10 @@ use std::collections::BTreeSet;
 
 use super::step::{bound_task, parse_frozen_job, resolve_target};
 use crate::app::auto_task::completion::contract_admission_hold;
+use crate::app::auto_task::crud::auto_task_show;
+use crate::app::auto_task::scheduler::auto_task_accepted_history;
 use crate::app::automation::condition::{evaluate_guard, facts};
+use crate::app::run::read_run_state;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -39,7 +42,7 @@ pub(in crate::app::auto_task) struct StepContext {
 
 impl StepContext {
     pub(super) fn load(runtime: &Stored, run_id: &str, step_id: &str) -> Result<Self, OrbitError> {
-        let state = crate::app::run::read_run_state(runtime, run_id)?.ok_or_else(|| {
+        let state = read_run_state(runtime, run_id)?.ok_or_else(|| {
             OrbitError::InvalidInput(format!("run {run_id} has no state; nothing was admitted"))
         })?;
         state
@@ -372,7 +375,7 @@ fn definition_hold(
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match crate::app::auto_task::crud::auto_task_show(runtime.base(), name) {
+    let definition = match auto_task_show(runtime.base(), name) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` is missing")),
         Err(error) => return Some(format!("auto-task `{name}` is unreadable: {error}")),
@@ -471,17 +474,16 @@ pub(super) fn reuse_verdict(
         return Ok(ReuseVerdict::NoMatch);
     };
     let name = &step.checked.auto_task;
-    let receipt =
-        match crate::app::auto_task::scheduler::auto_task_accepted_history(runtime.base(), name) {
-            AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
-            AutoTaskAcceptedHistory::Unreadable(why) => {
-                return Ok(ReuseVerdict::Held(format!(
-                    "reuse_when cannot judge auto-task `{name}`'s accepted results, which are \
+    let receipt = match auto_task_accepted_history(runtime.base(), name) {
+        AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
+        AutoTaskAcceptedHistory::Unreadable(why) => {
+            return Ok(ReuseVerdict::Held(format!(
+                "reuse_when cannot judge auto-task `{name}`'s accepted results, which are \
                  unreadable: {why}; nothing is minted"
-                )));
-            }
-            AutoTaskAcceptedHistory::Latest(receipt) => receipt,
-        };
+            )));
+        }
+        AutoTaskAcceptedHistory::Latest(receipt) => receipt,
+    };
     let mut facts = wait_facts(runtime, step, now)?;
     facts.result = Some(ResultFacts {
         status: receipt.status.as_str().to_string(),

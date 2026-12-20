@@ -14,8 +14,10 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 use super::binding;
+use crate::app::auto_task::job_step::creation_receipt;
 use crate::app::auto_task::step_observation::{StepContext, step_input_digest};
 use crate::app::automation::source::Source;
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
@@ -62,13 +64,12 @@ pub(super) fn trusted_identity(
     // The creation receipt, not the agent-writable tag, ties the task to this
     // definition and source. Only the minting step owns that reservation key;
     // a compatible consumer binds the same task with its own independent key.
-    let invocation =
-        crate::app::auto_task::job_step::creation_receipt(&history).ok_or_else(|| {
-            format!(
-                "task {} has no creation receipt for this execution",
-                task.id
-            )
-        })?;
+    let invocation = creation_receipt(&history).ok_or_else(|| {
+        format!(
+            "task {} has no creation receipt for this execution",
+            task.id
+        )
+    })?;
     let expected_digest = step_input_digest(
         &checked.auto_task,
         Some(&frozen.digest),
@@ -132,7 +133,7 @@ fn trusted_run(runtime: &Stored, task: &Task) -> Result<(String, Option<String>)
             .map(|at| at.machine_id.clone());
         return Ok((run_id, machine));
     }
-    let run = crate::app::run::get_job_run_backend(runtime, &run_id)
+    let run = get_job_run_backend(runtime, &run_id)
         .map_err(|error| format!("run {run_id} is unreadable: {error}"))?
         .ok_or_else(|| format!("run {run_id} of task {} does not exist", task.id))?;
     let carries_task = run

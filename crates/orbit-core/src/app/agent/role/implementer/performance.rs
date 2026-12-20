@@ -3,6 +3,8 @@ use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::agent;
+use crate::app::agent::CREW_UNKNOWN;
 use crate::app::agent::attribution::{Charge, Credit, Owner};
 use crate::app::agent::effort::{
     EffortSource, MainActivity, MainInvocationUnit, ModelEffortKey, RecordedEffort,
@@ -488,8 +490,8 @@ pub(super) fn execution_header(
                 "crews": split.crews,
                 "model": model,
                 "reasoning_effort": effort,
-                "effort_label": crate::app::agent::effort::effort_label(&effort),
-                "label": crate::app::agent::effort::row_label(&model, &effort),
+                "effort_label": agent::effort::effort_label(&effort),
+                "label": agent::effort::row_label(&model, &effort),
                 "managed_tasks": split.managed,
                 "interactive_tasks": split.interactive,
                 "unclassified_tasks": split.unclassified,
@@ -735,7 +737,7 @@ fn row_input<'a>(
     let crew = crews_of(facts, window, &row, tasks)
         .first()
         .cloned()
-        .unwrap_or_else(|| crate::app::agent::CREW_UNKNOWN.to_string());
+        .unwrap_or_else(|| CREW_UNKNOWN.to_string());
     let crews = crews_of(facts, window, &row, tasks);
     let effort_sources = effort_sources_of(facts, window, &row, tasks);
 

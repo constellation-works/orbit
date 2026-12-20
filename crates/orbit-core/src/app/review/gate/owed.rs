@@ -57,6 +57,9 @@ use std::path::Path;
 use super::context::GateContext;
 use super::judgement::Judgement;
 use crate::app::review::CargoOwners;
+use crate::app::review::evidence::evidence_hold;
+use crate::app::review::evidence::evidence_only;
+use crate::app::review::evidence::evidence_ready;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task;
@@ -722,7 +725,7 @@ pub(super) fn owed_hold_received(
     let [task_id] = context.task_ids.as_slice() else {
         return Ok(None);
     };
-    let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, task_id)? else {
+    let Some(hold) = evidence_hold(runtime, task_id)? else {
         return Ok(None);
     };
     let Some(certificate) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)?
@@ -746,12 +749,12 @@ pub(super) fn owed_hold_received(
         && certificate.repair_commits.is_empty()
         && candidate.head.tree == hold.candidate.tree
         && candidate.base.tree == certificate.base.tree
-        && crate::app::review::evidence::evidence_only(
+        && evidence_only(
             &certificate,
             &hold.requirements,
             &CargoOwners::at(&context.workspace_path, &certificate.final_candidate.tree),
         )
-        && crate::app::review::evidence::evidence_ready(runtime, task_id, &hold)?;
+        && evidence_ready(runtime, task_id, &hold)?;
     Ok(received.then_some((hold, certificate)))
 }
 

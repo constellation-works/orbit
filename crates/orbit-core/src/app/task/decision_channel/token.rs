@@ -6,6 +6,8 @@ use orbit_types::task::DecisionRequest;
 use sha2::{Digest, Sha256};
 
 #[cfg(feature = "test-support")]
+use crate::app::task::get_decision_request;
+#[cfg(feature = "test-support")]
 use crate::runtime::Run;
 
 const TOKEN_LEN: usize = 26;
@@ -23,7 +25,7 @@ pub fn mint_decision_token(
     request_id: &str,
 ) -> Result<String, OrbitError> {
     let registration = super::registration::active_registration(rt.base(), channel)?;
-    let request = crate::app::task::get_decision_request(rt, request_id)?.ok_or_else(|| {
+    let request = get_decision_request(rt, request_id)?.ok_or_else(|| {
         OrbitError::decision_refused(
             DecisionRefusalCode::RequestNotFound,
             format!("no decision request `{request_id}` in this workspace"),

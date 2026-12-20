@@ -1,7 +1,9 @@
 //! Diagnostic, resource-limit and cancellation records for a worker's run.
 
 use super::*;
+use crate::app::run::V2JobRunResult;
 use crate::app::run::WorkerScopeCgroup;
+use crate::app::run::record_pipeline_diagnostic_step;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 
@@ -28,7 +30,7 @@ pub(super) fn record_worker_resource_limit(
     run: &JobRun,
     started_at: chrono::DateTime<Utc>,
     finished_at: chrono::DateTime<Utc>,
-    outcome: Result<&crate::app::run::V2JobRunResult, &OrbitError>,
+    outcome: Result<&V2JobRunResult, &OrbitError>,
 ) {
     record_worker_resource_limit_in(
         rt,
@@ -48,7 +50,7 @@ pub(super) fn record_worker_resource_limit_in(
     scope: Option<WorkerScopeCgroup>,
     started_at: chrono::DateTime<Utc>,
     finished_at: chrono::DateTime<Utc>,
-    outcome: Result<&crate::app::run::V2JobRunResult, &OrbitError>,
+    outcome: Result<&V2JobRunResult, &OrbitError>,
 ) {
     let failure = match outcome {
         Ok(result) if result.success => return,
@@ -69,7 +71,7 @@ pub(super) fn record_worker_resource_limit_in(
     log_best_effort(
         "record resource limit diagnostic",
         &run.run_id,
-        crate::app::run::record_pipeline_diagnostic_step(
+        record_pipeline_diagnostic_step(
             rt,
             run,
             started_at,

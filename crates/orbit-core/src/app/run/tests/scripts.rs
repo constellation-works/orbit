@@ -4,7 +4,13 @@ use orbit_engine::ScriptStepRequest;
 use orbit_types::workflow::activity_job::{ScriptGrant, ScriptGrantLimits};
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use crate::app::run::script_step::keep_declared_outputs;
 use crate::app::run::script_step::{script_env, script_launcher_env_from};
+#[cfg(unix)]
+use crate::app::run::write_run_definition_snapshot;
+#[cfg(unix)]
+use crate::app::run::write_run_state;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 
@@ -197,7 +203,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         record: Default::default(),
         outputs: ScriptStepOutputs::None,
     };
-    crate::app::run::script_step::keep_declared_outputs(
+    keep_declared_outputs(
         runtime.base(),
         &ScriptFileOutputs {
             max_files: Some(8),
@@ -215,14 +221,14 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: attach_job\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    \
                 - id: render\n      target: script:render\n    - id: attach\n      \
                 target: activity:attach_script_files\n";
-    crate::app::run::write_run_definition_snapshot(runtime.base(), &run_id, yaml).unwrap();
+    write_run_definition_snapshot(runtime.base(), &run_id, yaml).unwrap();
     let mut state = PipelineState::new(run_id.clone(), "attach_job".to_string(), json!({}));
     state.record_step(0, JobRunState::Success, Some(json!({})), None);
     state.next_step_index = 1;
     state
         .script_output_sets
         .insert(0, [("render".to_string(), set.clone())].into());
-    crate::app::run::write_run_state(runtime.stored(), &run_id, &state).unwrap();
+    write_run_state(runtime.stored(), &run_id, &state).unwrap();
     let context = orbit_tools::ToolContext {
         reservation_owner: Some(orbit_tools::ReservationOwnerContext {
             owner_run_id: run_id.clone(),

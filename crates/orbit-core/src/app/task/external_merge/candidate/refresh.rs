@@ -17,12 +17,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
 use crate::app::task;
+use crate::app::task::ensure_post_deploy_criteria_met;
+use crate::app::task::execution_claim_phase_label;
 use crate::app::task::external_merge::entry::backlog_delivery;
+use crate::app::task::external_merge::interrupted;
+use crate::app::task::external_merge::land::anticipated_landing_evidence;
 use crate::app::task::external_merge::model::{
     BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES,
 };
 use crate::app::task::external_merge::persistence::OwnerPublicationRevision;
 use crate::app::task::external_merge::refusal::hold_refusal_already_recorded;
+use crate::app::task::external_merge::refusal::reason;
 use crate::app::task::unsettled_claim_reason;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -253,7 +258,7 @@ pub(in crate::app::task::external_merge) fn proven_while_held(
     observed: &[ObservedEvidence],
 ) -> Option<MetByPipelineRecord> {
     let task = task::get_task(rt, task_id).ok()?;
-    crate::app::task::ensure_post_deploy_criteria_met(rt, &task).ok()?;
+    ensure_post_deploy_criteria_met(rt, &task).ok()?;
     settlement_met(rt, task_id, observed)
 }
 
@@ -309,10 +314,7 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         ));
     }
     let backlog_delivery = if task.status == TaskStatus::Backlog {
-        Some(
-            backlog_delivery(rt, &task)
-                .map_err(crate::app::task::external_merge::refusal::reason)?,
-        )
+        Some(backlog_delivery(rt, &task).map_err(reason)?)
     } else {
         None
     };
@@ -334,9 +336,8 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
-    let interrupted_completion = revoked.is_none()
-        && crate::app::task::external_merge::interrupted::interrupted_completion(rt, &task)
-            .map_err(crate::app::task::external_merge::refusal::reason)?;
+    let interrupted_completion =
+        revoked.is_none() && interrupted::interrupted_completion(rt, &task).map_err(reason)?;
     let mut anticipated: Vec<ObservedEvidence> = match revoked {
         Some(_) => Vec::new(),
         None => std::iter::once(ObservedEvidence::new(
@@ -352,12 +353,9 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             SettlementStage::PostMerge | SettlementStage::PostMergeSweep
         )
     {
-        anticipated.extend(
-            crate::app::task::external_merge::land::anticipated_landing_evidence(
-                &task::get_task_history(rt.stored(), &task.id)
-                    .map_err(crate::app::task::external_merge::refusal::reason)?,
-            ),
-        );
+        anticipated.extend(anticipated_landing_evidence(
+            &task::get_task_history(rt.stored(), &task.id).map_err(reason)?,
+        ));
     }
     let mut hold =
         settlement_hold_detail(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
@@ -593,7 +591,7 @@ fn revoked_handoff_with_claims(
         return Ok(None);
     };
     let unsettled = unsettled_claim_reason(&claim);
-    let phase = crate::app::task::execution_claim_phase_label(claim.claim.phase);
+    let phase = execution_claim_phase_label(claim.claim.phase);
     if claim.claim.phase != ExecutionClaimPhase::HandedOff {
         return Err(format!(
             "{unsettled}; that run lands or fails the task itself; if the attempt is over, \

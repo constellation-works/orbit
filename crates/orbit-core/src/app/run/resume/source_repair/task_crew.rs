@@ -8,6 +8,7 @@ use orbit_types::workflow::CrewEnvUnset;
 use serde_json::Value;
 
 use super::admission::refuse;
+use crate::app::run::unset_crew_env;
 use crate::runtime::Run;
 use crate::unit::crew_pool;
 
@@ -44,7 +45,7 @@ impl TaskCrew<'_> {
     }
 
     fn unready(&self) -> Result<Vec<CrewEnvUnset>, OrbitError> {
-        let unset = crate::app::run::unset_crew_env(self.rt);
+        let unset = unset_crew_env(self.rt);
         if unset.is_empty() {
             return Ok(Vec::new());
         }

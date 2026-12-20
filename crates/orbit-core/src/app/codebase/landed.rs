@@ -7,6 +7,7 @@ use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCom
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::run::observe_codebase_task_delivery;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::pull_request_delivery;
 use crate::runtime::Base;
@@ -52,8 +53,7 @@ impl Scanner {
     /// delivery run observed as merged. Only a window-scoped related scan
     /// asks, so nothing it returns is stored with the task.
     pub(super) fn observe(&mut self, runtime: &Run, id: &str) -> Option<Landed> {
-        let delivery =
-            crate::app::run::observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
+        let delivery = observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
         if delivery.landing.status != LandingObservationStatus::Merged {
             return None;
         }

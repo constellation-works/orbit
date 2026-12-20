@@ -20,6 +20,13 @@ use crate::app::run::Command;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::drain_probe;
+use crate::unit::distributed::inspect_distributed_claims;
+use crate::unit::distributed::lookup_admission_receipt;
+use crate::unit::distributed::serve_claim_bind;
+use crate::unit::distributed::serve_claim_effort_with_crew;
+use crate::unit::distributed::serve_claim_settle;
+use crate::unit::distributed::serve_task_pull;
 use crate::unit::distributed::{ClaimSelection, DeclaredCallerContract};
 
 /// The run command for one drain operation of the owner surface.
@@ -100,7 +107,7 @@ fn probe(
             .map(str::to_owned),
         caller_before_pr: input.optional_bool("caller_before_pr")?,
     };
-    let report = crate::unit::distributed::drain_probe(runtime, session, &declared)?;
+    let report = drain_probe(runtime, session, &declared)?;
     serde_json::to_value(report).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -114,7 +121,7 @@ fn receipt_lookup(
     let lookup_schema = optional_u32(input, "lookup_schema")?
         .unwrap_or(orbit_store::contract::ADMISSION_RECEIPT_LOOKUP_SCHEMA);
     let machine_id = optional_string(input, "machine_id");
-    let lookup = crate::unit::distributed::lookup_admission_receipt(
+    let lookup = lookup_admission_receipt(
         runtime,
         session,
         &request_id,
@@ -142,7 +149,7 @@ fn pull(
         input,
         &properties.keys().map(String::as_str).collect::<Vec<_>>(),
     )?;
-    let response = crate::unit::distributed::serve_task_pull(runtime, session, &request)?;
+    let response = serve_task_pull(runtime, session, &request)?;
     serde_json::to_value(response).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -156,8 +163,7 @@ fn claim_bind(
     let claim_id = orbit_tools::require_str(input, "claim_id")?;
     let run_id = orbit_tools::require_str(input, "run_id")?;
     let ship = parse_field(input, "ship")?;
-    let result =
-        crate::unit::distributed::serve_claim_bind(runtime, session, &claim_id, &run_id, ship)?;
+    let result = serve_claim_bind(runtime, session, &claim_id, &run_id, ship)?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -178,7 +184,7 @@ fn claim_settle(
         worktree_path: optional_string(input, "worktree_path"),
         reasoning_effort: reported_effort(input),
     };
-    let result = crate::unit::distributed::serve_claim_settle(
+    let result = serve_claim_settle(
         runtime,
         session,
         &claim_id,
@@ -207,9 +213,8 @@ fn claim_effort(
         .get("crew_model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let result = crate::unit::distributed::serve_claim_effort_with_crew(
-        runtime, session, &claim_id, &run_id, effort, crew, model,
-    )?;
+    let result =
+        serve_claim_effort_with_crew(runtime, session, &claim_id, &run_id, effort, crew, model)?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -246,9 +251,9 @@ fn claims(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError>
         input.optional_string("task_id")?.as_deref(),
         input.optional_string("state")?.as_deref(),
     )?;
-    Ok(Value::Array(
-        crate::unit::distributed::inspect_distributed_claims(runtime, &selection)?,
-    ))
+    Ok(Value::Array(inspect_distributed_claims(
+        runtime, &selection,
+    )?))
 }
 
 fn optional_string(input: &Value, key: &str) -> Option<String> {

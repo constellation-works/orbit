@@ -1,5 +1,10 @@
 use orbit_types::workflow::JobTargetType;
 
+use crate::app::port::JobPullSettlement;
+use crate::app::run::list_job_runs;
+use crate::app::run::list_job_runs_observed;
+use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_observed;
 use crate::app::run::{JobPullSettlementPort, JobRunListParams, RunDisplayStep as RunStepRecord};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -32,11 +37,11 @@ impl RunRead {
     pub(super) fn show(self, runtime: &Run, run_id: &str) -> Result<JobRun, OrbitError> {
         match self {
             Self::Reconcile => {
-                let run = crate::app::run::show_job_run(runtime, run_id)?;
-                crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
+                let run = show_job_run(runtime, run_id)?;
+                JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(run)
             }
-            Self::Observe => crate::app::run::show_job_run_observed(runtime.stored(), run_id),
+            Self::Observe => show_job_run_observed(runtime.stored(), run_id),
         }
     }
 
@@ -47,11 +52,11 @@ impl RunRead {
     ) -> Result<Vec<JobRun>, OrbitError> {
         match self {
             Self::Reconcile => {
-                let runs = crate::app::run::list_job_runs(runtime, params)?;
-                crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
+                let runs = list_job_runs(runtime, params)?;
+                JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(runs)
             }
-            Self::Observe => crate::app::run::list_job_runs_observed(runtime.host(), params),
+            Self::Observe => list_job_runs_observed(runtime.host(), params),
         }
     }
 }

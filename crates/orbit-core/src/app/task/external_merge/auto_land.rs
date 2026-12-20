@@ -66,6 +66,9 @@ use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery, merge_no
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::{
     DeliveryCompletion, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
@@ -144,7 +147,7 @@ pub fn land_completion_authorized_tasks(rt: &Run) -> Result<Vec<AutoLanding>, Or
     let carried = if tasks.is_empty() {
         Default::default()
     } else {
-        crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?
+        TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?
     };
     for task in tasks {
         let id = task.id.clone();
@@ -178,22 +181,21 @@ fn auto_land_one(
     {
         return Ok(None);
     }
-    let (run_id, needs_passed_check, claimed) =
-        match crate::app::port::TaskJob(rt).delivery_completion(&id)? {
-            DeliveryCompletion::Live => return Ok(None),
-            DeliveryCompletion::NotAuthorized => {
-                record_unauthorized_follow_up(rt.stored(), &task, &history)?;
-                return Ok(None);
-            }
-            // The run had completion authority and stopped; its own hold or
-            // failure carries the disposition, not a missing-authority note.
-            DeliveryCompletion::Stopped => return Ok(None),
-            DeliveryCompletion::Authorized {
-                run_id,
-                needs_passed_check,
-                claimed,
-            } => (run_id, needs_passed_check, claimed),
-        };
+    let (run_id, needs_passed_check, claimed) = match TaskJob(rt).delivery_completion(&id)? {
+        DeliveryCompletion::Live => return Ok(None),
+        DeliveryCompletion::NotAuthorized => {
+            record_unauthorized_follow_up(rt.stored(), &task, &history)?;
+            return Ok(None);
+        }
+        // The run had completion authority and stopped; its own hold or
+        // failure carries the disposition, not a missing-authority note.
+        DeliveryCompletion::Stopped => return Ok(None),
+        DeliveryCompletion::Authorized {
+            run_id,
+            needs_passed_check,
+            claimed,
+        } => (run_id, needs_passed_check, claimed),
+    };
     if current_completion_hold(task.status, &history).is_some()
         || super::waiting::manual_merge_pending(rt, &task)?
     {
@@ -288,8 +290,7 @@ fn auto_land_one(
     // A stopped native run's publication is the revision settlement will
     // accept after the merge; a pull request that moved off it would merge
     // the wrong revision and leave the task in review.
-    let publication =
-        crate::app::port::TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    let publication = TaskJob(rt).stopped_publication_identity(&candidate.task)?;
     let successor = publication
         .as_ref()
         .filter(|proof| proof.replaced_head.is_some());
@@ -349,7 +350,7 @@ fn auto_land_one(
     if needs_passed_check && blockers.passed_required_checks.is_empty() {
         return Ok(None);
     }
-    if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(&task, Some(&head), None)? {
+    if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&head), None)? {
         stop(
             follow_up(
                 "review_not_settled",

@@ -3,6 +3,9 @@ use orbit_types::workflow::JobRunState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::app::run::DrainClaimedLeaf;
+use crate::app::run::PullSettlementEntry;
+
 pub use orbit_store::contract::JobRunOrder;
 
 /// Parameters for filtering and paging job run listings.
@@ -86,9 +89,9 @@ pub struct JobRunCancelResult {
     /// claims are released back to the owner's backlog once no drain carries
     /// them); for a claimed leaf, its own settlement. Empty for every other
     /// run.
-    pub pull_settlements: Vec<crate::app::run::PullSettlementEntry>,
+    pub pull_settlements: Vec<PullSettlementEntry>,
     /// The claimed leaves a `cancelling` pull drain is waiting for.
-    pub waiting_leaves: Vec<crate::app::run::DrainClaimedLeaf>,
+    pub waiting_leaves: Vec<DrainClaimedLeaf>,
     /// Runs a forced cancel stopped besides this one: a pull drain's live
     /// claimed leaves, or a local drain's detached children.
     pub forced_runs: Vec<String>,
