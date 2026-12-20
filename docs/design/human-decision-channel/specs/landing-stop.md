@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: when the owner landing leaves a review pull request unmerged and the stop still stands thirty minutes later, core raises one decision request per pull request and head on a human-crew task, the operator receives it, and core closes it when the stop ends"
-last_validated: 2026-12-12
+last_validated: 2026-12-20
 title: Spec — Landing stop requests
 owner: claude
 status: Accepted
@@ -167,7 +167,7 @@ The operator. The request is in the decision queue and on the dashboard, `orbit 
 lists it as an open decision, and the decision channel sends its notice where the operator has
 enabled the channel.
 
-Under [decision routing](./decision-routing.md) a request goes to a seat only when its
+Under [decision routing](./decision-routing.md) ([ORB-33806]) a request goes to a seat only when its
 recommended answer is of a kind an agent may settle. These options declare no kind, so they read
 as `unknown`, and `unknown` is on the operator's list. That is deliberate. Each act an answer
 names is the operator's today: source repair of failed checks, discarding a published candidate,
@@ -212,7 +212,8 @@ merges the pull request, the task leaves `review`, and the holder closes.
 ## 7. What an answer does
 
 It records the choice and completes the holder. Two options also carry an act
-([operator acts](../../operator-act/2_design.md)), so the request is an `act_request`: one
+([operator acts](../../operator-act/2_design.md); [ORB-34936] gave the repair and the
+discard their acts), so the request is an `act_request`: one
 operator press on the command line or the operator's dashboard answers it and runs the act.
 
 | Answer | The act |

@@ -3,8 +3,8 @@ title: Human decision channel — Decisions
 owner: claude
 created_date: 2026-11-07
 updated_date: 2026-12-20
-last_validated: 2026-11-28
-status: Draft
+last_validated: 2026-12-20
+status: Accepted
 feature: human-decision-channel
 doc_role: decisions
 type: design
@@ -21,9 +21,9 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 The three entries below govern plugin-raised decision requests
 ([2_design.md](./2_design.md) §12, originally drafted in [ORB-22824] and updated for
-[distributions](../distributions/1_overview.md)). They bind once Daniel accepts that
-design. All three are standing rules (Door 2): each governs every future gate, plugin,
-distribution or host this channel gains.
+[distributions](../distributions/1_overview.md)). All three are standing rules
+(Door 2): each governs every future gate, plugin, distribution or host this channel
+gains.
 
 ## A decision effect runs on the host that owns its request
 

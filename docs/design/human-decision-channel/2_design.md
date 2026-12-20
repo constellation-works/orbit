@@ -2,9 +2,9 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-19
-last_validated: 2026-12-17
-status: Draft
+updated_date: 2026-12-20
+last_validated: 2026-12-20
+status: Accepted
 feature: human-decision-channel
 doc_role: design
 type: design
@@ -91,10 +91,9 @@ confirmation mail, transport-down behaviour).
 | Key | Default | Meaning |
 |---|---|---|
 | `[decision_channel] enabled` | `false` | Master opt-in, per workspace; nothing is raised or sent while off |
-| `[decision_channel] channel` | unset | Registered channel name → human identity mapping (operator-set, host config) |
-| `[decision_channel] request_ttl_hours` | `72` | Request (and token) expiry |
-| `[decision_channel] digest` | `daily` | Digest cadence for proposed tasks and open-request reminders |
-| `[decision_channel] quiet_hours` | unset | Local-time window in which non-urgent mail waits |
+| `[decision_channel] notice_after` | `"60m"` | How long a non-operator `warn` notice stands before `notice_standing` observes it (`1m`..`30d`, or `"off"`) |
+| Channel registrations (state, not config) | — | Registered channel name → human identity mapping in `<global_root>/state/decision-channels/channels.json`, written by `orbit decision channel register`; there is no `[decision_channel] channel` key |
+| Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model.rs`; there is no `[decision_channel] request_ttl_hours` key |
 | `[plugins.decision-mail] …` | — | SMTP/IMAP endpoints, mailbox, sender allowlist (plugin config schema; secrets via `orbit plugin secret set`) |
 
 ### Surfaces
@@ -246,13 +245,13 @@ the plugin stays a pure transport.
 |---|---|
 | `id` | Opaque request id (`dr-<random>`); the token binds to it, mail subjects carry it |
 | `task_id` | The held task |
-| `gate` | `block_triage` \| `pilot_admission` \| `proposed_approval` \| `review_approval` \| `agent_request`; proposed: `model_answer_review` (§11.3) |
+| `gate` | `block_triage` \| `pilot_admission` \| `proposed_approval` \| `review_approval` \| `agent_request` \| `resident_authority` \| `script_grant` \| `plugin_request` \| `act_request`; retired, read-only: `model_answer_review` (nothing raises it since [ORB-22808]; §11.3), `consensus_call`, `consensus_decision` (resident consensus removed at 1.0.0) — see `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
 | `answers[]` | Allowed answers (the request's options): stable `id`, short `label`, one-line `consequence` (rendered in mail and dashboard); per-answer `risk_tier` (§11.1) |
 | `risk_tier`, `category` | The most severe answer tier (§11.1), `unknown` when undeclared; the stored category the request is measured under |
 | `binding` | Stale-guard binding (§5): per gate, the episode/operation/revision the request was raised against |
 | `raised_by`, `raised_at` | The mechanism that raised it (`block_triage`, `task_pilot`, `digest`, `agent_request`) and when |
 | `topic`, `filer` | Agent-raised requests only: an exact-match structured topic (or corpus rule id) and the raising agent's writer label (the per-filer cap counts by it) |
-| `expires_at` | `raised_at + request_ttl_hours` (default 72h); the token expires with it |
+| `expires_at` | `raised_at + DEFAULT_DECISION_REQUEST_TTL_HOURS` (72h, hardcoded — not a config key); the token expires with it |
 | `state` | `open` → `answered` \| `superseded` \| `expired` (§2.2) |
 | `resolution` | On `answered`: chosen answer id, `answered_by` (a human label, the `precedent` actor, or the `model` actor, §11.2), channel provenance, note text, applied-at, and the precedent or model citation when not human |
 
@@ -383,8 +382,8 @@ per request:
 Transitions are computed, not just stored: any read of an `open` request re-checks
 its binding against the task, so a request whose hold evaporated reads as
 `superseded` even if no sweeper ran. This mirrors how `PilotAdmissionHold`
-(`admission.rs:30`) is derived from the latest assessment rather than stored as a
-flag.
+(`crates/orbit-core/src/app/task/pilot/admission/backlog/hold.rs`) is derived
+from the latest assessment rather than stored as a flag.
 
 ### 2.3 Storage
 
@@ -493,7 +492,7 @@ A decision counts as human today through one funnel: `update_task_as_human`
 `operator_decision_authority: true` and an explicit human `actor_label`; the bare
 CLI and the dashboard are its only callers. Everything downstream keys off the
 persisted writer label: `operator_resolution` drops a resolution whose writer
-`is_automation_actor` (`crates/orbit-types/src/identity/actor.rs:308` — `system`,
+`is_automation_actor` (`crates/orbit-types/src/identity/actor.rs` — `system`,
 `task-pilot`, machine ids, agent families). A plugin backend's callbacks are
 confined to `permissions.orbit_tools` ∩ grant
 ([plugins](../plugins/2_design.md) §4) and, at the surveyed revision, the callback
@@ -705,7 +704,7 @@ word      := approve | reject | approve-anyway | clear | evaluated | done | dism
 - Everything after the first line is the **note**: stored in `resolution` and the
   history entry as the human's evidence text. For the pilot `evaluated` verdict,
   which today needs evidence after the header line
-  (`stated_verdict`, `admission.rs`), the note *is* that evidence and an empty
+  (`stated_verdict` in `crates/orbit-core/src/app/task/pilot/admission/backlog/handoff.rs`), the note *is* that evidence and an empty
   note is refused as `answer_not_allowed` with a re-listing. An `evaluated`
   answer whose evidence must be an *artifact reference* is out of scope for
   email v1: the mail for such a hold offers `approve-anyway`/`clear` and directs
@@ -891,14 +890,16 @@ multi-answer parsing stay the plugin's (§6, §8).
   most one mail per episode, and only the digest ever repeats a still-open
   request. Assessing or releasing one request does not notify or clear a
   sibling.
-- **Batching mode.** `[decision_channel] digest = immediate | daily | off`:
-  `immediate` mails each request as raised; `daily` (default) holds non-blocked
-  gates for the digest and sends blocked-task requests immediately (a blocked
-  task is stopped work; a proposed task is unstarted work). `off` means requests
-  exist on the dashboard only.
-- **Quiet hours.** `[decision_channel] quiet_hours = "22:00-07:00"` defers sends
-  to the window's end; expiry is computed from send time so a deferred mail never
-  arrives pre-expired.
+- **Batching mode (not built).** Digest mail rendering is §12.11 slice 5 and no
+  `[decision_channel] digest` key ships — `orbit-config` defines only
+  `[decision_channel] enabled` and `[decision_channel] notice_after`. The intended
+  modes were `immediate | daily | off`: `immediate` mails each request as raised;
+  `daily` holds non-blocked gates for the digest and sends blocked-task requests
+  immediately (a blocked task is stopped work; a proposed task is unstarted work).
+  `off` means requests exist on the dashboard only.
+- **Quiet hours (not built).** No `[decision_channel] quiet_hours` key ships. The
+  intended `"22:00-07:00"` window would defer sends to the window's end; expiry is
+  computed from send time so a deferred mail never arrives pre-expired.
 - **Confirmation.** Every apply sends a short confirmation (task, answer, new
   state) — batched into the next digest when several digest answers land at
   once. Refusals reply per §5, rate-limited to one mail per request per hour.
@@ -1239,7 +1240,7 @@ Answering a `plugin_request` uses the existing entry points and their checks unc
 - **CLI (`orbit decision answer`):** `answer_decision_request_as_human`
   (`crates/orbit-core/src/app/task/decision/answering/record.rs`) refuses
   automation and `precedent` writers.
-- **Dashboard (`POST /api/decisions/:id/answer`):** `answer_decision`
+- **Dashboard (`POST /api/decisions/{id}/answer`):** `answer_decision`
   (`crates/orbit-web/src/api/decisions.rs`) must authorize `DecisionGate::PluginRequest`
   through an operator session — matching `DecisionGate::ScriptGrant` and
   `DecisionGate::ResidentAuthority` — because answering triggers an operator-ceiling
@@ -1514,7 +1515,7 @@ is separate and does not implement this gate.
    a human answer and pending apply under the task lock, then runs the allowlisted tool
    once outside the lock. It records `applied`, `failed` or `unknown`; it never retries a
    failed or unknown effect.
-4. **Notification identity ([ORB-38274]).** The `DecisionRequested` member key is the
+4. **Notification identity ([ORB-38274], specified by [ORB-29946]).** The `DecisionRequested` member key is the
    request id, with the owning task in `task_ids`. Legacy task-keyed notification state
    migrates to request identity without duplicating a pending or assessed request.
 5. **Remaining — channel and mail (`orbit-decision-mail`).** Per-request and digest
@@ -1747,15 +1748,15 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ## 14. Board decision summaries and live eligibility
 
-ORB-32134 specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
+[ORB-32134] specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
 Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
 
 ## Task References
 
 - [ORB-38274] — implements request-level `DecisionRequested` notification identity and legacy task-keyed state migration (§7.1, §12.11 slice 4).
-- ORB-32134 — specifies local board decision summaries and fresh detail and apply eligibility.
-- ORB-32136 — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
+- [ORB-32134] — specifies local board decision summaries and fresh detail and apply eligibility.
+- [ORB-32136] — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.

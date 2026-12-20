@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: a decision request goes to whoever holds what the asker lacks — a wait raises no request and only operator-owned decisions reach the operator; the former resident-consensus routing table described in §3 was removed at 1.0.0"
-last_validated: 2026-12-10
+last_validated: 2026-12-20
 title: Spec — Decision routing
 owner: claude
 status: Accepted
@@ -393,7 +393,7 @@ One stage at a time. Each shows something before the next starts.
 requests a day and four answers a day in one workspace, so this is a handful of added cycles a
 day at the measured 1 to 7 model minutes each (estimate). Each addressed request adds one entry
 to the reader's brief. Proposed bound: the brief carries at most 20, oldest first, with a count
-of the rest (STD-08 §R1).
+of the rest (STD-06 §R17).
 
 **Outside Orbit.** A session-coordination layer may keep its own record of who may decide. Orbit
 reads only its own authority records and never that layer's files. Such a layer can compare the
