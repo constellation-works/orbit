@@ -1773,6 +1773,43 @@ class InlineCratePathRules(unittest.TestCase):
         source = "pub fn show() {\n    let _ = crate::a::Item;\n    let _ = crate::Item;\n}\n"
         self.assertEqual(self.findings(source), [])
 
+    def test_json_field_colon_reports_with_or_without_a_space(self):
+        cases = (
+            'fn stamp() {\n    let _ = json!({"gates":crate::a::b::Item});\n}\n',
+            'fn stamp() {\n    let _ = json!({"gates": crate::a::b::Item});\n}\n',
+            "fn stamp(value:crate::a::b::Item) {}\n",
+            "fn stamp(value: crate::a::b::Item) {}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                found = self.findings(source)
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0][1], 2 if "json!" in source else 1)
+                self.assertIn("crate::a::b::Item", found[0][3])
+                self.assertIn("this repository's style guard", found[0][3])
+
+    def test_two_segments_after_one_colon_stay_allowed(self):
+        source = 'fn stamp() {\n    let _ = json!({"item":crate::a::Item});\n}\n'
+        self.assertEqual(self.findings(source), [])
+
+    def test_macro_invocation_after_one_colon_stays_exempt(self):
+        source = 'fn stamp() {\n    let _ = json!({"call":crate::a::b::helper!()});\n}\n'
+        self.assertEqual(self.findings(source), [])
+
+    def test_double_colon_dollar_crate_and_raw_crate_do_not_match(self):
+        source = (
+            "pub fn show() {\n"
+            "    let _ = other::crate::a::b::Item;\n"
+            "    let _ = $crate::a::b::Item;\n"
+            "    let _ = r#crate::a::b::Item;\n"
+            "}\n"
+        )
+        self.assertEqual(self.findings(source), [])
+
+    def test_json_field_colon_on_an_untouched_line_is_not_reported(self):
+        source = 'fn stamp() {\n    let _ = json!({"gates":crate::a::b::Item});\n}\n'
+        self.assertEqual(self.findings(source, {1}), [])
+
     def test_use_and_pub_use_items_are_exempt(self):
         source = (
             "use crate::a::b::c::Item;\n"
