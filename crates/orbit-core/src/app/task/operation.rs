@@ -18,7 +18,6 @@ use crate::app::task;
 use crate::app::tool_fields::serialize_error;
 use crate::runtime::Run;
 use crate::runtime::stored::locks;
-use crate::runtime::stored::locks::release;
 
 /// Run one migrated task verb. A write also answers the id it persisted, for
 /// the redaction audit. A resident action key comes from the authenticated
@@ -70,7 +69,7 @@ pub(super) fn dispatch(
             call.caller.model,
             call.caller.reservation_owner,
         )),
-        TaskVerb::LocksRelease => read(release(
+        TaskVerb::LocksRelease => read(locks::release(
             runtime.stored(),
             input.into_value(),
             call.caller.agent,
