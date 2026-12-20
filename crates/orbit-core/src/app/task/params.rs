@@ -219,6 +219,9 @@ pub struct TaskAddParams {
     pub context_creation: ContextCreationAuthorization,
     /// Typed decision recorded on the task's `created` history event.
     pub creation_decision: Option<TaskDecision>,
+    /// Artifacts staged and published in the same atomic bundle commit as the
+    /// creating task.
+    pub initial_artifacts: Vec<TaskArtifact>,
 }
 
 impl Default for TaskAddParams {
@@ -254,6 +257,7 @@ impl Default for TaskAddParams {
             rule_fingerprint: None,
             context_creation: ContextCreationAuthorization::default(),
             creation_decision: None,
+            initial_artifacts: Vec::new(),
         }
     }
 }

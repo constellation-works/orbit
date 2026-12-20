@@ -225,6 +225,27 @@ pub mod test_support {
             bundle_dir, hook,
         );
     }
+
+    /// Run `operation` with the next initial-artifact blob write during task
+    /// bundle creation failing once (optionally only when the artifact path
+    /// equals `path`), before the bundle is published or registered.
+    ///
+    /// The arm is cleared when `operation` returns, including on panic.
+    pub fn with_next_initial_artifact_write_failure<T>(
+        path: Option<&str>,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        use crate::driver::file::task_bundle::bundle_io::initial_artifact_write_fault;
+        initial_artifact_write_fault::set(path.map(str::to_string));
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                initial_artifact_write_fault::clear();
+            }
+        }
+        let _clear = Clear;
+        operation()
+    }
 }
 
 use chrono::{DateTime, Utc};
