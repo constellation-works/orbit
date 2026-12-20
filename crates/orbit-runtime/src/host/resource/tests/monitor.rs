@@ -374,6 +374,7 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
         a_read_index: usize,
         follow_up: bool,
         final_read_unlocked: bool,
+        final_read_released_b: bool,
         probe: Weak<NativeProbe>,
         b_in_wait_tx: Option<mpsc::Sender<()>>,
         b_publish_tx: Option<mpsc::Sender<()>>,
@@ -421,6 +422,7 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
                     let (publish_tx, published_rx) = {
                         let mut state = self.0.lock().unwrap();
                         state.final_read_unlocked = unlocked;
+                        state.final_read_released_b = true;
                         (
                             state.b_publish_tx.take(),
                             unlocked.then(|| state.b_published_rx.take()).flatten(),
@@ -488,6 +490,7 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
         a_read_index: 0,
         follow_up: false,
         final_read_unlocked: false,
+        final_read_released_b: false,
         probe: Weak::new(),
         b_in_wait_tx: Some(b_in_wait_tx),
         b_publish_tx: Some(b_publish_tx),
@@ -496,7 +499,29 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
     })));
     let mono_seam = Arc::clone(&seam);
     let probe = Arc::new(NativeProbe::with_cpu_tick_seam(
-        Arc::new(move || base_instant + Duration::from_secs(mono_seam.0.lock().unwrap().mono_secs)),
+        Arc::new(move || {
+            // The probe reads this clock when storing the sample that
+            // follows A's final tick read, after `cpu_percent_with` has
+            // released `cpu_ticks`. Waiting here (outside both locks) for
+            // B's publication makes the shared-history sync that follows
+            // deterministically adopt B's [20, 30] window; in the unlocked
+            // ordering the final read already consumed the signal.
+            let published_rx = {
+                let mut state = mono_seam.0.lock().unwrap();
+                let is_thread_b = state.thread_b == Some(std::thread::current().id());
+                (!state.follow_up && !is_thread_b && state.final_read_released_b)
+                    .then(|| state.b_published_rx.take())
+                    .flatten()
+            };
+            if let Some(rx) = published_rx {
+                receive_peer_signal(
+                    &rx,
+                    "thread B",
+                    "publish its prepared CPU window before snapshot A syncs shared history",
+                );
+            }
+            base_instant + Duration::from_secs(mono_seam.0.lock().unwrap().mono_secs)
+        }),
         seam.clone(),
     ));
     seam.0.lock().unwrap().probe = Arc::downgrade(&probe);
