@@ -132,16 +132,6 @@ const LEAF_JOB: &str = "task_claimed_pr_pipeline";
 
 const LOCAL_LEAF_JOB: &str = "task_claimed_local_pipeline";
 
-/// Direct actions share the worker's executing run even when their input
-/// names a source run. Owner-only calls have no claimed worker.
-fn action_host(runtime: &Run) -> orbit_core::test_support::EngineHost<'_> {
-    let host = orbit_core::test_support::EngineHost::new(runtime);
-    match runtime.base().role().claimed_run() {
-        Some(leaf) => host.with_run_id(leaf),
-        None => host,
-    }
-}
-
 struct Pair {
     _root: Arc<TempDir>,
     wire: Arc<Wire>,
@@ -804,6 +794,16 @@ impl Drop for Worker {
             .expect("owned reaper")
             .join()
             .expect("worker reaper");
+    }
+}
+
+/// Direct actions share the worker's executing run even when their input
+/// names a source run. Owner-only calls have no claimed worker.
+fn action_host(runtime: &Run) -> orbit_core::test_support::EngineHost<'_> {
+    let host = orbit_core::test_support::EngineHost::new(runtime);
+    match runtime.base().role().claimed_run() {
+        Some(leaf) => host.with_run_id(leaf),
+        None => host,
     }
 }
 
