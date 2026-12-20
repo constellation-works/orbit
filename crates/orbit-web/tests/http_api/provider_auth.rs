@@ -15,6 +15,20 @@ use super::support::{Fixture, isolated, json_ok};
 
 const WS: &str = "ws_http_fixture";
 
+struct ObservationFixture<'a> {
+    event_id: &'a str,
+    run_id: &'a str,
+    host_id: &'a str,
+    host_name: Option<&'a str>,
+    provider: &'a str,
+    crew: Option<&'a str>,
+    account: Option<&'a str>,
+    started_at: chrono::DateTime<Utc>,
+    finished_at: chrono::DateTime<Utc>,
+    success: bool,
+    failure_class: Option<orbit_types::workflow::ProviderFailureClass>,
+}
+
 #[test]
 fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success() {
     isolated(
@@ -348,7 +362,10 @@ fn readiness_counts_recorded_draws_instead_of_the_task_crew() {
                         "{job} with draw {drawn:?} must clear only the drawn provider: {readiness}"
                     );
                     // Remove this success from the next case's seven-day projection.
-                    run.created_at = now - Duration::days(8);
+                    let expired = now - Duration::days(8);
+                    run.created_at = expired;
+                    run.started_at = Some(expired);
+                    run.finished_at = Some(expired);
                     fixture.save_run(&run);
                 }
             }
@@ -521,6 +538,19 @@ fn auth_item<'a>(items: &'a Value, host: &str, provider: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("missing auth failure for {provider} on {host} in {items}"))
 }
 
+fn auth_account_item<'a>(items: &'a Value, host: &str, provider: &str, account: &str) -> &'a Value {
+    items
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find(|item| {
+                item["host"] == host && item["provider"] == provider && item["account"] == account
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!("missing auth failure for {provider}/{account} on {host} in {items}")
+        })
+}
+
 fn run_ids(item: &Value) -> Vec<String> {
     item["runs"]
         .as_array()
@@ -528,4 +558,375 @@ fn run_ids(item: &Value) -> Vec<String> {
         .iter()
         .map(|run| run["run_id"].as_str().unwrap().to_string())
         .collect()
+}
+
+fn codex_account_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    let global_path = fixture.global.join("config.toml");
+    let mut global = std::fs::read_to_string(&global_path).unwrap();
+    global.push_str(concat!(
+        "\n[workflow]\ndefault_crew = \"opus\"\n",
+        "\n[crews.opus]\nprovider = \"claude\"\nmodel = \"opus\"\n",
+        "\n[crews.sol]\nprovider = \"codex\"\nmodel = \"sol\"\n",
+        "\n[crews.sol_file]\nprovider = \"codex\"\nmodel = \"sol\"\n",
+        "env = [\"CODEX_API_KEY=file:/Users/alice/.secrets/codex.json\"]\n",
+    ));
+    std::fs::write(global_path, global).unwrap();
+    fixture
+}
+
+fn save_invocation_observation(fixture: &Fixture, obs: ObservationFixture<'_>) {
+    let mut run = located(obs.host_id, obs.started_at, JobRunState::Running, obs.crew);
+    run.run_id = obs.run_id.into();
+    run.finished_at = Some(obs.finished_at);
+    run.executed_on = Some(ExecutionLocation {
+        machine_id: obs.host_id.into(),
+        machine_name: obs.host_name.map(str::to_string),
+    });
+    fixture.save_run(&run);
+    let event = orbit_types::workflow::V2AuditEvent {
+        envelope: orbit_types::workflow::V2AuditEnvelope {
+            schema_version: 2,
+            event_type: "provider.invocation.observed".into(),
+            event_id: obs.event_id.into(),
+            ts: obs.finished_at,
+            run_id: obs.run_id.into(),
+            agent_identity: "fixture".into(),
+            parent_event_id: None,
+            workspace_path: None,
+        },
+        kind: orbit_types::workflow::V2AuditEventKind::ProviderInvocationObserved {
+            provider: obs.provider.into(),
+            crew: obs.crew.map(str::to_string),
+            account: obs.account.map(str::to_string),
+            started_at: obs.started_at,
+            finished_at: obs.finished_at,
+            success: obs.success,
+            failure_class: obs.failure_class,
+        },
+    };
+    fixture
+        .runtime
+        .stored()
+        .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
+            workspace_id: WS.into(),
+            event_id: obs.event_id.into(),
+            source: "v2_envelope".into(),
+            schema_version: 2,
+            event_type: "provider.invocation.observed".into(),
+            ts: obs.finished_at,
+            run_id: obs.run_id.into(),
+            agent_identity: "fixture".into(),
+            parent_event_id: None,
+            workspace_path: None,
+            payload_json: serde_json::to_string(&event).unwrap(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn readiness_clears_recovered_account_across_a_busy_observation_window() {
+    isolated(
+        "provider_auth::readiness_clears_recovered_account_across_a_busy_observation_window",
+        || {
+            let fixture = codex_account_fixture();
+            let now = Utc::now();
+            let fail_at = now - Duration::hours(6);
+            // Older failure outside the 7-day window must never appear.
+            save_failed(
+                &fixture,
+                "jrun-sol-too-old",
+                "dk-server-2",
+                now - Duration::days(8),
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol token expired",
+            );
+            // Standing failure whose crew has no `env` on the owner host.
+            save_failed(
+                &fixture,
+                "jrun-sol-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol token expired",
+            );
+            // Failure whose crew has a `file:` env mapping: hint lists only the
+            // variable name, never the local path or empty parens.
+            save_failed(
+                &fixture,
+                "jrun-sol-file-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol_file token expired",
+            );
+            // Unrelated and overlapping successes must not clear codex/sol.
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-default",
+                    run_id: "jrun-codex-default-ok",
+                    host_id: "mid-dk-server-2",
+                    host_name: Some("dk-server-2"),
+                    provider: "codex",
+                    crew: Some("sol"),
+                    account: None,
+                    started_at: fail_at + Duration::minutes(5),
+                    finished_at: fail_at + Duration::minutes(6),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-other-host",
+                    run_id: "jrun-sol-other-host-ok",
+                    host_id: "mid-dk-server-1",
+                    host_name: Some("dk-server-1"),
+                    provider: "codex",
+                    crew: Some("sol"),
+                    account: Some("sol"),
+                    started_at: fail_at + Duration::minutes(5),
+                    finished_at: fail_at + Duration::minutes(6),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-other-provider",
+                    run_id: "jrun-claude-sol-ok",
+                    host_id: "mid-dk-server-2",
+                    host_name: Some("dk-server-2"),
+                    provider: "claude",
+                    crew: Some("sol"),
+                    account: Some("sol"),
+                    started_at: fail_at + Duration::minutes(5),
+                    finished_at: fail_at + Duration::minutes(6),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-overlap",
+                    run_id: "jrun-sol-overlap",
+                    host_id: "mid-dk-server-2",
+                    host_name: Some("dk-server-2"),
+                    provider: "codex",
+                    crew: Some("sol"),
+                    account: Some("sol"),
+                    started_at: fail_at - Duration::minutes(1),
+                    finished_at: fail_at + Duration::minutes(10),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+
+            let server = fixture.server(false);
+            let uri = format!("/api/workflows/auto/readiness?workspace={WS}");
+            let before = json_ok(server.get(&uri));
+            let sol = auth_account_item(
+                &before["provider_auth_failures"],
+                "dk-server-2",
+                "codex",
+                "sol",
+            );
+            assert_eq!(run_ids(sol), vec!["jrun-sol-fail".to_string()]);
+            let sol_fix = sol["fix_command"].as_str().unwrap_or_default();
+            assert!(
+                !sol_fix.contains("()"),
+                "empty env list must be suppressed: {sol_fix}"
+            );
+            let sol_file = auth_account_item(
+                &before["provider_auth_failures"],
+                "dk-server-2",
+                "codex",
+                "sol_file",
+            );
+            let file_fix = sol_file["fix_command"].as_str().unwrap_or_default();
+            assert!(
+                file_fix.contains("CODEX_API_KEY")
+                    && !file_fix.contains("/Users/alice")
+                    && !file_fix.contains("()"),
+                "file-backed env hint must list variable name without leaking path: {file_fix}"
+            );
+
+            // Recovery success using an `@effort` crew tag, then buried under
+            // >200 newer unrelated observations so both the crew-name fast path
+            // and the initial 200-row scan miss it without bounded paging.
+            let recovery_at = fail_at + Duration::minutes(20);
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-sol-recovered",
+                    run_id: "jrun-sol-recovered",
+                    host_id: "mid-dk-server-2",
+                    host_name: Some("dk-server-2"),
+                    provider: "codex",
+                    crew: Some("sol@high"),
+                    account: Some("sol"),
+                    started_at: recovery_at,
+                    finished_at: recovery_at + Duration::seconds(10),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+            for idx in 0..215 {
+                let ts = recovery_at + Duration::minutes(1) + Duration::seconds(idx);
+                let event_id = format!("evt-noise-{idx}");
+                let run_id = format!("jrun-noise-{idx}");
+                save_invocation_observation(
+                    &fixture,
+                    ObservationFixture {
+                        event_id: &event_id,
+                        run_id: &run_id,
+                        host_id: "mid-dk-server-1",
+                        host_name: Some("dk-server-1"),
+                        provider: "claude",
+                        crew: Some("opus"),
+                        account: None,
+                        started_at: ts,
+                        finished_at: ts + Duration::seconds(1),
+                        success: true,
+                        failure_class: None,
+                    },
+                );
+            }
+            let after_recovery = json_ok(server.get(&uri));
+            assert!(
+                !after_recovery["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| {
+                        item["host"] == "dk-server-2"
+                            && item["provider"] == "codex"
+                            && item["account"] == "sol"
+                    }),
+                "later matching recovery behind >200 unrelated events must clear: {}",
+                after_recovery["provider_auth_failures"]
+            );
+            // Other account on the same host stays visible.
+            auth_account_item(
+                &after_recovery["provider_auth_failures"],
+                "dk-server-2",
+                "codex",
+                "sol_file",
+            );
+
+            // Repeat failure after recovery reappears without the older run.
+            let repeat_at = recovery_at + Duration::minutes(10);
+            save_failed(
+                &fixture,
+                "jrun-sol-repeat",
+                "dk-server-2",
+                repeat_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol token expired again",
+            );
+            let after_repeat = json_ok(server.get(&uri));
+            let repeated = auth_account_item(
+                &after_repeat["provider_auth_failures"],
+                "dk-server-2",
+                "codex",
+                "sol",
+            );
+            assert_eq!(
+                run_ids(repeated),
+                vec!["jrun-sol-repeat".to_string()],
+                "repeat failure after recovery shows only the new run: {repeated}"
+            );
+        },
+    );
+}
+
+#[test]
+fn readiness_matches_host_id_and_preserves_explicit_account_boundaries() {
+    isolated(
+        "provider_auth::readiness_matches_host_id_and_preserves_explicit_account_boundaries",
+        || {
+            let fixture = codex_account_fixture();
+            let now = Utc::now();
+            let fail_at = now - Duration::hours(2);
+            save_failed(
+                &fixture,
+                "jrun-sol-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol token expired",
+            );
+            // A JobRunState::Success whose explicit observation says default login
+            // (`account: None`) must not clear `account=sol` via the crew-name fallback.
+            let mut contradicted = located(
+                "dk-server-2",
+                fail_at + Duration::minutes(5),
+                JobRunState::Success,
+                Some("sol"),
+            );
+            contradicted.run_id = "jrun-sol-default-run".into();
+            contradicted.finished_at = Some(fail_at + Duration::minutes(6));
+            fixture.save_run(&contradicted);
+            save_invocation_observation(
+                &fixture,
+                ObservationFixture {
+                    event_id: "evt-sol-contradicted",
+                    run_id: "jrun-sol-default-run",
+                    host_id: "mid-dk-server-2",
+                    host_name: Some("dk-server-2"),
+                    provider: "codex",
+                    crew: Some("sol"),
+                    account: None,
+                    started_at: fail_at + Duration::minutes(5),
+                    finished_at: fail_at + Duration::minutes(6),
+                    success: true,
+                    failure_class: None,
+                },
+            );
+            let server = fixture.server(false);
+            let uri = format!("/api/workflows/auto/readiness?workspace={WS}");
+            let still_open = json_ok(server.get(&uri));
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &still_open["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol"
+                )),
+                vec!["jrun-sol-fail".to_string()],
+                "explicit default-login observation must not clear a crew account"
+            );
+
+            // A later success on the same machine_id without machine_name (and
+            // without an observation event) clears the failure even when the
+            // owner defines `sol` without `env` and the run was created >7d ago.
+            let mut same_host_success = located(
+                "dk-server-2",
+                fail_at + Duration::minutes(10),
+                JobRunState::Success,
+                Some("sol"),
+            );
+            same_host_success.run_id = "jrun-sol-same-host-id".into();
+            same_host_success.created_at = now - Duration::days(8);
+            same_host_success.finished_at = Some(fail_at + Duration::minutes(11));
+            same_host_success.executed_on = Some(ExecutionLocation {
+                machine_id: "mid-dk-server-2".into(),
+                machine_name: None,
+            });
+            fixture.save_run(&same_host_success);
+            let cleared = json_ok(server.get(&uri));
+            assert!(
+                cleared["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "same machine_id success clears the warning: {}",
+                cleared["provider_auth_failures"]
+            );
+        },
+    );
 }

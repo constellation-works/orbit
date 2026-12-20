@@ -294,8 +294,15 @@
 .drain-note-dismiss:hover { opacity: 1; background: var(--warn-line); }
 .drain-note-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
 .drain-provider-auth {
-  display: flex; flex-direction: column; gap: var(--space-4); list-style: none;
+  display: flex; flex-direction: column; gap: var(--space-8); list-style: none;
 }
+.drain-provider-auth-item {
+  display: flex; align-items: flex-start; gap: var(--space-8);
+}
+.drain-provider-auth-item + .drain-provider-auth-item {
+  padding-top: var(--space-8); border-top: 1px solid var(--warn-line);
+}
+.drain-provider-auth-body { flex: 1 1 auto; min-width: 0; }
 .drain-provider-auth-fix { font-family: var(--font-mono, ui-monospace, monospace); }
 
 /* The footer: the window's run and auto-concurrency, Stop, then its help. */

@@ -53,3 +53,12 @@ pub fn list_v2_audit_events(
 ) -> Result<Vec<orbit_store::V2AuditEventRow>, OrbitError> {
     rt.list_v2_audit_events(filter)
 }
+
+pub fn list_v2_audit_events_for_body_kind_crew(
+    rt: &Stored,
+    body_kind: &str,
+    crew: &str,
+    limit: Option<usize>,
+) -> Result<Vec<orbit_store::V2AuditEventRow>, OrbitError> {
+    rt.list_v2_audit_events_for_body_kind_crew(body_kind, crew, limit)
+}

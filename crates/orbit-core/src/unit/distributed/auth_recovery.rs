@@ -307,8 +307,10 @@ fn auth_probe_crew_env(rt: &Base, account: Option<&str>) -> Vec<orbit_types::ide
         .unwrap_or_default()
 }
 
-/// What renews a crew account's credential: the variables its
-/// `[crews.<name>] env` passes, by name only.
+/// What renews a crew account's credential: the variable names its
+/// `[crews.<name>] env` passes, never secret values or local file paths.
+/// Empty variable lists are suppressed (for example when the owner host does
+/// not configure `env` for a follower's crew account).
 pub(crate) fn account_relogin_hint(rt: &Base, account: &str) -> String {
     let entries = rt
         .settings()
@@ -317,15 +319,29 @@ pub(crate) fn account_relogin_hint(rt: &Base, account: &str) -> String {
         .map(|crew| {
             crew.env
                 .iter()
-                .map(ToString::to_string)
+                .map(|var| match &var.source {
+                    orbit_types::identity::CrewEnvSource::Variable(source)
+                        if var.name != *source =>
+                    {
+                        format!("{}={source}", var.name)
+                    }
+                    _ => var.name.clone(),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         })
         .unwrap_or_default();
-    format!(
-        "Renew the credential crew `{account}` runs on: the variables its \
+    if entries.is_empty() {
+        format!(
+            "Renew the credential crew `{account}` runs on: check \
+             `[crews.{account}] env` on the host that ran it."
+        )
+    } else {
+        format!(
+            "Renew the credential crew `{account}` runs on: the variables its \
              `[crews.{account}] env` passes ({entries}) on this host."
-    )
+        )
+    }
 }
 
 pub(crate) fn relogin_hint(provider: &str) -> String {

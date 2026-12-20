@@ -105,10 +105,16 @@ cases too:
 The primary diagnostic remains intact.
 
 - Each projection reads at most 200 recent invocation outcomes, in addition to its
-  existing run pages. A busy host can push older evidence past those bounds.
+  existing run pages. For standing `provider_auth_failures` groups, readiness also
+  checks crew-indexed `provider_invocation_observed` events and then pages backward
+  through up to 20 additional 200-event windows so a busy stream does not mask a newer
+  matching recovery. Host-hold projection still reads only the initial 200-event page.
 - Unavailability and capacity keep the same backoffs and probe rules.
 - Only a successful invocation or run of the same provider account on the same host
   clears it, and only one that started strictly after the failing invocation ended.
+  Readiness matches hosts by machine ID when recorded, and when an owner defines a
+  follower's crew without `env`, a run of that exact crew can clear its account name
+  unless an explicit observation on that run names a different account.
 - A successful primary invocation does not stand in for its recovery provider.
 - Historical invocation ledgers, and free-text recovery decisions without trusted outcome
   events, remain unknown. Orbit does not infer authentication from agent prose or an exit
