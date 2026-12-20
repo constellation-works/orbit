@@ -9,7 +9,7 @@ use orbit_core::app::run::{read_run_state, write_run_state};
 use orbit_core::app::task::{self, TaskAddParams};
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::identity::ReasoningEffort;
-use orbit_types::task::{TaskComplexity, TaskComplexity as C, TaskStatus as S};
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{AgentExecutionIdentity, InvocationTrace, TokenUsage};
 use orbit_types::workflow::{ActivityCrewDraw, PipelineState};
 use serde_json::{Value, json};
@@ -26,11 +26,11 @@ use super::support::{Fixture, Server, isolated, json_ok};
 // Every pilots scenario gets its own authority-scrubbed child and fixture.
 // Derive the exact libtest name here so selectors cannot drift from isolation.
 macro_rules! pilot_test {
-    ($name:ident, |$w:ident| $body:block) => {
+    ($name:ident, |$world:ident| $body:block) => {
         #[test]
         fn $name() {
             isolated(concat!("agents_pilots::", stringify!($name)), || {
-                let $w = World::with_repo();
+                let $world = World::with_repo();
                 $body
             });
         }
@@ -38,11 +38,11 @@ macro_rules! pilot_test {
 }
 
 macro_rules! pilot_test_bare {
-    ($name:ident, |$w:ident| $body:block) => {
+    ($name:ident, |$world:ident| $body:block) => {
         #[test]
         fn $name() {
             isolated(concat!("agents_pilots::", stringify!($name)), || {
-                let $w = World::bare();
+                let $world = World::bare();
                 $body
             });
         }
@@ -52,7 +52,7 @@ macro_rules! pilot_test_bare {
 const WS: &str = "workspace=ws_http_fixture";
 
 struct World {
-    f: Fixture,
+    fixture: Fixture,
     repo: Option<PathBuf>,
     now: DateTime<Utc>,
 }
@@ -60,17 +60,17 @@ struct World {
 impl World {
     fn bare() -> Self {
         Self {
-            f: Fixture::new(),
+            fixture: Fixture::new(),
             repo: None,
             now: Utc::now(),
         }
     }
 
     fn with_repo() -> Self {
-        let f = Fixture::new();
-        let repo = init_repo(&f);
+        let fixture = Fixture::new();
+        let repo = init_repo(&fixture);
         Self {
-            f,
+            fixture,
             repo: Some(repo),
             now: Utc::now(),
         }
@@ -80,42 +80,42 @@ impl World {
         self.repo.as_ref().unwrap()
     }
 
-    fn seed(&self, h: (i64, i64), runs: &[(&str, &str, &str)]) {
-        let (s, e) = (
-            self.now - Duration::hours(h.0),
-            self.now - Duration::hours(h.1),
+    fn seed(&self, hours: (i64, i64), runs: &[(&str, &str, &str)]) {
+        let (start, end) = (
+            self.now - Duration::hours(hours.0),
+            self.now - Duration::hours(hours.1),
         );
         for &(id, crew, model) in runs {
-            seed_pilot_run(&self.f, id, crew, model, s, e);
+            seed_pilot_run(&self.fixture, id, crew, model, start, end);
         }
     }
 
     fn done(&self, title: &str) -> String {
-        add_with_status(&self.f, title, &[], vec![], S::Done)
+        add_with_status(&self.fixture, title, &[], vec![], TaskStatus::Done)
     }
 
     fn rcpt(&self, task: &str, at: DateTime<Utc>, run: Option<&str>, after: &[&str]) {
-        pilot_receipt(&self.f, task, at, run, &[], after);
+        pilot_receipt(&self.fixture, task, at, run, &[], after);
     }
 
-    fn rcpt_with(&self, t: &str, at: DateTime<Utc>, run: &str, sel: &str, f: Value) {
-        pilot_receipt_with(&self.f, t, at, Some(run), &[], &[sel], f);
+    fn rcpt_with(&self, task: &str, at: DateTime<Utc>, run: &str, sel: &str, fields: Value) {
+        pilot_receipt_with(&self.fixture, task, at, Some(run), &[], &[sel], fields);
     }
 
     fn card(&self, window: &str) -> Value {
-        let facts = orbit_core::app::agent::agent_scan(&self.f.runtime).unwrap();
-        let q = AgentQuery::parse(Some(window), Some(1)).unwrap();
-        agent_scorecard(&facts, AgentRole::Pilots, &q, StdDuration::ZERO)
+        let facts = orbit_core::app::agent::agent_scan(&self.fixture.runtime).unwrap();
+        let query = AgentQuery::parse(Some(window), Some(1)).unwrap();
+        agent_scorecard(&facts, AgentRole::Pilots, &query, StdDuration::ZERO)
     }
 
     fn server(&self) -> Server {
-        self.f.server(false)
+        self.fixture.server(false)
     }
 
     fn http(&self, srv: &Server, window: &str, min_support: u64) -> Value {
-        let u =
+        let url =
             format!("/api/agents/pilots/scorecard?{WS}&window={window}&min_support={min_support}");
-        json_ok(srv.get(&u))
+        json_ok(srv.get(&url))
     }
 
     fn http_30d(&self) -> Value {
@@ -123,12 +123,12 @@ impl World {
     }
 
     fn detail(&self, window: &str, crew: &str, model: Option<&str>) -> Value {
-        let facts = orbit_core::app::agent::agent_scan(&self.f.runtime).unwrap();
-        let q = AgentQuery::parse(Some(window), Some(1)).unwrap();
+        let facts = orbit_core::app::agent::agent_scan(&self.fixture.runtime).unwrap();
+        let query = AgentQuery::parse(Some(window), Some(1)).unwrap();
         agent_detail(
             &facts,
             AgentRole::Pilots,
-            &q,
+            &query,
             crew,
             model,
             StdDuration::ZERO,
@@ -137,20 +137,20 @@ impl World {
     }
 
     fn update_run(&self, run_id: &str, edit: impl FnOnce(&mut PipelineState)) {
-        let mut st = read_run_state(self.f.runtime.stored(), run_id)
+        let mut st = read_run_state(self.fixture.runtime.stored(), run_id)
             .unwrap()
             .unwrap();
         edit(&mut st);
-        write_run_state(self.f.runtime.stored(), run_id, &st).unwrap();
+        write_run_state(self.fixture.runtime.stored(), run_id, &st).unwrap();
     }
 
     fn exec(&self, run: &str, act: &str, model: &str, crew: &str, eff: ReasoningEffort) -> i64 {
-        let ws = self.f.runtime.stored().stores().jobs().workspace_id();
+        let ws = self.fixture.runtime.stored().stores().jobs().workspace_id();
         let id = AgentExecutionIdentity {
             crew: Some(crew.into()),
             reasoning_effort: Some(eff),
         };
-        self.f
+        self.fixture
             .runtime
             .stored()
             .sqlite_store()
@@ -170,7 +170,7 @@ impl World {
         exec_id: Option<i64>,
         trace: InvocationTrace,
     ) {
-        let p = InvocationInsertParams {
+        let params = InvocationInsertParams {
             agent_execution_id: exec_id,
             job_run_id: run.0.into(),
             account: None,
@@ -181,10 +181,10 @@ impl World {
             task_ids: tasks,
             trace,
         };
-        self.f
+        self.fixture
             .runtime
             .stored()
-            .insert_invocation_trace_record(&p)
+            .insert_invocation_trace_record(&params)
             .unwrap();
     }
 
@@ -197,15 +197,18 @@ impl World {
     }
 
     fn add_task(&self, title: &str, complexity: TaskComplexity, tags: Vec<String>) -> String {
-        let p = TaskAddParams {
+        let params = TaskAddParams {
             title: title.into(),
             description: "pilot scorecard fixture".into(),
             complexity,
             tags,
-            status: Some(S::Done),
+            status: Some(TaskStatus::Done),
             ..Default::default()
         };
-        task::add_task(&self.f.runtime, p).unwrap().id.to_string()
+        task::add_task(&self.fixture.runtime, params)
+            .unwrap()
+            .id
+            .to_string()
     }
 
     fn impl_step(
@@ -213,27 +216,51 @@ impl World {
         run: &str,
         id: &str,
         model: Option<&str>,
-        s: DateTime<Utc>,
-        e: DateTime<Utc>,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
     ) {
-        implementation_run(&self.f, run, id, "crew", model, s, e);
-        append_event(&self.f, id, s, "started", None, Some(S::InProgress));
+        implementation_run(&self.fixture, run, id, "crew", model, start, end);
+        append_event(
+            &self.fixture,
+            id,
+            start,
+            "started",
+            None,
+            Some(TaskStatus::InProgress),
+        );
     }
 
-    fn assessed(&self, title: &str, tier: C, run: &str, model: Option<&str>) -> (String, String) {
+    fn assessed(
+        &self,
+        title: &str,
+        tier: TaskComplexity,
+        run: &str,
+        model: Option<&str>,
+    ) -> (String, String) {
         let (file, imp) = (format!("src/{title}.rs"), format!("jrun-implement-{title}"));
         let id = self.add_task(title, tier, vec![]);
-        let h = Duration::hours;
-        self.rcpt(&id, self.now - h(4), Some(run), &[&format!("file:{file}")]);
-        self.impl_step(&imp, &id, model, self.now - h(3), self.now - h(2));
-        land(&self.f, self.repo(), &id, &[&file], self.now - h(1));
+        let hours = Duration::hours;
+        self.rcpt(
+            &id,
+            self.now - hours(4),
+            Some(run),
+            &[&format!("file:{file}")],
+        );
+        self.impl_step(&imp, &id, model, self.now - hours(3), self.now - hours(2));
+        land(
+            &self.fixture,
+            self.repo(),
+            &id,
+            &[&file],
+            self.now - hours(1),
+        );
         (id, imp)
     }
 
     fn cal_m(
         &self,
         title: &str,
-        tier: C,
+        tier: TaskComplexity,
         run: &str,
         model: Option<&str>,
         cost: Option<f64>,
@@ -243,11 +270,17 @@ impl World {
         id
     }
 
-    fn cal(&self, title: &str, tier: C, run: &str, cost: Option<f64>) -> String {
+    fn cal(&self, title: &str, tier: TaskComplexity, run: &str, cost: Option<f64>) -> String {
         self.cal_m(title, tier, run, Some("implement-model"), cost)
     }
 
-    fn cal_a(&self, title: &str, tier: C, run: &str, attempts: &[(Option<&str>, f64)]) -> String {
+    fn cal_a(
+        &self,
+        title: &str,
+        tier: TaskComplexity,
+        run: &str,
+        attempts: &[(Option<&str>, f64)],
+    ) -> String {
         let file = format!("src/{title}.rs");
         let id = self.add_task(title, tier, vec![]);
         self.rcpt(
@@ -256,20 +289,27 @@ impl World {
             Some(run),
             &[&format!("file:{file}")],
         );
-        for (i, &(model, cost)) in attempts.iter().enumerate() {
-            let s = self.now - Duration::minutes(300 - i as i64 * 60);
-            let (imp, e) = (
-                format!("jrun-implement-{title}-{i}"),
-                s + Duration::minutes(30),
+        for (attempt_index, &(model, cost)) in attempts.iter().enumerate() {
+            let start = self.now - Duration::minutes(300 - attempt_index as i64 * 60);
+            let (imp, end) = (
+                format!("jrun-implement-{title}-{attempt_index}"),
+                start + Duration::minutes(30),
             );
-            self.impl_step(&imp, &id, model, s, e);
-            if i + 1 < attempts.len() {
-                append_event(&self.f, &id, e, "requeued", None, Some(S::Backlog));
+            self.impl_step(&imp, &id, model, start, end);
+            if attempt_index + 1 < attempts.len() {
+                append_event(
+                    &self.fixture,
+                    &id,
+                    end,
+                    "requeued",
+                    None,
+                    Some(TaskStatus::Backlog),
+                );
             }
             self.cost_trace(&imp, "implement_one", model, &id, Some(cost));
         }
         land(
-            &self.f,
+            &self.fixture,
             self.repo(),
             &id,
             &[&file],
@@ -281,24 +321,28 @@ impl World {
     /// Retained lock-denial row for `task` on `file` at `mins` ago.
     fn denial(&self, id: &str, task: &str, file: &str, held: (&str, &str), mins: i64) {
         let at = (self.now - Duration::minutes(mins)).to_rfc3339();
-        let f = format!("file:{file}");
-        let c = json!({"file": f, "held_by": held.0, "held_by_id": held.1});
-        let args =
-            json!({"task_ids": [task], "files": [f], "conflicts": [c], "owner_run_id": null});
+        let file_selector = format!("file:{file}");
+        let conflict = json!({"file": file_selector, "held_by": held.0, "held_by_id": held.1});
+        let args = json!({
+            "task_ids": [task],
+            "files": [file_selector],
+            "conflicts": [conflict],
+            "owner_run_id": null
+        });
         let sql = concat!(
             "INSERT INTO task_lock_denials(execution_id, workspace_id, timestamp, ",
             "job_run_id, arguments_json) VALUES (?1, 'ws_http_fixture', ?2, NULL, ?3)"
         );
-        self.f
+        self.fixture
             .runtime
             .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
-                let p = [id.to_string(), at, args.to_string()];
+                let params = [id.to_string(), at, args.to_string()];
                 tx.connection()
-                    .execute(sql, p)
-                    .map_err(|e| OrbitError::Store(e.to_string()))?;
+                    .execute(sql, params)
+                    .map_err(|err| OrbitError::Store(err.to_string()))?;
                 Ok(())
             })
             .unwrap();
@@ -306,15 +350,15 @@ impl World {
 
     fn ev(
         &self,
-        t: &str,
+        task: &str,
         at: DateTime<Utc>,
         by: &str,
         ev: &str,
         note: Option<&str>,
-        to: Option<S>,
+        to: Option<TaskStatus>,
     ) {
         let row = TaskEventFixture {
-            task_id: t,
+            task_id: task,
             at,
             by,
             event: ev,
@@ -322,7 +366,7 @@ impl World {
             to_status: to,
             decision: None,
         };
-        append_row(&self.f, row);
+        append_row(&self.fixture, row);
     }
 }
 
@@ -331,12 +375,12 @@ fn row<'a>(card: &'a Value, crew: &str, model: &str) -> &'a Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| {
-            r["model"] == model
-                && (r["crew"] == crew
-                    || r["crews"]
+        .find(|entry| {
+            entry["model"] == model
+                && (entry["crew"] == crew
+                    || entry["crews"]
                         .as_array()
-                        .is_some_and(|cs| cs.iter().any(|c| c == crew)))
+                        .is_some_and(|cs| cs.iter().any(|candidate| candidate == crew)))
         })
         .unwrap_or_else(|| panic!("a {crew} / {model} row: {card}"))
 }
@@ -346,80 +390,95 @@ fn row_summary(card: &Value) -> Vec<(&str, &str, u64)> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| {
+        .map(|entry| {
             (
-                r["crew"].as_str().unwrap(),
-                r["model"].as_str().unwrap(),
-                r["units"].as_u64().unwrap(),
+                entry["crew"].as_str().unwrap(),
+                entry["model"].as_str().unwrap(),
+                entry["units"].as_u64().unwrap(),
             )
         })
         .collect()
 }
 
-fn stat(r: &Value, key: &str) -> Value {
-    r["stats"]
+fn stat(row_value: &Value, key: &str) -> Value {
+    row_value["stats"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["key"] == key)
-        .unwrap_or_else(|| panic!("{key}: {r}"))["value"]
+        .find(|entry| entry["key"] == key)
+        .unwrap_or_else(|| panic!("{key}: {row_value}"))["value"]
         .clone()
 }
 
-fn term<'a>(p: &'a Value, key: &str) -> &'a Value {
-    p["terms"]
+fn term<'a>(payload: &'a Value, key: &str) -> &'a Value {
+    payload["terms"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["key"] == key)
-        .unwrap_or_else(|| panic!("{key}: {p}"))
+        .find(|entry| entry["key"] == key)
+        .unwrap_or_else(|| panic!("{key}: {payload}"))
 }
 
-fn as_f64(v: &Value) -> f64 {
-    v.as_f64().unwrap_or_else(|| panic!("a number: {v}"))
+fn as_f64(value: &Value) -> f64 {
+    value
+        .as_f64()
+        .unwrap_or_else(|| panic!("a number: {value}"))
 }
 
 fn assert_fields(obj: &Value, case: &str, want: &[(&str, Value)]) {
-    for (k, v) in want {
-        assert_eq!(&obj[k], v, "{case}: {k} in {obj}");
+    for (key, expected) in want {
+        assert_eq!(&obj[key], expected, "{case}: {key} in {obj}");
     }
 }
 
-fn assert_stats(r: &Value, case: &str, want: &[(&str, Value)]) {
-    for (k, v) in want {
-        assert_eq!(&stat(r, k), v, "{case}: stat {k} in {r}");
-    }
-}
-
-fn assert_cal(r: &Value, case: &str, u: Option<u64>, c: Option<u64>, p: Option<u64>) {
-    if let Some(v) = u {
+fn assert_stats(row_value: &Value, case: &str, want: &[(&str, Value)]) {
+    for (key, expected) in want {
         assert_eq!(
-            r["term_units"]["tier_calibration"], v,
-            "{case}: term_units in {r}"
-        );
-    }
-    if let Some(v) = c {
-        assert_eq!(r["counts"]["tier_calibration"], v, "{case}: counts in {r}");
-    }
-    if let Some(v) = p {
-        assert_eq!(
-            r["per_100"]["tier_calibration"], v,
-            "{case}: per_100 in {r}"
+            &stat(row_value, key),
+            expected,
+            "{case}: stat {key} in {row_value}"
         );
     }
 }
 
-fn assert_provisional(r: &Value, case: &str, key: &str) {
-    let prov = r["provisional_terms"].as_array().unwrap();
+fn assert_cal(
+    row_value: &Value,
+    case: &str,
+    units: Option<u64>,
+    counts: Option<u64>,
+    per_100: Option<u64>,
+) {
+    if let Some(value) = units {
+        assert_eq!(
+            row_value["term_units"]["tier_calibration"], value,
+            "{case}: term_units in {row_value}"
+        );
+    }
+    if let Some(value) = counts {
+        assert_eq!(
+            row_value["counts"]["tier_calibration"], value,
+            "{case}: counts in {row_value}"
+        );
+    }
+    if let Some(value) = per_100 {
+        assert_eq!(
+            row_value["per_100"]["tier_calibration"], value,
+            "{case}: per_100 in {row_value}"
+        );
+    }
+}
+
+fn assert_provisional(row_value: &Value, case: &str, key: &str) {
+    let prov = row_value["provisional_terms"].as_array().unwrap();
     assert!(
         prov.contains(&json!(key)),
-        "{case}: {key} not provisional in {r}"
+        "{case}: {key} not provisional in {row_value}"
     );
 }
 
-fn assert_matrix(r: &Value, case: &str, placed: u64, not_placed: u64) {
+fn assert_matrix(row_value: &Value, case: &str, placed: u64, not_placed: u64) {
     assert_fields(
-        &stat(r, "tier_matrix"),
+        &stat(row_value, "tier_matrix"),
         case,
         &[("placed", json!(placed)), ("not_placed", json!(not_placed))],
     );
@@ -449,7 +508,7 @@ fn assert_observed_tier(
 
 // A pilot's task crew is not the pilot: use the frozen activity draw and
 // invocation, including legacy and missing evidence, at the HTTP boundary.
-pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
+pilot_test!(pilots_attribute_assessments_to_recorded_activity, |world| {
     let (purpose, legacy) = (
         "workflow.purpose_crews.task_pilot",
         "workflow.low_complexity_crews",
@@ -460,7 +519,7 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
         eligible_pool: Vec::new(),
         auto_effort: None,
     };
-    for (i, key, crew, model) in [
+    for (index, key, crew, model) in [
         (0, Some(purpose), "haiku", Some("actual-pilot-model")),
         (1, Some(legacy), "luna", Some("legacy-pilot-model")),
         (2, Some(purpose), "haiku", None),
@@ -469,53 +528,60 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
         (5, Some(purpose), "luna", Some("repair-only-model")),
         (6, Some(purpose), "uninvoked", None),
     ] {
-        let run = format!("jrun-pilot-attribution-{i}");
-        let (s, e) = (w.now - Duration::minutes(2), w.now);
-        if i < 5 {
-            seed_pilot_run(&w.f, &run, "sol", "task-model", s, e);
+        let run = format!("jrun-pilot-attribution-{index}");
+        let (start, end) = (world.now - Duration::minutes(2), world.now);
+        if index < 5 {
+            seed_pilot_run(&world.fixture, &run, "sol", "task-model", start, end);
         } else {
-            pilot_run(&w.f, &run, "sol", "task-model", s, e);
+            pilot_run(&world.fixture, &run, "sol", "task-model", start, end);
         }
-        w.update_run(&run, |st| {
+        world.update_run(&run, |st| {
             st.activity_crew_draws.clear();
-            if let Some(k) = key {
-                st.activity_crew_draws.insert(k.into(), draw(crew, k));
+            if let Some(source_key) = key {
+                st.activity_crew_draws
+                    .insert(source_key.into(), draw(crew, source_key));
             }
-            if i == 4 {
+            if index == 4 {
                 st.activity_crew_draws
                     .insert(legacy.into(), draw("wrong-legacy-crew", legacy));
             }
         });
-        let task = w.done(&format!("piloted {i}"));
-        let act = if i == 5 { "repair_pilot" } else { "pilot" };
-        for (a, m) in [
+        let task = world.done(&format!("piloted {index}"));
+        let act = if index == 5 { "repair_pilot" } else { "pilot" };
+        for (activity_name, invoked_model) in [
             (act, model),
             ("prepare_task_pilot", Some("wrong-activity-model")),
         ]
         .into_iter()
-        .filter(|_| i != 6)
+        .filter(|_| index != 6)
         {
-            w.trace(
-                (&run, a),
-                ("fixture", m),
+            world.trace(
+                (&run, activity_name),
+                ("fixture", invoked_model),
                 vec![task.clone()],
                 None,
                 Default::default(),
             );
         }
-        w.rcpt(&task, w.now, Some(&run), &["file:src/pilot.rs"]);
-        land(&w.f, w.repo(), &task, &["src/pilot.rs"], w.now);
+        world.rcpt(&task, world.now, Some(&run), &["file:src/pilot.rs"]);
+        land(
+            &world.fixture,
+            world.repo(),
+            &task,
+            &["src/pilot.rs"],
+            world.now,
+        );
     }
     let mut ops = Vec::new();
-    for (i, crew, mins, cost) in [(0, "overlap-a", 10, 2.0), (1, "overlap-b", 20, 6.0)] {
-        let run = format!("jrun-overlap-{i}");
+    for (index, crew, mins, cost) in [(0, "overlap-a", 10, 2.0), (1, "overlap-b", 20, 6.0)] {
+        let run = format!("jrun-overlap-{index}");
         pilot_run(
-            &w.f,
+            &world.fixture,
             &run,
             crew,
             "task-model",
-            w.now - Duration::minutes(60),
-            w.now - Duration::minutes(60 - mins),
+            world.now - Duration::minutes(60),
+            world.now - Duration::minutes(60 - mins),
         );
         for (act, model, eff, dur) in [
             ("pilot", "initial-model", ReasoningEffort::High, 10_000),
@@ -526,34 +592,34 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
                 60_000,
             ),
         ] {
-            if i == 0 && act == "repair_pilot" {
+            if index == 0 && act == "repair_pilot" {
                 continue;
             }
-            let ex = w.exec(&run, act, model, crew, eff);
+            let ex = world.exec(&run, act, model, crew, eff);
             let tr = InvocationTrace {
                 duration_ms: dur,
                 provider_cost_usd: Some(cost),
                 ..Default::default()
             };
-            w.trace((&run, act), ("fixture", Some(model)), vec![], Some(ex), tr);
+            world.trace((&run, act), ("fixture", Some(model)), vec![], Some(ex), tr);
         }
-        w.update_run(&run, |st| {
+        world.update_run(&run, |st| {
             for (step, linked) in [
                 ("apply", false),
                 ("apply_repairs", false),
                 ("apply_repairs", true),
             ] {
-                if i == 0 && step == "apply_repairs" {
+                if index == 0 && step == "apply_repairs" {
                     continue;
                 }
-                let t = w.done(&format!("{crew} {step} {linked}"));
-                w.rcpt(
-                    &t,
-                    w.now - Duration::minutes(55),
+                let task_id = world.done(&format!("{crew} {step} {linked}"));
+                world.rcpt(
+                    &task_id,
+                    world.now - Duration::minutes(55),
                     linked.then_some(run.as_str()),
                     &["file:src/overlap.rs"],
                 );
-                let cs = task::get_task_comments(w.f.runtime.stored(), &t).unwrap();
+                let cs = task::get_task_comments(world.fixture.runtime.stored(), &task_id).unwrap();
                 let op = cs
                     .last()
                     .unwrap()
@@ -571,12 +637,18 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
                     .push(json!({"operation_id": op}));
                 st.step_outputs
                     .insert(99, json!({"diagnostic": format!("prefix-{op}-suffix")}));
-                land(&w.f, w.repo(), &t, &["src/overlap.rs"], w.now);
+                land(
+                    &world.fixture,
+                    world.repo(),
+                    &task_id,
+                    &["src/overlap.rs"],
+                    world.now,
+                );
             }
         });
     }
     for run in ["jrun-overlap-0", "jrun-overlap-1"] {
-        w.update_run(run, |st| {
+        world.update_run(run, |st| {
             for (_, op) in ops.iter().filter(|(owner, _)| owner != run) {
                 let entry = json!({"operation_id": format!("prefix-{op}-suffix")});
                 st.pipeline["apply"]["tasks"]
@@ -586,14 +658,17 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
             }
         });
     }
-    let card = w.http(&w.server(), "7d", 1);
+    let card = world.http(&world.server(), "7d", 1);
     let observed = row_summary(&card);
     let expected = [
         ("haiku", "actual-pilot-model", 2),
         ("overlap-a", "initial-model", 2),
         ("overlap-b", "repair-model", 2),
     ];
-    let missing: Vec<_> = expected.iter().filter(|e| !observed.contains(e)).collect();
+    let missing: Vec<_> = expected
+        .iter()
+        .filter(|expected_entry| !observed.contains(expected_entry))
+        .collect();
     assert!(
         missing.is_empty(),
         "attribution failures: {missing:?}; observed {observed:?}"
@@ -602,9 +677,9 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
         ("overlap-a", "initial-model", 2, "high", 7.0, 900),
         ("overlap-b", "repair-model", 2, "medium", 6.0, 1200),
     ] {
-        let r = row(&card, crew, model);
+        let score_row = row(&card, crew, model);
         assert_fields(
-            r,
+            score_row,
             model,
             &[
                 ("units", json!(units)),
@@ -613,7 +688,7 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
             ],
         );
         assert_stats(
-            r,
+            score_row,
             model,
             &[
                 ("cost_per_assessment", json!(cost)),
@@ -654,26 +729,30 @@ pilot_test!(pilots_attribute_assessments_to_recorded_activity, |w| {
 // Each pilot crew and model is graded against landed diffs: dir/wildcard
 // selectors, mirrored skill and CLI golden sources, filer baseline, legacy
 // receipt, deleted run, and excluded no-diff/bulk/unassessed/old tasks.
-pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
-    let (n, m) = (w.now, Duration::minutes);
+pilot_test!(pilots_grade_each_crew_against_landed_diffs, |world| {
+    let (now, minutes) = (world.now, Duration::minutes);
     seed_pilot_run(
-        &w.f,
+        &world.fixture,
         "jrun-pilot-luna",
         "luna",
         "luna-model",
-        n - m(60),
-        n - m(50),
+        now - minutes(60),
+        now - minutes(50),
     );
     seed_pilot_run(
-        &w.f,
+        &world.fixture,
         "jrun-pilot-haiku",
         "haiku",
         "claude-haiku-5-5",
-        n - m(120),
-        n - m(110),
+        now - minutes(120),
+        now - minutes(110),
     );
     let (luna, haiku) = (Some("jrun-pilot-luna"), Some("jrun-pilot-haiku"));
-    let (at, haiku_at, old) = (n - m(55), n - m(115), n - Duration::days(40));
+    let (at, haiku_at, old) = (
+        now - minutes(55),
+        now - minutes(115),
+        now - Duration::days(40),
+    );
     let web = [
         "src/web/app.js",
         "src/web/style.css",
@@ -686,7 +765,7 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
         "crates/orbit-cli/src/command/codebase.rs",
         "crates/orbit-cli/tests/help_goldens/codebase/root.txt",
     ];
-    let bulk: Vec<String> = (0..13).map(|i| format!("bulk/{i}.rs")).collect();
+    let bulk: Vec<String> = (0..13).map(|index| format!("bulk/{index}.rs")).collect();
     let bulk_r: Vec<&str> = bulk.iter().map(String::as_str).collect();
     let mut missed = String::new();
     for (title, files, run, before, after, r_at, l_at) in [
@@ -701,7 +780,7 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
                 "file:docs/unused.md",
             ][..],
             at,
-            n,
+            now,
         ),
         (
             "cli and goldens",
@@ -713,7 +792,7 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
                 "file:crates/orbit-cli/src/command/codebase.rs",
             ][..],
             at,
-            n,
+            now,
         ),
         (
             "half right",
@@ -722,7 +801,7 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
             &["file:src/x.rs", "file:src/y.rs"][..],
             &["file:src/x.rs", "file:src/z.rs"][..],
             haiku_at,
-            n,
+            now,
         ),
         (
             "legacy receipt",
@@ -731,7 +810,7 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
             &["file:docs/other.md"][..],
             &["dir:docs"][..],
             haiku_at,
-            n,
+            now,
         ),
         (
             "deleted run",
@@ -740,9 +819,17 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
             &[][..],
             &["file:src/d.rs"][..],
             at,
-            n,
+            now,
         ),
-        ("bulk", &bulk_r[..], luna, &[][..], &["dir:bulk"][..], at, n),
+        (
+            "bulk",
+            &bulk_r[..],
+            luna,
+            &[][..],
+            &["dir:bulk"][..],
+            at,
+            now,
+        ),
         (
             "old",
             &["src/old.rs"][..],
@@ -753,20 +840,30 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
             old,
         ),
     ] {
-        let t = w.done(title);
-        pilot_receipt(&w.f, &t, r_at, run, before, after);
-        land(&w.f, w.repo(), &t, files, l_at);
+        let task_id = world.done(title);
+        pilot_receipt(&world.fixture, &task_id, r_at, run, before, after);
+        land(&world.fixture, world.repo(), &task_id, files, l_at);
         if title == "half right" {
-            missed = t;
+            missed = task_id;
         }
     }
-    let no_diff = w.add_task("no diff", C::Medium, vec!["no-diff-expected".into()]);
-    w.rcpt(&no_diff, at, luna, &["file:src/n.rs"]);
-    land(&w.f, w.repo(), &no_diff, &["src/n.rs"], n);
-    let unassessed = w.done("unassessed");
-    land(&w.f, w.repo(), &unassessed, &["src/u.rs"], n);
+    let no_diff = world.add_task(
+        "no diff",
+        TaskComplexity::Medium,
+        vec!["no-diff-expected".into()],
+    );
+    world.rcpt(&no_diff, at, luna, &["file:src/n.rs"]);
+    land(&world.fixture, world.repo(), &no_diff, &["src/n.rs"], now);
+    let unassessed = world.done("unassessed");
+    land(
+        &world.fixture,
+        world.repo(),
+        &unassessed,
+        &["src/u.rs"],
+        now,
+    );
 
-    let card = w.card("30d");
+    let card = world.card("30d");
     assert_eq!(card["status"], "ok", "{card}");
     let units = row_summary(&card);
     assert_eq!(units.len(), 3, "{units:?}");
@@ -813,12 +910,12 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
         "larger lift ranks higher"
     );
 
-    let detail = w.detail("30d", "haiku", Some("claude-haiku-5-5"));
+    let detail = world.detail("30d", "haiku", Some("claude-haiku-5-5"));
     let half = term(&detail, "f1_lift")["tasks"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["task_id"] == missed)
+        .find(|entry| entry["task_id"] == missed)
         .unwrap();
     assert_eq!(half["count"], -0.5);
     let occ = half["occurrences"][0]["detail"].as_str().unwrap();
@@ -828,12 +925,12 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
     );
 
     assert_eq!(
-        row(&w.card("90d"), "luna", "luna-model")["units"],
+        row(&world.card("90d"), "luna", "luna-model")["units"],
         3,
         "40-day task counts only in 90d"
     );
     assert_fields(
-        &w.http_30d(),
+        &world.http_30d(),
         "http",
         &[("status", json!("ok")), ("rows", card["rows"].clone())],
     );
@@ -844,45 +941,58 @@ pilot_test!(pilots_grade_each_crew_against_landed_diffs, |w| {
 // calibration counts the matrix diagonal.
 pilot_test!(
     pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers,
-    |w| {
-        let (n, h, m) = (w.now, Duration::hours, Duration::minutes);
-        w.seed(
+    |world| {
+        let (now, hours, minutes) = (world.now, Duration::hours, Duration::minutes);
+        world.seed(
             (9, 8),
             &[
                 ("jrun-pilot-a", "pilot-a", "model-a"),
                 ("jrun-pilot-b", "pilot-b", "model-b"),
             ],
         );
-        let holder = w.done("holder");
-        w.rcpt(
+        let holder = world.done("holder");
+        world.rcpt(
             &holder,
-            n - h(7),
+            now - hours(7),
             Some("jrun-pilot-a"),
             &["file:src/held.rs", "file:src/core.rs"],
         );
         reserve(
-            &w.f,
+            &world.fixture,
             "res-holder",
             &holder,
             &["src/held.rs", "src/core.rs"],
-            n - h(6),
+            now - hours(6),
         );
         let (wasted, useful) = (
-            add(&w.f, "waits on the unused selector", &[], vec![]),
-            add(&w.f, "waits on the useful selector", &[], vec![]),
+            add(&world.fixture, "waits on the unused selector", &[], vec![]),
+            add(&world.fixture, "waits on the useful selector", &[], vec![]),
         );
         for waiter in [&wasted, &useful] {
-            append_event(&w.f, waiter, n - h(6), "approved", None, Some(S::Backlog));
+            append_event(
+                &world.fixture,
+                waiter,
+                now - hours(6),
+                "approved",
+                None,
+                Some(TaskStatus::Backlog),
+            );
         }
-        w.denial(
+        world.denial(
             "denial-useful",
             &useful,
             "src/core.rs",
             ("task", &holder),
             300,
         );
-        reserve(&w.f, "res-useful", &useful, &["src/core.rs"], n - h(4));
-        w.denial(
+        reserve(
+            &world.fixture,
+            "res-useful",
+            &useful,
+            &["src/core.rs"],
+            now - hours(4),
+        );
+        world.denial(
             "denial-holder",
             &holder,
             "src/missed.rs",
@@ -890,38 +1000,53 @@ pilot_test!(
             330,
         );
         land(
-            &w.f,
-            w.repo(),
+            &world.fixture,
+            world.repo(),
             &holder,
             &["src/core.rs", "src/missed.rs", "src/quiet.rs"],
-            n - h(1),
+            now - hours(1),
         );
-        for (t, tier, run, cost) in [
-            ("t1", C::Low, "jrun-pilot-a", 1.0),
-            ("t2", C::Low, "jrun-pilot-b", 5.0),
-            ("t3", C::Hard, "jrun-pilot-b", 3.0),
-            ("t4", C::Hard, "jrun-pilot-a", 10.0),
+        for (title, tier, run, cost) in [
+            ("t1", TaskComplexity::Low, "jrun-pilot-a", 1.0),
+            ("t2", TaskComplexity::Low, "jrun-pilot-b", 5.0),
+            ("t3", TaskComplexity::Hard, "jrun-pilot-b", 3.0),
+            ("t4", TaskComplexity::Hard, "jrun-pilot-a", 10.0),
         ] {
-            w.cal(t, tier, run, Some(cost));
+            world.cal(title, tier, run, Some(cost));
         }
 
-        let before = w.card("30d");
-        let closed = w.done("closed waiter");
+        let before = world.card("30d");
+        let closed = world.done("closed waiter");
         for (task, items) in [
             (
                 &wasted,
-                &[(240, S::Review), (238, S::Done), (180, S::Backlog)][..],
+                &[
+                    (240, TaskStatus::Review),
+                    (238, TaskStatus::Done),
+                    (180, TaskStatus::Backlog),
+                ][..],
             ),
             (
                 &closed,
-                &[(300, S::Backlog), (250, S::Review), (245, S::Done)][..],
+                &[
+                    (300, TaskStatus::Backlog),
+                    (250, TaskStatus::Review),
+                    (245, TaskStatus::Done),
+                ][..],
             ),
         ] {
             for &(mins, st) in items {
-                append_event(&w.f, task, n - m(mins), "updated", None, Some(st));
+                append_event(
+                    &world.fixture,
+                    task,
+                    now - minutes(mins),
+                    "updated",
+                    None,
+                    Some(st),
+                );
             }
         }
-        w.denial(
+        world.denial(
             "stale-after-done",
             &closed,
             "src/held.rs",
@@ -934,7 +1059,7 @@ pilot_test!(
             ("reopened", 180),
             ("denial-wasted", 300),
         ] {
-            w.denial(
+            world.denial(
                 id,
                 &wasted,
                 "src/held.rs",
@@ -943,30 +1068,36 @@ pilot_test!(
             );
         }
         reserve_request(
-            &w.f,
+            &world.fixture,
             "res-wasted",
             &[&wasted],
             None,
             &["src/held.rs"],
-            n - h(2),
+            now - hours(2),
         );
 
-        let card = w.card("30d");
+        let card = world.card("30d");
         assert_eq!(card["status"], "ok", "{card}");
-        let (a, b) = (
+        let (pilot_a_row, pilot_b_row) = (
             row(&card, "pilot-a", "model-a"),
             row(&card, "pilot-b", "model-b"),
         );
-        assert_eq!((&a["units"], &b["units"]), (&json!(3), &json!(2)));
-        assert_stats(a, "pilot-a", &[("lock_wait_hours", json!(2))]);
-        assert_stats(b, "pilot-b", &[("lock_wait_hours", json!(0))]);
+        assert_eq!(
+            (&pilot_a_row["units"], &pilot_b_row["units"]),
+            (&json!(3), &json!(2))
+        );
+        assert_stats(pilot_a_row, "pilot-a", &[("lock_wait_hours", json!(2))]);
+        assert_stats(pilot_b_row, "pilot-b", &[("lock_wait_hours", json!(0))]);
         assert_stats(
             row(&before, "pilot-a", "model-a"),
             "before",
             &[("lock_wait_hours", json!(0))],
         );
         assert_eq!(
-            (&a["counts"]["costly_misses"], &b["counts"]["costly_misses"]),
+            (
+                &pilot_a_row["counts"]["costly_misses"],
+                &pilot_b_row["counts"]["costly_misses"]
+            ),
             (&json!(1), &json!(0))
         );
         assert_eq!(card["fleet_average"], before["fleet_average"]);
@@ -984,19 +1115,24 @@ pilot_test!(
                     && new["per_100"].get("lock_wait_hours").is_none()
             );
         }
-        let detail = w.detail("30d", "pilot-a", Some("model-a"));
-        for p in [&card, &detail] {
-            let terms = p["terms"].as_array().unwrap();
-            assert!(terms.len() == 6 && terms.iter().all(|t| t["key"] != "lock_wait_hours"));
+        let detail = world.detail("30d", "pilot-a", Some("model-a"));
+        for payload in [&card, &detail] {
+            let terms = payload["terms"].as_array().unwrap();
+            assert!(
+                terms.len() == 6 && terms.iter().all(|entry| entry["key"] != "lock_wait_hours")
+            );
         }
         assert_eq!(
             term(&detail, "costly_misses")["tasks"][0]["task_id"],
             holder,
             "{detail}"
         );
-        assert_cal(a, "pilot-a", None, Some(2), None);
-        assert_cal(b, "pilot-b", None, Some(0), None);
-        let (ma, mb) = (stat(a, "tier_matrix"), stat(b, "tier_matrix"));
+        assert_cal(pilot_a_row, "pilot-a", None, Some(2), None);
+        assert_cal(pilot_b_row, "pilot-b", None, Some(0), None);
+        let (ma, mb) = (
+            stat(pilot_a_row, "tier_matrix"),
+            stat(pilot_b_row, "tier_matrix"),
+        );
         assert_fields(
             &ma,
             "ma",
@@ -1031,18 +1167,24 @@ pilot_test!(
         );
         let (mut assessed_t, mut observed_t) = ([0u64; 2], [0u64; 2]);
         for mx in [&ma, &mb] {
-            for (tier, r) in mx["rows"].as_array().unwrap().iter().enumerate() {
-                for (col, c) in r["observed"].as_array().unwrap().iter().enumerate() {
-                    let c = c.as_u64().unwrap();
-                    assessed_t[tier] += c;
-                    observed_t[col] += c;
+            for (tier, matrix_row) in mx["rows"].as_array().unwrap().iter().enumerate() {
+                for (col, count) in matrix_row["observed"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                {
+                    let count = count.as_u64().unwrap();
+                    assessed_t[tier] += count;
+                    observed_t[col] += count;
                 }
             }
         }
         assert_eq!(assessed_t, observed_t);
 
         let strip = json_ok(
-            w.server()
+            world
+                .server()
                 .get(&format!("/api/agents/attribution?{WS}&window=30d")),
         );
         assert_eq!(strip["owners"]["pilots"], 1, "{strip}");
@@ -1060,8 +1202,8 @@ pilot_test!(
 
 // Missing implementation prices must not count as wrong tier assessments,
 // and assessed-task support must not hide missing placement support.
-pilot_test!(pilots_calibrate_only_placed_tasks, |w| {
-    w.seed(
+pilot_test!(pilots_calibrate_only_placed_tasks, |world| {
+    world.seed(
         (9, 8),
         &[
             ("jrun-pilot-mixed", "mixed", "mixed-pilot-model"),
@@ -1071,19 +1213,19 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |w| {
         ],
     );
     for (title, crew, tier, cost) in [
-        ("cheap", "mixed", C::Low, Some(1.0)),
-        ("expensive", "mixed", C::Low, Some(5.0)),
-        ("middle", "peer", C::Hard, Some(3.0)),
-        ("fully-priced", "full", C::Low, Some(0.5)),
-        ("missing", "mixed", C::Hard, None),
-        ("missing-a", "unpriced", C::Low, None),
-        ("missing-b", "unpriced", C::Low, None),
-        ("missing-c", "unpriced", C::Low, None),
+        ("cheap", "mixed", TaskComplexity::Low, Some(1.0)),
+        ("expensive", "mixed", TaskComplexity::Low, Some(5.0)),
+        ("middle", "peer", TaskComplexity::Hard, Some(3.0)),
+        ("fully-priced", "full", TaskComplexity::Low, Some(0.5)),
+        ("missing", "mixed", TaskComplexity::Hard, None),
+        ("missing-a", "unpriced", TaskComplexity::Low, None),
+        ("missing-b", "unpriced", TaskComplexity::Low, None),
+        ("missing-c", "unpriced", TaskComplexity::Low, None),
     ] {
-        w.cal(title, tier, &format!("jrun-pilot-{crew}"), cost);
+        world.cal(title, tier, &format!("jrun-pilot-{crew}"), cost);
     }
-    let srv = w.server();
-    let card = w.http(&srv, "30d", 1);
+    let srv = world.server();
+    let card = world.http(&srv, "30d", 1);
     let mixed = row(&card, "mixed", "mixed-pilot-model");
     assert_fields(
         mixed,
@@ -1111,7 +1253,7 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |w| {
     assert_eq!(unpriced["raw"], 100);
     assert_provisional(unpriced, "unpriced", "tier_calibration");
 
-    let sup = w.http(&srv, "30d", 3);
+    let sup = world.http(&srv, "30d", 3);
     let mixed = row(&sup, "mixed", "mixed-pilot-model");
     assert_fields(
         mixed,
@@ -1121,9 +1263,9 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |w| {
     assert_cal(mixed, "min_support=3", None, None, Some(50));
     assert_provisional(mixed, "min_support=3", "tier_calibration");
 
-    let runtime = w.card("30d");
+    let runtime = world.card("30d");
     let tool = orbit_core::adapter::tool_execution::run_tool(
-        &w.f.runtime,
+        &world.fixture.runtime,
         "orbit.agents.scorecard",
         json!({"role": "pilots", "window": "30d", "min_support": 1}),
     )
@@ -1136,27 +1278,32 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |w| {
 
 // Tier calibration prices each task by its implementation invocations
 // alone, ignoring unpriced reviews and recovery-only spend.
-pilot_test!(pilots_calibrate_by_implementation_cost_alone, |w| {
+pilot_test!(pilots_calibrate_by_implementation_cost_alone, |world| {
     let run = "jrun-pilot-scoped";
-    w.seed((9, 8), &[(run, "scoped", "scoped-pilot-model")]);
-    let reviewed = w.cal("reviewed", C::Low, run, Some(1.0));
-    w.cost_trace(
+    world.seed((9, 8), &[(run, "scoped", "scoped-pilot-model")]);
+    let reviewed = world.cal("reviewed", TaskComplexity::Low, run, Some(1.0));
+    world.cost_trace(
         "jrun-implement-reviewed",
         "landing_review",
         Some("review-model"),
         &reviewed,
         None,
     );
-    w.cal("heavy", C::Hard, run, Some(5.0));
-    let (recovered, rec_run) = w.assessed("recovered", C::Low, run, Some("implement-model"));
-    w.cost_trace(
+    world.cal("heavy", TaskComplexity::Hard, run, Some(5.0));
+    let (recovered, rec_run) = world.assessed(
+        "recovered",
+        TaskComplexity::Low,
+        run,
+        Some("implement-model"),
+    );
+    world.cost_trace(
         &rec_run,
         "final_recovery",
         Some("recovery-model"),
         &recovered,
         Some(9.0),
     );
-    let card = w.card("30d");
+    let card = world.card("30d");
     let scoped = row(&card, "scoped", "scoped-pilot-model");
     assert_eq!(scoped["units"], 3, "{scoped}");
     assert_cal(scoped, "scoped", Some(2), Some(2), None);
@@ -1170,17 +1317,18 @@ pilot_test!(pilots_calibrate_by_implementation_cost_alone, |w| {
 // Held assessments settle from task history alone; warning terms are rated
 // per 100 settled assessments (provisional below 10); missed-scope-block
 // source is unavailable without triage records and scores after one.
-pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
+pilot_test_bare!(pilots_settle_held_warnings_from_history, |world| {
     let run = "jrun-pilot-warden";
     seed_pilot_run(
-        &w.f,
+        &world.fixture,
         run,
         "warden",
         "warden-model",
-        w.now - Duration::minutes(5),
-        w.now,
+        world.now - Duration::minutes(5),
+        world.now,
     );
-    let proposed = |t: &str| add_with_status(&w.f, t, &[], vec![], S::Proposed);
+    let proposed =
+        |title: &str| add_with_status(&world.fixture, title, &[], vec![], TaskStatus::Proposed);
     let tasks = [
         "confirmed",
         "dismissed",
@@ -1192,34 +1340,56 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
     .map(proposed);
     let [confirmed, dismissed, bare, advisory, superseded, pending] = tasks;
     let base = Utc::now() + Duration::minutes(1);
-    let at = |s: i64| base + Duration::seconds(s);
+    let at = |offset: i64| base + Duration::seconds(offset);
     let held = json!({"utility_warnings": [
         {"text": "criterion 2 contradicts the description", "holds_promotion": true},
         {"text": "an advisory note", "holds_promotion": false},
     ]});
-    let rcpt = |t: &str, s, f: &Value| w.rcpt_with(t, at(s), run, "file:src/pilot.rs", f.clone());
-    let run_ev = |t: &str, s, e, n, to| w.ev(t, at(s), "system", e, n, to);
-    let approve = |t: &str, s| {
-        w.ev(
-            t,
-            at(s),
+    let rcpt = |task_id: &str, offset, fields: &Value| {
+        world.rcpt_with(
+            task_id,
+            at(offset),
+            run,
+            "file:src/pilot.rs",
+            fields.clone(),
+        )
+    };
+    let run_ev = |task_id: &str, offset, event, note, to| {
+        world.ev(task_id, at(offset), "system", event, note, to)
+    };
+    let approve = |task_id: &str, offset| {
+        world.ev(
+            task_id,
+            at(offset),
             "human:operator",
             "proposal_approved",
             None,
-            Some(S::Backlog),
+            Some(TaskStatus::Backlog),
         )
     };
-    let finish = |t: &str, s, ok: bool| {
-        run_ev(t, s, "started", None, Some(S::InProgress));
+    let finish = |task_id: &str, offset, ok: bool| {
+        run_ev(
+            task_id,
+            offset,
+            "started",
+            None,
+            Some(TaskStatus::InProgress),
+        );
         if ok {
-            run_ev(t, s + 1, "landing_completed", None, Some(S::Done));
+            run_ev(
+                task_id,
+                offset + 1,
+                "landing_completed",
+                None,
+                Some(TaskStatus::Done),
+            );
         } else {
             run_ev(
-                t,
-                s + 1,
+                task_id,
+                offset + 1,
                 "blocked",
                 Some("blocked by agent"),
-                Some(S::Blocked),
+                Some(TaskStatus::Blocked),
             );
         }
     };
@@ -1227,37 +1397,37 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
         json!({"surface_warnings": ["legacy plain warning"]}),
         json!({"utility_warnings": [{"text": "advisory", "holds_promotion": false}]}),
     );
-    let u = "task fields updated";
+    let update_text = "task fields updated";
     rcpt(&confirmed, 1, &held);
-    w.ev(
+    world.ev(
         &confirmed,
         at(2),
         "task-pilot",
         "updated",
-        Some(&format!("{u}: description")),
+        Some(&format!("{update_text}: description")),
         None,
     );
-    w.ev(
+    world.ev(
         &confirmed,
         at(3),
         "claude",
         "updated",
-        Some(&format!("{u}: description, plan")),
+        Some(&format!("{update_text}: description, plan")),
         None,
     );
     approve(&confirmed, 4);
-    for (t, f, ed_by, ok) in [
+    for (task_id, fields, ed_by, ok) in [
         (&dismissed, &legacy, Some("system"), true),
         (&bare, &held, Some("claude"), true),
         (&advisory, &adv, None, true),
     ] {
-        rcpt(t, 1, f);
+        rcpt(task_id, 1, fields);
         if let Some(by) = ed_by {
-            w.ev(t, at(2), by, "updated", Some(u), None);
+            world.ev(task_id, at(2), by, "updated", Some(update_text), None);
         }
-        let s = if ed_by.is_some() { 3 } else { 2 };
-        approve(t, s);
-        finish(t, s + 1, ok);
+        let offset = if ed_by.is_some() { 3 } else { 2 };
+        approve(task_id, offset);
+        finish(task_id, offset + 1, ok);
     }
     rcpt(&superseded, 1, &held);
     rcpt(&superseded, 2, &held);
@@ -1270,7 +1440,7 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
         "dismissed_warnings",
         "missed_scope_blocks",
     );
-    let card = w.card("30d");
+    let card = world.card("30d");
     assert_eq!(card["status"], "ok", "{card}");
     assert_eq!(card["warning_min_support"], 10);
     let src = &card["sources"][m_key];
@@ -1292,9 +1462,9 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
         (&json!(0), &Value::Null),
         "{warden}"
     );
-    let c = &warden["counts"];
+    let counts = &warden["counts"];
     assert_eq!(
-        (&c[w_key], &c[d_key], &c[m_key]),
+        (&counts[w_key], &counts[d_key], &counts[m_key]),
         (&json!(2), &json!(1), &json!(0)),
         "{warden}"
     );
@@ -1321,13 +1491,13 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
     ]);
     assert_eq!(warden["provisional_terms"], prov);
 
-    let detail = w.detail("30d", "warden", Some("warden-model"));
+    let detail = world.detail("30d", "warden", Some("warden-model"));
     let confirming = term(&detail, "confirmed_warnings")["tasks"]
         .as_array()
         .unwrap();
     let mut ids: Vec<&str> = confirming
         .iter()
-        .map(|t| t["task_id"].as_str().unwrap())
+        .map(|entry| entry["task_id"].as_str().unwrap())
         .collect();
     ids.sort_unstable();
     let mut expected = vec![confirmed.as_str(), superseded.as_str()];
@@ -1335,7 +1505,7 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
     assert_eq!(ids, expected, "{confirming:?}");
     let occ = &confirming
         .iter()
-        .find(|t| t["task_id"] == confirmed)
+        .find(|entry| entry["task_id"] == confirmed)
         .unwrap()["occurrences"][0];
     assert_fields(
         occ,
@@ -1363,20 +1533,20 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
         at(13).to_rfc3339()
     );
     run_ev(&missed, 14, "blocked_task_triaged", Some(&note), None);
-    for i in 0..5 {
-        let t = proposed(&format!("clean {i}"));
-        rcpt(&t, 10, &json!({}));
-        approve(&t, 11);
-        finish(&t, 12, true);
+    for index in 0..5 {
+        let task_id = proposed(&format!("clean {index}"));
+        rcpt(&task_id, 10, &json!({}));
+        approve(&task_id, 11);
+        finish(&task_id, 12, true);
     }
-    let card = w.card("30d");
+    let card = world.card("30d");
     assert_eq!(card["sources"][m_key]["available"], true, "{card}");
     let warden = row(&card, "warden", "warden-model");
     assert_eq!(warden["raw"], 20, "{warden}");
     assert_eq!(warden["provisional_terms"], json!(["tier_calibration"]));
     assert_eq!(warden["counts"][m_key], 1, "{warden}");
     assert_eq!(stat(warden, "settled_assessments"), 10);
-    let http = w.http_30d();
+    let http = world.http_30d();
     assert_eq!(
         (&http["rows"], &http["sources"]),
         (&card["rows"], &card["sources"])
@@ -1384,7 +1554,7 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |w| {
 });
 
 // Re-check and full pilot runs are reported apart [ORB-21124].
-pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
+pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |world| {
     let (full_r, rec_r, again_r) = (
         "jrun-pilot-full",
         "jrun-pilot-recheck",
@@ -1395,14 +1565,14 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
         (rec_r, 1, 900, 100),
         (again_r, 5, 9000, 1000),
     ] {
-        let s = w.now - Duration::minutes(40);
+        let start = world.now - Duration::minutes(40);
         pilot_run(
-            &w.f,
+            &world.fixture,
             run_id,
             "warden",
             "warden-model",
-            s,
-            s + Duration::minutes(mins),
+            start,
+            start + Duration::minutes(mins),
         );
         let tr = InvocationTrace {
             usage: TokenUsage {
@@ -1412,7 +1582,7 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
             },
             ..Default::default()
         };
-        w.trace(
+        world.trace(
             (run_id, "pilot"),
             ("fixture", Some("warden-model")),
             vec![],
@@ -1422,8 +1592,8 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
     }
     let held = json!({"utility_warnings": [{"text": "Hold.", "holds_promotion": true}]});
     let [looped, settled, escalated, legacy] = ["looped", "settled", "escalated", "legacy"]
-        .map(|t| add_with_status(&w.f, t, &[], vec![], S::Proposed));
-    for (t, mins, run, mode, reason) in [
+        .map(|title| add_with_status(&world.fixture, title, &[], vec![], TaskStatus::Proposed));
+    for (task_id, mins, run, mode, reason) in [
         (&looped, 30, full_r, Some("full"), None),
         (&looped, 20, rec_r, Some("recheck"), None),
         (&looped, 10, again_r, Some("full"), None),
@@ -1438,16 +1608,22 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
         ),
         (&legacy, 30, full_r, None, None),
     ] {
-        let mut f = held.clone();
-        if let Some(m) = mode {
-            f["mode"] = json!(m);
+        let mut fields = held.clone();
+        if let Some(mode_value) = mode {
+            fields["mode"] = json!(mode_value);
         }
-        if let Some(r) = reason {
-            f["mode_reason"] = json!(r);
+        if let Some(reason_value) = reason {
+            fields["mode_reason"] = json!(reason_value);
         }
-        w.rcpt_with(t, w.now - Duration::minutes(mins), run, "file:README.md", f);
+        world.rcpt_with(
+            task_id,
+            world.now - Duration::minutes(mins),
+            run,
+            "file:README.md",
+            fields,
+        );
     }
-    let card = w.card("30d");
+    let card = world.card("30d");
     assert_eq!(card["status"], "ok", "{card}");
     let modes = &card["pilot_modes"];
     assert_fields(
@@ -1490,8 +1666,8 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |w| {
 // Within-model normalization removes strict complexity-based routing price gaps.
 pilot_test!(
     pilots_calibrate_within_model_when_routing_confounds_cost,
-    |w| {
-        w.seed(
+    |world| {
+        world.seed(
             (9, 8),
             &[
                 ("jrun-pilot-right", "pilot-right", "model-right"),
@@ -1499,26 +1675,38 @@ pilot_test!(
             ],
         );
         for (title, tier, run, model, cost) in [
-            ("right-low", C::Low, "jrun-pilot-right", "cheap-model", 0.05),
-            ("wrong-low", C::Low, "jrun-pilot-wrong", "cheap-model", 0.20),
+            (
+                "right-low",
+                TaskComplexity::Low,
+                "jrun-pilot-right",
+                "cheap-model",
+                0.05,
+            ),
+            (
+                "wrong-low",
+                TaskComplexity::Low,
+                "jrun-pilot-wrong",
+                "cheap-model",
+                0.20,
+            ),
             (
                 "wrong-hard",
-                C::Hard,
+                TaskComplexity::Hard,
                 "jrun-pilot-wrong",
                 "expensive-model",
                 5.0,
             ),
             (
                 "right-hard",
-                C::Hard,
+                TaskComplexity::Hard,
                 "jrun-pilot-right",
                 "expensive-model",
                 20.0,
             ),
         ] {
-            w.cal_m(title, tier, run, Some(model), Some(cost));
+            world.cal_m(title, tier, run, Some(model), Some(cost));
         }
-        let card = w.http_30d();
+        let card = world.http_30d();
         assert_eq!(card["status"], "ok", "{card}");
         assert_observed_tier(&card, "routing", 4, 0, 2, json!(0.8));
         let def = term(&card, "tier_calibration")["definition"]
@@ -1551,19 +1739,29 @@ pilot_test!(
 // cost are left unplaced.
 pilot_test!(
     pilots_leave_tasks_without_model_distribution_unplaced,
-    |w| {
-        w.seed((9, 8), &[("jrun-pilot-dist", "pilot-dist", "dist-model")]);
+    |world| {
+        world.seed((9, 8), &[("jrun-pilot-dist", "pilot-dist", "dist-model")]);
         for (title, tier, model, cost) in [
-            ("paired-low", C::Low, Some("paired-model"), 1.0),
-            ("paired-hard", C::Hard, Some("paired-model"), 5.0),
-            ("singleton", C::Low, Some("singleton-model"), 2.0),
-            ("zero-a", C::Low, Some("zero-model"), 0.0),
-            ("zero-b", C::Hard, Some("zero-model"), 0.0),
-            ("no-model", C::Medium, None, 3.0),
+            ("paired-low", TaskComplexity::Low, Some("paired-model"), 1.0),
+            (
+                "paired-hard",
+                TaskComplexity::Hard,
+                Some("paired-model"),
+                5.0,
+            ),
+            (
+                "singleton",
+                TaskComplexity::Low,
+                Some("singleton-model"),
+                2.0,
+            ),
+            ("zero-a", TaskComplexity::Low, Some("zero-model"), 0.0),
+            ("zero-b", TaskComplexity::Hard, Some("zero-model"), 0.0),
+            ("no-model", TaskComplexity::Medium, None, 3.0),
         ] {
-            w.cal_m(title, tier, "jrun-pilot-dist", model, Some(cost));
+            world.cal_m(title, tier, "jrun-pilot-dist", model, Some(cost));
         }
-        let card = w.http_30d();
+        let card = world.http_30d();
         let dist = row(&card, "pilot-dist", "dist-model");
         assert_cal(dist, "dist", Some(2), Some(2), None);
         assert_matrix(dist, "dist", 2, 4);
@@ -1587,50 +1785,58 @@ pilot_test!(
 // earlier spend never skews the landing model's median.
 pilot_test!(
     pilots_leave_cross_model_retries_unplaced_without_skewing_landing_model,
-    |wa| {
-        wa.seed((9, 8), &[("jrun-pilot-pair", "pilot-pair", "pair-model")]);
+    |world_a| {
+        world_a.seed((9, 8), &[("jrun-pilot-pair", "pilot-pair", "pair-model")]);
         for (title, tier, attempts) in [
             (
                 "mixed-low-only",
-                C::Low,
+                TaskComplexity::Low,
                 &[(Some("model-a"), 100.0), (Some("model-b"), 1.0)][..],
             ),
-            ("hard-b-only", C::Hard, &[(Some("model-b"), 3.0)][..]),
+            (
+                "hard-b-only",
+                TaskComplexity::Hard,
+                &[(Some("model-b"), 3.0)][..],
+            ),
         ] {
-            wa.cal_a(title, tier, "jrun-pilot-pair", attempts);
+            world_a.cal_a(title, tier, "jrun-pilot-pair", attempts);
         }
-        let card = wa.http_30d();
+        let card = world_a.http_30d();
         let pair = row(&card, "pilot-pair", "pair-model");
         assert_cal(pair, "subcase A", Some(0), Some(0), None);
         assert_matrix(pair, "subcase A", 0, 2);
         assert_observed_tier(&card, "subcase A", 0, 2, 0, Value::Null);
 
-        let wb = World::with_repo();
-        wb.seed(
+        let world_b = World::with_repo();
+        world_b.seed(
             (9, 8),
             &[("jrun-pilot-mixed", "pilot-mixed", "mixed-model")],
         );
         for (title, tier, attempts) in [
             (
                 "same-model-low-retry",
-                C::Low,
+                TaskComplexity::Low,
                 &[(Some("model-b"), 0.4), (Some("model-b"), 0.6)][..],
             ),
-            ("same-model-hard", C::Hard, &[(Some("model-b"), 3.0)][..]),
+            (
+                "same-model-hard",
+                TaskComplexity::Hard,
+                &[(Some("model-b"), 3.0)][..],
+            ),
             (
                 "cross-model-low",
-                C::Low,
+                TaskComplexity::Low,
                 &[(Some("model-a"), 100.0), (Some("model-b"), 1.0)][..],
             ),
             (
                 "missing-earlier-model-low",
-                C::Low,
+                TaskComplexity::Low,
                 &[(None, 100.0), (Some("model-b"), 1.0)][..],
             ),
         ] {
-            wb.cal_a(title, tier, "jrun-pilot-mixed", attempts);
+            world_b.cal_a(title, tier, "jrun-pilot-mixed", attempts);
         }
-        let card = wb.http_30d();
+        let card = world_b.http_30d();
         let mixed = row(&card, "pilot-mixed", "mixed-model");
         assert_eq!(mixed["units"], 4, "subcase B: {mixed}");
         assert_cal(mixed, "subcase B", Some(2), Some(2), Some(100));
@@ -1661,21 +1867,21 @@ fn pilots_leave_boundary_ties_unplaced_regardless_of_task_order() {
         "agents_pilots::pilots_leave_boundary_ties_unplaced_regardless_of_task_order",
         || {
             for reverse in [false, true] {
-                let w = World::with_repo();
-                w.seed((9, 8), &[("jrun-pilot-ties", "pilot-ties", "pilot-model")]);
+                let world = World::with_repo();
+                world.seed((9, 8), &[("jrun-pilot-ties", "pilot-ties", "pilot-model")]);
                 let mut samples = vec![
-                    ("low-a", C::Low, "cheap", 1.0),
-                    ("low-b", C::Low, "cheap", 1.0),
-                    ("hard-a", C::Hard, "expensive", 100.0),
-                    ("hard-b", C::Hard, "expensive", 100.0),
+                    ("low-a", TaskComplexity::Low, "cheap", 1.0),
+                    ("low-b", TaskComplexity::Low, "cheap", 1.0),
+                    ("hard-a", TaskComplexity::Hard, "expensive", 100.0),
+                    ("hard-b", TaskComplexity::Hard, "expensive", 100.0),
                 ];
                 if reverse {
                     samples.reverse();
                 }
-                for (t, tier, model, cost) in samples {
-                    w.cal_m(t, tier, "jrun-pilot-ties", Some(model), Some(cost));
+                for (title, tier, model, cost) in samples {
+                    world.cal_m(title, tier, "jrun-pilot-ties", Some(model), Some(cost));
                 }
-                let card = w.http_30d();
+                let card = world.http_30d();
                 let pilot = row(&card, "pilot-ties", "pilot-model");
                 let case = format!("reverse={reverse}");
                 assert_cal(pilot, &case, Some(0), Some(0), None);
