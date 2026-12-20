@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Standing rules for agent scorecards; one owner per problem, cost shown but never scored, reviewers scored on accuracy, escaped regressions scored against expected size.
 tags: [agent-scorecards, dashboard, analytics]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-core/src/app/codebase/pilot/**"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-core/src/app/codebase/pilot/**"]
 related_features: [user-interface, review-gate]
 related_artifacts: []
 ---
@@ -77,7 +77,7 @@ A gatekeeping role (reviewers today, and any future verifier) earns only for obj
 
 **Recorded:** 2026-10-24 · [ORB-17779] removed implementer complexity weighting and centred every term on same-tier fleet expectations, extending [ORB-17118]'s unit-landed orchestrator principle.
 
-**Code anchors:** `crates/orbit-core/src/application/agents/roles/implementers/performance.rs::implementer_rows`, `crates/orbit-core/src/application/agents/roles/implementers/tier_reference.rs::tier_references`, `crates/orbit-core/src/application/agents/score.rs::score`
+**Code anchors:** `crates/orbit-core/src/app/agent/role/implementer/performance.rs::implementer_rows`, `crates/orbit-core/src/app/agent/role/implementer/tier_reference.rs::tier_references`, `crates/orbit-core/src/app/agent/score.rs::score`
 
 ### Context
 
@@ -126,7 +126,7 @@ support rules.
 
 **Recorded:** 2026-11-03 · [ORB-21789] revisited [ORB-19629], which left escaped regressions unscored until roughly 100 linked regressions with sites and another backtest.
 
-**Code anchors:** `crates/orbit-core/src/application/agents/roles/implementers/performance.rs::TERMS`, `performance.rs::charged_by_pre_landing_review`, `crates/orbit-core/src/application/agents/roles/implementers/context.rs::append_diff_context`
+**Code anchors:** `crates/orbit-core/src/app/agent/role/implementer/performance.rs::TERMS`, `performance.rs::charged_by_pre_landing_review`, `crates/orbit-core/src/app/agent/role/implementer/context.rs::append_diff_context`
 
 ### Context
 
