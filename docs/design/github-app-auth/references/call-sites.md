@@ -158,7 +158,7 @@ above.
 | crates/orbit-tools/src/github_quota/request.rs:178-185 | **`gh auth token --hostname github.com`** | `authenticated_core_request` -> `run_process` | env of the guarded request (gh_env for L1) | quota record keying (pins token into probe env, :190-194) |
 | crates/orbit-tools/src/github_quota/request.rs:203-265 | `gh api rate_limit` | `read_rate_limit` -> `run_process` | same env as guarded request | quota guard refresh (all lanes) |
 
-Request builders only (no spawn) used by L2/L3/L5: `builtin/github/task_prs.rs` (:32 open PRs, :51 merged, :70 view, :86 branch PR, :110 blockers graphql, :138 review_delivery graphql, :168 repo activity, :196 rules/branches, :218 `api user`, :228 close, :244 run list, :262 rerun), `landing.rs` (:11 repo view merge methods, :30 `pulls/{n}/merge`, :62 `update-branch`, :78 `repos/{r}/commits/{sha}/pulls`), `dependabot_alerts.rs` (:13-92), `repo.rs:7`, `run/jobs.rs:19`, `run/annotations.rs:23` (`check-runs/{job}/annotations`). All call `gh_exec_request` (Inherit) and the L2 caller overwrites env with gh_env.
+Request builders only (no spawn) used by L2/L3/L5: `builtin/github/task_prs.rs` (:29 open PRs, :48 merged, :67 view, :83 branch PR, :107 blockers graphql, :137 merged PR checks graphql, :174 `commit_workflow_runs_api`, :198 review_delivery graphql, :228 base check rollup, :254 repo activity, :295 rules/branches, :311 classic protection, :324 `api user`, :334 close, :349 rerun), `landing.rs` (:11 repo view merge methods, :30 `pulls/{n}/merge`, :62 `update-branch`, :78 `repos/{r}/commits/{sha}/pulls`), `dependabot_alerts.rs` (:13-92), `repo.rs:7`, `run/jobs.rs:19`, `run/annotations.rs:23` (`check-runs/{job}/annotations`). All call `gh_exec_request` (Inherit) and the L2 caller overwrites env with gh_env.
 
 Plugin source git (not GitHub-specific): `crates/orbit-tools/src/plugin/source.rs:214` `git clone --depth 1`, :259 `git fetch --depth 1 -- <url> <commit>`; runner :355-395 uses `allowlisted_child_env(env,&[],&[])` (baseline only) + `GIT_TERMINAL_PROMPT=0`, `GIT_PROTOCOL_FROM_USER=0`, `-c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always`. Token: none; only global credential.helper via HOME, no SSH_AUTH_SOCK. Feature: `orbit plugin install git+...`.
 
@@ -200,7 +200,7 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 ## Identity and commit authorship today
 
 - The only identity lookup is `gh api user --jq .login`
-  (`crates/orbit-tools/src/builtin/github/task_prs.rs:218`), run by
+  (`crates/orbit-tools/src/builtin/github/task_prs.rs:324`), run by
   `GhTaskPrForge::authenticated_login` (`crates/orbit-runtime/src/host/forge/mod.rs:657`).
 - It feeds `delivery_authors` (`crates/orbit-core/src/app/task/pr_closure.rs:409`; the config key
   `pr.delivery_authors` overrides it), which drives pull-request closure, external-merge
@@ -220,8 +220,8 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 - The shared `classify_github_refusal` maps integration and personal-access-token permission
   refusals to `Permission` (`crates/orbit-tools/src/github_auth/refusal.rs`).
 - The readers that need Checks read: the GraphQL status rollup and required-check queries
-  (`vcs/operations/pr/status_rollup.rs`, `pr/queries.rs:401`, `builtin/github/task_prs.rs:110`,
-  `:138`, `prerequisite/snapshot.rs:224`) and the REST check-run, check-suite, status and
+  (`vcs/operations/pr/status_rollup.rs`, `pr/queries.rs:401`, `builtin/github/task_prs.rs:107`,
+  `:137`, `prerequisite/snapshot.rs:224`) and the REST check-run, check-suite, status and
   annotation reads (`check_annotations.rs:182`, `prerequisite/snapshot.rs:351`, `:365`,
   `prerequisite/evidence.rs:208`, `failed_workflow.rs:213`, `emission.rs:411`,
   `ci/query.rs:362`, `builtin/github/run/annotations.rs:23`).
