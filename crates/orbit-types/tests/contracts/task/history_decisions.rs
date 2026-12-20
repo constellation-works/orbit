@@ -2008,3 +2008,264 @@ fn preserved_publication_is_read_from_its_decision_or_a_legacy_note() {
     );
     assert!(PreservedPublication::from_history_entry(&unknown_field).is_err());
 }
+
+/// `source_repair_reservations` and `source_repair_authorizations` decode
+/// legacy decisionless JSON notes for both `SOURCE_REPAIR_RESERVED` and
+/// `SOURCE_REPAIR_RECONCILED`, prefer matching typed `TaskDecision` payloads
+/// even when `entry.note` disagrees or is non-JSON, refuse mismatched
+/// decisions beside valid JSON notes, and enforce typed `PartialEq`
+/// reconciliation immutability.
+#[test]
+fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy_notes() {
+    use orbit_types::workflow::{
+        ReviewAdmission, ReviewBudget, ReviewTiming, SOURCE_REPAIR_RECONCILED,
+        SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding,
+        SourceRepairReconciliation, source_repair_authorizations, source_repair_reservations,
+    };
+
+    let reserved_at = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let reconciled_at = chrono::DateTime::parse_from_rfc3339("2026-12-19T10:05:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    let reservation = SourceRepairAdmission {
+        request_key: "repair-1".into(),
+        binding: SourceRepairBinding {
+            schema_version: 1,
+            workspace_id: "ws_orbit".into(),
+            task_id: "ORB-1".into(),
+            source_run_id: "jrun-src".into(),
+            machine_id: "hm_owner".into(),
+            source_digest: "src-digest".into(),
+            task_digest: "task-digest-v1".into(),
+            repository: "owner/repo".into(),
+            remote_url: "https://example.invalid/owner/repo.git".into(),
+            branch: "orbit/ORB-1".into(),
+            pull_request: "17".into(),
+            pull_request_url: "https://example.invalid/owner/repo/pull/17".into(),
+            head_sha: "a".repeat(40),
+            base_sha: "b".repeat(40),
+            base_branch: "agent-main".into(),
+            superseded: None,
+            checkpoint_owner: None,
+            candidate_head_sha: None,
+            candidate_ref: None,
+            retained_patch: None,
+            base_only_merge: None,
+        },
+        diagnosis: "Fix compiler defect on PR #17".into(),
+        unmet_acceptance: None,
+        policy_digest: Some("policy-digest-1".into()),
+        authorized_by: "human:daniel".into(),
+        authorizer_provenance: "operator-override".into(),
+        authorized_at: reserved_at,
+        attempt: 1,
+        review: ReviewAdmission {
+            contract_version: 1,
+            policy_version: 1,
+            timing: ReviewTiming::BeforePr,
+            timing_source: "workspace".into(),
+            crew: Some("neon@high".into()),
+            crew_source: "workspace".into(),
+            crew_pool: Vec::new(),
+            budget: ReviewBudget { minutes: 30 },
+            required_validation_commands: Some(vec!["make ci-guards".into()]),
+            baseline_commands: Vec::new(),
+            host_evidence: Vec::new(),
+            selective_before_landing: None,
+            captured_at: reserved_at,
+        },
+    };
+
+    let mut authorization = reservation.clone();
+    authorization.binding.task_digest = "task-digest-v2".into();
+    authorization.authorized_at = reconciled_at;
+    authorization.review.captured_at = reconciled_at;
+    let reconciliation = SourceRepairReconciliation {
+        reservation: reservation.clone(),
+        authorization: authorization.clone(),
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixtures for both events.
+    let legacy_reserved_note = concat!(
+        r#"{"request_key":"repair-1","binding":{"schema_version":1,"workspace_id":"ws_orbit","#,
+        r#""task_id":"ORB-1","source_run_id":"jrun-src","machine_id":"hm_owner","#,
+        r#""source_digest":"src-digest","task_digest":"task-digest-v1","repository":"owner/repo","#,
+        r#""remote_url":"https://example.invalid/owner/repo.git","branch":"orbit/ORB-1","#,
+        r#""pull_request":"17","pull_request_url":"https://example.invalid/owner/repo/pull/17","#,
+        r#""head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","#,
+        r#""base_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","base_branch":"agent-main"},"#,
+        r#""diagnosis":"Fix compiler defect on PR #17","policy_digest":"policy-digest-1","#,
+        r#""authorized_by":"human:daniel","authorizer_provenance":"operator-override","#,
+        r#""authorized_at":"2026-12-19T10:00:00Z","attempt":1,"review":{"contract_version":1,"#,
+        r#""policy_version":1,"timing":"before-pr","timing_source":"workspace","#,
+        r#""crew":"neon@high","crew_source":"workspace","budget":{"minutes":30},"#,
+        r#""required_validation_commands":["make ci-guards"],"#,
+        r#""captured_at":"2026-12-19T10:00:00Z"}}"#
+    );
+    let legacy_reconciled_note = format!(
+        r#"{{"reservation":{legacy_reserved_note},"authorization":{}}}"#,
+        serde_json::to_string(&authorization).unwrap()
+    );
+
+    let raw_legacy_reserved = json!({
+        "at": "2026-12-19T10:00:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_RESERVED,
+        "note": legacy_reserved_note,
+    });
+    let raw_legacy_reconciled = json!({
+        "at": "2026-12-19T10:05:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_RECONCILED,
+        "note": legacy_reconciled_note,
+    });
+
+    let legacy_reserved: TaskHistoryEntry =
+        serde_json::from_value(raw_legacy_reserved.clone()).unwrap();
+    let legacy_reconciled: TaskHistoryEntry =
+        serde_json::from_value(raw_legacy_reconciled.clone()).unwrap();
+    assert_eq!(legacy_reserved.decision, None);
+    assert_eq!(legacy_reconciled.decision, None);
+    assert_eq!(
+        source_repair_reservations(std::slice::from_ref(&legacy_reserved)).unwrap(),
+        vec![reservation.clone()]
+    );
+    assert_eq!(
+        source_repair_authorizations(&[legacy_reserved.clone(), legacy_reconciled.clone()])
+            .unwrap(),
+        vec![authorization.clone()]
+    );
+
+    // Typed entries persist their decision tag beside the legacy note and
+    // round-trip cleanly.
+    let mut typed_reserved = legacy_reserved.clone();
+    typed_reserved.decision = Some(TaskDecision::SourceRepairReserved(Box::new(
+        reservation.clone(),
+    )));
+    let mut stored_reserved = serde_json::to_value(&typed_reserved).unwrap();
+    let restored_reserved: TaskHistoryEntry =
+        serde_json::from_value(stored_reserved.clone()).unwrap();
+    assert_eq!(restored_reserved, typed_reserved);
+    let reserved_decision_json = stored_reserved
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed reservation persists decision");
+    assert_eq!(reserved_decision_json["kind"], "source_repair_reserved");
+    assert_eq!(stored_reserved, raw_legacy_reserved);
+
+    let mut typed_reconciled = legacy_reconciled.clone();
+    typed_reconciled.decision = Some(TaskDecision::SourceRepairReconciled(Box::new(
+        reconciliation.clone(),
+    )));
+    let mut stored_reconciled = serde_json::to_value(&typed_reconciled).unwrap();
+    let restored_reconciled: TaskHistoryEntry =
+        serde_json::from_value(stored_reconciled.clone()).unwrap();
+    assert_eq!(restored_reconciled, typed_reconciled);
+    let reconciled_decision_json = stored_reconciled
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed reconciliation persists decision");
+    assert_eq!(reconciled_decision_json["kind"], "source_repair_reconciled");
+    assert_eq!(stored_reconciled, raw_legacy_reconciled);
+
+    assert_eq!(
+        source_repair_reservations(std::slice::from_ref(&restored_reserved)).unwrap(),
+        vec![reservation.clone()]
+    );
+    assert_eq!(
+        source_repair_authorizations(&[restored_reserved.clone(), restored_reconciled.clone()])
+            .unwrap(),
+        vec![authorization.clone()]
+    );
+
+    // (2) Matching typed TaskDecision wins even when entry.note disagrees or is non-JSON.
+    let mut different_admission = reservation.clone();
+    different_admission.diagnosis = "disagreeing note diagnosis".into();
+    let disagreeing_reserved_note = serde_json::to_string(&different_admission).unwrap();
+    let disagreeing_reconciled_note = serde_json::to_string(&SourceRepairReconciliation {
+        reservation: different_admission.clone(),
+        authorization: different_admission,
+    })
+    .unwrap();
+
+    for note in [disagreeing_reserved_note.as_str(), "not-json-at-all"] {
+        let reserved = entry(
+            SOURCE_REPAIR_RESERVED,
+            note.into(),
+            Some(TaskDecision::SourceRepairReserved(Box::new(
+                reservation.clone(),
+            ))),
+        );
+        assert_eq!(
+            source_repair_reservations(std::slice::from_ref(&reserved)).unwrap(),
+            vec![reservation.clone()]
+        );
+        assert_eq!(
+            source_repair_authorizations(std::slice::from_ref(&reserved)).unwrap(),
+            vec![reservation.clone()]
+        );
+    }
+
+    for note in [disagreeing_reconciled_note.as_str(), "not-json-at-all"] {
+        let reconciled = entry(
+            SOURCE_REPAIR_RECONCILED,
+            note.into(),
+            Some(TaskDecision::SourceRepairReconciled(Box::new(
+                reconciliation.clone(),
+            ))),
+        );
+        assert_eq!(
+            source_repair_authorizations(&[typed_reserved.clone(), reconciled]).unwrap(),
+            vec![authorization.clone()]
+        );
+    }
+
+    // (3) Mismatched TaskDecision beside a valid JSON note is refused for both events.
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::SourceRepairReconciled(Box::new(reconciliation.clone())),
+    ] {
+        let mismatched_reserved = entry(
+            SOURCE_REPAIR_RESERVED,
+            legacy_reserved_note.into(),
+            Some(wrong_decision),
+        );
+        assert!(source_repair_reservations(std::slice::from_ref(&mismatched_reserved)).is_err());
+        assert!(source_repair_authorizations(std::slice::from_ref(&mismatched_reserved)).is_err());
+    }
+
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::SourceRepairReserved(Box::new(reservation.clone())),
+    ] {
+        let mismatched_reconciled = entry(
+            SOURCE_REPAIR_RECONCILED,
+            legacy_reconciled_note.clone(),
+            Some(wrong_decision),
+        );
+        assert!(
+            source_repair_authorizations(&[typed_reserved.clone(), mismatched_reconciled]).is_err()
+        );
+    }
+
+    // Typed PartialEq immutability check refuses divergent reconciliation fields.
+    let mut drifted_reconciliation = reconciliation;
+    drifted_reconciliation.authorization.diagnosis = "changed diagnosis".into();
+    let drifted_entry = entry(
+        SOURCE_REPAIR_RECONCILED,
+        serde_json::to_string(&drifted_reconciliation).unwrap(),
+        Some(TaskDecision::SourceRepairReconciled(Box::new(
+            drifted_reconciliation,
+        ))),
+    );
+    assert!(source_repair_authorizations(&[typed_reserved, drifted_entry]).is_err());
+}
