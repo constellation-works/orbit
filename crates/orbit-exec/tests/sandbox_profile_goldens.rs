@@ -474,13 +474,10 @@ impl Fixture {
     }
 
     fn render_macos(&self, case: &Case) -> String {
+        let env = orbit_common::Env::capture();
         let compile = |provider: &str| {
-            let mut text = compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
-                &case.profile,
-                provider,
-            )
-            .expect("compile SBPL");
+            let mut text =
+                compile_macos_sandbox_profile(&env, &case.profile, provider).expect("compile SBPL");
             match case.kind {
                 CaseKind::Agent | CaseKind::ProviderPair(_) => {
                     let mut targets = self.mask_targets();
@@ -493,10 +490,13 @@ impl Fixture {
                 CaseKind::PluginBackend => {
                     append_macos_read_boundary(
                         &mut text,
+                        &env,
+                        &case.profile,
                         &self.plugin_read_denies(),
                         std::slice::from_ref(&self.plugin_state),
                         &[],
-                    );
+                    )
+                    .expect("append SBPL read boundary");
                     append_macos_network_access(&mut text, MacosNetworkAccess::None);
                 }
             }
