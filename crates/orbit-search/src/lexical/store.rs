@@ -86,12 +86,6 @@ impl LexicalStore {
         tracing::debug!(target: "orbit.search.fts", fts_queries, "BM25 page query");
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Connection>, OrbitError> {
-        self.conn
-            .lock()
-            .map_err(|error| OrbitError::Store(format!("mutex poisoned: {error}")))
-    }
-
     pub fn has_source_kind(&self, kind: &str) -> Result<bool, OrbitError> {
         self.lock()?
             .query_row(
@@ -118,66 +112,6 @@ impl LexicalStore {
         self.index_task_with_sidecars(task, sidecars, true)
     }
 
-    fn index_task_with_sidecars(
-        &self,
-        task: &Task,
-        sidecars: &TaskSidecarSearchText,
-        sidecar_coverage: bool,
-    ) -> Result<usize, OrbitError> {
-        // Chunk first so a write that leaves indexed text unchanged (status,
-        // comment or history-only updates) skips the write transaction
-        // entirely instead of churning identical FTS postings.
-        let mut desired = desired_task_chunks(task, sidecars);
-        desired.sort();
-        let mut conn = self.lock()?;
-        // Served by chunks_by_address(source_kind, source_id, field, chunk_idx).
-        let mut stored = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT field, chunk_idx, content FROM chunks \
-                     WHERE source_kind = ?1 AND source_id = ?2 \
-                     ORDER BY field, chunk_idx",
-                )
-                .map_err(err)?;
-            let rows = stmt
-                .query_map(params![SOURCE_KIND_TASK, task.id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .map_err(err)?;
-            let mut stored = Vec::new();
-            for row in rows {
-                stored.push(row.map_err(err)?);
-            }
-            stored
-        };
-        stored.sort();
-        // Any difference — including no stored chunks, so a task left
-        // unindexed by an earlier failure is still repaired by its next
-        // write — takes today's delete-and-insert path below. Unchanged
-        // chunks still record this call's coverage: chunk equality does not
-        // imply coverage equality (empty sidecars add no chunks), so a
-        // task-only write must drop sidecar coverage and a sidecar write
-        // must claim it without any chunk change.
-        if !stored.is_empty() && stored == desired {
-            record_coverage(&conn, &task.id, coverage_version(sidecar_coverage))?;
-            return Ok(stored.len());
-        }
-        let tx = conn.transaction().map_err(err)?;
-        tx.execute(
-            "DELETE FROM chunks WHERE source_kind = ?1 AND source_id = ?2",
-            params![SOURCE_KIND_TASK, task.id],
-        )
-        .map_err(err)?;
-        let count = insert_task(&tx, task, sidecars)?;
-        record_coverage(&tx, &task.id, coverage_version(sidecar_coverage))?;
-        tx.commit().map_err(err)?;
-        Ok(count)
-    }
-
     /// Replace the entire task corpus atomically, including stale sources.
     /// Each task's sidecar text is read where the caller could read it:
     /// `Some` records sidecar coverage for that task, `None` rebuilds it from
@@ -198,36 +132,6 @@ impl LexicalStore {
             })
             .collect::<Vec<_>>();
         self.reindex_task_records(&records)
-    }
-
-    fn reindex_task_records(
-        &self,
-        records: &[(&Task, TaskSidecarSearchText, bool)],
-    ) -> Result<SearchIndexStats, OrbitError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction().map_err(err)?;
-        tx.execute(
-            "DELETE FROM chunks WHERE source_kind = ?1",
-            [SOURCE_KIND_TASK],
-        )
-        .map_err(err)?;
-        if migration::table_exists(&tx, "source_index_coverage")? {
-            tx.execute(
-                "DELETE FROM source_index_coverage WHERE source_kind = ?1",
-                [SOURCE_KIND_TASK],
-            )
-            .map_err(err)?;
-        }
-        let mut chunks = 0;
-        for (task, sidecars, sidecar_coverage) in records {
-            chunks += insert_task(&tx, task, sidecars)?;
-            record_coverage(&tx, &task.id, coverage_version(*sidecar_coverage))?;
-        }
-        tx.commit().map_err(err)?;
-        Ok(SearchIndexStats {
-            chunks,
-            tasks: records.len(),
-        })
     }
 
     /// The task ids whose chunks carry sidecar coverage (comment bodies
@@ -347,6 +251,102 @@ impl LexicalStore {
             )
             .map_err(err)
     }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>, OrbitError> {
+        self.conn
+            .lock()
+            .map_err(|error| OrbitError::Store(format!("mutex poisoned: {error}")))
+    }
+
+    fn index_task_with_sidecars(
+        &self,
+        task: &Task,
+        sidecars: &TaskSidecarSearchText,
+        sidecar_coverage: bool,
+    ) -> Result<usize, OrbitError> {
+        // Chunk first so a write that leaves indexed text unchanged (status,
+        // comment or history-only updates) skips the write transaction
+        // entirely instead of churning identical FTS postings.
+        let mut desired = desired_task_chunks(task, sidecars);
+        desired.sort();
+        let mut conn = self.lock()?;
+        // Served by chunks_by_address(source_kind, source_id, field, chunk_idx).
+        let mut stored = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT field, chunk_idx, content FROM chunks \
+                     WHERE source_kind = ?1 AND source_id = ?2 \
+                     ORDER BY field, chunk_idx",
+                )
+                .map_err(err)?;
+            let rows = stmt
+                .query_map(params![SOURCE_KIND_TASK, task.id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(err)?;
+            let mut stored = Vec::new();
+            for row in rows {
+                stored.push(row.map_err(err)?);
+            }
+            stored
+        };
+        stored.sort();
+        // Any difference — including no stored chunks, so a task left
+        // unindexed by an earlier failure is still repaired by its next
+        // write — takes today's delete-and-insert path below. Unchanged
+        // chunks still record this call's coverage: chunk equality does not
+        // imply coverage equality (empty sidecars add no chunks), so a
+        // task-only write must drop sidecar coverage and a sidecar write
+        // must claim it without any chunk change.
+        if !stored.is_empty() && stored == desired {
+            record_coverage(&conn, &task.id, coverage_version(sidecar_coverage))?;
+            return Ok(stored.len());
+        }
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute(
+            "DELETE FROM chunks WHERE source_kind = ?1 AND source_id = ?2",
+            params![SOURCE_KIND_TASK, task.id],
+        )
+        .map_err(err)?;
+        let count = insert_task(&tx, task, sidecars)?;
+        record_coverage(&tx, &task.id, coverage_version(sidecar_coverage))?;
+        tx.commit().map_err(err)?;
+        Ok(count)
+    }
+
+    fn reindex_task_records(
+        &self,
+        records: &[(&Task, TaskSidecarSearchText, bool)],
+    ) -> Result<SearchIndexStats, OrbitError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(err)?;
+        tx.execute(
+            "DELETE FROM chunks WHERE source_kind = ?1",
+            [SOURCE_KIND_TASK],
+        )
+        .map_err(err)?;
+        if migration::table_exists(&tx, "source_index_coverage")? {
+            tx.execute(
+                "DELETE FROM source_index_coverage WHERE source_kind = ?1",
+                [SOURCE_KIND_TASK],
+            )
+            .map_err(err)?;
+        }
+        let mut chunks = 0;
+        for (task, sidecars, sidecar_coverage) in records {
+            chunks += insert_task(&tx, task, sidecars)?;
+            record_coverage(&tx, &task.id, coverage_version(*sidecar_coverage))?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(SearchIndexStats {
+            chunks,
+            tasks: records.len(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -410,7 +410,11 @@ fn insert_task(
     sidecars: &TaskSidecarSearchText,
 ) -> Result<usize, OrbitError> {
     let mut count = 0;
-    let mut stmt = conn.prepare_cached("INSERT INTO chunks(source_kind, source_id, field, chunk_idx, content) VALUES (?1, ?2, ?3, ?4, ?5)").map_err(err)?;
+    let mut stmt = conn
+        .prepare_cached(
+            "INSERT INTO chunks(source_kind, source_id, field, chunk_idx, content) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .map_err(err)?;
     for (field, idx, chunk) in desired_task_chunks(task, sidecars) {
         stmt.execute(params![SOURCE_KIND_TASK, task.id, field, idx, chunk])
             .map_err(err)?;
