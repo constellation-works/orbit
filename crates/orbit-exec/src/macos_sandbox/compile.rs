@@ -143,6 +143,7 @@ pub fn compile_macos_scoped_sandbox_profile(
         rules,
         provider,
         scope,
+        &HOST_SCRATCH_WRITE_ROOTS,
         SandboxCompileEnv {
             app: env.protected_github_app(),
             home: env.home(),
@@ -210,10 +211,26 @@ fn macos_plugin_implicit_write_dirs(env: &orbit_common::Env, grants_write: bool)
     paths
 }
 
+/// Render a profile with only the supplied scratch root and no host-specific state.
+#[cfg(feature = "test-support")]
+pub fn render_macos_profile_with_scratch_root(
+    rules: &ResolvedFsProfile,
+    scratch_root: &str,
+) -> Result<String, OrbitError> {
+    compile_macos_sandbox_profile_with_env(
+        rules,
+        "codex",
+        None,
+        &[scratch_root],
+        SandboxCompileEnv::default(),
+    )
+}
+
 fn compile_macos_sandbox_profile_with_env(
     rules: &ResolvedFsProfile,
     provider: &str,
     scope: Option<&WorkspaceWriteScope>,
+    scratch_roots: &[&str],
     env: SandboxCompileEnv<'_>,
 ) -> Result<String, OrbitError> {
     let SandboxCompileEnv {
@@ -267,7 +284,7 @@ fn compile_macos_sandbox_profile_with_env(
     );
     out.push_str("(allow file-ioctl (regex #\"^/dev/ttys[0-9]+\"))\n");
 
-    for scratch in HOST_SCRATCH_WRITE_ROOTS {
+    for scratch in scratch_roots {
         out.push_str(&format!("(allow file-write* (subpath \"{scratch}\"))\n"));
     }
     out.push_str("(allow file-write* (subpath \"/dev\"))\n");
@@ -355,7 +372,7 @@ fn compile_macos_sandbox_profile_with_env(
             super::sbpl_filter::sbpl_filter_for_allow_rule(rule, scope)?
         ));
     }
-    emit_denied_ancestor_pins(rules, &mut out)?;
+    emit_denied_ancestor_pins(rules, scratch_roots, &mut out)?;
 
     // Clause order below is the security contract, not a formatting choice.
     // SBPL is last-match-wins, so the default credential denies come first, the
@@ -555,14 +572,19 @@ fn collect_existing_ancestor_pins<'a>(
 /// beside its read deny holds it instead (see `emit_read_deny`).
 fn emit_denied_ancestor_pins(
     rules: &ResolvedFsProfile,
+    scratch_roots: &[&str],
     out: &mut String,
 ) -> Result<(), OrbitError> {
     let writable = writable_rule_anchors(rules)?;
+    let scratch_roots: Vec<PathBuf> = scratch_roots
+        .iter()
+        .map(|root| crate::path_identity::physical_with_missing_tail(Path::new(root)))
+        .collect();
     let is_writable = |entry: &Path| {
         covers_entry(&writable, entry)
-            || HOST_SCRATCH_WRITE_ROOTS
+            || scratch_roots
                 .iter()
-                .any(|scratch| entry.starts_with(scratch) && entry != Path::new(scratch))
+                .any(|scratch| entry.starts_with(scratch) && entry != scratch)
     };
     let denies = rules
         .modify
@@ -805,11 +827,32 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
         MacosNetworkAccess::Any => {}
         MacosNetworkAccess::None => profile.push_str("(deny network*)\n"),
         MacosNetworkAccess::Loopback => {
-            let socket_denies: Vec<String> = profile
-                .lines()
-                .filter(|line| line.starts_with("(deny network-outbound "))
-                .map(str::to_owned)
-                .collect();
+            // A quoted path may contain newlines; find the closing quote rather
+            // than treating each line as a complete Seatbelt clause.
+            let mut socket_denies = Vec::new();
+            let marker = "(deny network-outbound (remote unix-socket (subpath \"";
+            let text = profile.as_str();
+            let mut quoted = false;
+            let mut escaped = false;
+            let mut start = None;
+            for (index, c) in text.char_indices() {
+                if !quoted && text[index..].starts_with(marker) {
+                    start = Some(index);
+                }
+                if escaped {
+                    escaped = false;
+                } else if quoted && c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    quoted = !quoted;
+                    if !quoted && let Some(begin) = start.take() {
+                        let end = index + 1;
+                        if text[end..].starts_with(")))") {
+                            socket_denies.push(text[begin..end + 3].to_owned());
+                        }
+                    }
+                }
+            }
             profile.push_str("(deny network*)\n");
             profile.push_str("(allow network* (local ip \"localhost:*\"))\n");
             profile.push_str("(allow network* (remote ip \"localhost:*\"))\n");
