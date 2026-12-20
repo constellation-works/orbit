@@ -8,6 +8,8 @@ use super::execution::{
     desktop_foreign_execution, observe_handoff_pull_request, read_pull_request_status,
 };
 use super::validation::{bounded_text, criteria, invalid};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::Run;
@@ -224,7 +226,7 @@ fn desktop_pull_request_source(
         }));
     }
     if foreign.is_none() && refs.len() > 1 {
-        let proof = crate::app::port::TaskJob(rt).native_publication_identity(task)?;
+        let proof = TaskJob(rt).native_publication_identity(task)?;
         let number = proof
             .number
             .parse::<u64>()
@@ -301,7 +303,7 @@ fn moved_publication_refusal(
     head: &str,
     status: &orbit_engine::PullRequestStatus,
 ) -> Option<String> {
-    let proof = crate::app::port::TaskJob(rt)
+    let proof = TaskJob(rt)
         .stopped_publication_identity(task)
         .ok()
         .flatten()?;
@@ -376,11 +378,7 @@ fn handoff_completion_refusal(
     if pull_request.head == accepted.handoff.candidate.candidate.commit {
         return Ok(None);
     }
-    crate::app::port::TaskReview(rt).merged_head_reconciliation_refusal(
-        task,
-        accepted,
-        pull_request,
-    )
+    TaskReview(rt).merged_head_reconciliation_refusal(task, accepted, pull_request)
 }
 
 /// References corroborate authenticated delivery identity; their order has no

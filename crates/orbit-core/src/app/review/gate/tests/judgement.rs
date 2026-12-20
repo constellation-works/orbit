@@ -2,6 +2,7 @@
 
 use super::support::gated_fixture;
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 
 /// Safety seam: settlement currently emits no history stubs, so its public
 /// boundary cannot provoke a history-producing system edit. Guard the
@@ -23,7 +24,7 @@ fn system_writes_cannot_borrow_the_operator_for_history() {
     task::update_task_as_system(
         runtime,
         &gated.task_id,
-        crate::app::task::TaskUpdateParams {
+        TaskUpdateParams {
             title: Some("System-updated fixture".to_string()),
             ..Default::default()
         },

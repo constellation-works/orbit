@@ -19,6 +19,8 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_definition_snapshot;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
 use crate::runtime::Host;
@@ -162,9 +164,8 @@ impl RuntimeAttention<'_> {
             return Ok(false);
         }
         Ok(
-            crate::app::run::read_run_definition_snapshot(self.runtime.base(), &run.run_id)?
-                .is_some()
-                || crate::app::run::load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok(),
+            read_run_definition_snapshot(self.runtime.base(), &run.run_id)?.is_some()
+                || load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok(),
         )
     }
 

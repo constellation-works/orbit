@@ -9,10 +9,12 @@ use orbit_types::task::{
 };
 
 use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::decision::act::mark_abandoned_act_rows;
 use crate::runtime::Stored;
 
 pub(crate) fn is_plugin_decision_holder(task: &Task, plugin: &str) -> bool {
-    task.created_by.as_deref() == Some(crate::app::task::SYSTEM_ACTOR_LABEL)
+    task.created_by.as_deref() == Some(SYSTEM_ACTOR_LABEL)
         && task.title == format!("Decisions raised by plugin {plugin}")
         && task.tags.contains(&format!("plugin-request:{plugin}"))
 }
@@ -73,7 +75,7 @@ pub(in crate::app::task::decision) fn refresh_plugin_decision_states(
         }
     }
     let jobs = rt.stores().jobs();
-    crate::app::task::decision::act::mark_abandoned_act_rows(requests, current, &|run_id| {
+    mark_abandoned_act_rows(requests, current, &|run_id| {
         // An unreadable run is not proof of loss.
         jobs.get_job_run_state(run_id)
             .is_ok_and(|state| state.is_none_or(|state| state.is_terminal()))

@@ -56,6 +56,8 @@ use std::collections::BTreeSet;
 
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
+use crate::app::port::TaskExperiment;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::{CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{CrewPools, TaskCrewPoolPort, TaskExperimentPort};
@@ -277,7 +279,7 @@ pub(crate) fn provider_limit_waits(
         runtime: rt,
         census,
         gate: provider_limit_gate(rt.host(), now),
-        pools: crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?,
+        pools: TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?,
         os_limits: rt.host().executor_host_os_limits()?,
         tag_label_requirements: rt.base().tag_label_requirements().clone(),
         machine_id,
@@ -335,10 +337,10 @@ fn legacy_provider_limit_reassignment_at(comments: &[TaskComment]) -> Option<Dat
 /// legacy pin — rather than a purpose pool's, a complexity pool's, or the
 /// default's.
 pub(crate) fn explicit_task_crew(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
-    if crate::app::port::TaskExperiment(rt).task_has_experiment_crew_pool(&task.id)? {
+    if TaskExperiment(rt).task_has_experiment_crew_pool(&task.id)? {
         return Ok(false);
     }
-    let source = crate::app::port::TaskJob(rt).recorded_crew_source(task)?;
+    let source = TaskJob(rt).recorded_crew_source(task)?;
     if source.as_ref().is_some_and(|source| source.is_automatic()) {
         return Ok(false);
     }
@@ -482,8 +484,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
     if matches!(
         CrewSource::parse(source),
         CrewSource::Purpose(_) | CrewSource::Type { .. }
-    ) && let Some((pool, pool_source)) =
-        crate::app::port::TaskJob(rt).assigned_pool_candidates(task)?
+    ) && let Some((pool, pool_source)) = TaskJob(rt).assigned_pool_candidates(task)?
     {
         let permitted = pool
             .into_iter()
@@ -518,7 +519,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
         && !provider_limit_reassignment_overridden(rt.stored(), task)?;
     if (gate.explicit_crews == ProviderLimitExplicitCrews::Pool || !explicit || auto_reassign)
         && let Some((pool, pool_source)) =
-            crate::app::port::TaskJob(rt).complexity_pool_members(task.complexity, pools)?
+            TaskJob(rt).complexity_pool_members(task.complexity, pools)?
     {
         let permitted = pool.into_iter().filter(drawable).collect::<Vec<_>>();
         skipped.extend(

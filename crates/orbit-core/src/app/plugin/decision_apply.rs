@@ -7,6 +7,10 @@ use orbit_types::task::DecisionApplyProvenance;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 
+use crate::adapter::command::ToolEntryPoint;
+use crate::adapter::command::execute_in_process_tool_dispatch;
+use crate::adapter::command::with_decision_apply_attribution;
+use crate::adapter::tool_execution::run_tool_with_context;
 use crate::app::task::TaskPluginApplyPort;
 use crate::runtime::Run;
 
@@ -56,21 +60,14 @@ impl TaskPluginApplyPort for TaskPort<'_> {
             decision_apply: Some(decision.clone()),
             ..Default::default()
         };
-        crate::adapter::command::with_decision_apply_attribution(decision, || {
-            crate::adapter::command::execute_in_process_tool_dispatch(
+        with_decision_apply_attribution(decision, || {
+            execute_in_process_tool_dispatch(
                 runtime.host(),
                 tool,
                 input,
-                crate::adapter::command::ToolEntryPoint::Cli,
+                ToolEntryPoint::Cli,
                 session_context,
-                |input| {
-                    crate::adapter::tool_execution::run_tool_with_context(
-                        runtime,
-                        tool,
-                        input,
-                        tool_context,
-                    )
-                },
+                |input| run_tool_with_context(runtime, tool, input, tool_context),
             )
             .map(|outcome| outcome.value)
         })

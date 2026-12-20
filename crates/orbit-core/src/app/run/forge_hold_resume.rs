@@ -24,6 +24,9 @@ use orbit_types::workflow::{
     FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
 };
 
+use crate::app::run::is_claimed_execution;
+use crate::app::run::read_run_state;
+use crate::app::run::submit_resume_run;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
@@ -64,7 +67,7 @@ pub(crate) fn auto_resume_forge_held_runs(
             ..JobRunQuery::default()
         })?;
     for run in held {
-        let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
+        let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
             continue;
         };
         if state.pull_drain.forge_hold_expired_at.is_some() {
@@ -89,7 +92,7 @@ pub(crate) fn auto_resume_forge_held_runs(
         // released the claim naming its head [ORB-14634]; the next
         // claim continues that candidate. An unreadable claim defers only
         // this run, so the other held runs of this pass still resume.
-        match crate::app::run::is_claimed_execution(rt.stored(), &run.run_id) {
+        match is_claimed_execution(rt.stored(), &run.run_id) {
             Ok(false) => {}
             Ok(true) => continue,
             Err(error) => {
@@ -116,7 +119,7 @@ pub(crate) fn auto_resume_forge_held_runs(
             }
             continue;
         }
-        match crate::app::run::submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
+        match submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
             Ok(invoke) => {
                 tracing::info!(
                     target: "orbit.core.sweep",

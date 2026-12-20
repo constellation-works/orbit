@@ -13,6 +13,8 @@ use super::intervention::{self, Interventions};
 use super::report::MetricsReportKind;
 use super::{report, window};
 use crate::app::resident::due;
+use crate::app::resident::read::resident_view;
+use crate::app::run::activity_invocation_evidence;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -297,8 +299,7 @@ fn measure_task(
             warning_actions += 1;
             warning_keys.insert(action.subject.clone());
         }
-        let evidence =
-            crate::app::run::activity_invocation_evidence(rt.stored(), &checkpoint.run_id)?;
+        let evidence = activity_invocation_evidence(rt.stored(), &checkpoint.run_id)?;
         let invocations: Vec<_> = evidence
             .iter()
             .filter(|row| matches!(row.activity_id.as_str(), "cycle" | "cycle_fallback"))
@@ -370,7 +371,7 @@ fn metrics_watched_tasks(
 ) -> Result<BTreeSet<String>, OrbitError> {
     // Watched tasks: the mandate's watch plus checkpoint action subjects.
     let mut watched: BTreeSet<String> = [task_id.to_string()].into_iter().collect();
-    if let Ok(view) = crate::app::resident::read::resident_view(rt, task.clone(), history)
+    if let Ok(view) = resident_view(rt, task.clone(), history)
         && let Ok(mandate) = &view.mandate
     {
         watched.extend(mandate.watch.tasks.iter().cloned());

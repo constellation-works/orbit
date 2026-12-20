@@ -18,7 +18,17 @@ use super::artifacts::admit_task_artifact;
 use super::entry::{
     LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
 };
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
+use crate::app::port::TaskResident;
+use crate::app::port::TaskReview;
 use crate::app::task;
+use crate::app::task::is_automation_actor;
+use crate::app::task::pilot::pilot_context_files_edit_history;
+use crate::app::task::pilot::pilot_hold_resolution;
+use crate::app::task::pilot::pilot_requirement_edit_history;
+use crate::app::task::pilot::pilot_skip_history;
+use crate::app::task::readiness_waiver_history;
 use crate::app::task::transition::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
     ensure_post_deploy_criteria_met, ensure_status_change_allowed,
@@ -30,6 +40,7 @@ use crate::app::task::{
     assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
 use crate::runtime::Run;
+use crate::runtime::context::trusted_write_identity;
 
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
@@ -109,7 +120,7 @@ pub(super) fn update_task_applied(
     let locked = if needs_seat_admission {
         let mut write = Some(write);
         let mut output = None;
-        crate::app::port::TaskResident(rt).with_seat_admission(&mut || {
+        TaskResident(rt).with_seat_admission(&mut || {
             if let Some(write) = write.take() {
                 output = Some(write()?);
             }
@@ -246,15 +257,13 @@ pub(super) fn update_task_locked(
         guard_work_start,
     } = context;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
-        Some(_) => {
-            crate::runtime::context::trusted_write_identity(agent.as_deref(), model.as_deref())
-        }
+        Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
         None => rt
             .base()
             .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
     let task = task::get_task(rt.stored(), id)?;
-    crate::app::port::TaskResident(rt).admit_locked_resident_comment(
+    TaskResident(rt).admit_locked_resident_comment(
         &task,
         params.comment.as_deref(),
         operator_decision_authority
@@ -262,7 +271,7 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture()),
     )?;
-    ensure_seat_admitted(&crate::app::port::TaskResident(rt), id, &task, &params)?;
+    ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
     let comment_only = params.is_comment_only();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(
@@ -498,7 +507,7 @@ pub(super) fn update_task_locked(
     let operator_write = operator_decision_authority
         && canonical_agent.is_none()
         && canonical_model.is_none()
-        && !crate::app::task::is_automation_actor(&classification_label);
+        && !is_automation_actor(&classification_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.
@@ -542,34 +551,24 @@ pub(super) fn update_task_locked(
             .with_note(Some(note)),
         );
     }
-    if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
-        rt.stored(),
-        &task,
-        &params,
-        &effective_label,
-    )? {
+    if let Some(edit) =
+        pilot_requirement_edit_history(rt.stored(), &task, &params, &effective_label)?
+    {
         append_history.push(edit);
     }
-    if let Some(edit) = crate::app::task::pilot::pilot_context_files_edit_history(
-        rt.stored(),
-        &task,
-        &params,
-        &effective_label,
-    )? {
+    if let Some(edit) =
+        pilot_context_files_edit_history(rt.stored(), &task, &params, &effective_label)?
+    {
         append_history.push(edit);
     }
     // Field validation admitted only an operator's skip [ORB-21238].
-    if let Some(skip) =
-        crate::app::task::pilot::pilot_skip_history(rt, &task, &params, &effective_label)?
-    {
+    if let Some(skip) = pilot_skip_history(rt, &task, &params, &effective_label)? {
         append_history.push(skip);
     }
     // Field validation admitted only an operator's waiver [ORB-25084].
-    if let Some(waiver) =
-        crate::app::task::readiness_waiver_history(&task, &params, &effective_label, || {
-            crate::app::port::TaskAutomation(rt).task_pilot_state()
-        })
-    {
+    if let Some(waiver) = readiness_waiver_history(&task, &params, &effective_label, || {
+        TaskAutomation(rt).task_pilot_state()
+    }) {
         append_history.push(waiver);
     }
     if let Some(preserved) = backlog_preservation {
@@ -601,12 +600,8 @@ pub(super) fn update_task_locked(
         append_history.push(preserved);
     }
     if operator_write
-        && let Some(resolution) = crate::app::task::pilot::pilot_hold_resolution(
-            rt.host(),
-            &task,
-            &params,
-            &effective_label,
-        )?
+        && let Some(resolution) =
+            pilot_hold_resolution(rt.host(), &task, &params, &effective_label)?
     {
         append_history.push(resolution);
     }
@@ -756,7 +751,7 @@ pub(super) fn update_task_locked(
     if evidence_attached {
         // Evidence resume can change the task after the write. The
         // in-memory row would hide that, so the response reads again.
-        crate::app::port::TaskReview(rt).resume_review_evidence(id)?;
+        TaskReview(rt).resume_review_evidence(id)?;
         updated = task::get_task(rt.stored(), id)?;
         row = None;
     }
@@ -776,7 +771,7 @@ pub(super) fn update_task_locked(
 /// contribute nothing. A run that is terminal, carries no source-repair
 /// admission for this task, or was never linked by the system is not one.
 fn live_source_repair_owned_by(rt: &Run, task: &Task, owner: &str) -> Result<bool, OrbitError> {
-    let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(owner)? else {
+    let Some(run) = TaskJob(rt).stored_job_run(owner)? else {
         return Ok(false);
     };
     if run.state.is_terminal() {

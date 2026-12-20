@@ -14,7 +14,15 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::for_each_workspace_consumer_state;
+use crate::app::automation::minted_review_crew;
 use crate::app::automation::source::Source;
+use crate::app::automation::source::is_batch_mismatch;
+use crate::app::port::AutomationAutoTask;
+use crate::app::run::RunOwnerLiveness;
+use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_observed;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -31,12 +39,12 @@ pub(crate) fn mint(
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<String, OrbitError> {
-    let mut params = crate::app::port::AutomationAutoTask(runtime.host())
-        .auto_task_template_task_params(definition)?;
+    let mut params =
+        AutomationAutoTask(runtime.host()).auto_task_template_task_params(definition)?;
     // [ORB-13896] After-landing review is reviewed by `workflow.purpose_crews.review`,
     // one crew drawn per batch when it is a pool [ORB-15195], from the members
     // whose executor can run under the task's `os:` tags.
-    if let Some(crew) = crate::app::automation::minted_review_crew(runtime, definition, attempt)? {
+    if let Some(crew) = minted_review_crew(runtime, definition, attempt)? {
         params.crew = Some(crew);
         params.crew_source = Some(CrewSource::Other(orbit_config::REVIEW_CREW_KEY.to_string()));
     }
@@ -206,7 +214,7 @@ fn blocked_run_stopped(runtime: &Stored, task: &Task) -> Result<bool, Automation
     if !runtime.task_run_is_local(task) {
         return Ok(true);
     }
-    match crate::app::run::show_job_run_observed(runtime, run_id) {
+    match show_job_run_observed(runtime, run_id) {
         Ok(run) => Ok(run.state == JobRunState::Failed),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
@@ -253,7 +261,7 @@ pub(crate) fn accepted_action_coverage(
     };
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.stored().sqlite_store()?;
-    let result = crate::app::automation::for_each_workspace_consumer_state(
+    let result = for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store
@@ -343,9 +351,8 @@ pub(crate) fn job_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let run = crate::app::run::show_job_run(runtime, id)?;
-    let stopped = run.state.is_terminal()
-        && crate::app::run::run_owner_liveness(&run) == crate::app::run::RunOwnerLiveness::Stopped;
+    let run = show_job_run(runtime, id)?;
+    let stopped = run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped;
 
     // Only a canonical persisted step result can attest job-only examination.
     let input = run.input.as_ref();
@@ -405,7 +412,7 @@ pub(crate) fn job_outcome(
 fn source_verified(source: &Source<'_>, batch: &CoverageBatch) -> Result<bool, AutomationError> {
     match source.verify_batch(batch) {
         Ok(()) => Ok(true),
-        Err(error) if crate::app::automation::source::is_batch_mismatch(&error) => Ok(false),
+        Err(error) if is_batch_mismatch(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -464,7 +471,7 @@ fn evidence_owner(
     if !runtime.stored().task_run_is_local(task) {
         return Ok(None);
     }
-    let run = crate::app::run::show_job_run(runtime, &submission.run_id)?;
+    let run = show_job_run(runtime, &submission.run_id)?;
     // Exact, untrimmed membership. A padded stored id must not match the
     // canonical task: that would flip `assigned` and the `run:<id>` owner.
     // The singular key still counts; the array half is the shared raw reader.
@@ -523,7 +530,7 @@ pub(crate) fn has_open_delivery_batch_attempt(
     };
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let found = crate::app::automation::for_each_workspace_consumer_state(
+    let found = for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store
@@ -561,7 +568,7 @@ pub(crate) fn superseded_delivery_attempt(
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
     let tasks = runtime.stores().tasks();
-    let result = crate::app::automation::for_each_workspace_consumer_state(
+    let result = for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store
@@ -647,7 +654,7 @@ pub(crate) fn is_task_own_orbit_run(
     if task.job_run_id.as_deref() != Some(run_id) || !runtime.stored().task_run_is_local(task) {
         return Ok(false);
     }
-    let run = match crate::app::run::show_job_run(runtime, run_id) {
+    let run = match show_job_run(runtime, run_id) {
         Ok(run) => run,
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,

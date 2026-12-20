@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::app::task::pilot::INSPECTION_PROOF_KEY;
 use crate::app::task::pilot::{bounded_usize, string_array};
 use crate::runtime::Run;
 
@@ -302,7 +303,7 @@ where
         "workspace_path": spec.workspace_path,
         "owner_machine": runtime.stored().automation_execution_location(),
         // Results of this run must carry the observed-revision proof.
-        crate::app::task::pilot::INSPECTION_PROOF_KEY: true,
+        INSPECTION_PROOF_KEY: true,
         "source": spec.source,
         "task_count": task_ids.len(),
         "task_ids": task_ids,

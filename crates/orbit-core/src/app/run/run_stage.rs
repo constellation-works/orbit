@@ -9,8 +9,10 @@ use orbit_types::workflow::{JobRun, JobStage, JobV2};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use crate::app::port::JobDrain;
 use crate::app::run::ClaimedLeafStage;
 use crate::app::run::JobDrainPort;
+use crate::app::run::resolve_run_definition;
 use crate::app::run::run_display_steps;
 use crate::app::task::TaskRow;
 use crate::app::task::job_run_is_locally_navigable;
@@ -39,7 +41,7 @@ pub fn job_run_stage(rt: &Run, row: &TaskRow) -> Result<Option<Value>, OrbitErro
         // The run lives on another host (or is unreadable here): the
         // claim's leaf stage is the only durable local fact, and only
         // where this host holds the pull admission.
-        return Ok(crate::app::port::JobDrain(rt)
+        return Ok(JobDrain(rt)
             .held_claimed_leaf_stage(&task.id)?
             .map(|(stage, _, leaf_state)| claimed_stage_value(stage, &leaf_state)));
     };
@@ -70,9 +72,7 @@ fn local_run_stage(rt: &Host, run: &JobRun) -> Option<Value> {
     // Prefer the definition the run recorded; catalog-backed runs
     // resolve to the currently loaded job of the same name. A
     // definition that no longer loads degrades to the raw step.
-    let definition: Option<JobV2> = crate::app::run::resolve_run_definition(rt, run)
-        .ok()
-        .map(|(_, spec)| spec);
+    let definition: Option<JobV2> = resolve_run_definition(rt, run).ok().map(|(_, spec)| spec);
     let step_stages = definition
         .as_ref()
         .map(|job| job.step_stages())

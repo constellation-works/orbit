@@ -13,8 +13,12 @@ use super::authorization::{desktop_completion_allowed, desktop_status_allowed};
 use super::review::{desktop_observe_pr_head, desktop_validate_verdict};
 use super::snapshot::desktop_task_snapshot;
 use super::validation::{bounded_text, criteria, invalid};
+use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::app::task::current_task_write_provenance;
+use crate::app::task::pilot::pilot_requirement_edit_history;
+use crate::app::task::task_field_writer;
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
@@ -62,7 +66,7 @@ pub fn desktop_task_write(
         DesktopTaskOperation::Create { .. } => unreachable!(),
         DesktopTaskOperation::Edit { fields, .. } => sanitize(fields),
         DesktopTaskOperation::Comment { comment, .. } => {
-            resident_redaction_error = crate::app::port::TaskResident(rt)
+            resident_redaction_error = TaskResident(rt)
                 .refuse_resident_comment_needing_redaction(comment.as_str())
                 .err();
             *comment = redact_all(comment);
@@ -195,12 +199,8 @@ pub fn desktop_task_write(
                     // Desktop edits carry no operator-decision grant. An
                     // attributed agent identity is still refused if a later
                     // edit adds a light-delivery tag [ORB-16872].
-                    let writer = crate::app::task::task_field_writer(
-                        false,
-                        agent.as_deref(),
-                        model.as_deref(),
-                        &actor,
-                    );
+                    let writer =
+                        task_field_writer(false, agent.as_deref(), model.as_deref(), &actor);
                     let validated = task::validate_and_normalize_task_field_edits(
                         rt,
                         &id,
@@ -217,12 +217,9 @@ pub fn desktop_task_write(
                     )?;
                     crew_source = validated.crew_source;
                     let v = validated.params;
-                    if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
-                        rt.stored(),
-                        &task,
-                        &v,
-                        &actor,
-                    )? {
+                    if let Some(edit) =
+                        pilot_requirement_edit_history(rt.stored(), &task, &v, &actor)?
+                    {
                         append_history.push(edit);
                     }
                     fields = DesktopTaskFields {
@@ -238,7 +235,7 @@ pub fn desktop_task_write(
                     bounded_text(c, true)?;
                     // Desktop writes carry no operator-decision grant, so the
                     // resident human-writer exemption never applies here.
-                    crate::app::port::TaskResident(rt).admit_locked_resident_comment(
+                    TaskResident(rt).admit_locked_resident_comment(
                         &task,
                         Some(c.as_str()),
                         false,
@@ -298,7 +295,7 @@ pub fn desktop_task_write(
                     comment,
                     status,
                     append_history,
-                    write_provenance: crate::app::task::current_task_write_provenance(),
+                    write_provenance: current_task_write_provenance(),
                 },
             )?);
             Ok(())

@@ -12,8 +12,14 @@ use orbit_types::workflow::automation::members::{
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::automation::condition::evaluate_guard;
 use crate::app::automation::members::Host;
+use crate::app::automation::members::PilotHoldCache;
+use crate::app::automation::pin_attempt;
+use crate::app::automation::release_attempt_pin;
+use crate::app::run::submit_automation_pipeline_run;
 use crate::app::task;
+use crate::app::task::pilot::task_pilot_preparation_assessment;
 use crate::app::task::{PilotWarningCandidacy, triaged_at};
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
@@ -53,7 +59,7 @@ impl MemberHost for Host<'_> {
                 .guard_verdict
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    crate::app::automation::condition::evaluate_guard(
+                    evaluate_guard(
                         self.runtime,
                         when,
                         "trigger.when",
@@ -174,7 +180,7 @@ impl MemberHost for Host<'_> {
         }
 
         // Pin the source the attempt froze so the run can still reach it later.
-        crate::app::automation::pin_attempt(&self.source(), &self.owner()?, attempt)?;
+        pin_attempt(&self.source(), &self.owner()?, attempt)?;
 
         let origin = match self.trigger.kind {
             StateTriggerKind::PreparationEligible => "preparation",
@@ -204,7 +210,7 @@ impl MemberHost for Host<'_> {
             "promotion_authorized": false,
             "automation_origin": origin,
         });
-        crate::app::run::submit_automation_pipeline_run(
+        submit_automation_pipeline_run(
             self.runtime,
             self.trigger.job_name(),
             input,
@@ -233,14 +239,14 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime.host(), task_id)
-            .map_err(Into::into)
+        task_pilot_preparation_assessment(self.runtime.host(), task_id).map_err(Into::into)
     }
 
     fn release(&self, attempt: &MemberAttempt) {
-        if let Err(error) = self.owner().and_then(|owner| {
-            crate::app::automation::release_attempt_pin(&self.source(), &owner, attempt)
-        }) {
+        if let Err(error) = self
+            .owner()
+            .and_then(|owner| release_attempt_pin(&self.source(), &owner, attempt))
+        {
             tracing::warn!(
                 routine = self.routine,
                 attempt = attempt.id,
@@ -303,7 +309,7 @@ impl Host<'_> {
             return cached.withhold.clone();
         }
         let withhold = crew_pool::task_pilot_provider_withhold(self.runtime, now);
-        *self.pilot_hold.borrow_mut() = Some(crate::app::automation::members::PilotHoldCache {
+        *self.pilot_hold.borrow_mut() = Some(PilotHoldCache {
             now,
             withhold: withhold.clone(),
         });

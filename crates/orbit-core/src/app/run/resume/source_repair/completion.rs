@@ -13,7 +13,11 @@ use orbit_types::workflow::{
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::app;
+use crate::app::port::JobReview;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
@@ -94,7 +98,7 @@ pub(crate) fn published_completion_policy(
     if rt.base().role().is_worker() {
         return Ok(None);
     }
-    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
+    let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
     if run.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
@@ -115,7 +119,7 @@ pub(crate) fn published_completion_policy(
         "schema_version": 2, "run_id": run_id, "input": run.input,
         "tasks": task_ids, "meanings": meanings,
         "definition": source_repair_definition(rt.host(), &run)?,
-        "gates": crate::app::run::host_validation_gates(rt).gates,
+        "gates": app::run::host_validation_gates(rt).gates,
         "review": rt.base().operation_policy(),
         "crews": rt.base().settings().crews(),
         "validation_policy": format!("{:?}", rt.base().settings().validation_env()),
@@ -197,7 +201,7 @@ fn classify_completion(
 ) -> Result<CompletionObservationAdmission, OrbitError> {
     let observation = matches!(admission, CompletionAdmission::Observation);
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
-    let source = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
+    let source = get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
     let task = task::get_task(rt.stored(), task_id)?;
     owner_source_identity(rt.stored(), &source, &task)?;
@@ -235,7 +239,7 @@ fn classify_completion(
     let state = if let CompletionAdmission::QuotaHold(state) = admission {
         state
     } else {
-        loaded = crate::app::run::read_run_state(rt.stored(), run_id)?
+        loaded = read_run_state(rt.stored(), run_id)?
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };
@@ -446,7 +450,7 @@ fn classify_completion(
             ));
         }
     }
-    let admission = crate::app::port::JobReview(rt.stored()).captured_review_admission(run_id)?;
+    let admission = JobReview(rt.stored()).captured_review_admission(run_id)?;
     let timing = admission.as_ref().map(|a| a.timing);
     if stopped_quota
         && !matches!(
@@ -461,9 +465,9 @@ fn classify_completion(
             || rt.base().operation_policy().review_before_landing.value)
             .then(|| "review policy has no captured admission for the newly required gate".into())
     } else if observation {
-        crate::app::port::JobReview(rt.stored()).completion_review_mismatch(&source)
+        JobReview(rt.stored()).completion_review_mismatch(&source)
     } else {
-        crate::app::port::JobReview(rt.stored()).upgrade_resume_review_mismatch(&source)
+        JobReview(rt.stored()).upgrade_resume_review_mismatch(&source)
     };
     if !observation && policy_change.is_some() {
         return Err(refuse(if timing.is_none() {

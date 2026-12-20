@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
+use crate::app::automation::incidents::observe;
 use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task;
@@ -230,7 +231,7 @@ impl Host<'_> {
                     }
                 }
                 StateTriggerKind::ExecutionFailed => {
-                    match crate::app::automation::incidents::observe(self.runtime, &task) {
+                    match observe(self.runtime, &task) {
                         Ok((key, evidence)) => {
                             if candidates
                                 .iter()

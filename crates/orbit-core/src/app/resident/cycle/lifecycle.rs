@@ -6,6 +6,8 @@ use orbit_types::workflow::{RESIDENT_CYCLE_CHANGED_EVENT, ResidentCycleChange, R
 #[cfg(feature = "test-support")]
 use super::test_support;
 use crate::app::resident::ResidentMandateState;
+use crate::app::resident::comment::ensure_resident_comment_assignment;
+use crate::app::resident::read::resident_view;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -46,13 +48,11 @@ impl ResidentCycleMutation<'_> {
             .tasks()
             .with_task_write_lock(task_id, &mut || {
                 let task = task::get_task(rt.stored(), task_id)?;
-                crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
+                ensure_resident_comment_assignment(rt, &task)?;
                 let history = task::get_task_history(rt.stored(), task_id)?;
                 match &change {
                     ResidentCycleChange::Started(_) => {
-                        if crate::app::resident::read::resident_view(rt, task, &history)?
-                            .state()
-                            .0
+                        if resident_view(rt, task, &history)?.state().0
                             != ResidentMandateState::Active
                         {
                             return Err(OrbitError::PolicyDenied(

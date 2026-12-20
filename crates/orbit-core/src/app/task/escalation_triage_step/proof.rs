@@ -15,6 +15,7 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 
+use crate::app::port::TaskAutomation;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot::{
     inspection_proof_error, inspection_proof_required, is_commit_id, tree_of,
@@ -66,7 +67,7 @@ pub(crate) fn check_triage_inspection_proof(
                 })
         })
         .transpose()?;
-    let holding = crate::app::port::TaskAutomation(rt).escalation_triage_checkpoints(task_id)?;
+    let holding = TaskAutomation(rt).escalation_triage_checkpoints(task_id)?;
     let pins = holding
         .iter()
         .filter(|(_, prepared)| inspection_proof_required(prepared))

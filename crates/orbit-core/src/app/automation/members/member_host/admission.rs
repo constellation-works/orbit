@@ -4,9 +4,12 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind};
 
 use super::host::already_preparing;
+use crate::app::automation::incidents::observe;
 use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
+use crate::app::task::ActCouncils;
 use crate::app::task::pilot;
+use crate::app::task::pilot::task_pilot_preparation_assessment;
 
 impl Host<'_> {
     pub(super) fn admission_for(
@@ -65,12 +68,7 @@ impl Host<'_> {
                 // Pending members can be off the observation page when an
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
-                if crate::app::task::pilot::task_pilot_preparation_assessment(
-                    self.runtime.host(),
-                    id,
-                )?
-                .is_some()
-                {
+                if task_pilot_preparation_assessment(self.runtime.host(), id)?.is_some() {
                     return Ok(MemberAdmission::Retire("assessment_fresh".into()));
                 }
             }
@@ -149,10 +147,7 @@ impl Host<'_> {
                     }) {
                         return Ok(MemberAdmission::Retire("council_settled".into()));
                     }
-                    if crate::app::task::ActCouncils(self.runtime)
-                        .plan(&request)
-                        .is_err()
-                    {
+                    if ActCouncils(self.runtime).plan(&request).is_err() {
                         return Ok(MemberAdmission::Retire("operator_approval".into()));
                     }
                 }
@@ -162,7 +157,7 @@ impl Host<'_> {
 
         for id in &member.task_ids {
             let task = self.cached_task(id)?;
-            let current = match crate::app::automation::incidents::observe(self.runtime, &task) {
+            let current = match observe(self.runtime, &task) {
                 Ok((key, _)) => key,
                 Err(error) => {
                     return Ok(MemberAdmission::Retire(error.to_string()));

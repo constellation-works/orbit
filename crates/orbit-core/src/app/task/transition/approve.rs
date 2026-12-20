@@ -1,8 +1,10 @@
 use super::*;
+use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -286,8 +288,7 @@ pub(crate) fn run_deferred_approval_effects(rt: &Run, effects: DeferredApprovalE
             task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         TaskStatus::Rejected => {
-            crate::app::port::TaskNotice(rt.stored())
-                .close_resident_status_line_for_ended_mandate(task.id.as_str());
+            TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(task.id.as_str());
             task::close_task_prs_after_transition(rt.host(), previous, &task, note.as_deref());
         }
         _ => {}
@@ -411,7 +412,7 @@ pub(crate) fn ensure_resolves_are_workspace_local(
     rt: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
-    let Ok(frictions) = crate::runtime::stored::friction::store_for(rt) else {
+    let Ok(frictions) = store_for(rt) else {
         return Ok(());
     };
     let workspace_id = rt.base().workspace_id()?;

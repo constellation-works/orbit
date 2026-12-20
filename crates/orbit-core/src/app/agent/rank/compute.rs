@@ -12,6 +12,9 @@ use super::render::{crews_json, effort_split, not_scored, round, row_json};
 use super::sample::{DRAWS, Record};
 use super::season::{DEFINITION_VERSION, RankSeasons, Season, SeasonScale};
 use super::{board, sample};
+#[cfg(feature = "test-support")]
+use crate::app::agent::api::agent_scan;
+use crate::app::agent::role::crew_label_run_identities;
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, MODEL_UNKNOWN, WindowBounds, role};
 #[cfg(feature = "test-support")]
@@ -32,7 +35,7 @@ pub(super) struct Scales {
 pub fn rank(rt: &Run, query: &RankQuery) -> Result<Value, OrbitError> {
     let seasons = super::season::agent_rank_seasons(rt.base())?;
     Ok(agent_rank(
-        &crate::app::agent::api::agent_scan(rt)?,
+        &agent_scan(rt)?,
         query,
         &seasons,
         Duration::ZERO,
@@ -152,7 +155,7 @@ pub fn agent_rank(
     });
     payload["execution_split"] = execution_json(&execution_board);
     payload["not_scored"] = not_scored(facts, window);
-    let labelled = crate::app::agent::role::crew_label_run_identities(facts);
+    let labelled = crew_label_run_identities(facts);
     payload["rows"] = Value::Array(
         board
             .order

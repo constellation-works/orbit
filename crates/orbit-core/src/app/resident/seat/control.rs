@@ -15,6 +15,7 @@ use super::status::active_human_stop;
 use super::test_hook::take_injected_mandate_control_failure;
 use crate::app::resident::control::{ResidentChannelCaller, ResidentControlAction};
 use crate::app::resident::mandate::ResidentMandateState;
+use crate::runtime::context::ActorKind;
 
 impl ResidentSeats<'_> {
     /// Pause a seat (stops the keeper opening its next shift, and pauses any
@@ -214,7 +215,7 @@ impl ResidentSeats<'_> {
     ) -> SeatControlWriter<'a> {
         SeatControlWriter {
             by: writer,
-            human_actor: self.0.base().actor().kind == crate::runtime::context::ActorKind::Human
+            human_actor: self.0.base().actor().kind == ActorKind::Human
                 && !orbit_types::identity::is_automation_actor(writer),
             by_session,
         }

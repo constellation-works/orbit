@@ -8,6 +8,8 @@ use orbit_common::fs::generation::{
 use serde::Serialize;
 use std::path::PathBuf;
 
+use crate::runtime::run_input::managed_run_context_from_env;
+
 /// What to list and where.
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessRequest<'a> {
@@ -156,7 +158,7 @@ pub fn list(env: &Env, request: ProcessRequest<'_>) -> ProcessList {
             "this executable's digest could not be read, so images are not compared".to_string(),
         );
     }
-    if crate::runtime::run_input::managed_run_context_from_env(env) {
+    if managed_run_context_from_env(env) {
         reasons.push(
             "running inside an Orbit-managed activity: the pids shown are not host process ids"
                 .to_string(),

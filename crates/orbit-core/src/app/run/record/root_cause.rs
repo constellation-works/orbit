@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::projection::{job_run_task_ids, run_error_step};
+use crate::app::port::JobPullSettlement;
 use crate::app::run::JobPullSettlementPort;
+use crate::app::run::log_best_effort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
@@ -291,7 +293,7 @@ pub(crate) fn record_run_root_cause(rt: &Stored, run_id: &str, cause: &RunRootCa
             Ok(())
         })
         .map(|_| ());
-    crate::app::run::log_best_effort("record run root cause", run_id, result);
+    log_best_effort("record run root cause", run_id, result);
 }
 
 /// The failed descendants behind `run`, chosen and summarized by
@@ -368,7 +370,7 @@ fn read_failure_descendant(
     match read {
         RunFailureRead::Reconcile => {
             let run = super::query::show_job_run(rt, run_id)?;
-            crate::app::port::JobPullSettlement(rt).settle_orphaned_admissions();
+            JobPullSettlement(rt).settle_orphaned_admissions();
             Ok(run)
         }
         // Observed, not reconciled: naming a cause must not finalize a

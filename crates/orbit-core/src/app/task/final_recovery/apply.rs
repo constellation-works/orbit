@@ -13,6 +13,7 @@ use super::plan::{ARCHIVED_EVENT, Plan, REJECTED_EVENT};
 use super::planning::{plan, refusal};
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use super::revision::FinalRecoveryTaskRevision;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::{
     TaskPublicationPort, authoritative_recovery_outcome, ensure_completion_gates,
@@ -106,7 +107,7 @@ pub(crate) fn apply_classified_final_recovery(
             let interrupted_publication = interrupted
                 && (task::requeue::handoff_receipt(rt, &task)?.is_some()
                     || task::requeue::run_published_through_pipeline(rt, &task)?
-                    || crate::app::port::TaskJob(rt).unbound_publication(&task)?);
+                    || TaskJob(rt).unbound_publication(&task)?);
             let mut plan = match refusal(&task, &current, request) {
                 Some(reason) => Plan::refused(&task, request, &decision, reason),
                 None => plan(
@@ -129,8 +130,8 @@ pub(crate) fn apply_classified_final_recovery(
                 && plan.raise.is_some()
                 && plan.status == TaskStatus::Blocked
                 && task::requeue::run_published_through_pipeline(rt, &task)?
-                && let Some(action) = crate::app::port::TaskJob(rt)
-                    .unrequeueable_published_recovery_action(&task, &request.run_id)?
+                && let Some(action) =
+                    TaskJob(rt).unrequeueable_published_recovery_action(&task, &request.run_id)?
             {
                 plan.unrequeueable_publication(&task, action);
             }

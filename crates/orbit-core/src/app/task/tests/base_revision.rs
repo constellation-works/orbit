@@ -5,6 +5,7 @@ use orbit_types::workflow::PipelineState;
 use std::process::Command;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::adapter::tool_execution::run_tool;
 use crate::app::task;
 
 fn git(repo: &std::path::Path, args: &[&str]) {
@@ -149,7 +150,7 @@ auto_set_by: "operator"
             },
         )
         .unwrap();
-        let result = crate::adapter::tool_execution::run_tool(
+        let result = run_tool(
             &runtime,
             "orbit.decision.raise",
             serde_json::json!({

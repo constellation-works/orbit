@@ -7,6 +7,9 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use super::{Command, Operation};
+use crate::app::run::read_run_state;
+use crate::app::run::run_failure_cause;
+use crate::app::run::run_failure_context;
 use crate::app::run::{
     RunFailureCause, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
 };
@@ -36,7 +39,7 @@ fn failure_cause(rt: &Run, run: &JobRun) -> Option<RunFailureCause> {
             .any(|text| !text.trim().is_empty())
     });
     chain.or_else(|| {
-        crate::app::run::run_failure_cause(
+        run_failure_cause(
             rt.stored(),
             run,
             RunFailureContextProfile::DeepestObserved,
@@ -111,7 +114,7 @@ fn failure_root(
     run: &JobRun,
     state: Option<&PipelineState>,
 ) -> Option<RunFailureCause> {
-    crate::app::run::run_failure_context(
+    run_failure_context(
         runtime,
         run,
         state,
@@ -150,7 +153,7 @@ fn log_failure_warning(warning: &RunFailureContextWarning) {
 }
 
 fn read_state(runtime: &Stored, run_id: &str) -> Option<PipelineState> {
-    crate::app::run::read_run_state(runtime, run_id).unwrap_or_else(|error| {
+    read_run_state(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(
             run_id,
             %error,

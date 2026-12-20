@@ -4,6 +4,7 @@ use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::json;
 
 use super::{Subject, item};
+use crate::app::resident::ShortfallHolds;
 use crate::app::task::{self, MergeSettlementRefusal, MergeSettlementRefusalCode};
 
 const KIND: AttentionKind = AttentionKind::MergeSettlementRefused;
@@ -102,8 +103,7 @@ fn next_action(
                 ));
                 return next;
             }
-            let assessed =
-                crate::app::resident::ShortfallHolds(subject.runtime).assess(subject.task, history);
+            let assessed = ShortfallHolds(subject.runtime).assess(subject.task, history);
             let mut next = match assessed {
                 Some(Ok(status)) if status.is_eligible() => approve_without_also(
                     subject,

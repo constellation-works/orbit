@@ -14,8 +14,15 @@ use std::collections::BTreeMap;
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{PartitionResult, Record};
 use super::{ApplyContext, settled};
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::pilot;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::app::task::pilot::persist::{superseded_with_current, with_task_locks};
+use crate::app::task::pilot::pilot_receipts;
+use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::unresolved_pilot_run_id;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
 
 /// Record both proposed and backlog failures here: standalone scheduled runs
@@ -32,7 +39,7 @@ pub(super) fn record_failed_repilots(
     };
     let runtime = context.runtime;
     let record = || -> Result<(), OrbitError> {
-        let run = crate::app::port::TaskJob(runtime).stored_job_run(run_id)?;
+        let run = TaskJob(runtime).stored_job_run(run_id)?;
         let independent_failure = run.is_some_and(|run| {
             run.steps.iter().any(|step| {
                 ProviderFailureClass::of(step.error_code.as_deref(), step.error_message.as_deref())
@@ -99,26 +106,21 @@ pub(super) fn record_failed_repilots(
                             .skip(snapshot.history_len.unwrap_or(0))
                             .any(|entry| {
                                 entry.event == "task_pilot_applied"
-                                    || crate::app::task::pilot::unresolved_pilot_run_id(entry)
+                                    || unresolved_pilot_run_id(entry)
                                         .is_some_and(|recorded| recorded == run_id)
                             })
                         {
                             return Ok(());
                         }
-                        let comments = crate::app::task::pilot::get_task_pilot_comments(
-                            runtime.stored(),
-                            task_id,
-                        )?;
-                        let Some((_, receipt)) =
-                            crate::app::task::pilot::pilot_receipts(&comments).next()
-                        else {
+                        let comments = get_task_pilot_comments(runtime.stored(), task_id)?;
+                        let Some((_, receipt)) = pilot_receipts(&comments).next() else {
                             return Ok(());
                         };
                         let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
                             return Ok(());
                         };
-                        if crate::app::task::pilot::feasibility::feasibility_rules_current(&audit)
-                            && !crate::app::task::pilot::reuse::pilot_requirements_stale(
+                        if feasibility_rules_current(&audit)
+                            && !pilot_requirements_stale(
                                 &current,
                                 &audit,
                                 receipt.operation_id,
@@ -131,12 +133,10 @@ pub(super) fn record_failed_repilots(
                             task_id,
                             TaskRecordUpdateParams {
                                 actor: SYSTEM_ACTOR_LABEL.to_string(),
-                                append_history: vec![
-                                    crate::app::task::pilot::unresolved_pilot_entry(
-                                        run_id,
-                                        Utc::now(),
-                                    ),
-                                ],
+                                append_history: vec![pilot::unresolved_pilot_entry(
+                                    run_id,
+                                    Utc::now(),
+                                )],
                                 expected_status: Some(vec![
                                     TaskStatus::Proposed,
                                     TaskStatus::Backlog,

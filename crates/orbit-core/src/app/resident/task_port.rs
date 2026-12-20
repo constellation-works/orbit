@@ -15,6 +15,7 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::{Host, Stored};
+use crate::unit::sweep_filing::landed_task_commit;
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
@@ -72,7 +73,7 @@ impl TaskResidentPort for TaskPort<'_> {
     }
 
     fn landed_task_commit(&self, task_id: &str) -> Option<String> {
-        crate::unit::sweep_filing::landed_task_commit(self.0, task_id)
+        landed_task_commit(self.0, task_id)
     }
 
     fn apply_task_mandate_attachment(

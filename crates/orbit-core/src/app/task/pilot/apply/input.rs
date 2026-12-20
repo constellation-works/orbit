@@ -17,7 +17,17 @@ use std::path::Path;
 use super::admission::PilotModeSnapshot;
 use super::admission::PreparedTaskSnapshot;
 use crate::app::task::CiSweepFilingEvidence;
+use crate::app::task::pilot::AGENT_CORPUS_MAPPING;
+use crate::app::task::pilot::COMMENT_HYGIENE_BATCH;
+use crate::app::task::pilot::CONTEXT_CREATION_IDENTITY;
+use crate::app::task::pilot::REQUIRED_EXISTING_SELECTORS;
+use crate::app::task::pilot::VALIDATION_TOOL_WARNINGS;
+use crate::app::task::pilot::corpus_mapping::accepted_mapping;
 use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
+use crate::app::task::pilot::recheck::MODE_RECHECK;
+use crate::app::task::pilot::recheck::PILOT_MODE;
+use crate::app::task::pilot::recheck::PILOT_MODE_REASON;
+use crate::app::task::pilot::recheck::PRIOR_ASSESSMENT_ID;
 use crate::app::task::pilot::source::SourceSnapshot;
 
 /// One input field, read without failing the parse.
@@ -324,7 +334,7 @@ impl PreparedTask {
         };
         let validation_tool_warnings = self
             .validation_tool_warnings
-            .strings_or_empty(crate::app::task::pilot::VALIDATION_TOOL_WARNINGS, action)?;
+            .strings_or_empty(VALIDATION_TOOL_WARNINGS, action)?;
         let material_components = self.material_components(action)?;
         let history_len = match &self.history_len {
             Field::Absent => None,
@@ -337,34 +347,30 @@ impl PreparedTask {
             Field::Invalid(_) => {
                 return Err(refuse(format!(
                     "prepared task {} must be a string or null",
-                    crate::app::task::pilot::CONTEXT_CREATION_IDENTITY
+                    CONTEXT_CREATION_IDENTITY
                 )));
             }
         };
         let required_existing_selectors = self
             .required_existing_selectors
-            .strings_or_empty(crate::app::task::pilot::REQUIRED_EXISTING_SELECTORS, action)?;
+            .strings_or_empty(REQUIRED_EXISTING_SELECTORS, action)?;
         let comment_hygiene_batch = match &self.comment_hygiene_batch {
             Field::Absent | Field::Present(None) => None,
             Field::Present(Some(value)) if value.is_object() => Some(value.clone()),
             _ => {
                 return Err(refuse(format!(
                     "prepared task {} must be an object or null",
-                    crate::app::task::pilot::COMMENT_HYGIENE_BATCH
+                    COMMENT_HYGIENE_BATCH
                 )));
             }
         };
         let agent_corpus_mapping = match &self.agent_corpus_mapping {
             Field::Absent | Field::Present(None) => None,
-            Field::Present(Some(value))
-                if crate::app::task::pilot::corpus_mapping::accepted_mapping(value) =>
-            {
-                Some(value.clone())
-            }
+            Field::Present(Some(value)) if accepted_mapping(value) => Some(value.clone()),
             _ => {
                 return Err(refuse(format!(
                     "prepared task {} must state whether the corpus mapping is set",
-                    crate::app::task::pilot::AGENT_CORPUS_MAPPING
+                    AGENT_CORPUS_MAPPING
                 )));
             }
         };
@@ -404,32 +410,19 @@ impl PreparedTask {
                 "prepared task {name} must be a string or null"
             ))),
         };
-        let mode = text(
-            &self.pilot_mode,
-            crate::app::task::pilot::recheck::PILOT_MODE,
-        )?;
+        let mode = text(&self.pilot_mode, PILOT_MODE)?;
         let recheck = match &self.recheck {
             Field::Absent | Field::Present(None) => None,
             Field::Present(Some(value)) if value.is_object() => Some(value.clone()),
             _ => return Err(refuse("prepared task recheck must be an object")),
         };
-        if mode.as_deref() == Some(crate::app::task::pilot::recheck::MODE_RECHECK)
-            && recheck.is_none()
-        {
+        if mode.as_deref() == Some(MODE_RECHECK) && recheck.is_none() {
             return Err(refuse("prepared re-check task carries no recheck input"));
         }
         Ok(PilotModeSnapshot {
-            recheck: recheck.filter(|_| {
-                mode.as_deref() == Some(crate::app::task::pilot::recheck::MODE_RECHECK)
-            }),
-            reason: text(
-                &self.pilot_mode_reason,
-                crate::app::task::pilot::recheck::PILOT_MODE_REASON,
-            )?,
-            prior_assessment_id: text(
-                &self.prior_assessment_id,
-                crate::app::task::pilot::recheck::PRIOR_ASSESSMENT_ID,
-            )?,
+            recheck: recheck.filter(|_| mode.as_deref() == Some(MODE_RECHECK)),
+            reason: text(&self.pilot_mode_reason, PILOT_MODE_REASON)?,
+            prior_assessment_id: text(&self.prior_assessment_id, PRIOR_ASSESSMENT_ID)?,
         })
     }
 

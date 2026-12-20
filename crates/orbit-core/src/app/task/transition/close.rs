@@ -9,7 +9,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::app::port::TaskJob;
+use crate::app::port::TaskNotice;
 use crate::app::task::{self, TaskDispatchPort, TaskNoticePort, TaskRunReadPort};
+use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::{Run, Stored};
 
 /// One explicit dashboard closure. An absent confirmation previews the runs;
@@ -90,10 +93,7 @@ fn close_runs(rt: &Stored, task: &Task) -> Result<Vec<String>, OrbitError> {
         if is_drain_job(&run.job_id) || run.job_id == orbit_types::task::ACT_COUNCIL_JOB {
             continue;
         }
-        let carried = run
-            .input
-            .as_ref()
-            .map(crate::runtime::run_input::carried_task_ids);
+        let carried = run.input.as_ref().map(carried_task_ids);
         if !carried.is_some_and(|ids| ids.len() == 1 && ids.contains(&task.id)) {
             return Err(OrbitError::InvalidInput(format!(
                 "Run {} has shared or unverified task ownership. Resolve that run before closing this task.",
@@ -128,14 +128,14 @@ fn local_claim_for_close(rt: &Run, task: &Task) -> Result<Option<ClaimInspection
                 .into(),
         ));
     };
-    let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(&bound.run_id)? else {
+    let Some(run) = TaskJob(rt).stored_job_run(&bound.run_id)? else {
         return Err(OrbitError::InvalidInput(
             "The claim's bound run is unavailable. Recover the claim before retrying closure."
                 .into(),
         ));
     };
     if !run.input.as_ref().is_some_and(|input| {
-        let ids = crate::runtime::run_input::carried_task_ids(input);
+        let ids = carried_task_ids(input);
         ids.len() == 1 && ids.contains(&task.id)
     }) {
         return Err(OrbitError::InvalidInput(
@@ -249,7 +249,7 @@ pub(in crate::app::task) fn close_from_dashboard(
     let mut failures = Vec::new();
     let reason = format!("Operator requested task closure as {}", request.status);
     for run in &runs {
-        match crate::app::port::TaskJob(rt).cancel_for_task_close(run, actor, &reason) {
+        match TaskJob(rt).cancel_for_task_close(run, actor, &reason) {
             Ok(true) => stopped += 1,
             Ok(false) => {}
             Err(error) => failures.push(format!("{run}: {error}")),
@@ -323,7 +323,7 @@ pub(in crate::app::task) fn close_from_dashboard(
         })?
     };
     drop(lock);
-    crate::app::port::TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(id);
+    TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(id);
     task::record_resolves_side_effects(rt, request.expected_status, &updated);
     task::close_task_prs_after_transition(
         rt.host(),
@@ -348,7 +348,7 @@ fn close_owned_claim(
     let bound = claim
         .bound_run
         .ok_or_else(|| OrbitError::InvalidInput("The claim has no verified bound run.".into()))?;
-    let jobs = crate::app::port::TaskJob(rt);
+    let jobs = TaskJob(rt);
     if !jobs
         .stored_job_run(&bound.run_id)?
         .is_some_and(|run| run.state.is_terminal() && jobs.run_owner_stopped(&run))

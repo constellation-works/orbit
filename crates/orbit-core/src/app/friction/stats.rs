@@ -8,6 +8,12 @@ use std::sync::Arc;
 
 use crate::app::task;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::TaskSnapshot;
+use crate::runtime::stored::friction::completed_tasks_by_family;
+use crate::runtime::stored::friction::store_for;
+use crate::runtime::workspace::catalog::FederatedWorkspaceTarget;
+use crate::unit::change_watch::task_change_stamps;
+use crate::unit::friction::ReadOptions;
 
 struct ScopeTaskCounts {
     tasks_done: Option<BTreeMap<String, u64>>,
@@ -28,11 +34,11 @@ pub(super) fn stats(runtime: &Stored) -> Result<Value, OrbitError> {
     // every in-flight commit. A worker still reads through its owner.
     if runtime.task().held_by_owner() {
         let tasks = task::list_task_metadata(runtime)?;
-        return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
+        return store_for(runtime)?.stats(&tasks);
     }
     let Some(cache) = runtime.friction_task_cache() else {
         let tasks = task::observe_task_metadata(runtime)?;
-        return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
+        return store_for(runtime)?.stats(&tasks);
     };
 
     let tasks_done = {
@@ -41,7 +47,7 @@ pub(super) fn stats(runtime: &Stored) -> Result<Value, OrbitError> {
         })?;
         // Sample before reading metadata: a concurrent index commit forces the
         // following request to refresh, even if it overlaps this read.
-        let raw_stamps = crate::unit::change_watch::task_change_stamps(runtime)?;
+        let raw_stamps = task_change_stamps(runtime)?;
         if let Some(snapshot) = cache
             .as_ref()
             .filter(|snapshot| Arc::ptr_eq(&snapshot.raw_stamps, &raw_stamps))
@@ -116,12 +122,10 @@ pub(super) fn stats(runtime: &Stored) -> Result<Value, OrbitError> {
                         }
                     }
                 };
-                let tasks_done_by_family = Arc::new(
-                    crate::runtime::stored::friction::completed_tasks_by_family(&tasks),
-                );
+                let tasks_done_by_family = Arc::new(completed_tasks_by_family(&tasks));
                 let tasks = Arc::new(tasks);
                 if complete {
-                    *cache = Some(crate::runtime::stored::friction::TaskSnapshot {
+                    *cache = Some(TaskSnapshot {
                         raw_stamps,
                         stamps,
                         tasks,
@@ -132,7 +136,7 @@ pub(super) fn stats(runtime: &Stored) -> Result<Value, OrbitError> {
             }
         }
     };
-    crate::runtime::stored::friction::store_for(runtime)?.stats_with_family_counts(&tasks_done)
+    store_for(runtime)?.stats_with_family_counts(&tasks_done)
 }
 
 /// A filtered report read uses the same origin predicate as the page.
@@ -145,7 +149,7 @@ pub(super) fn requested(
     use orbit_store::contract::{FrictionListFilter, FrictionReadFilter};
 
     let runtime = core.stored()?;
-    let options = crate::unit::friction::ReadOptions::parse(input)?;
+    let options = ReadOptions::parse(input)?;
     let (from, to) = super::list::date_bounds(input)?;
     if !options.uses_hub_query() && from.is_none() && to.is_none() {
         return stats(runtime);
@@ -197,7 +201,7 @@ pub(super) fn requested(
 
 fn completed_tasks_by_family_in_scope(
     runtime: &crate::runtime::Stored,
-    origins: BTreeMap<String, Option<crate::runtime::workspace::catalog::FederatedWorkspaceTarget>>,
+    origins: BTreeMap<String, Option<FederatedWorkspaceTarget>>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<ScopeTaskCounts, OrbitError> {
@@ -240,7 +244,7 @@ fn completed_tasks_by_family_in_scope(
         } else {
             tasks
         };
-        for (family, done) in crate::runtime::stored::friction::completed_tasks_by_family(&tasks) {
+        for (family, done) in completed_tasks_by_family(&tasks) {
             *counts.entry(family).or_default() += done;
         }
     }
@@ -254,7 +258,7 @@ fn origin_runtime(
     runtime: &crate::runtime::Stored,
     own: &str,
     id: &str,
-    target: Option<&crate::runtime::workspace::catalog::FederatedWorkspaceTarget>,
+    target: Option<&FederatedWorkspaceTarget>,
 ) -> Result<Option<Stored>, OrbitError> {
     if id == own {
         return Ok(None);

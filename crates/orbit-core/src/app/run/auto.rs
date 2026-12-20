@@ -7,7 +7,10 @@ use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 
 use crate::app::run::AutoDrainSubmissionProfile;
+use crate::app::run::active_drain_run_id;
 use crate::app::run::drain_window_input_error;
+use crate::app::run::set_drain_worker_limit;
+use crate::app::run::stop_workspace_auto_admissions;
 use crate::app::run::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::app::tool_fields::optional_u32;
 use crate::runtime::Host;
@@ -137,7 +140,7 @@ pub(super) fn control(
             // The surface word is the call's own provenance, the same one a
             // start records (`mcp`, `cli`), never a fixed desktop label.
             let surface = trigger.kind.as_str();
-            let stopped = crate::app::run::stop_workspace_auto_admissions(
+            let stopped = stop_workspace_auto_admissions(
                 runtime,
                 DrainAdmissionsStopRequest {
                     actor: surface,
@@ -212,9 +215,9 @@ fn resize(
     let reason = optional_string(input, "reason")?;
     let run_id = match optional_string(input, "id")? {
         Some(id) => id,
-        None => crate::app::run::active_drain_run_id(runtime.stored())?,
+        None => active_drain_run_id(runtime.stored())?,
     };
-    let change = crate::app::run::set_drain_worker_limit(
+    let change = set_drain_worker_limit(
         runtime,
         DrainWorkerLimitRequest {
             run_id: &run_id,

@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRunState;
 
+use crate::app::run::read_run_state;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::Run;
 
@@ -30,7 +31,7 @@ pub(crate) fn wake_parked_job_runs(
         {
             continue;
         }
-        let due = crate::app::run::read_run_state(rt.stored(), &run.run_id)?
+        let due = read_run_state(rt.stored(), &run.run_id)?
             .and_then(|state| state.auto_task)
             .is_some_and(|checkpoint| checkpoint.parked_due(now));
         if !due {

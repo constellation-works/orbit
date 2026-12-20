@@ -6,6 +6,9 @@ use super::identity::PublicationIdentity;
 use super::observation::authenticated_checkpoint;
 use super::resumed_recovery::authenticated_repair_parent;
 use super::*;
+use crate::app::run::host_validation_gates;
+use crate::app::run::observe_run_delivery_for_task;
+use crate::app::run::observe_task_delivery;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -321,9 +324,9 @@ pub(super) fn observe_handoff_publication_with(
         authenticated_checkpoint(definition, state, "commit", "git_commit")?;
     }
     let commit = if observational {
-        crate::app::run::observe_run_delivery_for_task(rt, &owner.run_id, &task)?
+        observe_run_delivery_for_task(rt, &owner.run_id, &task)?
     } else {
-        crate::app::run::observe_task_delivery(rt, &task.id, Some(&owner.run_id))?
+        observe_task_delivery(rt, &task.id, Some(&owner.run_id))?
     }
     .commit;
     let mut allowed = vec![field(worktree, "base_sha")?.to_string()];
@@ -431,9 +434,7 @@ pub(super) fn observe_handoff_publication_with(
                 super::publication::ReviewBinding::new(
                     branch,
                     base_sha,
-                    &crate::app::run::host_validation_gates(rt)
-                        .gates
-                        .required_validation_commands,
+                    &host_validation_gates(rt).gates.required_validation_commands,
                 ),
                 repo,
             )?;

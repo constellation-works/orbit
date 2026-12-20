@@ -26,6 +26,8 @@ use orbit_types::workflow::{
     FinalRecoveryKey, FinalRecoveryObservedTask, JobRunState, RunStateUpdate,
 };
 
+use crate::app::run::claimed_leaf_admission;
+use crate::app::run::terminal_run_error;
 use crate::app::task;
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
@@ -84,7 +86,7 @@ fn admit(
             "resident recovery already used this leaf's recovery attempt",
         ));
     }
-    let observed = if crate::app::run::claimed_leaf_admission(runtime, run_id)?.is_some() {
+    let observed = if claimed_leaf_admission(runtime, run_id)?.is_some() {
         None
     } else {
         let task = task::get_task(runtime, &request.task_id)?;
@@ -182,7 +184,7 @@ fn apply(
         {
             return Ok(applied_from_checkpoint_outcome(outcome));
         }
-        return Err(crate::app::run::terminal_run_error(run_id, state));
+        return Err(terminal_run_error(run_id, state));
     }
     if matches!(decision, FinalRecoveryDecision::Resume { .. }) {
         record_decision(
@@ -199,7 +201,7 @@ fn apply(
         record_decision(runtime.stored(), run_id, application, None)?;
     }
 
-    if crate::app::run::claimed_leaf_admission(runtime.stored(), run_id)?.is_some() {
+    if claimed_leaf_admission(runtime.stored(), run_id)?.is_some() {
         // The recorded decision is what the leaf's failure settlement
         // carries; the owner applies it.
         let outcome = "recorded for the claim settlement; the owner applies it".to_string();
@@ -388,7 +390,7 @@ fn record_decision(
         .jobs()
         .update_run_state(run_id, &mut |run_state, state| {
             if run_state.is_terminal() {
-                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+                return Err(terminal_run_error(run_id, run_state));
             }
             if let Some(checkpoint) = state.final_recovery.as_mut() {
                 checkpoint.decision = Some(application.decision.clone());

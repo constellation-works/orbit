@@ -5,6 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::get_job_run_state_backend;
+use crate::app::run::read_run_state;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::show::collect_delivery_holds;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -301,7 +307,7 @@ pub(crate) fn wait_pipeline_runs_readout(
         "run_ids": run_ids,
         "timeout_seconds": timeout_seconds,
     });
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         rt.stored(),
         "pipeline.wait.started",
         None,
@@ -318,7 +324,7 @@ pub(crate) fn wait_pipeline_runs_readout(
         let exits_seen = worker_exits_seen();
         // One stale-run pass per poll tick; the cheap check then reads
         // awaited states without repeating per-run owner probes.
-        crate::app::run::reconcile_stale_job_runs(rt, None)?;
+        reconcile_stale_job_runs(rt, None)?;
         if pipeline_wait_runs_settled(rt.stored(), run_ids)? {
             let result = PipelineWaitReadout {
                 results: collect_pipeline_wait_entries(rt.stored(), run_ids, false)?,
@@ -362,7 +368,7 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
 /// true or the deadline passes.
 fn pipeline_wait_runs_settled(rt: &Stored, run_ids: &[String]) -> Result<bool, OrbitError> {
     for run_id in run_ids {
-        let Some(state) = crate::app::run::get_job_run_state_backend(rt, run_id)? else {
+        let Some(state) = get_job_run_state_backend(rt, run_id)? else {
             continue;
         };
         if !PipelineWaitStatus::from(state).is_settled() {
@@ -380,7 +386,7 @@ fn collect_pipeline_wait_entries(
     run_ids
         .iter()
         .map(|run_id| {
-            let run = match crate::app::run::get_job_run_backend(rt, run_id) {
+            let run = match get_job_run_backend(rt, run_id) {
                 Ok(Some(run)) => run,
                 Ok(None) => {
                     return Ok(PipelineWaitReadoutEntry {
@@ -411,12 +417,12 @@ fn collect_pipeline_wait_entries(
             let state = if wait_incomplete {
                 None
             } else {
-                crate::app::run::read_run_state(rt, run_id)?
+                read_run_state(rt, run_id)?
             };
             let (delivery_holds, delivery_hold_scan_errors) = if wait_incomplete {
                 (Vec::new(), Vec::new())
             } else {
-                crate::app::run::show::collect_delivery_holds(rt, &run, state.as_ref())
+                collect_delivery_holds(rt, &run, state.as_ref())
             };
             let pipeline = state.map(|state| state.pipeline);
             let failed_step = matches!(
@@ -476,7 +482,7 @@ fn record_pipeline_wait_finished(
         }
     }
 
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         rt,
         "pipeline.wait.finished",
         None,

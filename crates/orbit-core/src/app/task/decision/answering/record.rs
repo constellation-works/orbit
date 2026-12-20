@@ -21,22 +21,29 @@ use super::resident::resident_triage_refusal;
 use super::{
     CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, ensure_request_answerable,
 };
+use crate::app::port::TaskJob;
+use crate::app::port::TaskResident;
+use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
+use crate::app::task::decision::act::checked_write_call;
 use crate::app::task::decision::act::operator_session;
 use crate::app::task::decision::allow_settle::ActAllows;
 use crate::app::task::decision::council::{ActCouncils, council_call_session};
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
+use crate::app::task::decision::handoff_landing::handoff_answer_refused;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
 use crate::app::task::pilot::PilotAdmissionHold;
+use crate::app::task::pilot::pilot_admission_hold;
 use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
 use crate::app::task::{get_decision_request, get_task_decision_requests};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
+use crate::runtime::record_actor::actor_for_label;
 
 /// Who an answer is recorded as: the writer label, the surface or source
 /// it arrived through, and the pre-approved line it settles, if any.
@@ -74,9 +81,7 @@ impl ActCouncils<'_> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
         let mut write = task::current_task_write_provenance().unwrap_or_default();
-        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
-            ACT_COUNCIL_ACTOR,
-        )));
+        write.actor = Some(Box::new(actor_for_label(ACT_COUNCIL_ACTOR)));
         task::with_task_write_provenance(write, || {
             answer_decision_request_admitted(
                 rt,
@@ -162,9 +167,7 @@ impl ActAllows<'_> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
         let mut write = task::current_task_write_provenance().unwrap_or_default();
-        write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
-            ACT_ALLOW_ACTOR,
-        )));
+        write.actor = Some(Box::new(actor_for_label(ACT_ALLOW_ACTOR)));
         let provenance = Some(allowed.entry.clone());
         task::with_task_write_provenance(write, || {
             answer_decision_request_admitted(
@@ -428,8 +431,7 @@ fn answer_decision_request_admitted(
             Some({
                 let task = task::get_task(rt.stored(), &task_id)?;
                 let head = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.head_sha);
-                crate::app::port::TaskReview(rt)
-                    .prepare_handoff_landing_review(&task, head.as_deref())?
+                TaskReview(rt).prepare_handoff_landing_review(&task, head.as_deref())?
             })
         }
         _ => None,
@@ -496,7 +498,7 @@ fn answer_decision_request_admitted(
                 // merge run once this lock is released. The refreshed-head
                 // fetch already ran; `review` is that judgement.
                 let Some(review) = landing_review.as_ref() else {
-                    return Err(crate::app::task::decision::handoff_landing::handoff_answer_refused(
+                    return Err(handoff_answer_refused(
                         "required pre-landing review has not settled for this candidate; requeue it",
                     ));
                 };
@@ -576,7 +578,7 @@ fn answer_decision_request_admitted(
             // reads as answered. Requeue only then: the receipt has to be
             // the latest status decision for the held candidate.
             if effects.resume_owner_evidence {
-                crate::app::port::TaskReview(rt).resume_review_evidence(&task_id)?;
+                TaskReview(rt).resume_review_evidence(&task_id)?;
             }
             if effects.requirements_rewritten {
                 let via = provenance.as_deref().unwrap_or("cli");
@@ -632,14 +634,11 @@ fn answer_decision_request_admitted(
         let recorded = run_act_apply(rt.stored(), call, &mut |act| match act {
             DecisionAct::Orbit(act) => {
                 // Recheck persisted acts raised before the current tool surface rules.
-                crate::app::task::decision::act::checked_write_call(
-                    rt.host(),
-                    &act.tool,
-                    &act.input,
-                )
-                .map_err(|message| ActFailure {
-                    code: "invalid_input".into(),
-                    message,
+                checked_write_call(rt.host(), &act.tool, &act.input).map_err(|message| {
+                    ActFailure {
+                        code: "invalid_input".into(),
+                        message,
+                    }
                 })?;
                 // The approved bytes, unchanged: the digest binds exactly this call.
                 // A council's call holds the operator capability by
@@ -663,10 +662,10 @@ fn answer_decision_request_admitted(
                         message: error.to_string(),
                     })
             }
-            DecisionAct::Script(act) => crate::app::port::TaskJob(rt)
+            DecisionAct::Script(act) => TaskJob(rt)
                 .start_script_act(request_id, act, &approver, &via)
                 .map(|run_id| ActCalled::Started { run_id }),
-            DecisionAct::FreeForm(act) => crate::app::port::TaskJob(rt)
+            DecisionAct::FreeForm(act) => TaskJob(rt)
                 .start_free_form_act(request_id, act, &approver, &via)
                 .map(|run_id| ActCalled::Started { run_id }),
         });
@@ -792,7 +791,7 @@ fn prepare_pilot_admission_comment(
     // Refuse before the comment: a successful apply is what
     // appends `decision_answered`, and these verdicts record no
     // resolution for the hold.
-    if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?
+    if let Some(hold) = pilot_admission_hold(rt.host(), task_id)?
         && !hold.accepts_decision_answer(verdict)
     {
         let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
@@ -981,7 +980,7 @@ fn apply_decision_answer(
             ),
         )),
         DecisionGate::ResidentAuthority => {
-            crate::app::port::TaskResident(rt).apply_resident_authority_decision_answer(
+            TaskResident(rt).apply_resident_authority_decision_answer(
                 request,
                 answer_id,
                 actor_label,
@@ -1000,12 +999,7 @@ fn apply_decision_answer(
             ..Default::default()
         }),
         DecisionGate::ScriptGrant => {
-            crate::app::port::TaskJob(rt).answer_script_grant_decision(
-                request,
-                answer_id,
-                actor_label,
-                via,
-            )?;
+            TaskJob(rt).answer_script_grant_decision(request, answer_id, actor_label, via)?;
             Ok(DecisionAnswerEffects::default())
         }
         // Resident consensus is gone: its requests stay readable, and

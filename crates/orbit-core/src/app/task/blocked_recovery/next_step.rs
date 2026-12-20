@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::readout::{blocking_run_id, current_block, is_escalation};
+use crate::app::port::TaskJob;
 use crate::app::task::requeue::{BacklogReturnOverride, backlog_return_refused_locally};
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 use crate::runtime::Run;
@@ -73,14 +74,14 @@ pub fn blocked_next_step(
     let held_resume = if live_cancel {
         None
     } else {
-        crate::app::port::TaskJob(rt)
+        TaskJob(rt)
             .held_forge_observation_resume(task)
             .ok()
             .flatten()
     };
     let resumable = !live_cancel
         && rt.stored().task_run_is_local(task)
-        && crate::app::port::TaskJob(rt)
+        && TaskJob(rt)
             .observed_job_run(&run_id)
             .is_ok_and(|run| is_resumable(&run));
     let resume_run_id = held_resume.or_else(|| resumable.then(|| run_id.clone()));

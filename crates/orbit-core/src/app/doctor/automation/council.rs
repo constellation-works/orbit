@@ -3,11 +3,13 @@
 use orbit_types::identity::resolve_crew;
 
 use crate::app::doctor::*;
+use crate::app::task::host_acts;
 use crate::runtime::Run;
+use crate::unit::executor::can_inspect;
 
 pub(in crate::app::doctor) fn doctor_check_council(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "council";
-    let acts = match crate::app::task::host_acts(runtime.base()) {
+    let acts = match host_acts(runtime.base()) {
         Ok(acts) => acts,
         Err(error) => {
             return actionable_check(
@@ -43,7 +45,7 @@ pub(in crate::app::doctor) fn doctor_check_council(runtime: &Run) -> WorkspaceDo
             ));
             continue;
         }
-        match crate::unit::executor::can_inspect(runtime.stored(), &crew) {
+        match can_inspect(runtime.stored(), &crew) {
             Ok(true) => {}
             Ok(false) => problems.push(format!(
                 "crew `{name}` (provider `{provider}`) cannot inspect the source: its provider \

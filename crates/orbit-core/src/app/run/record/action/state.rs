@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::run::record::state_write::update_or_create_run_state;
 
 pub fn read_run_state(
     rt: &Stored,
@@ -70,7 +71,7 @@ pub(in crate::app::run::record) fn mark_cancelled_pipeline_state(
     } else {
         RunStateCreation::PreserveMissing
     };
-    crate::app::run::record::state_write::update_or_create_run_state(
+    update_or_create_run_state(
         rt,
         &run.run_id,
         &run.job_id,

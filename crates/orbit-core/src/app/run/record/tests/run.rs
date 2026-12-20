@@ -3,6 +3,7 @@ use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState};
 use serde_json::json;
 use tempfile::tempdir;
 
+use crate::app::run::get_job_run_backend;
 use crate::runtime::Run;
 
 pub(crate) fn test_runtime() -> (tempfile::TempDir, Run) {
@@ -39,7 +40,7 @@ pub(crate) fn running_run_without_state(runtime: &Run, job_id: &str) -> JobRun {
         .expect("insert drain");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark drain running before its first checkpoint");
-    crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
+    get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap()
 }

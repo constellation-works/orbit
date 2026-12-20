@@ -7,6 +7,7 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
+use crate::app::port::TaskJob;
 use crate::app::task::TaskCrewPoolPort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -284,13 +285,13 @@ pub(crate) fn task_lifecycle_stamps_matching(
 /// so one that starts nothing does not read as an empty backlog.
 pub fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
     let limits = rt.host().executor_host_os_limits()?;
-    let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
+    let pools = TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     let mut waits = Vec::new();
     for task in list_task_metadata(rt.stored())? {
         if task.status != orbit_types::task::TaskStatus::Backlog {
             continue;
         }
-        let wait = crate::app::port::TaskJob(rt).host_os_wait_for_task(&task, &pools, &limits);
+        let wait = TaskJob(rt).host_os_wait_for_task(&task, &pools, &limits);
         if let Some(wait) = wait {
             waits.push(format!("{} {wait}", task.id));
         }
@@ -345,11 +346,11 @@ pub fn browser_kit_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
         return Ok(Vec::new());
     }
     let limits = rt.host().executor_host_os_limits()?;
-    let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
+    let pools = TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     Ok(candidates
         .into_iter()
         .filter(|task| {
-            crate::app::port::TaskJob(rt)
+            TaskJob(rt)
                 .host_os_wait_for_task(task, &pools, &limits)
                 .is_none()
         })

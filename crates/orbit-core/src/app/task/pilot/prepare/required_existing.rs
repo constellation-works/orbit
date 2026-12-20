@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::app::task::pilot::assessment::validate_selector_target_kind;
+use crate::app::task::pilot::is_no_diff_task;
 use crate::app::task::pilot::source::{GitPathKind, SourceSnapshot};
 
 /// Cues that mark a clause as read-only, optional, negated, or historical
@@ -177,7 +178,7 @@ pub(super) fn required_existing_selectors(
     workspace_root: &Path,
     source: Option<&SourceSnapshot>,
 ) -> Result<Vec<String>, DispatchError> {
-    if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+    if is_no_diff_task(&task.tags) {
         return Ok(Vec::new());
     }
 

@@ -18,6 +18,8 @@ use std::path::Path;
 use super::preset::applied_workspace_preset;
 use super::{Registered, RoleAssignment, Seeding, Shown};
 use super::{WorkspaceListRow, WorkspaceListSelection};
+use crate::app::task::rebind_task_publication_source;
+use crate::app::task::record_task_publication_source;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -137,7 +139,7 @@ pub(super) fn rebind_source_remote(
         // pairing write is recovered by repeating the same audited command,
         // even when the source registration itself is already unchanged.
         if !outcome.dry_run {
-            crate::app::task::rebind_task_publication_source(
+            rebind_task_publication_source(
                 runtime,
                 &task_workspace_id,
                 &outcome.new_remote,
@@ -268,7 +270,7 @@ pub(super) fn bind_publication(
                 Some(&machine_id),
             )?
         };
-        crate::app::task::record_task_publication_source(
+        record_task_publication_source(
             runtime,
             &task_workspace_id,
             &binding.source_repository_fingerprint,

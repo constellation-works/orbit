@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::RoleSpec;
 use super::pilot_warnings::{self, CONFIRMED, DISMISSED, MISSED, SETTLED_UNIT, WarningRow};
+use crate::app::agent::CREW_UNKNOWN;
 use crate::app::agent::effort::{
     EffortSource, MainActivity, MainInvocationUnit, ModelEffortKey, main_effort_with_source,
     model_effort_key,
@@ -896,7 +897,7 @@ fn row_input<'a>(
         crew: crews
             .first()
             .cloned()
-            .unwrap_or_else(|| crate::app::agent::CREW_UNKNOWN.to_string()),
+            .unwrap_or_else(|| CREW_UNKNOWN.to_string()),
         crews,
         model: row.0,
         effort: row.1,

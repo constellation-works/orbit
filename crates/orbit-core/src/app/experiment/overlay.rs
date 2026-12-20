@@ -22,12 +22,15 @@ use serde_json::Value;
 
 use super::capture::validate_experiment_capture;
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
+use crate::app::run::current_claimed_leaf;
+use crate::app::run::get_job_run_backend;
 use crate::app::run::granted_tool_refusal;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
+use crate::unit::tag_instruction::claim_base_revision;
 use crate::unit::tag_instruction::{LazyRevision, TagInstructionFailure, read_blob_at};
 
 /// The experiment mode whose overlays apply.
@@ -69,8 +72,7 @@ pub(crate) fn experiment_overlays_for_activity(
     // A run's admitted capture remains authoritative after lifecycle or
     // operator changes. Legacy invocations without a run capture use the
     // current effective policy, never terminal treatment.
-    let run = crate::app::run::get_job_run_backend(rt.stored(), run_id)
-        .map_err(TagInstructionFailure::Store)?;
+    let run = get_job_run_backend(rt.stored(), run_id).map_err(TagInstructionFailure::Store)?;
     let capture = run
         .as_ref()
         .and_then(|run| run.input.as_ref())
@@ -142,7 +144,7 @@ fn claimed_experiment_overlays(
             "claimed leaf experiment capture refused: {detail}"
         )))
     };
-    let capture = crate::app::run::current_claimed_leaf(rt)
+    let capture = current_claimed_leaf(rt)
         .map_err(TagInstructionFailure::Store)?
         .admission
         .receipt
@@ -231,8 +233,7 @@ pub(super) fn capture_claimed_task_experiments(
     ship: &AdmissionShipContract,
 ) -> Result<CapturedExperiments, OrbitError> {
     let mut capture = super::capture::capture_task_experiments(rt, task)?;
-    let mut revision =
-        LazyRevision::new(|| crate::unit::tag_instruction::claim_base_revision(rt.base(), ship));
+    let mut revision = LazyRevision::new(|| claim_base_revision(rt.base(), ship));
     for entry in &mut capture.assignments {
         let overlay = ExperimentOverlay::parse(
             &entry.arm,

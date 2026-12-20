@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::run::record::state_write::update_or_create_run_state;
 
 /// Apply this run's child-cancellation policy and close every dispatch it
 /// still holds open [ORB-10971].
@@ -75,7 +76,7 @@ pub(in crate::app::run::record) fn settle_child_dispatches_on_cancel(
 
     // Cascading re-enters cancellation. Merge the outcomes atomically
     // into the latest state, preserving concurrent checkpoints/dispatches.
-    crate::app::run::record::state_write::update_or_create_run_state(
+    update_or_create_run_state(
         rt.stored(),
         &run.run_id,
         &run.job_id,

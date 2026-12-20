@@ -6,6 +6,7 @@ use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{self, HeldFailure, JobRunStep};
 
 use super::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
+use crate::app::run::held_refusal;
 use crate::app::run::resume::source_repair::*;
 
 /// Checkpoints by which a run published to the remote or the forge itself.
@@ -81,8 +82,7 @@ pub(super) fn held_on_forge_observation(run: &JobRun) -> bool {
     run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && run.state == JobRunState::Held
         && source_owner_is_gone(run)
-        && crate::app::run::held_refusal(run)
-            == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable)
+        && held_refusal(run) == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable)
 }
 
 /// A publication the next run may adopt: a stopped failed, cancelled, or

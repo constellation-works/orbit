@@ -8,7 +8,10 @@
 //! Read-only and informational: it reports, and nothing acts on it.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::app::run::standing_drain_keeper_view;
+use crate::app::run::workspace_drain_intent;
 use crate::runtime::Host;
+use crate::unit::workspace_auto::drain_idle_with_work;
 use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 const CHECK: &str = "standing-drain";
@@ -23,7 +26,7 @@ pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
         );
     }
     let mut intent_unreadable = false;
-    let intent = match crate::app::run::workspace_drain_intent(runtime.stored()) {
+    let intent = match workspace_drain_intent(runtime.stored()) {
         Ok(None) => "off".to_string(),
         Ok(Some(record)) => {
             let at = record
@@ -47,7 +50,7 @@ pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
         }
     };
     let keeper = keeper_sentence(runtime);
-    match crate::unit::workspace_auto::drain_idle_with_work(runtime.stored(), IDLE_WITH_WORK_DAYS) {
+    match drain_idle_with_work(runtime.stored(), IDLE_WITH_WORK_DAYS) {
         // An intent this binary cannot read is never a healthy row, even when
         // the idle measure reads (ORB-26041).
         Ok(idle) => row(
@@ -68,7 +71,7 @@ pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
 /// The keeper's state and effective flags, with a leading space; empty while
 /// the keeper is off, so the off row reads as before.
 fn keeper_sentence(runtime: &Host) -> String {
-    let view = match crate::app::run::standing_drain_keeper_view(runtime) {
+    let view = match standing_drain_keeper_view(runtime) {
         Ok(view) => view,
         Err(error) => return format!(" Standing-drain keeper: unreadable ({error})."),
     };

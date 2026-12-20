@@ -8,10 +8,15 @@ use orbit_types::task::{
 };
 
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
+use crate::app::task::pilot;
+use crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD;
+use crate::app::task::pilot::verified_no_diff;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
 use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
@@ -64,7 +69,7 @@ pub(super) fn apply_option_answer(
     }
 
     if matches!(option.action, Some(DecisionAction::RePilot)) {
-        crate::app::port::TaskJob(rt)
+        TaskJob(rt)
             .decision_pilot_preflight(task_id)
             .map_err(|error| refuse(&error))?;
     }
@@ -123,7 +128,7 @@ pub(super) fn apply_option_answer(
     let returns_to_backlog =
         blocked && !rewrites && option_returns_blocked_task_to_backlog(&option.action);
     let evidence = if returns_to_backlog {
-        crate::app::port::TaskReview(rt).owner_question_evidence(task_id)?
+        TaskReview(rt).owner_question_evidence(task_id)?
     } else {
         OwnerQuestionEvidence::Absent
     };
@@ -159,7 +164,7 @@ pub(super) fn apply_option_answer(
     {
         // A run held on a read-only forge observation is not a requeue
         // source; its resume is the route that keeps the candidate.
-        if let Some(run_id) = crate::app::port::TaskJob(rt).held_forge_observation_resume(&task)? {
+        if let Some(run_id) = TaskJob(rt).held_forge_observation_resume(&task)? {
             return Err(refuse(&format!(
                 "run `{run_id}` is held because completion could not read the forge \
                  (delivery_forge_observation_unavailable), and a requeue cannot adopt a held \
@@ -293,7 +298,7 @@ pub(super) fn apply_option_answer(
     task::update_task_as_human(rt, task_id, params, actor)?;
     let explicit_pilot = matches!(option.action, Some(DecisionAction::RePilot));
     if explicit_pilot {
-        crate::app::port::TaskJob(rt).request_explicit_task_pilot(
+        TaskJob(rt).request_explicit_task_pilot(
             task_id,
             Some(actor_label),
             explicit_pilot_trigger(via),
@@ -346,11 +351,11 @@ pub(super) fn request_pilot_after_decision_rewrite(
         if pilot_assessable_status(task.status)
             && !rt.host().is_human_crew(task.crew.as_deref())
             && matches!(
-                crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?,
+                pilot::pilot_admission_hold(rt.host(), task_id)?,
                 Some(PilotAdmissionHold::StaleAssessment(_))
             )
         {
-            crate::app::port::TaskJob(rt)
+            TaskJob(rt)
                 .request_explicit_task_pilot(
                     task_id,
                     Some(actor_label),
@@ -404,7 +409,7 @@ pub(super) fn ensure_proposal_admissible(rt: &Host, task_id: &str) -> Result<(),
         // The approval path itself reports the wrong status.
         return Ok(());
     }
-    if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(rt, task_id)? {
+    if let Some(hold) = pilot::pilot_admission_hold(rt, task_id)? {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
             format!(
@@ -413,9 +418,7 @@ pub(super) fn ensure_proposal_admissible(rt: &Host, task_id: &str) -> Result<(),
             ),
         ));
     }
-    if crate::app::task::pilot::verified_no_diff(rt.stored(), task_id, task.status, &task.tags)?
-        .is_some()
-    {
+    if verified_no_diff(rt.stored(), task_id, task.status, &task.tags)?.is_some() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
             "task-pilot verified this proposal needs no change (pilot_verified_no_diff), so it is held for that disposition instead of promotion; nothing was applied, the task stays proposed and the request stays open",
@@ -557,9 +560,7 @@ pub(crate) fn option_returns_blocked_task_to_backlog(action: &Option<DecisionAct
 /// approval and admission already report.
 fn pilot_hold_classification(hold: &PilotAdmissionHold) -> &'static str {
     match hold {
-        PilotAdmissionHold::StableTierBreaking(_) => {
-            crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD
-        }
+        PilotAdmissionHold::StableTierBreaking(_) => STABLE_TIER_BREAKING_HOLD,
         PilotAdmissionHold::StaleAssessment(_) => "pilot_assessment_stale",
         PilotAdmissionHold::Duplicate => "pilot_duplicate",
         PilotAdmissionHold::AlreadyLanded => "pilot_already_landed",

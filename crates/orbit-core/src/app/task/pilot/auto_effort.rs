@@ -20,7 +20,10 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ActivityCrewDraw, CrewPurpose};
 use serde_json::{Value, json};
 
+use crate::app::port::TaskJob;
+use crate::app::task::AutoEffortSubject;
 use crate::app::task::TaskCrewPoolPort;
+use crate::app::task::auto_effort_note;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -95,17 +98,15 @@ pub(crate) fn pilot_partition_draw(
         .or_else(|| input.get("run_id"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let subject = crate::app::task::AutoEffortSubject {
+    let subject = AutoEffortSubject {
         signal,
         seed: Some(format!("pilot-auto-effort:{run}:{round}:{index}")),
         forced,
     };
-    let resolved = crate::app::port::TaskJob(rt).auto_effort_crew_choice(crew, &subject);
+    let resolved = TaskJob(rt).auto_effort_crew_choice(crew, &subject);
     let draw = ActivityCrewDraw {
         crew: resolved.resolved.clone(),
-        source: family
-            .source
-            .with_note(&crate::app::task::auto_effort_note(&resolved)),
+        source: family.source.with_note(&auto_effort_note(&resolved)),
         eligible_pool: family.eligible_pool.clone(),
         auto_effort: Some(resolved),
     };

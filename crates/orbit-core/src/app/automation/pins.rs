@@ -30,6 +30,8 @@ use std::path::Path;
 
 use super::consumer_states;
 use crate::app::automation::source::Source;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
+use crate::app::task::FINDING_VERIFICATION_JOB;
 use crate::runtime::Stored;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
@@ -186,8 +188,8 @@ impl Inventory {
         for job in [
             "task_pilot_pipeline",
             "task_triage_pipeline",
-            crate::app::task::FINDING_VERIFICATION_JOB,
-            crate::app::task::ESCALATION_TRIAGE_JOB,
+            FINDING_VERIFICATION_JOB,
+            ESCALATION_TRIAGE_JOB,
         ] {
             for run in runtime
                 .stores()

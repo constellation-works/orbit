@@ -5,6 +5,7 @@ use orbit_types::task::{Task, TaskStatus, is_valid_orb_task_id, validate_task_de
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::runtime::Stored;
 
 /// The part of the dependency graph the pilot's cycle check reads: every task
@@ -139,7 +140,7 @@ pub(crate) fn reread_pilot_dependency_graph(
 /// approval output. A newer assessment replaces these warnings, including
 /// a clean assessment; ordinary comments do not supersede the receipt.
 pub fn task_pilot_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, id)?;
+    let comments = get_task_pilot_comments(rt, id)?;
     for (_, receipt) in super::pilot_receipts(&comments) {
         // A malformed id is not an applied receipt. An unreadable body is
         // skipped so an older readable receipt can still supply warnings.

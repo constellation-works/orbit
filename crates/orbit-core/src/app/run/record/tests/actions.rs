@@ -5,7 +5,10 @@ use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState, R
 use serde_json::json;
 
 use super::run::test_runtime;
+use crate::app::run::read_run_state;
+use crate::app::run::record::action::cancel_job_run_with_reason_and_policy_and_signal;
 use crate::app::run::record::state_write::set_run_state_write_hook;
+use crate::app::run::write_run_state;
 use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 
@@ -104,7 +107,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
                 run.input.clone().unwrap(),
             );
             state.record_child_dispatch(detached_child("seed-child"));
-            crate::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
+            write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
         }
         runtime
             .stored()
@@ -116,32 +119,30 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
             commit_worker_at_write(runtime.clone(), run.clone(), worker_write);
         }
 
-        let result =
-            crate::app::run::record::action::cancel_job_run_with_reason_and_policy_and_signal(
-                &runtime,
-                &run.run_id,
-                "operator",
-                "test",
-                Some("cancel work"),
-                false,
-                |_| {
-                    let state =
-                        crate::app::run::read_run_state(runtime.stored(), &run.run_id)?.unwrap();
-                    let policy = state.task_cancellation_policy.unwrap();
-                    assert!(
-                        !policy.block,
-                        "policy must be durable before signalling: {case}"
-                    );
-                    assert!(
-                        !policy.note.is_empty(),
-                        "cancellation note is required: {case}"
-                    );
-                    Ok("owner_stopped".into())
-                },
-            )
-            .expect(case);
+        let result = cancel_job_run_with_reason_and_policy_and_signal(
+            &runtime,
+            &run.run_id,
+            "operator",
+            "test",
+            Some("cancel work"),
+            false,
+            |_| {
+                let state = read_run_state(runtime.stored(), &run.run_id)?.unwrap();
+                let policy = state.task_cancellation_policy.unwrap();
+                assert!(
+                    !policy.block,
+                    "policy must be durable before signalling: {case}"
+                );
+                assert!(
+                    !policy.note.is_empty(),
+                    "cancellation note is required: {case}"
+                );
+                Ok("owner_stopped".into())
+            },
+        )
+        .expect(case);
         assert_eq!(result.final_state, "cancelled", "{case}");
-        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+        let state = read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.initial_input, json!({"input": 7}), "{case}");

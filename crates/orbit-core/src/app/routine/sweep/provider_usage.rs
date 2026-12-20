@@ -16,6 +16,8 @@ use std::time::Instant;
 
 use crate::app::routine::loader::DiscoveredWorkspaces;
 use crate::app::task::EngineHostPort;
+use crate::app::task::usage_attempt::load_last_reads;
+use crate::app::task::usage_attempt::save_last_reads;
 use crate::runtime::Run;
 
 /// Minimum interval between direct sweep-clock usage reads per provider account.
@@ -36,7 +38,7 @@ pub(super) fn refresh_direct_provider_usage(
         return;
     }
 
-    let mut last_reads = crate::app::task::usage_attempt::load_last_reads(global_root);
+    let mut last_reads = load_last_reads(global_root);
     let mut dirty = false;
 
     for ((provider_name, account), (provider, runtime, crew_env)) in targets {
@@ -63,7 +65,7 @@ pub(super) fn refresh_direct_provider_usage(
     }
 
     if dirty {
-        crate::app::task::usage_attempt::save_last_reads(global_root, &last_reads);
+        save_last_reads(global_root, &last_reads);
     }
 }
 

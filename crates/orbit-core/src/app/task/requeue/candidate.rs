@@ -11,7 +11,9 @@ use serde_json::Value;
 use super::authentication::authenticate_published_backlog_return_with;
 use super::operator::unsettled_run_with;
 use super::{HandoffReceipt, operator_discard_hint};
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::RetainedCandidate;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -25,7 +27,7 @@ pub(crate) fn guard_uncommitted_requeue(rt: &Run, task: &Task) -> Result<(), Orb
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(());
     };
-    let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)? else {
+    let Some(state) = TaskJob(rt).stored_run_state(run_id)? else {
         return Ok(());
     };
     let recorded = state
@@ -42,10 +44,10 @@ pub(crate) fn guard_uncommitted_requeue(rt: &Run, task: &Task) -> Result<(), Orb
     let Some(recorded) = recorded else {
         return Ok(());
     };
-    let run = crate::app::port::TaskJob(rt).stored_job_run(run_id)?;
+    let run = TaskJob(rt).stored_job_run(run_id)?;
     let candidate = task::retained_candidate(rt, task, Some(run_id), run.as_ref());
     let detail = match candidate {
-        crate::app::task::RetainedCandidate::Present {
+        RetainedCandidate::Present {
             path,
             changed_paths: Ok(paths),
             omitted_paths,
@@ -77,7 +79,7 @@ pub(crate) fn handoff_receipt(rt: &Run, task: &Task) -> Result<Option<HandoffRec
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)? else {
+    let Some(state) = TaskJob(rt).stored_run_state(run_id)? else {
         return Ok(None);
     };
     let Some(checkpoint) = state.failure_activity_checkpoint else {
@@ -122,7 +124,7 @@ pub(crate) fn run_published_through_pipeline(rt: &Run, task: &Task) -> Result<bo
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(false);
     };
-    Ok(crate::app::port::TaskJob(rt)
+    Ok(TaskJob(rt)
         .stored_run_state(run_id)?
         .is_some_and(|state| state.published_through_pipeline()))
 }
@@ -273,7 +275,7 @@ pub fn task_has_discardable_candidate(rt: &Run, task: &Task) -> Result<bool, Orb
         if discarded_at.is_some_and(|at| run.created_at <= at) {
             continue;
         }
-        if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(&run.run_id)? {
+        if let Some(state) = TaskJob(rt).stored_run_state(&run.run_id)? {
             let published = state.published_through_pipeline();
             let handoff = state
                 .failure_activity_checkpoint
@@ -337,10 +339,7 @@ pub(crate) fn rewrite_strands_candidate_with(
     }
     // A run held on a read-only forge observation keeps its candidate for
     // `orbit job resume`; a rewrite stays refused without auto-discarding.
-    if crate::app::port::TaskJob(rt)
-        .held_forge_observation_resume(task)?
-        .is_some()
-    {
+    if TaskJob(rt).held_forge_observation_resume(task)?.is_some() {
         return Ok(false);
     }
     if preserved_candidate_bound_with(rt, task, history, observational)? {
@@ -350,10 +349,8 @@ pub(crate) fn rewrite_strands_candidate_with(
         return Ok(true);
     }
     let unbound = match history {
-        Some(history) => {
-            crate::app::port::TaskJob(rt).observe_unbound_publication(task, history)?
-        }
-        None => crate::app::port::TaskJob(rt).unbound_publication(task)?,
+        Some(history) => TaskJob(rt).observe_unbound_publication(task, history)?,
+        None => TaskJob(rt).unbound_publication(task)?,
     };
     if unbound {
         return Ok(true);
@@ -484,11 +481,11 @@ fn pipeline_publication_kept(rt: &Run, task: &Task) -> Result<bool, OrbitError> 
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(false);
     };
-    if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)?
+    if let Some(state) = TaskJob(rt).stored_run_state(run_id)?
         && let Some(checkpoint) = state.failure_activity_checkpoint.as_ref()
         && checkpoint.keeps_pipeline_publication()
     {
         return Ok(true);
     }
-    crate::app::port::TaskJob(rt).held_completion_retry_keeps_publication(task)
+    TaskJob(rt).held_completion_retry_keeps_publication(task)
 }

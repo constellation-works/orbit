@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::path::path_cell;
+use crate::app::auto_task::auto_task_listing;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -489,7 +490,7 @@ pub(super) fn crew_rows(runtime: &Host, values: &[EffectiveConfigValue]) -> Vec<
         }
     }
     // Use the scheduler's listing to omit definitions parked by an inactive plugin.
-    match crate::app::auto_task::auto_task_listing(runtime, false) {
+    match auto_task_listing(runtime, false) {
         Ok(listed_tasks) => {
             for listed in listed_tasks {
                 let definition = listed.definition;

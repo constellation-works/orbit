@@ -1,8 +1,10 @@
 use orbit_types::workflow::RESIDENT_TAG;
 
 use super::*;
+use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::TaskResidentPort;
+use crate::app::task::task_field_writer;
 use crate::runtime::Run;
 
 /// What a caller asks of a task start: the status note and comment, the
@@ -187,7 +189,7 @@ fn start_task_with_actor_label_override(
             // A start has no operator-decision grant. An attributed agent or
             // model, or an agent envelope, still cannot add a light-delivery
             // tag on the way into `in-progress` [ORB-16872].
-            let writer = crate::app::task::task_field_writer(
+            let writer = task_field_writer(
                 false,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
@@ -201,12 +203,7 @@ fn start_task_with_actor_label_override(
             let start_edits = validated.params;
             // Refuse before any write, so a refused start commits no tag or
             // status change.
-            task::ensure_seat_admitted(
-                &crate::app::port::TaskResident(rt),
-                id,
-                &task,
-                &start_edits,
-            )?;
+            task::ensure_seat_admitted(&TaskResident(rt), id, &task, &start_edits)?;
             let resolved_crew_override = if start_edits.crew.is_some() {
                 start_edits.crew.clone().flatten()
             } else {
@@ -354,7 +351,7 @@ fn start_task_with_actor_label_override(
     }
     let mut start = Some(start);
     let mut started = None;
-    crate::app::port::TaskResident(rt).with_seat_admission(&mut || {
+    TaskResident(rt).with_seat_admission(&mut || {
         if let Some(start) = start.take() {
             started = Some(start()?);
         }

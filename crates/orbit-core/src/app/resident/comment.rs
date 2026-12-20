@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{resident_mandate_ended, resident_mandate_from_artifact};
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::update_task_with_identity;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -261,7 +263,7 @@ fn try_append_resident_checkpoint(
             "checkpoint requires a resident.checkpoint record",
         ));
     }
-    crate::app::task::update_task_with_identity(
+    update_task_with_identity(
         rt,
         task_id,
         TaskUpdateParams {
@@ -341,7 +343,7 @@ pub(crate) fn record_resident_checkpoint_refusal_if_live(
         Ok(())
     }) {
         Ok(RunStateUpdate::NoState) => {
-            if let Ok(Some(run)) = crate::app::run::get_job_run_backend(rt, &live.run_id)
+            if let Ok(Some(run)) = get_job_run_backend(rt, &live.run_id)
                 && run.job_id == RESIDENT_CYCLE_JOB
             {
                 let mut state = PipelineState::new(

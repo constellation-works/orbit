@@ -21,10 +21,13 @@ use serde_json::{Value, json};
 use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{ResidentMandateState, resident_mandate_ended, resident_mandate_from_artifact};
+use crate::app::notice::post_resident_control_line;
+use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::{TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::ActorKind;
 
 /// History event recording one control action on a mandate.
 pub(crate) const RESIDENT_CONTROL_EVENT: &str = "resident_control";
@@ -416,7 +419,7 @@ pub fn control_resident(
                     state: to,
                     reason: reason.clone(),
                     by: writer.clone(),
-                    human_actor: rt.base().actor().kind == crate::runtime::context::ActorKind::Human
+                    human_actor: rt.base().actor().kind == ActorKind::Human
                         && !orbit_types::identity::is_automation_actor(&writer),
                     status_request: params.status_request,
                     by_session: recorded_session(params.by_session.as_deref())
@@ -604,14 +607,11 @@ fn leave_resident_control_line(rt: &Run, task_id: &str, entry: &ResidentControlE
             entry.reason.trim_end_matches('.')
         )
     };
-    if let Err(error) =
-        crate::app::notice::post_resident_control_line(rt, task_id, &title, &body, lasting)
-    {
+    if let Err(error) = post_resident_control_line(rt, task_id, &title, &body, lasting) {
         tracing::warn!(task = task_id, %error, "failed to leave the resident's status line");
     }
     if entry.action == A::Stop {
-        crate::app::port::TaskNotice(rt.stored())
-            .close_resident_status_line_for_ended_mandate(task_id);
+        TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(task_id);
     }
 }
 

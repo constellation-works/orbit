@@ -50,6 +50,7 @@ use orbit_types::workflow::{
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::CandidateRequeue;
 use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
@@ -319,7 +320,7 @@ fn requeue_transient_infra_block(
             )?;
             return Ok(None);
         }
-        None if crate::app::port::TaskJob(rt).unbound_publication(&task)? => {
+        None if TaskJob(rt).unbound_publication(&task)? => {
             refuse_transient_infra_requeue(
                 rt,
                 scanned,
@@ -418,7 +419,7 @@ fn failure_handoff_for_requeue(
     if let Some(message) = PRESERVATION_FAULT.with(|fault| fault.borrow_mut().take()) {
         return Err(OrbitError::Execution(message));
     }
-    crate::app::port::TaskJob(rt).failure_handoff_preservation(task)
+    TaskJob(rt).failure_handoff_preservation(task)
 }
 
 /// Append `event` (a refusal or a deferral) to `scanned`'s block, while

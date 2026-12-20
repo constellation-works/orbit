@@ -6,14 +6,19 @@ use serde_json::{Value, json};
 
 use super::repilot;
 use super::run::{Hydrated, Prep, Retained, Selection, task_snapshot};
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot::pilot_effort_key;
+use crate::app::task::pilot::recheck::plan;
+use crate::app::task::pilot::superseded_outcome;
 use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, COMMENT_HYGIENE_BATCH, CONTEXT_CREATION_IDENTITY,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
     VALIDATION_TOOL_WARNINGS, comment_hygiene, corpus_mapping,
 };
+use crate::runtime::engine::crew::normalized_task_crew;
 
 impl Prep<'_> {
     /// One hydration per selected task feeds both the state-automation
@@ -115,7 +120,7 @@ impl Prep<'_> {
         // Only an explicit request re-pilots an assessed task, so only it
         // may re-check a held assessment instead of piloting in full.
         if self.explicit_mode() {
-            crate::app::task::pilot::recheck::plan(
+            plan(
                 runtime.stored(),
                 workspace_root,
                 &task,
@@ -127,7 +132,7 @@ impl Prep<'_> {
         }
 
         if let Some(source) = source {
-            let fingerprints = crate::app::port::TaskAutomation(runtime)
+            let fingerprints = TaskAutomation(runtime)
                 .task_pilot_fingerprints(&task, &source.source_revision, &self.policy)
                 .map_err(|error| self.fail(error))?;
             // Each task is checked against the batch member that claimed it.
@@ -141,7 +146,7 @@ impl Prep<'_> {
                     .find(|member| member.task_ids.contains(&task_id))
                     .ok_or_else(|| self.fail("state-trigger task membership changed"))?;
                 if member.fingerprint != fingerprints.material {
-                    return Ok(Err(crate::app::task::pilot::superseded_outcome(
+                    return Ok(Err(superseded_outcome(
                         &task_id,
                         "material_changed",
                         task.status,
@@ -157,8 +162,8 @@ impl Prep<'_> {
             task_id,
             snapshot,
             crew: (
-                crate::runtime::engine::crew::normalized_task_crew(task.crew.as_deref()),
-                crate::app::task::pilot::pilot_effort_key(runtime.base(), task.complexity),
+                normalized_task_crew(task.crew.as_deref()),
+                pilot_effort_key(runtime.base(), task.complexity),
                 task.complexity,
             ),
         }))

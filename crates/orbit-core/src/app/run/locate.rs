@@ -8,6 +8,13 @@ use std::sync::Arc;
 use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
 use super::{Command, Operation};
 use crate::app::exec::Session;
+use crate::app::exec::admit_operation;
+use crate::app::run::cancel_job_run_with_options_and_policy;
+use crate::app::run::cancel_queued_job_run;
+use crate::app::run::job_run_recording_workspaces;
+use crate::app::run::recorded_job_run;
+use crate::app::run::show_job_run;
+use crate::app::run::show_job_run_without_drain_leaf_settlement;
 use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
 use crate::runtime::Run;
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
@@ -28,9 +35,9 @@ impl RunLookup<'_> {
         let reader = reader.run()?;
         let read = |rt: &Run| {
             if settle {
-                crate::app::run::show_job_run(rt, self.id)
+                show_job_run(rt, self.id)
             } else {
-                crate::app::run::show_job_run_without_drain_leaf_settlement(rt, self.id)
+                show_job_run_without_drain_leaf_settlement(rt, self.id)
             }
         };
         if self.selected {
@@ -43,7 +50,7 @@ impl RunLookup<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        let holders = crate::app::run::job_run_recording_workspaces(reader.stored(), self.id)?;
+        let holders = job_run_recording_workspaces(reader.stored(), self.id)?;
         let chosen = match holders.as_slice() {
             [] => {
                 let holder = super::job_run_holder(reader.stored(), self.id)
@@ -63,7 +70,7 @@ impl RunLookup<'_> {
             let rt = core.run()?;
             return Ok(Located::Registered(rt.clone(), Box::new(read(rt)?)));
         }
-        crate::app::run::recorded_job_run(reader.stored(), chosen, self.id)?
+        recorded_job_run(reader.stored(), chosen, self.id)?
             .map(|record| Located::Recorded(reader.clone(), Box::new(record)))
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, self.id.to_owned()).into())
     }
@@ -170,16 +177,9 @@ impl<'a> Command<'a, Result<Result<JobRunCancelResult, OrbitError>, LookupError>
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
                 Ok(if queued_only {
-                    crate::app::run::cancel_queued_job_run(
-                        &rt,
-                        lookup.id,
-                        "dashboard",
-                        "web",
-                        reason,
-                        block,
-                    )
+                    cancel_queued_job_run(&rt, lookup.id, "dashboard", "web", reason, block)
                 } else {
-                    crate::app::run::cancel_job_run_with_options_and_policy(
+                    cancel_job_run_with_options_and_policy(
                         &rt,
                         lookup.id,
                         "dashboard",
@@ -203,7 +203,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
             Ok((|| {
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
-                let source = crate::app::run::show_job_run(&rt, lookup.id)?;
+                let source = show_job_run(&rt, lookup.id)?;
                 let completion = source
                     .input
                     .as_ref()
@@ -239,5 +239,5 @@ fn replay_operation() -> Operation {
 /// Decide a dashboard replay for `session` before the workspace that holds
 /// the run is discovered. `exec` decides the same requirement again.
 pub fn admit_dashboard_replay(session: Session) -> Result<(), OrbitError> {
-    crate::app::exec::admit_operation(session, &replay_operation())
+    admit_operation(session, &replay_operation())
 }

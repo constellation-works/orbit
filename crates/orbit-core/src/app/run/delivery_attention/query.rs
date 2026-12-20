@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_review};
 use super::{history, value};
+use crate::app;
+use crate::app::run::read_run_state;
+use crate::app::run::stale_owner_base_cleared;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
 use crate::app::task::{DeliveryAttentionRead, TaskRow};
@@ -88,7 +91,7 @@ pub(crate) fn latest_delivery_holds(
         }
         if let Some(hold) = delivery_hold(&run) {
             if hold["code"] == "delivery_stale_branch" {
-                match crate::app::run::stale_owner_base_cleared(rt, &run) {
+                match stale_owner_base_cleared(rt, &run) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => {
@@ -152,7 +155,7 @@ pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
     Some(serde_json::json!({
         "run_id": run.run_id, "code": code, "step": step.map(|step| &step.target_id),
         "message": message, "next": next,
-        "task_ids": crate::app::run::job_run_task_ids(run),
+        "task_ids": app::run::job_run_task_ids(run),
     }))
 }
 
@@ -436,7 +439,7 @@ pub(in crate::app::run) fn active_review_deliveries(
 }
 
 pub(super) fn failed_step_id(runtime: &Stored, run: &JobRun) -> Option<String> {
-    if let Ok(Some(state)) = crate::app::run::read_run_state(runtime, &run.run_id)
+    if let Ok(Some(state)) = read_run_state(runtime, &run.run_id)
         && let Some(checkpoint) = &state.failure_activity_checkpoint
     {
         return Some(checkpoint.failed_step_id.clone());
