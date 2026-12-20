@@ -79,6 +79,7 @@ mod workflow_rule;
 use std::marker::PhantomData;
 
 use super::exec::{self as app_exec, App, DashboardRow, Operation};
+use crate::app::task::current_task_write_provenance;
 use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
@@ -88,8 +89,6 @@ use pipeline::{
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
-// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-use crate::app::task::current_task_write_provenance;
 
 pub use crate::app::task::pilot::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
@@ -369,6 +368,7 @@ pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
+// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use delivery_attention::{delivery_attention, delivery_attention_map};
