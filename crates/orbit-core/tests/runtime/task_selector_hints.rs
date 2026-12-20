@@ -172,6 +172,10 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
         ),
         (
+            "block",
+            "`block` is not a task projection field; select `hold` for an active hold or `history` to read the status-transition note that records why the task was blocked.",
+        ),
+        (
             "pr_url",
             "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
@@ -233,6 +237,10 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         (
             "blocked_reason",
             "`blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked.",
+        ),
+        (
+            "block",
+            "`block` is not a task projection field; select `hold` for an active hold or `history` to read the status-transition note that records why the task was blocked.",
         ),
     ];
     for (selector, recovery) in list_selector_hints {
