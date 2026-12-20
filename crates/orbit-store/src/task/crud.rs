@@ -166,6 +166,14 @@ impl TaskV2Store {
         )?;
 
         let now = Utc::now();
+        // Validate and stage initial artifact metadata before allocating an id
+        // so a malformed path or payload never consumes an id or writes a bundle.
+        let (artifact_manifest, initial_blobs) = super::artifacts::prepare_initial_artifacts(
+            &params.initial_artifacts,
+            &params.actor,
+            params.write_provenance.as_ref(),
+            now,
+        )?;
         let id = if let Some(key) = key {
             let bytes =
                 serde_json::to_vec(&params).map_err(|e| OrbitError::Store(e.to_string()))?;
@@ -321,15 +329,17 @@ impl TaskV2Store {
             execution_summary: params.execution_summary,
             events,
             comments,
-            artifact_manifest: None,
+            artifact_manifest,
         };
 
         if key.is_some() {
-            let (bundle, replayed) = self.bundle_store.create_or_recover_action_bundle(&bundle)?;
+            let (bundle, replayed) = self
+                .bundle_store
+                .create_or_recover_action_bundle(&bundle, &initial_blobs)?;
             self.publish_task_index(&bundle.envelope, "idempotent task creation")?;
             return Ok((super::task_from_bundle(bundle), replayed));
         }
-        self.bundle_store.create_bundle(&bundle)?;
+        self.bundle_store.create_bundle(&bundle, &initial_blobs)?;
         self.publish_task_index(&bundle.envelope, "task creation")?;
         Ok((super::task_from_bundle(bundle), false))
     }

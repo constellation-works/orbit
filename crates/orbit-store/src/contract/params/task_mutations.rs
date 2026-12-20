@@ -80,6 +80,11 @@ pub struct TaskCreateParams {
     /// Surface and caller provenance stamped onto human-attributed creation events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_provenance: Option<TaskWriteProvenance>,
+    /// Artifacts staged, verified, and published in the same atomic bundle
+    /// commit as the creating task. Every path is normalized and checked
+    /// before an ID is allocated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_artifacts: Vec<TaskArtifact>,
 }
 
 /// Parameters for a partial update to an existing task.

@@ -26,7 +26,7 @@ use super::{
 };
 use crate::app::resident::assignment::finish_resident_mandate_attachment;
 use crate::app::resident::default_right::DefaultRightsGrant;
-use crate::app::task::{self, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{self, TaskAddParams};
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -527,6 +527,14 @@ impl ResidentSeats<'_> {
         let content = serde_json::to_vec_pretty(&mandate)
             .map_err(|error| OrbitError::Execution(format!("serialize mandate: {error}")))?;
         let date_label = now.with_timezone(tz).date_naive().format("%Y-%m-%d");
+        let opening_content = serde_json::to_vec_pretty(&json!({
+            "opened_by": RESIDENT_SHIFT_KEEPER,
+            "seat": seat.seat,
+        }))
+        .map_err(|error| OrbitError::Execution(format!("serialize keeper opening: {error}")))?;
+        // Publish the shift task and both artifacts in one atomic task-bundle
+        // commit so a failed or interrupted opening never leaves a stray
+        // mandate-less `resident` task behind.
         let task = task::add_task(
             rt,
             TaskAddParams {
@@ -542,45 +550,23 @@ impl ResidentSeats<'_> {
                 system_created: true,
                 crew: Some(crew),
                 origin: Some(TaskOrigin::OperatorRequest),
+                initial_artifacts: vec![
+                    TaskArtifact {
+                        path: RESIDENT_MANDATE_ARTIFACT.to_string(),
+                        content,
+                        media_type: "application/json".to_string(),
+                        created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
+                    },
+                    TaskArtifact {
+                        path: RESIDENT_KEEPER_OPENING_ARTIFACT.to_string(),
+                        content: opening_content,
+                        media_type: "application/json".to_string(),
+                        created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
+                    },
+                ],
                 ..TaskAddParams::default()
             },
         )?;
-        rt.stored()
-            .stores()
-            .task_records()
-            .update(
-                &task.id,
-                TaskRecordUpdateParams {
-                    actor: RESIDENT_SHIFT_KEEPER.to_string(),
-                    upsert_artifacts: vec![
-                        TaskArtifact {
-                            path: RESIDENT_MANDATE_ARTIFACT.to_string(),
-                            content,
-                            media_type: "application/json".to_string(),
-                            created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
-                        },
-                        TaskArtifact {
-                            path: RESIDENT_KEEPER_OPENING_ARTIFACT.to_string(),
-                            content: serde_json::to_vec_pretty(&json!({
-                                "opened_by": RESIDENT_SHIFT_KEEPER,
-                                "seat": seat.seat,
-                            }))
-                            .map_err(|error| {
-                                OrbitError::Execution(format!("serialize keeper opening: {error}"))
-                            })?,
-                            media_type: "application/json".to_string(),
-                            created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
-                        },
-                    ],
-                    ..Default::default()
-                },
-            )
-            .map_err(|error| {
-                OrbitError::Execution(format!(
-                    "task {} was created but {RESIDENT_MANDATE_ARTIFACT} was not attached: {error}",
-                    task.id
-                ))
-            })?;
         let _ = finish_resident_mandate_attachment(rt, &task.id);
         #[cfg(feature = "test-support")]
         if let Some(error) = take_injected_keeper_grant_failure() {
@@ -617,6 +603,20 @@ impl ResidentSeats<'_> {
             },
         )
     }
+}
+
+/// Run `operation` with the next keeper mandate attachment failing once
+/// while staging `resident/mandate.json`, before the shift bundle is published
+/// or registered.
+///
+/// The failure is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_next_keeper_mandate_attachment_failure<T>(operation: impl FnOnce() -> T) -> T {
+    orbit_store::test_support::with_next_initial_artifact_write_failure(
+        Some(RESIDENT_MANDATE_ARTIFACT),
+        operation,
+    )
 }
 
 #[cfg(feature = "test-support")]

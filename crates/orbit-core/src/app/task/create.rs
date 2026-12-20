@@ -200,6 +200,7 @@ pub(crate) fn assemble_task_add_params(
         rule_fingerprint: None,
         context_creation: ContextCreationAuthorization::default(),
         creation_decision: None,
+        initial_artifacts: Vec::new(),
     })
 }
 

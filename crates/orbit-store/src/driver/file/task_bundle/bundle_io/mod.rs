@@ -21,8 +21,11 @@ use super::types::TaskBundleV2;
 use jsonl::scan_jsonl_records;
 use read::{read_required_bytes, read_required_text};
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use artifacts::initial_artifact_write_fault;
 pub(crate) use artifacts::{
     ManifestBlobReadFailure, copy_artifact_blobs, read_verified_manifest_blob,
+    write_inline_artifact_blobs,
 };
 pub(crate) use commit::{
     EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard, check_envelope_pending_write,
@@ -44,7 +47,7 @@ pub use stub::is_unpublished_stub;
 pub(crate) use stub::reap_unpublished_stub;
 pub(crate) use write::{
     cleanup_partial_bundle_best_effort, replace_bundle_at, write_bundle_at,
-    write_bundle_with_artifacts_at,
+    write_bundle_with_artifacts_at, write_bundle_with_inline_artifacts_at,
 };
 
 /// Resolve a task-bundle file beneath a non-symlink bundle directory and reject
