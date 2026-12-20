@@ -54,7 +54,6 @@ impl MergeStrategy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) struct PermittedMerge {
     pub(in crate::executor::automation::vcs) strategy: MergeStrategy,
-    pub(in crate::executor::automation::vcs) auto_merge_allowed: bool,
     /// `owner/name` as the provider reports it. The owner landing consumer
     /// compares this to the repository the handoff claims [ORB-12499].
     pub(in crate::executor::automation::vcs) repository: String,
@@ -94,7 +93,6 @@ pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvir
         })?;
         Ok(PermittedMerge {
             strategy,
-            auto_merge_allowed: capabilities.allow_auto_merge,
             repository,
         })
     };

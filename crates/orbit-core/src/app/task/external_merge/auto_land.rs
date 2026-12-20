@@ -338,7 +338,9 @@ fn auto_land_one(
         )?;
         return Ok(None);
     }
-    if !blockers.pending_required_checks.is_empty() {
+    if !blockers.pending_required_checks.is_empty()
+        || super::land::incomplete_required_checks_reason(&blockers).is_some()
+    {
         return Ok(None);
     }
     // A held run has no check evidence until a required check passes on
@@ -398,7 +400,6 @@ fn auto_land_one(
             head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
             url: successor.and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
-            complete_checks: successor.is_some(),
             publication: None,
         },
         needs_passed_check || successor.is_some(),

@@ -40,7 +40,7 @@ The answer is hidden while a required pre-landing review has not settled for the
 
 Requeue remains the route to finish that review.
 
-At answer time, Orbit refuses a missing receipt, changed task specification, live run, mismatched PR head, closed or draft PR, failed or pending required checks, conflicting merge or wrong target branch.
+At answer time, Orbit refuses a missing receipt, changed task specification, live run, mismatched PR head, closed or draft PR, failed, pending, unreported, inconclusive (skipped or neutral) or unreadable required checks (from both rulesets and classic branch protection, including when `enforce_admins` is false), conflicting merge or wrong target branch.
 
 Each refusal names the condition and leaves the request open and the task unchanged.
 

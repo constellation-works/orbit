@@ -845,3 +845,69 @@ fn a_head_a_local_gate_holds_never_arms_auto_merge() {
         },
     );
 }
+
+#[test]
+fn unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head() {
+    isolated(
+        "configured_gate::unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head",
+        |sandbox| {
+            // [ORB-39484] Mixed ruleset (BLOCKED, isRequired=true pending) +
+            // classic protection (enforce_admins: false, second check unreported)
+            // on an unpinned, ungated pr_complete: must wait like the pinned
+            // path and never arm `gh pr merge --auto`.
+            let (fx, host) = opened(sandbox);
+            let mut req_pending = run(UBUNTU, "IN_PROGRESS", "");
+            req_pending["isRequired"] = json!(true);
+            plant(
+                &fx,
+                &[rollup(&[req_pending])],
+                Some(&rules(&[UBUNTU])),
+                Some(&classic(&[MACOS])),
+            );
+            fx.write_forge("policy-merge-state", "BLOCKED");
+            let mut input = fx.complete_ungated_input();
+            input.as_object_mut().unwrap().remove("published_head_sha");
+            input["max_wait_seconds"] = json!(1);
+            let error = action(&host, "pr_complete", &input).expect_err("pending");
+            expect_refusal(&fx, &host, &error, &["timed out"], "unpinned blocked");
+            let calls = fx.forge_lines("calls");
+            assert!(
+                !calls.iter().any(|call| call.starts_with("pr merge")),
+                "unpinned ungated pr_complete must not arm auto-merge: {calls:?}"
+            );
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "no merge was sent"
+            );
+
+            // On a CLEAN head with only the ruleset check passing and the
+            // classic check still unreported, the same unpinned run also waits
+            // without sending any merge request.
+            let (fx, host) = opened(sandbox);
+            let mut req_passed = run(UBUNTU, "COMPLETED", "SUCCESS");
+            req_passed["isRequired"] = json!(true);
+            plant(
+                &fx,
+                &[rollup(&[req_passed])],
+                Some(&rules(&[UBUNTU])),
+                Some(&classic(&[MACOS])),
+            );
+            let mut input = fx.complete_ungated_input();
+            input.as_object_mut().unwrap().remove("published_head_sha");
+            input["max_wait_seconds"] = json!(1);
+            let error = action(&host, "pr_complete", &input).expect_err("classic pending");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["timed out", MACOS],
+                "unpinned classic",
+            );
+            let calls = fx.forge_lines("calls");
+            assert!(
+                !calls.iter().any(|call| call.starts_with("pr merge")),
+                "unpinned ungated pr_complete must not merge past unreported classic check: {calls:?}"
+            );
+        },
+    );
+}

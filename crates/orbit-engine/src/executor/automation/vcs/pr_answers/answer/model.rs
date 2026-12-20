@@ -400,7 +400,6 @@ pub(in crate::executor::automation::vcs) struct MergeCapabilities {
     pub(in crate::executor::automation::vcs) allow_rebase_merge: bool,
     pub(in crate::executor::automation::vcs) allow_merge_commit: bool,
     pub(in crate::executor::automation::vcs) requires_linear_history: bool,
-    pub(in crate::executor::automation::vcs) allow_auto_merge: bool,
 }
 
 impl MergeCapabilities {
@@ -421,6 +420,7 @@ impl MergeCapabilities {
                 ))
             })
         };
+        let _ = capability("allow_auto_merge")?;
         Ok(Self {
             repository: reported(repository.get("name_with_owner")),
             base_branch: repository
@@ -431,7 +431,6 @@ impl MergeCapabilities {
             allow_rebase_merge: capability("allow_rebase_merge")?,
             allow_merge_commit: capability("allow_merge_commit")?,
             requires_linear_history: capability("requires_linear_history")?,
-            allow_auto_merge: capability("allow_auto_merge")?,
         })
     }
 }

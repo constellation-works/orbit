@@ -647,63 +647,17 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if self.scope.watch_only {
             return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
         }
-        // Auto-merge cannot retain a head condition. A reviewed head
-        // or a published candidate waits for the synchronous mutation
-        // once checks settle, including on queue-only branches where
-        // that mutation refuses the unsupported merge. Only an
-        // unpinned ungated run may hand the merge to GitHub.
-        // [ORB-23445] Re-evaluate before an auto-merge request too, and
-        // for a pinned/reviewed candidate before it later becomes
-        // mergeable: the reported head is the candidate that would merge.
+        // [ORB-23445] Re-evaluate before the head later becomes mergeable:
+        // the reported head is the candidate that would merge.
         let candidate = self.merge_candidate(&status);
         if let Some(held) = self.hold.evaluate(&self.scope, candidate.as_deref())? {
             return Ok(DispatchFlow::Deliver(Box::new(held)));
         }
-        if self.scope.reviewed_head_sha.is_some()
-            || self.pin.candidate_sha().is_some()
-            || self.merge.auto_merge_requested
-        {
-            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
-        }
-        // Auto-merge waits only for what the forge enforces. A head held by
-        // a local gate (every reported check when the base requires none,
-        // a pinned source, an owed check, inconsistent evidence or an
-        // unsettled merge state) waits here, and no merge is sent until the
-        // gate passes.
-        if !self.checks.unreported.forge_holds_pending() {
-            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
-        }
-        // Required checks are still running. Hand the merge to GitHub's
-        // auto-merge when this repository allows it, then keep polling:
-        // enabling it is not success. Repositories with auto-merge
-        // disabled instead wait for a normally mergeable state, at which
-        // point the ordinary merge path above makes the same permitted
-        // request.
-        let capabilities = self.permitted_merge()?;
-        if capabilities.auto_merge_allowed {
-            let scope = &self.scope;
-            let pr_number = scope.pr_number;
-            let requested = request_merge(
-                scope.host,
-                scope.input,
-                scope.workspace_path,
-                pr_number,
-                capabilities.strategy,
-                true,
-                None,
-            )
-            .map_err(|error| {
-                merge_request_failure(
-                    error,
-                    format!(
-                        "pr_complete: could not enable auto-merge using {} on pull request #{pr_number}",
-                        capabilities.strategy.as_str()
-                    ),
-                )
-            })?;
-            self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
-            self.merge.auto_merge_requested = true;
-        }
+        // Auto-merge cannot retain a head condition, consult REST classic
+        // branch protection, or confirm the merge base before GitHub acts.
+        // Unpinned, ungated runs therefore wait for checks and merge
+        // synchronously once mergeable, the same condition the pinned path
+        // enforces [ORB-39484].
         Ok(DispatchFlow::WaitForChecks(Box::new(status)))
     }
 }
