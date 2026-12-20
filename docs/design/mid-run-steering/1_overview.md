@@ -2,9 +2,9 @@
 title: Mid-Run Operator Steering — Overview
 owner: codex
 created_date: 2026-10-17
-updated_date: 2026-10-31
-last_validated: 2026-11-06
-status: Implemented
+updated_date: 2026-12-20
+last_validated: 2026-12-20
+status: Accepted
 stage: shipped
 next: "—"
 feature: mid-run-steering

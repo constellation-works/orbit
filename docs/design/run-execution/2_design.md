@@ -30,7 +30,7 @@ A caller asks to repair an existing pull request. Core can decide whether the ca
 
 ## Reading the proposal
 
-The starting point is Orbit at `44650c0c77`. Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
+The starting point is Orbit at `44650c0c77` (design recorded in [ORB-39570]). Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
 
 | Boundary | Caller's question | What stays behind it |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ Use distinct types for a new seed, ordinary progress and a recovery transition. 
 
 The application reads the optional source through its repository before a target host exists. It [seeds the target](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L46-L99) before worker handoff. Preserve target controls already recorded, including stop, cancellation, limits and window changes. [Re-key the copy](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L620-L652) while retaining the original batch owner and any admitted final recovery key. Clear run-local parking, steering and interrupted-review markers. Reconcile ownership under the existing admission rules. A failure after insertion follows the [startup failure path](../../../crates/orbit-core/src/app/run/pipeline/admission.rs#L483-L508) without dispatching a worker.
 
-Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A replacement worker hands the initialized target to the shared entry ([worker handoff](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L206-L217)), which [reloads the started target's checkpoint](../../../crates/orbit-core/src/app/run/exec/entry.rs#L329-L334) before dispatch, so execution continues from the target's own progress. It never reapplies the source plan.
+Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A replacement worker hands the initialized target to the shared entry ([worker handoff](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L206-L217)), which [reloads the started target's checkpoint](../../../crates/orbit-core/src/app/run/exec/entry.rs#L329-L334) before dispatch, so execution continues from the target's own progress (links updated in [ORB-39927]). It never reapplies the source plan.
 
 ### Activities and automation
 
@@ -321,7 +321,7 @@ Narrow the concrete collaborator too. A reader cannot return a writable reposito
 
 ## Composition and dependency direction
 
-The [shared run entry](../../../crates/orbit-core/src/app/run/exec/entry.rs) gives an [admitted invocation](../../../crates/orbit-core/src/app/run/execution/port.rs) to [core composition](../../../crates/orbit-core/src/composition/execution.rs). Composition builds one host bound to the target and passes it to the existing [engine entry](../../../crates/orbit-engine/src/activity_job/job_executor/execute.rs#L56-L62). This intermediate step retains `&dyn RuntimeHost` at the engine entry. The constructor graph below describes the remaining migration to individual ports. Unrelated preflight and repair callers retain the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
+The [shared run entry](../../../crates/orbit-core/src/app/run/exec/entry.rs) gives an [admitted invocation](../../../crates/orbit-core/src/app/run/execution/port.rs) to [core composition](../../../crates/orbit-core/src/composition/execution.rs) (landed in [ORB-39845] and [ORB-39846]). Composition builds one host bound to the target and passes it to the existing [engine entry](../../../crates/orbit-engine/src/activity_job/job_executor/execute.rs#L56-L62). This intermediate step retains `&dyn RuntimeHost` at the engine entry. The constructor graph below describes the remaining migration to individual ports under [ORB-39838]. Unrelated preflight and repair callers retain the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
 
 ### Construction hierarchy
 
@@ -381,7 +381,7 @@ Keep these values local to the call. The executor borrows the activity dispatche
 
 ### From a checkpoint to a PR observation
 
-The [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738) checks the state a resumed run starts from. It records steps 4–7 of A as successful checkpoints, including two synthetic republications (`ddd2`, then `ddd3`). It then asserts that B reuses steps 0–7 for PR 85, that step 8 has no state and is the next cursor, and that the `re_push_2` output pins `ddd3` as the published head. Its substitute worker only waits until the fixture ends, so step 8 and its PR observation never run in that test.
+The [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738) checks the state a resumed run starts from. It records steps 4–7 of A as successful checkpoints, including two synthetic republications (`ddd2`, then `ddd3`). It then asserts that B reuses steps 0–7 for PR 85, that step 8 has no state and is the next cursor, and that the `re_push_2` output pins `ddd3` as the published head. Its substitute worker only waits until the fixture ends, so step 8 and its PR observation never run in that test (clarified in [ORB-39881]).
 
 The trace below is proposed execution, not something the fixture runs. It shows how B's worker should run step 8 and observe the pull request after the seeded handoff. The separate refreshed-head test calls `pr_complete` directly and does not make the PR 85 test an end-to-end check of this path.
 
@@ -401,7 +401,7 @@ worker for B
                               └─ pr::Reader.observe → EngineHost(B)
 ```
 
-The last two calls are in place. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the existing run-bound host and keeps it across polls. The view can only read. Core uses the shared [PR wire protocol](../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/mod.rs). Its [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects the quota class, sends the request and decodes JSON. The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the opaque answer with the PR parser.
+The last two calls are in place. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the existing run-bound host and keeps it across polls (isolated in [ORB-39841]). The view can only read. Core uses the shared [PR wire protocol](../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/mod.rs) (typed in [ORB-39847]). Its [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects the quota class, sends the request and decodes JSON (separated in [ORB-39849]). The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the opaque answer with the PR parser.
 
 In the proposed path, the adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
 
@@ -527,4 +527,14 @@ Before moving code, characterize these cases through the existing entry points. 
 
 ## Task References
 
-- ORB-39570 records the run boundary design and its review.
+- [ORB-39570] — recorded the run boundary design and its review.
+- [ORB-39838] — tracks the epic migrating Orbit run execution and VCS.
+- [ORB-39841] — isolated PR status observation behind `pr::ReadView` in completion polling.
+- [ORB-39845] — defined the admitted run execution port (`ExecutionPort`).
+- [ORB-39846] — bound one host per target invocation in `composition/execution.rs`.
+- [ORB-39847] — typed private VCS operation identifiers and PR wire labels.
+- [ORB-39849] — separated forge transport, publication and audited merge.
+- [ORB-39881] — clarified what the PR 85 resume fixture exercises.
+- [ORB-39927] — updated the replacement-worker links to point at checkpoint reload and host binding.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
