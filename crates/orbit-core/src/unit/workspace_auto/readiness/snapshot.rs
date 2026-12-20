@@ -648,8 +648,12 @@ pub(super) fn readiness_snapshot_with_detail(
         None
     };
     // Present only while no task pilot is enabled; with one, the payload is as
-    // it was.
-    if let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit) {
+    // it was. A replica checkout's owner orders and prepares its work, so the
+    // follower's own pilot state is not reported — the same pull-drain skip
+    // the drain-start notice makes.
+    if runtime.base().replica_owner_machine().is_none()
+        && let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit)
+    {
         payload["task_pilot"] = block;
     }
     // The drain card's three live-agent figures. Omitted when the runs cannot
