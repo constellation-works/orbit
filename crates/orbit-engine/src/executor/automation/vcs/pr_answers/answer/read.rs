@@ -207,7 +207,8 @@ pub(super) fn configured_required_checks(
     // establishes no policy. Only the operation's 404 marker is empty.
     let protection = response.get("classic_protection")?;
     if protection != &json!({"absent": true}) {
-        for gate in orbit_tools::github_cli::classic_protection_checks(protection).ok()? {
+        let base = reported(pull_request.get("baseRefName"))?;
+        for gate in orbit_tools::github_cli::classic_protection_checks(&base, protection).ok()? {
             push(gate);
         }
     }

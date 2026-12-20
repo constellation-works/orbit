@@ -88,7 +88,7 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
         observed.base_sha.as_deref(),
         &document,
     ));
-    let configured = match configured_gates(&document) {
+    let configured = match configured_gates(base, &document) {
         Ok(gates) => gates,
         Err(why) => {
             unreported.refuse_configured_policy();
@@ -139,7 +139,7 @@ fn vanished_checks(rollup: &[StatusCheck], contexts: &[StatusCheck]) -> Vec<Stri
     vanished
 }
 
-fn configured_gates(document: &Value) -> Result<Vec<RequiredGate>, String> {
+fn configured_gates(base: &str, document: &Value) -> Result<Vec<RequiredGate>, String> {
     let rules = document
         .get("effective_rules")
         .ok_or_else(|| "effective rules were omitted".to_string())?;
@@ -150,7 +150,7 @@ fn configured_gates(document: &Value) -> Result<Vec<RequiredGate>, String> {
     // Only the operation's own marker for GitHub's 404 answer is an empty
     // classic source; any other document must read as protection.
     if protection != &json!({"absent": true}) {
-        for gate in orbit_tools::github_cli::classic_protection_checks(protection)? {
+        for gate in orbit_tools::github_cli::classic_protection_checks(base, protection)? {
             if !gates.contains(&gate) {
                 gates.push(gate);
             }

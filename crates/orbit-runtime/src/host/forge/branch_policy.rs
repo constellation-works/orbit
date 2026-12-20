@@ -26,5 +26,5 @@ pub(super) fn rest_classic_gates(
         .map_err(|error| error.to_string())?;
     let body = orbit_tools::github_cli::parse_gh_json(&result.stdout, LABEL)
         .map_err(|error| error.to_string())?;
-    orbit_tools::github_cli::classic_protection_checks(&body)
+    orbit_tools::github_cli::classic_protection_checks(base_branch, &body)
 }

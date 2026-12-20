@@ -53,19 +53,62 @@ pub fn classic_protection_absent(result: &ExecutionResult) -> bool {
     }
 }
 
+// Only infer an empty section from a protection resource with typed controls.
+// Enterprise installations can have an API prefix before /repos/.
+fn recognizable_protection(base: &str, body: &serde_json::Map<String, Value>) -> bool {
+    let Some(url) = body
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(|value| reqwest::Url::parse(value).ok())
+    else {
+        return false;
+    };
+    let Some((_, path)) = url.path().split_once("/repos/") else {
+        return false;
+    };
+    let Some((repository, branch)) = path
+        .strip_suffix("/protection")
+        .and_then(|path| path.split_once("/branches/"))
+    else {
+        return false;
+    };
+    let Some((owner, name)) = repository.split_once('/') else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && !owner.is_empty()
+        && !name.is_empty()
+        && !name.contains('/')
+        && !base.is_empty()
+        && (branch == super::task_prs::encode_branch(base)
+            || (!branch.contains('%') && branch == base))
+        && !body.contains_key("message")
+        && ["enforce_admins", "required_signatures"].iter().all(|key| {
+            body.get(*key)
+                .and_then(|control| control.get("enabled"))
+                .is_some_and(Value::is_boolean)
+        })
+}
+
 /// The checks a classic protection document requires.
 ///
 /// `required_status_checks: null` means the branch is protected but requires
-/// no checks. A document that omits that field, or names a check without a
-/// context or with an unreadable app, is unreadable. An `app_id` of `null` or
+/// no classic checks. GitHub can also omit the section entirely. In that
+/// case require a recognizable protection resource and typed controls.
+/// A missing context or unreadable app is an error. An `app_id` of `null` or
 /// `-1` accepts any source.
-pub fn classic_protection_checks(body: &Value) -> Result<Vec<RequiredGate>, String> {
+pub fn classic_protection_checks(base: &str, body: &Value) -> Result<Vec<RequiredGate>, String> {
     let body = body
         .as_object()
         .ok_or_else(|| "classic branch protection was not an object".to_string())?;
-    let required = body
-        .get("required_status_checks")
-        .ok_or_else(|| "classic branch protection omitted required_status_checks".to_string())?;
+    let Some(required) = body.get("required_status_checks") else {
+        if recognizable_protection(base, body) {
+            return Ok(Vec::new());
+        }
+        return Err("classic branch protection omitted required_status_checks".to_string());
+    };
     if required.is_null() {
         return Ok(Vec::new());
     }
@@ -233,7 +276,7 @@ mod tests {
                 ]
             }
         });
-        let checks = classic_protection_checks(&body).unwrap();
+        let checks = classic_protection_checks("main", &body).unwrap();
         assert_eq!(
             checks,
             vec![
@@ -252,10 +295,47 @@ mod tests {
             ]
         );
         assert!(
-            classic_protection_checks(&json!({"required_status_checks": null}))
+            classic_protection_checks("main", &json!({"required_status_checks": null}))
                 .unwrap()
                 .is_empty()
         );
-        assert!(classic_protection_checks(&json!({})).is_err());
+
+        let document = json!({
+            "url": "https://api.github.com/repos/acme/repo/branches/main/protection",
+            "enforce_admins": {"enabled": false},
+            "required_signatures": {"enabled": true}
+        });
+        assert!(
+            classic_protection_checks("main", &document)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(classic_protection_checks("other", &document).is_err());
+        let mut nested = document.clone();
+        nested["url"] =
+            json!("https://api.github.com/repos/acme/repo/branches/release%2Fnext/protection");
+        assert!(
+            classic_protection_checks("release/next", &nested)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(classic_protection_checks("release%2Fnext", &nested).is_err());
+        for invalid in [json!({}), json!({"message": "unavailable"}), json!([])] {
+            assert!(classic_protection_checks("main", &invalid).is_err());
+        }
+        for (key, value) in [
+            ("url", json!("https://api.github.com/repos/acme/repo")),
+            ("enforce_admins", json!({"enabled": "false"})),
+            ("required_signatures", Value::Null),
+            ("message", json!("unavailable")),
+            ("required_status_checks", json!({})),
+        ] {
+            let mut invalid = document.clone();
+            invalid[key] = value;
+            assert!(
+                classic_protection_checks("main", &invalid).is_err(),
+                "{key}"
+            );
+        }
     }
 }
