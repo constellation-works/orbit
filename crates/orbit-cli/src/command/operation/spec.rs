@@ -161,6 +161,11 @@ pub struct CommandOperation {
     pub is_clock_tick: bool,
     pub claimed_owner_tool: bool,
     pub skip_generation_pin: bool,
+    /// Pin generation read-only (`Access::ReadOnly`) even when the runtime
+    /// need is not one of the read-only needs: a read-only `Forbidden`
+    /// subcommand that still pins must not record the image digest (or
+    /// otherwise write) under the generation root.
+    pub generation_pin_read_only: bool,
     pub workspace_rebind: bool,
     pub config_set_global: Option<bool>,
     pub retry_owner_workspace: Option<String>,
@@ -199,6 +204,7 @@ impl CommandOperation {
             is_clock_tick: false,
             claimed_owner_tool: false,
             skip_generation_pin: false,
+            generation_pin_read_only: false,
             workspace_rebind: false,
             config_set_global: None,
             retry_owner_workspace: None,
@@ -584,7 +590,7 @@ pub(super) fn browser_kit_operation(
         BrowserKitSubcommand::Verify(_) => "verify",
         BrowserKitSubcommand::Remove(_) => "remove",
     };
-    CommandOperation::new(
+    let mut operation = CommandOperation::new(
         // The kit belongs to the host user; no workspace is opened.
         RuntimeNeed::Forbidden,
         Some(admin_meta(
@@ -595,7 +601,12 @@ pub(super) fn browser_kit_operation(
         )),
         None,
         dispatch_browser_kit,
-    )
+    );
+    // `status` only reports the kit; every other verb writes kit state.
+    if matches!(command.command, BrowserKitSubcommand::Status(_)) {
+        operation.generation_pin_read_only = true;
+    }
+    operation
 }
 
 pub(super) fn tool_operation(

@@ -118,6 +118,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         is_clock_tick: _,
         claimed_owner_tool,
         skip_generation_pin: _,
+        generation_pin_read_only: _,
         workspace_rebind: _,
         config_set_global,
         retry_owner_workspace: _,
@@ -288,13 +289,14 @@ fn pin_generation(
         match pin_executable_generation_as(
             env,
             root,
-            matches!(
-                runtime_need,
-                RuntimeNeed::ReadOnly
-                    | RuntimeNeed::Inspection
-                    | RuntimeNeed::PluginReadOnly
-                    | RuntimeNeed::HostReadOnly
-            ),
+            operation.generation_pin_read_only
+                || matches!(
+                    runtime_need,
+                    RuntimeNeed::ReadOnly
+                        | RuntimeNeed::Inspection
+                        | RuntimeNeed::PluginReadOnly
+                        | RuntimeNeed::HostReadOnly
+                ),
             participant_role,
             handover_capability,
         ) {
