@@ -1783,6 +1783,26 @@ class InlineCratePathRules(unittest.TestCase):
         )
         self.assertEqual(self.findings(source), [])
 
+    def test_bare_use_in_macro_arguments_does_not_exempt_inline_paths(self):
+        cases = (
+            ("fn f() { take(foo!(use), crate::a::b::Item::new()); }\n", 1),
+            ("fn f() { let _ = vec![foo!(use), crate::a::b::Item::new()]; }\n", 1),
+            ("fn f() { let _ = m!(use).finish(crate::a::b::Item::new()); }\n", 1),
+            (
+                "fn f() { let _ = match m!(use) { true => crate::a::b::Item::A, "
+                "false => crate::a::b::Item::B }; }\n",
+                2,
+            ),
+            (
+                "fn f() { let t = quote!(use crate::x::y::Z).to_string() + "
+                "&crate::a::b::Item::NAME; }\n",
+                2,
+            ),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(len(self.findings(source)), expected)
+
     def test_visibility_restriction_is_exempt(self):
         self.assertEqual(self.findings("pub(in crate::a::b::c) fn scoped() {}\n"), [])
         self.assertEqual(

@@ -454,7 +454,10 @@ def blanked_source(source):
 def use_spans(text):
     """`[start, end)` spans of `use` items in blanked source, through the semicolon."""
     spans = []
+    opaque_spans = macro_invocation_spans(text) + macro_rules_spans(text)
     for found in USE_WORD.finditer(text):
+        if in_spans(opaque_spans, found.start()):
+            continue
         depth = 0
         end = len(text)
         index = found.end()
@@ -472,6 +475,27 @@ def use_spans(text):
                 break
             index += 1
         spans.append((found.start(), end))
+    return spans
+
+
+def macro_invocation_spans(text):
+    """`[start, end)` spans of macro invocations in blanked source."""
+    spans = []
+    closing_for = {"(": ")", "[": "]", "{": "}"}
+    closing = set(closing_for.values())
+    for found in re.finditer(r"![ \t\n]*[({\[]", text):
+        opener = text[found.end() - 1]
+        stack = [closing_for[opener]]
+        cursor = found.end()
+        while cursor < len(text) and stack:
+            char = text[cursor]
+            if char in closing_for:
+                stack.append(closing_for[char])
+            elif char in closing and char == stack[-1]:
+                stack.pop()
+            cursor += 1
+        if not stack:
+            spans.append((found.start(), cursor))
     return spans
 
 
