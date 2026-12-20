@@ -107,11 +107,20 @@ impl ResidentDueAttention<'_> {
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-            Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
-            Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+            AttentionReadTimeouts {
+                workspace_read_timeout: Duration::from_secs(
+                    ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS,
+                ),
+                ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+            },
             now,
         )
     }
+}
+
+struct AttentionReadTimeouts {
+    workspace_read_timeout: Duration,
+    ci_source_timeout: Duration,
 }
 
 struct AttentionQueryExec<'a>(&'a Run);
@@ -130,8 +139,10 @@ impl AttentionQueryExec<'_> {
             session_context,
             resident_scope,
             source::ProviderRead::Live,
-            workspace_read_timeout,
-            ci_source_timeout,
+            AttentionReadTimeouts {
+                workspace_read_timeout,
+                ci_source_timeout,
+            },
             Utc::now(),
         )?;
         serde_json::to_value(response).map_err(|error| {
@@ -139,17 +150,19 @@ impl AttentionQueryExec<'_> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn envelope(
         &self,
         input: Value,
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
-        workspace_read_timeout: Duration,
-        ci_source_timeout: Duration,
+        timeouts: AttentionReadTimeouts,
         now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
+        let AttentionReadTimeouts {
+            workspace_read_timeout,
+            ci_source_timeout,
+        } = timeouts;
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
         let operator = resolved_caller_capabilities(runtime.base().env(), session_context)

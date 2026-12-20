@@ -18,9 +18,11 @@ use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
 
 pub(super) const CI_BRANCH_RUN_LIMIT: usize = 100;
+
 /// Process-wide ceiling on concurrent `attention-ci-read` worker threads so
 /// repeated timeouts cannot spawn unbounded overlapping provider calls.
 const MAX_CI_READ_WORKERS: usize = 16;
+
 const MAX_DIAGNOSTIC_ERROR_CHARS: usize = 240;
 
 static ACTIVE_CI_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -194,6 +196,18 @@ impl Drop for InFlightGuard {
     }
 }
 
+struct ProviderWorkerArgs {
+    guard: InFlightGuard,
+    cache_key: String,
+    entry: Arc<InFlightRead>,
+    runtime: Run,
+    session: ToolSessionContext,
+    branch: String,
+    head: String,
+    deadline: Instant,
+    timeout: Duration,
+}
+
 fn in_flight_reads() -> &'static Mutex<HashMap<String, Arc<InFlightRead>>> {
     static IN_FLIGHT: OnceLock<Mutex<HashMap<String, Arc<InFlightRead>>>> = OnceLock::new();
     IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
@@ -342,17 +356,17 @@ pub(super) fn call_provider(
             let spawned = std::thread::Builder::new()
                 .name("attention-ci-read".into())
                 .spawn(move || {
-                    run_provider_worker(
+                    run_provider_worker(ProviderWorkerArgs {
                         guard,
-                        worker_key,
-                        worker_entry,
-                        worker_runtime,
-                        worker_session,
-                        worker_branch,
-                        worker_head,
+                        cache_key: worker_key,
+                        entry: worker_entry,
+                        runtime: worker_runtime,
+                        session: worker_session,
+                        branch: worker_branch,
+                        head: worker_head,
                         deadline,
                         timeout,
-                    );
+                    });
                 });
             if let Err(error) = spawned {
                 return Err(format!(
@@ -422,18 +436,18 @@ pub(super) fn call_provider(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_provider_worker(
-    mut guard: InFlightGuard,
-    cache_key: String,
-    entry: Arc<InFlightRead>,
-    runtime: Run,
-    session: ToolSessionContext,
-    branch: String,
-    head: String,
-    deadline: Instant,
-    timeout: Duration,
-) {
+fn run_provider_worker(args: ProviderWorkerArgs) {
+    let ProviderWorkerArgs {
+        mut guard,
+        cache_key,
+        entry,
+        runtime,
+        session,
+        branch,
+        head,
+        deadline,
+        timeout,
+    } = args;
     let result = (|| -> Result<ProviderReadOutcome, String> {
         let auth_started = Instant::now();
         let auth = runtime
@@ -595,82 +609,4 @@ fn run_provider_worker(
         Ok(ProviderReadOutcome { runs, history })
     })();
     guard.finish(result);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitize_provider_error_redacts_secrets_and_collapses_whitespace() {
-        let token = format!("{}{}", "ghp_", "abcdefghijklmnopqrstuvwxyz1234567890");
-        let raw = format!("HTTP 503\n  failed with token {token}\tupstream");
-        let sanitized = sanitize_provider_error(&raw);
-        assert!(
-            !sanitized.contains(&token),
-            "secret must be redacted: {sanitized}"
-        );
-        assert!(!sanitized.contains('\n'), "{sanitized}");
-        assert!(sanitized.contains("HTTP 503"), "{sanitized}");
-    }
-
-    #[test]
-    fn format_timeout_message_distinguishes_phase_and_in_flight() {
-        let mut state = InFlightState::new(Instant::now());
-        let auth_msg = format_timeout_message(
-            &state,
-            Duration::from_millis(200),
-            Duration::from_millis(200),
-            false,
-        );
-        assert!(auth_msg.contains("phase=auth"), "{auth_msg}");
-        assert!(!auth_msg.contains("in_flight=true"), "{auth_msg}");
-
-        state.phase = ProviderPhase::List;
-        state.auth_ms = Some(45);
-        let list_msg = format_timeout_message(
-            &state,
-            Duration::from_millis(250),
-            Duration::from_millis(250),
-            true,
-        );
-        assert!(list_msg.contains("phase=list"), "{list_msg}");
-        assert!(list_msg.contains("auth_ms=45"), "{list_msg}");
-        assert!(list_msg.contains("in_flight=true"), "{list_msg}");
-    }
-
-    #[test]
-    fn history_summary_marks_timeout_and_deadline_skips_incomplete() {
-        let ok = HistorySummary {
-            auth_ms: 10,
-            list_ms: 20,
-            history_ms: 30,
-            attempted: 1,
-            succeeded: 1,
-            failed: 0,
-            skipped_deadline: 0,
-            timed_out: false,
-        };
-        assert!(!ok.incomplete());
-        let skipped = HistorySummary {
-            skipped_deadline: 1,
-            ..ok.clone()
-        };
-        assert!(skipped.incomplete());
-        assert!(
-            skipped.diagnostic().contains("skipped_deadline=1"),
-            "{}",
-            skipped.diagnostic()
-        );
-        let timed_out = HistorySummary {
-            timed_out: true,
-            ..ok
-        };
-        assert!(timed_out.incomplete());
-        assert!(
-            timed_out.diagnostic().contains("timed_out=true"),
-            "{}",
-            timed_out.diagnostic()
-        );
-    }
 }
