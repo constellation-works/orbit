@@ -299,6 +299,22 @@ fn is_delivery_outcome(message: &str) -> bool {
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', ';', '(']))
         });
     }
+    // [ORB-39661] A `handoff_land` candidate check failure ends the claim and
+    // returns the task to the backlog for repair. The hold must lead the
+    // refusal: a forge gap whose cause quotes the outcome is still a gap.
+    if let Some(reason) = refusal(message, "handoff_land")
+        && reason.starts_with("handoff_land: pull request #")
+        && reason.contains("cannot be merged (status check")
+        && (reason.contains(
+            "the owner ends the claim and returns the task to the backlog, \
+             where its next run repairs this candidate",
+        ) || reason.contains(
+            "the automatic repair is already spent, so the owner ends the claim \
+             and returns the task to the backlog, where its next run repairs this candidate",
+        ))
+    {
+        return true;
+    }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };

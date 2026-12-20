@@ -848,3 +848,113 @@ fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() 
         "a superseded code quoted in a CLI stderr tail stays unexpected"
     );
 }
+
+#[test]
+fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
+    // [ORB-39661] A `handoff_land` candidate check failure ends the claim and
+    // returns the task to the backlog for its next run to repair.
+    let candidate_outcome = "the owner ends the claim and returns the task to the backlog, \
+                             where its next run repairs this candidate";
+    let requeue_outcome = "the automatic repair is already spent, so the owner ends the claim \
+                           and returns the task to the backlog, where its next run repairs \
+                           this candidate";
+    let classified = "classified `candidate`: 'Check / Clippy / Test' \
+                      (candidate: signature `clippy::all`, run Some(1), job 2) failed";
+    for (message, label) in [
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #15521 cannot be merged \
+                 (status check 'Check / Clippy / Test' failed); {classified}; {candidate_outcome}"
+            ),
+            "a candidate handoff_land check failure is a documented requeue",
+        ),
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #15521 cannot be merged \
+                 (status check 'Check / Clippy / Test' failed); {classified}; {requeue_outcome}"
+            ),
+            "a spent-repair handoff_land check failure is a documented requeue",
+        ),
+        (
+            format!(
+                "deterministic action handoff_land refused: handoff_land: pull request #42 \
+                 cannot be merged (status check 'test' failed); {classified}; {candidate_outcome}"
+            ),
+            "a bare handoff_land candidate requeue is expected",
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Expected,
+            "{label}: {message}"
+        );
+    }
+
+    for (message, label) in [
+        (
+            "execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #42 cannot be merged \
+             (status check 'Check / Clippy / Test' failed); the failure was not classified: \
+             the pull request reported no head or number"
+                .to_string(),
+            "an unclassified handoff_land refusal stays unexpected",
+        ),
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #42 cannot be merged \
+                 (status check 'Check / Clippy / Test' failed); {classified}; \
+                 the candidate stays in review"
+            ),
+            "a handoff_land refusal without the candidate outcome stays unexpected",
+        ),
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #42 cannot be merged (the pull request is \
+                 still a draft); {classified}; {candidate_outcome}"
+            ),
+            "a handoff_land refusal that is not a status-check failure stays unexpected",
+        ),
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 delivery_forge_observation_unavailable: completion could not read the forge \
+                 before sending a merge request (private automation VCS pr.status failed: \
+                 TLS handshake timeout; {candidate_outcome}); no merge request was sent"
+            ),
+            "a forge gap quoting the candidate outcome stays unexpected",
+        ),
+        (
+            format!(
+                "execution failed: plugin tool 'merge.run' exited with 1: retry after \
+                 {candidate_outcome}"
+            ),
+            "a candidate outcome quoted inside another failure stays unexpected",
+        ),
+        (
+            format!(
+                "execution failed: deterministic action `handoff_land` failed: \
+                 handoff_land: pull request #42 cannot be merged \
+                 (status check 'Check / Clippy / Test' failed); {classified}; {candidate_outcome}"
+            ),
+            "a handoff_land failure (not a refusal) with the outcome stays unexpected",
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&message),
+            ),
+            FailureClass::Unexpected,
+            "{label}: {message}"
+        );
+    }
+}
