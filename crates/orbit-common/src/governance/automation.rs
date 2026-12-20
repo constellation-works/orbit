@@ -22,11 +22,18 @@ pub const AUTOMATION: NounSpec<AutomationVerb> = NounSpec {
     operations: AUTOMATION_OPERATIONS,
 };
 
+/// Refusal for `orbit.automation.explain` calls that omit `definition`:
+/// the accepted forms, plus how to discover auto-task names [ORB-39660].
+pub const EXPLAIN_DEFINITION_MISSING_HINT: &str = "missing `definition`: expected \
+    `routine:<name>`, `auto-task:<name>`, a bare routine or auto-task name, or \
+    `job:<name>`; discover auto-tasks with `orbit.auto_task` (`action: \"list\"`)";
+
 const EXPLAIN_PARAMS: &[ParamSpec] = &[
     required(both(
         "definition",
         ParamType::String,
-        "Routine, auto-task, or `job:<name>`.",
+        "`routine:<name>`, `auto-task:<name>`, a bare routine or auto-task name, or \
+         `job:<name>`. List auto-tasks with `orbit.auto_task` (`action: \"list\"`).",
         CliArgKind::Positional,
         "Routine or auto-task name, or job:<name> for a job's auto-task steps\n\nUse routine:<name> or auto-task:<name> when both exist",
     )),
