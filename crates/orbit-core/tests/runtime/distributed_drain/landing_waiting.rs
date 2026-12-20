@@ -743,7 +743,7 @@ elif 'graphql' in a:
             sys.exit(1)
         out = {'data':{'repository':{'autoMergeAllowed':False,'mergeCommitAllowed':True,'rebaseMergeAllowed':False,'squashMergeAllowed':False,'pullRequest':{'baseRefName':c['base_branch'],'baseRef':{'branchProtectionRule':{'requiresLinearHistory':False}}}}}}
     else:
-        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
+        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'baseRefName':c['base_branch'],'baseRef':{'target':{'oid':base}},'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
 elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')

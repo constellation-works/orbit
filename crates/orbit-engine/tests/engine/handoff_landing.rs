@@ -304,12 +304,16 @@ impl_test_host! {
                     if let Some(suites) = &self.check_suites {
                         commit["checkSuites"] = suites.clone();
                     }
-                    Ok(mirror_rollup(
-                        json!({"pull_request": {
-                            "headRefOid": head,
-                            "commits": {"nodes": [{"commit": commit}]},
-                        }}),
-                        &self.rollup,
+                    Ok(report_base(
+                        mirror_rollup(
+                            json!({"pull_request": {
+                                "headRefOid": head,
+                                "commits": {"nodes": [{"commit": commit}]},
+                            }}),
+                            &self.rollup,
+                        ),
+                        &c.base_branch,
+                        None,
                     ))
                 }
                 "pr.status" => Ok(
@@ -424,6 +428,11 @@ struct ForgeState {
     bubblewrap_calls: Vec<(u64, String)>,
     merge_errors: VecDeque<(bool, String)>,
     merge_not_sent: bool,
+    /// How the base moves while merge capabilities resolve, after the
+    /// verdict: `retarget` to another branch or `advance` its tip.
+    base_move: Option<&'static str>,
+    /// The move `base_move` made, which later head-bound reads report.
+    base_moved: Option<&'static str>,
     /// The rollup the last mergeable `pr.status` answer reported, which the
     /// head-bound `pr.required_checks` read of the same head also reports.
     last_rollup: Value,
@@ -716,8 +725,11 @@ impl_test_host! {
                         )));
                     }
                     if !s.policies.is_empty() {
-                        return pop_or_auth(&mut s.policies)
-                            .map(|policy| mirror_rollup(policy, &s.last_rollup));
+                        let moved = s.base_moved;
+                        return pop_or_auth(&mut s.policies).map(|policy| {
+                            let policy = mirror_rollup(policy, &s.last_rollup);
+                            report_base(policy, &c.base_branch, moved)
+                        });
                     }
                     let st = pick(s.jobs.contains_key(&s.head), "COMPLETED", "IN_PROGRESS");
                     let mut policy = pending_policy(&s.head, st, true);
@@ -732,7 +744,11 @@ impl_test_host! {
                             "checkSuite":{"app":{"databaseId":57789},"workflowRun":null},
                         }));
                     }
-                    Ok(mirror_rollup(policy, &s.last_rollup))
+                    Ok(report_base(
+                        mirror_rollup(policy, &s.last_rollup),
+                        &c.base_branch,
+                        s.base_moved,
+                    ))
                 }
                 "ci.check_annotations" => {
                     let path = s.aggregate.expect("an aggregate was scripted");
@@ -915,6 +931,9 @@ impl_test_host! {
                     Ok(json!({}))
                 }
                 "pr.merge_capabilities" => {
+                    if let Some(moved) = s.base_move.take() {
+                        s.base_moved = Some(moved);
+                    }
                     if s.merge_capabilities_transients > 0 {
                         s.merge_capabilities_transients -= 1;
                         return Err(OrbitError::PrivateVcs(Box::new(
@@ -1110,6 +1129,36 @@ impl_test_host! {
 /// protection gate: both sources read, and GitHub answered protection 404.
 fn no_branch_policy() -> Value {
     json!({"effective_rules": [], "classic_protection": {"absent": true}})
+}
+
+/// A head-bound read reports the pull request's base and its tip, as GitHub
+/// does; `moved` is how the base changed after the verdict. A `baseRef` a
+/// test set to null stays null: that answer is a deliberately unknown policy.
+fn report_base(mut answer: Value, base: &str, moved: Option<&str>) -> Value {
+    let Some(pr) = answer
+        .get_mut("pull_request")
+        .filter(|pr| pr.is_object() && !pr.get("baseRef").is_some_and(Value::is_null))
+    else {
+        return answer;
+    };
+    if moved == Some("retarget") {
+        pr["baseRefName"] = json!("other-base");
+    } else if pr.get("baseRefName").is_none() {
+        pr["baseRefName"] = json!(base);
+    }
+    if !pr["baseRef"].is_object() {
+        pr["baseRef"] = json!({});
+    }
+    if !pr["baseRef"]["target"].is_object() {
+        pr["baseRef"]["target"] = json!({});
+    }
+    let target = &mut pr["baseRef"]["target"];
+    if moved == Some("advance") {
+        target["oid"] = json!("moved-tip");
+    } else if target.get("oid").is_none() {
+        target["oid"] = json!("base-tip");
+    }
+    answer
 }
 
 /// GitHub's status and head-bound reads of one head report the same checks:
@@ -2119,7 +2168,9 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
         "BLOCKED with conclusive exact-head required pending must wait",
     );
     assert_eq!(waits, [5, 5]);
-    forge.assert_sent("pr.required_checks", 4, "exact");
+    // Three verdict reads, then the head-bound and policy rereads of the base
+    // immediately before the merge.
+    forge.assert_sent("pr.required_checks", 6, "exact");
     forge.assert_sent("pr.status", 4, "exact");
     forge.assert_sent("pr.merge", 1, "exact");
     let ops = forge.ops.lock().unwrap();
@@ -2132,7 +2183,7 @@ fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
                 .expect("poll reads carry deadline")
         })
         .collect();
-    assert_eq!(dl.len(), 8);
+    assert_eq!(dl.len(), 10);
     assert!(
         dl.iter().all(|d| *d == dl[0]),
         "deadline never resets: {dl:?}"
@@ -3747,6 +3798,44 @@ scenario_family! {
         approved_handoff_with_bubblewrap_partial_lands,
         bubblewrap_partial_lands_when_second_artifact_read_fails,
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
+        a_base_that_moves_before_the_owner_merge_refuses_it,
+}
+
+/// The owner's merge rereads the base the verdict judged. A retarget or a
+/// tip advance while merge capabilities resolve refuses as stale evidence,
+/// with no merge intent and no merge request.
+fn a_base_that_moves_before_the_owner_merge_refuses_it() {
+    for moved in ["retarget", "advance"] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.with_state(|s| s.base_move = Some(moved));
+        let error = land_now(&forge).expect_err(moved);
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    ..
+                }
+            ),
+            "{moved}: {message}"
+        );
+        let why = if moved == "retarget" {
+            "now targets base 'other-base'"
+        } else {
+            "moved from base-tip to moved-tip"
+        };
+        assert_contains(&message, &[why, "no merge was sent"], moved);
+        forge.assert_none(&["pr.merge"], moved);
+        assert!(
+            !forge
+                .steps()
+                .iter()
+                .any(|step| matches!(step, PublishIntent { .. })),
+            "{moved}: no merge intent"
+        );
+    }
 }
 
 fn unsent_merge_holds_and_next_attempt_lands() {

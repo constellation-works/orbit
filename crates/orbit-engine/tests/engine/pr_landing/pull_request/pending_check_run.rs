@@ -105,7 +105,7 @@ if args[:2] == ["api", "graphql"]:
                     "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [
                         {"context": check["name"], "app": None}
                         for check in checks if check.get("required", True)
-                    ]}},
+                    ]}, "target": {"oid": "base-tip"}},
                     "commits": {
                         "nodes": [{
                             "commit": {
