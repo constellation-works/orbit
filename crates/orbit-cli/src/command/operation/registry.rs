@@ -146,7 +146,7 @@ impl Commands {
                     HostSubcommand::Online(args) => ("online", Some(args.host.as_str())),
                     HostSubcommand::Remove(args) => ("remove", Some(args.host.as_str())),
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     // The host file is machine-global; no workspace is opened.
                     RuntimeNeed::Forbidden,
                     Some(admin_meta(
@@ -157,7 +157,16 @@ impl Commands {
                     )),
                     None,
                     dispatch_host,
-                )
+                );
+                // `list`/`show` only read the host file (a probe contacts
+                // hosts but writes nothing under the root).
+                if matches!(
+                    command.command,
+                    HostSubcommand::List(_) | HostSubcommand::Show(_)
+                ) {
+                    operation.generation_pin_read_only = true;
+                }
+                operation
             }
             Commands::Migrate(command) => {
                 let mut operation = CommandOperation::new(
@@ -358,6 +367,10 @@ impl Commands {
                     operation.participant_role =
                         orbit_common::fs::generation::ParticipantRole::Clock;
                 }
+                // `status` only reports the clock; the other verbs write it.
+                if matches!(command.command, ClockSubcommand::Status) {
+                    operation.generation_pin_read_only = true;
+                }
                 operation
             }
             Commands::Sweep(_) => {
@@ -410,7 +423,23 @@ impl Commands {
                         Some(serde_json::json!({ "action": args.action() }).to_string());
                 }
                 // The routine app's `exec` authorizes `enable` and `disable`.
-                CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine)
+                let mut operation =
+                    CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine);
+                // `list`/`show` only read scheduler state (STD-01 §R31), and
+                // `init` without `--install-clock` only reads the machine
+                // identity; pin those read-only so they never record the
+                // image digest under the root. The host-local writers
+                // (pause/resume/breaker) keep the write pin.
+                if matches!(
+                    command.command,
+                    RoutineSubcommand::List(_) | RoutineSubcommand::Show(_)
+                ) || matches!(
+                    &command.command,
+                    RoutineSubcommand::Init(args) if !args.install_clock
+                ) {
+                    operation.generation_pin_read_only = true;
+                }
+                operation
             }
             Commands::Script(command) => {
                 use crate::command::script::ScriptSubcommand;
