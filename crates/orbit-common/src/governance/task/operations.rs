@@ -502,7 +502,7 @@ const SHOW: TaskOperation = TaskOperation {
                 default: None,
                 redact: crate::governance::operation::Redaction::None,
                 mcp_description: Some(Description::Static(
-                    "Keyed response fields (`delivery`, `snapshot` or task). Rejects `view`, claimed pagination.",
+                    "`delivery` must be requested alone (cannot be combined with other fields); use `field: \"delivery\"`. Other values name task fields; omit `fields` for the full task. Rejects `view`, claimed pagination.",
                 )),
                 cli: Some(crate::governance::operation::CliBinding {
                     kind: CliArgKind::Flag {

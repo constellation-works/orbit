@@ -856,7 +856,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Keyed response fields (`delivery`, `snapshot` or task). Rejects `view`, claimed pagination."
+          "description": "`delivery` must be requested alone (cannot be combined with other fields); use `field: \"delivery\"`. Other values name task fields; omit `fields` for the full task. Rejects `view`, claimed pagination."
         },
         "field": {
           "type": "string",
