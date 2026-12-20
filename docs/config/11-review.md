@@ -450,7 +450,7 @@ A rule holds when **any** of its fields matches. Write one rule per reason so ea
 ### What a hold does
 
 - `pr_complete` decides the hold before it merges anything. That includes after a conflict rebase or a final-recovery resume, which run `pr_complete` again on the new head.
-- The decision is re-evaluated against the actual candidate at every merge or auto-merge request. A repaired head the run adopts or publishes, and any refreshed head, is held on its own diff even when the original push checkpoint matched nothing.
+- The decision is re-evaluated against the actual candidate at every merge request. A repaired head the run adopts or publishes, and any refreshed head, is held on its own diff even when the original push checkpoint matched nothing.
 - The pull request stays open and ready, and the task stays in `review`, exactly as a run without `--complete` leaves them. With `--auto-fix` the run still watches and repairs the pull request as it would without `--complete`, and never merges it.
 - The task gets a comment and a `completion_held` history entry naming the rule and the match. For example: `held for review: paths .github/workflows/** matched .github/workflows/ci.yml (rule ci-workflows)`.
 - `orbit task show` prints the hold as `Completion Hold:`. The JSON record carries it as `completion_hold` while the task is still in review. It has `rule`, `field`, `pattern`, `matched`, `run_id`, and `matched_task_id` when another task of a bundle matched. The dashboard shows it under **Held for review** and in the task history.
