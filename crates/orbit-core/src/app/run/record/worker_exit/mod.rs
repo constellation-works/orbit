@@ -35,7 +35,7 @@ mod record;
 mod stop_evidence;
 
 pub(crate) use record::NO_EXIT_OBSERVED;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
