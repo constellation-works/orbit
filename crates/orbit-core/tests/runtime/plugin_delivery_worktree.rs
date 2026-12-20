@@ -233,7 +233,8 @@ EOF
       ;;
     *"graphql"*)
       head_oid="$(sed -n 's/.*"headRefOid":"\([^"]*\)".*/\1/p' "$STATE_FILE")"
-      printf '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"%s","commits":{{"nodes":[{{"commit":{{"oid":"%s","statusCheckRollup":{{"contexts":{{"pageInfo":{{"hasNextPage":false}},"nodes":[{{"__typename":"CheckRun","name":"ci/standards","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}}]}}}},"checkSuites":{{"pageInfo":{{"hasNextPage":false}},"nodes":[]}}}}}}]}}}}}}}}}}\n' "$head_oid" "$head_oid"
+      base_branch="$(sed -n 's/.*"baseRefName":"\([^"]*\)".*/\1/p' "$STATE_FILE")"
+      printf '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"%s","baseRefName":"%s","baseRef":{{"target":{{"oid":"base-tip"}}}},"commits":{{"nodes":[{{"commit":{{"oid":"%s","statusCheckRollup":{{"contexts":{{"pageInfo":{{"hasNextPage":false}},"nodes":[{{"__typename":"CheckRun","name":"ci/standards","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}}]}}}},"checkSuites":{{"pageInfo":{{"hasNextPage":false}},"nodes":[]}}}}}}]}}}}}}}}}}\n' "$head_oid" "$base_branch" "$head_oid"
       exit 0
       ;;
   esac

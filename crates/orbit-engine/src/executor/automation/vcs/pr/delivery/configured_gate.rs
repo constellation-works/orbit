@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::base_guard::MergeBaseEvidence;
 use super::state::{CheckWaitRefusal, UnreportedChecks};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
@@ -82,6 +83,11 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
         }
         Ok(document) => document,
     };
+    unreported.note_merge_base(MergeBaseEvidence::new(
+        base,
+        observed.base_sha.as_deref(),
+        &document,
+    ));
     let configured = match configured_gates(&document) {
         Ok(gates) => gates,
         Err(why) => {

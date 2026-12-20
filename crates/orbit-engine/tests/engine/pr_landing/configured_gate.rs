@@ -768,3 +768,45 @@ fn a_skip_passes_a_required_check_only_when_it_never_failed() {
         },
     );
 }
+
+#[test]
+fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
+    isolated(
+        "configured_gate::a_base_that_moves_after_the_verdict_refuses_the_merge",
+        |sandbox| {
+            let protection = classic(&["ci"]);
+            let passed = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
+            for (case, needle) in [
+                ("retarget", "now targets base 'other-base'"),
+                ("advance", "moved from"),
+                ("policy", "changed its required-check policy"),
+            ] {
+                let (fx, host) = opened(sandbox);
+                plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+                fx.write_forge("move-base", case);
+                let error = finish(&fx, &host, 30).expect_err(case);
+                let needles = ["delivery_evidence_stale", needle, "no merge was sent"];
+                if case == "advance" {
+                    // The substitute itself advanced the base, so only the
+                    // merge request and the refusal show nothing landed.
+                    let message = error.to_string();
+                    for needle in needles {
+                        assert!(message.contains(needle), "{case}: {needle:?} in {message}");
+                    }
+                } else {
+                    expect_refusal(&fx, &host, &error, &needles, case);
+                }
+                assert!(
+                    !fx.forge.join("merge-requests").exists(),
+                    "{case}: no merge request was sent"
+                );
+            }
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("unchanged base: {error}"));
+            expect_landed(&fx, &host, &completed, "unchanged base");
+        },
+    );
+}

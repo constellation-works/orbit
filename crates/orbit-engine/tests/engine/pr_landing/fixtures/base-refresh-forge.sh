@@ -14,6 +14,39 @@ branch=$(cat "$forge/pr-head")
 base=$(cat "$forge/pr-base")
 export GIT_AUTHOR_NAME=Forge GIT_AUTHOR_EMAIL=forge@example.invalid
 export GIT_COMMITTER_NAME=Forge GIT_COMMITTER_EMAIL=forge@example.invalid
+# GitHub reports the base branch and its tip with the head-bound required-
+# checks read. A substitute answer that omits them gains the tip of the base
+# it names, so a merge can confirm that base is unchanged.
+if [ -z "${FAKE_GH_BASE_TIP:-}" ] && [ "$1 ${2:-}" = "api graphql" ]; then
+    case "$*" in *'isRequired(pullRequestNumber'*)
+        code=0
+        answer=$(FAKE_GH_BASE_TIP=1 "$0" "$@") || code=$?
+        [ "$code" = 0 ] || { printf '%s\n' "$answer"; exit "$code"; }
+        printf '%s\n' "$answer" | python3 -c '
+import json, subprocess, sys
+remote, default_base = sys.argv[1], sys.argv[2]
+text = sys.stdin.read()
+try:
+    answer = json.loads(text)
+    pull = answer["data"]["repository"]["pullRequest"]
+    assert isinstance(pull, dict)
+except Exception:
+    sys.stdout.write(text)
+    sys.exit(0)
+base = pull.get("baseRefName") or default_base
+pull["baseRefName"] = base
+ref = pull.get("baseRef")
+if ref is None and "baseRef" not in pull:
+    ref = pull["baseRef"] = {}
+if isinstance(ref, dict) and "target" not in ref:
+    tip = subprocess.run(["git", "--git-dir=" + remote, "rev-parse", "--verify", "--quiet", "refs/heads/" + base], capture_output=True, text=True).stdout.strip()
+    if tip:
+        ref["target"] = {"oid": tip}
+print(json.dumps(answer))
+' "$remote" "$base"
+        exit ;;
+    esac
+fi
 printf '%s\n' "$*" >> "$forge/calls"
 # The quota guard's free probe, answered only when a fixture names capacity.
 if [ "$*" = "api rate_limit" ] && [ -f "$forge/merge-quota-limit" ]; then

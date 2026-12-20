@@ -1749,8 +1749,16 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
         expected.extend(["repo view", "api graphql", MERGE_CALL, "pr view"]);
         // Each mergeable observation reads rules and classic protection
         // immediately after the GraphQL required-check query, before repo view.
+        // Each merge request first reads the base, its tip and its policy again.
         let mut with_policy = Vec::new();
         for (index, call) in expected.iter().enumerate() {
+            if *call == MERGE_CALL {
+                with_policy.extend([
+                    "api graphql",
+                    "api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100",
+                    "api repos/{owner}/{repo}/branches/agent-main/protection",
+                ]);
+            }
             with_policy.push(*call);
             if *call == "api graphql" && expected.get(index + 1) == Some(&"repo view") {
                 with_policy.push("api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100");

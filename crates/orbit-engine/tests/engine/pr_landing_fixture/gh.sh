@@ -7,6 +7,39 @@ number_json=42
 if [ -f "$forge/pr-number-json" ]; then number_json=$(cat "$forge/pr-number-json"); fi
 export GIT_AUTHOR_NAME=Forge GIT_AUTHOR_EMAIL=forge@example.invalid
 export GIT_COMMITTER_NAME=Forge GIT_COMMITTER_EMAIL=forge@example.invalid
+# GitHub reports the base branch and its tip with the head-bound required-
+# checks read. A substitute answer that omits them gains the tip of the base
+# it names, so a merge can confirm that base is unchanged.
+if [ -z "${FAKE_GH_BASE_TIP:-}" ] && [ "$1 ${2:-}" = "api graphql" ]; then
+    case "$*" in *'isRequired(pullRequestNumber'*)
+        code=0
+        answer=$(FAKE_GH_BASE_TIP=1 "$0" "$@") || code=$?
+        [ "$code" = 0 ] || { printf '%s\n' "$answer"; exit "$code"; }
+        printf '%s\n' "$answer" | python3 -c '
+import json, subprocess, sys
+remote, default_base = sys.argv[1], sys.argv[2]
+text = sys.stdin.read()
+try:
+    answer = json.loads(text)
+    pull = answer["data"]["repository"]["pullRequest"]
+    assert isinstance(pull, dict)
+except Exception:
+    sys.stdout.write(text)
+    sys.exit(0)
+base = pull.get("baseRefName") or default_base
+pull["baseRefName"] = base
+ref = pull.get("baseRef")
+if ref is None and "baseRef" not in pull:
+    ref = pull["baseRef"] = {}
+if isinstance(ref, dict) and "target" not in ref:
+    tip = subprocess.run(["git", "--git-dir=" + remote, "rev-parse", "--verify", "--quiet", "refs/heads/" + base], capture_output=True, text=True).stdout.strip()
+    if tip:
+        ref["target"] = {"oid": tip}
+print(json.dumps(answer))
+' "$remote" "$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)"
+        exit ;;
+    esac
+fi
 printf '%s %s\n' "$1" "${2:-}" >> "$forge/calls"
 if [ -f "$forge/retry-config.json" ]; then
     if python3 "$forge/retry-gh.py" "$forge" "$@"; then exit 0; else
@@ -921,7 +954,9 @@ PYVIEW
                 fi
                 pr_base_name=$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)
                 base_ref='{"branchProtectionRule":{"requiredStatusChecks":[{"context":"test","app":null}]}}'
-                if [ -f "$forge/required-base-ref" ]; then
+                # `required-base-ref` answers only the read that asks for
+                # branch protection; the plain head-bound read keeps the base.
+                if [ -f "$forge/required-base-ref" ] && case "$*" in *requiredStatusChecks*) true ;; *) false ;; esac; then
                     base_ref=$(cat "$forge/required-base-ref")
                 elif [ -f "$forge/required-classic-checks" ]; then
                     base_ref=$(printf '{"branchProtectionRule":{"requiredStatusChecks":%s}}' "$(cat "$forge/required-classic-checks")")
@@ -929,6 +964,21 @@ PYVIEW
                 printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}%s}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup" "$rc_suites"
                 exit ;;
         esac
+        # The base moves while the merge strategy is being resolved, after
+        # the landing verdict read it: `retarget` points the pull request at
+        # a copy of its base, `advance` adds a commit to its base and
+        # `policy` makes classic protection require another check.
+        if [ -f "$forge/move-base" ] && [ ! -f "$forge/base-moved" ]; then
+            touch "$forge/base-moved"
+            case "$(cat "$forge/move-base")" in
+                retarget)
+                    tip=$(git --git-dir="$remote" rev-parse "refs/heads/$(cat "$forge/pr-base")")
+                    git --git-dir="$remote" update-ref refs/heads/other-base "$tip"
+                    printf 'other-base\n' > "$forge/pr-base" ;;
+                advance) advance "$(cat "$forge/pr-base")" "Concurrent landing" ;;
+                policy) printf '%s' '{"required_status_checks":{"strict":false,"contexts":["late"],"checks":[{"context":"late","app_id":null}]}}' > "$forge/classic-protection" ;;
+            esac
+        fi
         # An unreviewed push that lands after the freshness check, while the
         # merge strategy is being resolved and before the merge request.
         if [ -f "$forge/push-before-merge" ] && [ ! -f "$forge/pushed" ]; then

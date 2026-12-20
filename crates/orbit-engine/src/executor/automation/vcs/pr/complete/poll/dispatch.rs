@@ -29,6 +29,7 @@ use crate::executor::automation::vcs::pr::complete::mutation::{
     request_merge, resolved_capabilities,
 };
 use crate::executor::automation::vcs::pr::complete::reviewed::merge_condition_sha;
+use crate::executor::automation::vcs::pr::delivery::confirm_merge_base;
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
 use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final_before,
@@ -473,6 +474,19 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             &self.pin,
         )
         .map(ToOwned::to_owned);
+        // The verdict judged the head against one base, tip and policy.
+        // Confirm all three are unchanged immediately before the merge: the
+        // merge conditions only the head sha. A retarget, advance or policy
+        // change in the seconds between this read and the merge request
+        // below is not detected; GitHub offers no base condition to close
+        // that window, so it is accepted.
+        confirm_merge_base(
+            scope.host,
+            scope.workspace(),
+            pr_number,
+            self.checks.unreported.merge_base(),
+            self.budget.observation_budget(),
+        )?;
         let requested = request_merge(
             scope.host,
             scope.input,

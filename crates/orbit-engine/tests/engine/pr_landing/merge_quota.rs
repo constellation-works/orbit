@@ -244,10 +244,11 @@ fn merge_spends_the_delivery_reserve_that_polling_reads_may_not() {
                 .into_iter()
                 .find(|resource| resource.resource == github_quota::RESOURCE_CORE)
                 .unwrap();
-            // Rules, classic protection, and the merge. GraphQL polling is not Core.
-            assert_eq!(core.calls.delivery_mutation, 3, "{core:?}");
+            // Rules and classic protection for the verdict, again just before
+            // the merge, and the merge. GraphQL polling is not Core.
+            assert_eq!(core.calls.delivery_mutation, 5, "{core:?}");
             assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
-            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 3), "{core:?}");
+            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 5), "{core:?}");
         },
     );
 }
@@ -375,9 +376,10 @@ fn final_pass_policy_read_spends_the_delivery_reserve() {
 
             assert_eq!(result["merge"]["merged"], true, "{result}");
             assert_eq!(fx.merge_requests(), squash(&fx.candidate), "merged once");
-            // Landing's rules read plus the owed-evidence rules read. Protection
-            // is a Core delivery mutation but not a `rules/branches` read.
-            assert_eq!(policy_reads(&fx), reads + 2, "both policy reads were sent");
+            // Landing's rules read, its reread before the merge, and the
+            // owed-evidence rules read. Protection is a Core delivery mutation
+            // but not a `rules/branches` read.
+            assert_eq!(policy_reads(&fx), reads + 3, "every policy read was sent");
             assert_eq!(
                 host.bubblewrap_calls(),
                 vec![(42, fx.candidate.clone(), true)],
@@ -388,15 +390,16 @@ fn final_pass_policy_read_spends_the_delivery_reserve() {
             let core = core_status(&store, now);
             assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
             assert_eq!(core.refused.delivery, 0, "{core:?}");
-            // Landing rules, landing protection, the owed-evidence rules read,
-            // and the merge. All four spend Core as delivery mutations.
-            assert_eq!(core.calls.delivery_mutation, 4, "{core:?}");
+            // Landing rules and protection, both again before the merge, the
+            // owed-evidence rules read, and the merge. All six spend Core as
+            // delivery mutations.
+            assert_eq!(core.calls.delivery_mutation, 6, "{core:?}");
             assert_eq!(
                 policy_consumer_calls(&core, "delivery_mutation"),
-                2,
+                3,
                 "{core:?}"
             );
-            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 4), "{core:?}");
+            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 6), "{core:?}");
         },
     );
 }
@@ -432,8 +435,9 @@ fn ordinary_policy_read_stops_at_the_delivery_reserve() {
                     let held = notes(&host, UNMET_CRITERIA_HELD_EVENT);
                     let core = core_status(&store, now);
                     if observed {
-                        // Landing's rules read plus the post-merge ordinary read.
-                        assert_eq!(policy_reads(&fx), 2, "{case}");
+                        // Landing's rules read, its reread before the merge and
+                        // the post-merge ordinary read.
+                        assert_eq!(policy_reads(&fx), 3, "{case}");
                         assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
                         assert_eq!(met.len(), 1, "{case}: {met:?}");
                         assert!(held.is_empty(), "{case}: {held:?}");
@@ -444,8 +448,8 @@ fn ordinary_policy_read_stops_at_the_delivery_reserve() {
                         // the merge still sends nothing.
                         assert_eq!(
                             policy_reads(&fx),
-                            1,
-                            "{case}: only the landing read was sent"
+                            2,
+                            "{case}: only the landing read and its reread were sent"
                         );
                         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
                         assert_eq!(result["unmet_criteria_task_ids"], json!([TASK_ID]));
@@ -455,10 +459,10 @@ fn ordinary_policy_read_stops_at_the_delivery_reserve() {
                         assert!(core.refused.delivery >= 1, "{case}: {core:?}");
                         assert_eq!(core.refused.delivery_mutation, 0, "{case}: {core:?}");
                         assert_eq!(
-                            core.calls.delivery_mutation, 3,
-                            "{case}: landing rules, protection, and the merge"
+                            core.calls.delivery_mutation, 5,
+                            "{case}: landing rules and protection, both again, and the merge"
                         );
-                        assert_eq!(policy_consumer_calls(&core, "delivery_mutation"), 1);
+                        assert_eq!(policy_consumer_calls(&core, "delivery_mutation"), 2);
                         assert_eq!(policy_consumer_calls(&core, "delivery"), 0);
                     }
                 });

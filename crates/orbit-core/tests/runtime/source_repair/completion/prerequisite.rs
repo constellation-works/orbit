@@ -37,7 +37,9 @@ pub(super) fn prerequisite_forge(f: &Fixture) -> PathBuf {
     );
     let required = file(
         "prerequisite-required.json",
-        json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"commits":{"nodes":[{"commit":{
+        json!({"data":{"repository":{"pullRequest":{"headRefOid":head,
+            "baseRefName":"main","baseRef":{"target":{"oid":"base-tip"}},
+            "commits":{"nodes":[{"commit":{
         "oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
             {"__typename":"CheckRun","name":"native","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true},
             {"__typename":"CheckRun","name":"Read state","status":"COMPLETED","conclusion":"FAILURE","isRequired":false}
@@ -317,7 +319,9 @@ fn observation_forge(f: &Fixture, mode: &str, kind: &str) -> PathBuf {
     let landed = file("observation-merged.json", answer);
     let required = file(
         "observation-required.json",
-        json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"commits":{"nodes":[{"commit":{
+        json!({"data":{"repository":{"pullRequest":{"headRefOid":head,
+            "baseRefName":"main","baseRef":{"target":{"oid":"base-tip"}},
+            "commits":{"nodes":[{"commit":{
             "oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
                 {"__typename":"CheckRun","name":"native","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}
             ]}}
@@ -440,8 +444,15 @@ fn assert_resumed_merge(
         .iter()
         .filter(|line| line.contains(token))
         .count();
+    // The required-checks read runs again just before the merge, to confirm
+    // the base it judged is unchanged; other prerequisites are read once.
+    let expected = if token == "isRequired(pullRequestNumber" {
+        2
+    } else {
+        1
+    };
     assert_eq!(
-        later, 1,
+        later, expected,
         "the resumed completion reads the prerequisite once on the fresh mergeable head: {requests:#?}"
     );
     assert_eq!(

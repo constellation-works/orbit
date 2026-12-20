@@ -104,7 +104,8 @@ fn report_completion(bin: &Path, leaf: &Leaf, head: &str, landed: &str) {
     write("merge-result.json", &json!({"merged":true,"sha":landed}));
     write(
         "checks.json",
-        &json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"commits":{"nodes":[
+        &json!({"data":{"repository":{"pullRequest":{"headRefOid":head,
+            "baseRefName":"main","baseRef":{"target":{"oid":"base-tip"}},"commits":{"nodes":[
             {"commit":{"oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
                 "nodes":[{"__typename":"CheckRun","name":"Test","status":"COMPLETED",
                     "conclusion":"SUCCESS","isRequired":true}]}}}}

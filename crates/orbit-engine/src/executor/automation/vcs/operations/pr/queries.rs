@@ -393,16 +393,18 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     let workspace_path = required_string(input, "workspace_path")?;
     let include_base = input["include_base"] == true;
     let include_policy = input["include_policy"] == true;
+    // Every variant reports the base branch and its tip with the head, so a
+    // merge can confirm both are unchanged since this evidence was read.
     let base = match (include_base, include_policy) {
-        (false, false) => "",
+        (false, false) => " baseRefName baseRef{target{oid}}",
         (true, false) => {
-            " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
+            " baseRefName baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
              pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
              checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
         }
         (false, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
-             context app{databaseId}}}}"
+             context app{databaseId}}} target{oid}}"
         }
         (true, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\

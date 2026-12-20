@@ -103,6 +103,9 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// The mergeable-head policy gate refused. Owner landing must not rerun
     /// or refresh the base out of that refusal.
     configured_policy_refusal: bool,
+    /// The base and its required-check policy as the latest mergeable
+    /// verdict read them. A merge confirms both are unchanged first.
+    merge_base: Option<super::base_guard::MergeBaseEvidence>,
 }
 
 impl UnreportedChecks {
@@ -119,7 +122,15 @@ impl UnreportedChecks {
             cached_required_checks: None,
             cached_required_observation: json!({"state":"not_collected"}),
             configured_policy_refusal: false,
+            merge_base: None,
         }
+    }
+
+    /// The base and policy the latest mergeable verdict was judged against.
+    pub(in crate::executor::automation::vcs) fn merge_base(
+        &self,
+    ) -> Option<&super::base_guard::MergeBaseEvidence> {
+        self.merge_base.as_ref()
     }
 
     /// Whether the mergeable-head policy gate refused.
@@ -333,6 +344,10 @@ impl UnreportedChecks {
     pub(in crate::executor::automation::vcs) fn refuse_configured_policy(&mut self) {
         self.configured_policy_refusal = true;
     }
+
+    pub(super) fn note_merge_base(&mut self, evidence: super::base_guard::MergeBaseEvidence) {
+        self.merge_base = Some(evidence);
+    }
 }
 
 /// Why a BLOCKED head's check wait could not be refined. Displays as its
@@ -459,6 +474,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
 ) -> Result<PrMergeState, CheckWaitRefusal> {
     unreported.last = UnreportedWait::None;
     unreported.configured_policy_refusal = false;
+    unreported.merge_base = None;
     unreported.no_required_check_run = false;
     unreported.head_workflow_present = false;
     unreported.failed_workflow_runs.clear();

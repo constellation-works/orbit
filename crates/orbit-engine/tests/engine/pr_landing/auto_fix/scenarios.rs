@@ -1521,12 +1521,17 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
                     json!({"name":"test","isRequired":true,"status":status,"conclusion":conclusion}),
                 ],
             };
-            Some(
-                json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{
-                    "oid":head,
-                    "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
-                }}]}}}),
-            )
+            let base = git(
+                &host.repo,
+                &["ls-remote", "origin", &format!("refs/heads/{BASE}")],
+            );
+            let base = base.split_whitespace().next().unwrap_or_default();
+            Some(json!({"pull_request":{"headRefOid":head,"baseRefName":BASE,
+                "baseRef":{"target":{"oid":base}},
+                "commits":{"nodes":[{"commit":{
+                "oid":head,
+                "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
+            }}]}}}))
         }
         "ci.commit_jobs" => {
             let commit = input["commit"].as_str().unwrap();
