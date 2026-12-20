@@ -2,7 +2,7 @@
 title: "Board decision summaries and live answer eligibility"
 owner: codex
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-20
 status: Accepted
 type: design
 feature: human-decision-channel
@@ -13,11 +13,11 @@ related_artifacts: [ORB-32116, ORB-32134]
 
 # Board decision summaries and live answer eligibility
 
-The board tells the operator which tasks need a decision. Opening a specific decision loads its available answers. Submitting an answer asks the owner to determine whether that action is still eligible. Each operation has a different evidence requirement.
+The board tells the operator which tasks need a decision. Opening a specific decision loads its available answers. Submitting an answer asks the owner to determine whether that action is still eligible. Each operation has a different evidence requirement. [ORB-32134] owns this design of board summaries and explicit eligibility.
 
 ## Why this exists
 
-On Orbit 0.57.0 the owner served one blocked row in 2.408 and 2.424 seconds and a blocked control row in 97 and 29 ms. Both had a linked PR. The slow row carried an open block-triage request with one stored answer, `done`. Rendering its summary derived an additional `accept-findings` option by authenticating the resumability of its preserved candidate. A decision-only read reproduced the work without HTTP or board rendering. Of 2,241 ms elapsed, 258 ms went to the remote branch head, 504 ms to PR metadata, 411 ms to the check rollup, 593 ms to the required-check query and 279 ms to branch rules. The control launched none of those commands. ORB-32116 retains the paired trace.
+On Orbit 0.57.0 the owner served one blocked row in 2.408 and 2.424 seconds and a blocked control row in 97 and 29 ms. Both had a linked PR. The slow row carried an open block-triage request with one stored answer, `done`. Rendering its summary derived an additional `accept-findings` option by authenticating the resumability of its preserved candidate. A decision-only read reproduced the work without HTTP or board rendering. Of 2,241 ms elapsed, 258 ms went to the remote branch head, 504 ms to PR metadata, 411 ms to the check rollup, 593 ms to the required-check query and 279 ms to branch rules. The control launched none of those commands. [ORB-32116] retains the paired trace.
 
 The source baseline is `8c7f663e2a`. The row renderer calls `observe_open_decisions_json_in`. The decision query folds the request history and then enriches the answers via `add_handoff_landing_answers_with` and `add_candidate_disposition_answers_with`. The latter calls `accept_findings_resumable_with`. An observational read can therefore wait on a remote service even though it writes nothing. The proposed change is confined to decision reads and their consumers.
 
@@ -68,5 +68,7 @@ Prefer reusing already-read metadata and coalescing compatible GitHub fields bef
 
 ## Task References
 
-- ORB-32116 records the paired dashboard and decision-only traces.
-- ORB-32134 owns the design of board summaries and explicit eligibility.
+- [ORB-32116] — records the paired dashboard and decision-only traces.
+- [ORB-32134] — owns the design of board summaries and explicit eligibility.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
