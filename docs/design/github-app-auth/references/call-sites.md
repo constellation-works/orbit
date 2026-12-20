@@ -54,7 +54,7 @@ In the tables, `gh_env` is the cleared `gh_environment` and `Inherit` is the who
 environment. A quota class is in brackets. Paths starting `...` continue the directory of the row
 above.
 
-### orbit-engine (L1: private VCS operations, `vcs::operations::run`, entered via `HostEnvironment::run_private_vcs_operation`, Core impl `crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs:10`)
+### orbit-engine (L1: private VCS operations, `vcs::operations::run`, entered via `HostEnvironment::run_private_vcs_operation`, Core dispatch `private_vcs::run_private_vcs_operation` at `crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs:18`)
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
