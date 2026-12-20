@@ -88,8 +88,9 @@ fn task_pilot_lines(block: &Value) -> Vec<String> {
     }
     let unprepared = &block["unprepared"];
     let total = unprepared["total"].as_u64().unwrap_or(0);
+    let noun = if total == 1 { "task" } else { "tasks" };
     let mut lines = vec![format!(
-        "Task pilot: off. The pilot-off waiver applies to {total} unprepared backlog tasks now: tasks with no context files run beside other work without file locks, and tasks with selectors keep their file locks."
+        "Task pilot: off. The pilot-off waiver applies to {total} unprepared backlog {noun} now: tasks with no context files run beside other work without file locks, and tasks with selectors keep their file locks."
     )];
     for task in unprepared["tasks"].as_array().into_iter().flatten() {
         let gaps = task["gaps"]
