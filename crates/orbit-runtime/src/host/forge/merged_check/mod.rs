@@ -39,6 +39,7 @@ use super::{
 #[derive(Debug, Clone)]
 pub(super) struct RollupEntry {
     pub(super) name: String,
+    pub(super) required: Option<bool>,
     pub(super) is_check_run: bool,
     pub(super) check_run_id: Option<u64>,
     pub(super) suite_id: Option<u64>,
@@ -71,7 +72,10 @@ pub(super) fn read_merged_pull_request_checks(
     if blockers.head_sha != merge.head_sha || blockers.pull.head_branch != merge.pull.head_branch {
         return Ok(None);
     }
-    let Some(required_rollup) = parse_rollup_required(&pull) else {
+    let Some(coverage_entries) = parse_rollup_entries(&pull) else {
+        return Ok(None);
+    };
+    let Some(required_rollup) = required_rollup_entries(&coverage_entries) else {
         return Ok(None);
     };
 
@@ -88,7 +92,6 @@ pub(super) fn read_merged_pull_request_checks(
         }
     };
 
-    let coverage_entries = parse_rollup_entries(&pull, false).unwrap_or_default();
     // A base that requires no check, and whose forge flags none required,
     // holds every check the head reports, as landing judges it: an unflagged
     // failed or pending run is not green.
@@ -315,17 +318,25 @@ fn configured_names(gates: &[RequiredGate]) -> Vec<String> {
     names
 }
 
-fn parse_rollup_required(pull: &Value) -> Option<Vec<RollupEntry>> {
-    parse_rollup_entries(pull, true)
+/// The required subset of parsed rollup entries. `None` when any entry's
+/// `isRequired` flag is unreadable: an unreadable flag cannot prove a
+/// failed or unfinished check optional, so the read fails closed.
+fn required_rollup_entries(entries: &[RollupEntry]) -> Option<Vec<RollupEntry>> {
+    let mut required = Vec::new();
+    for entry in entries {
+        match entry.required {
+            None => return None,
+            Some(true) => required.push(entry.clone()),
+            Some(false) => {}
+        }
+    }
+    Some(required)
 }
 
-fn parse_rollup_entries(pull: &Value, required_only: bool) -> Option<Vec<RollupEntry>> {
+fn parse_rollup_entries(pull: &Value) -> Option<Vec<RollupEntry>> {
     let head = rollup::head_rollup(pull)?;
     let mut entries = Vec::new();
     for context in head.contexts {
-        if required_only && !context.get("isRequired")?.as_bool()? {
-            continue;
-        }
         let name = rollup::check_name(context)
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -336,6 +347,7 @@ fn parse_rollup_entries(pull: &Value, required_only: bool) -> Option<Vec<RollupE
             && context.get("state").is_none();
         entries.push(RollupEntry {
             name,
+            required: context.get("isRequired").and_then(Value::as_bool),
             is_check_run,
             check_run_id: context.get("databaseId").and_then(Value::as_u64),
             suite_id: context
