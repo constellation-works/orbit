@@ -173,9 +173,12 @@ Where it appears:
    `missing_context_files` message and fix as its warning, as it does today with the
    run-alone wording.
 3. **The drain.** `orbit run readiness`, `GET /api/workflows/auto/readiness` and the Drain
-   card report `pilot: off` and the unprepared backlog tasks it would admit. A drain with
-   more than one slot prints one line at start: "Task pilot is off: backlog tasks with no
-   context files run beside other work without file locks."
+   card report `task_pilot: {state: "off", unprepared: {total, tasks}}` and the unprepared
+   backlog tasks it would admit. On a replica checkout the readiness payload omits the
+   `task_pilot` block — its owner orders and prepares its work — so those surfaces show no
+   pilot-off note there. A drain with more than one slot prints one line at start:
+   "Task pilot is off: backlog tasks with no context files run beside other work without
+   file locks."
 4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
    what changes for admission, and `orbit routine enable` prints that the footprint and
    complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`

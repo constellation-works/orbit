@@ -160,7 +160,7 @@ A checkout with no enabled `preparation_eligible` routine waives both backlog re
 - A host-local pause, another machine's ownership and an eligibility filter leave an enabled pilot in effect.
 - Proposed approval and host, dependency and lock checks still apply.
 
-Task readiness and backlog write warnings explain the waived gaps. `orbit run readiness` and the dashboard Drain card report the pilot as off and list the unprepared backlog tasks. A drain with more than one slot prints one line at start.
+Task readiness and backlog write warnings explain the waived gaps. `orbit run readiness` and the dashboard Drain card report the pilot as off and list the unprepared backlog tasks. A drain with more than one slot prints one line at start. On a replica checkout the readiness payload omits the `task_pilot` block — its owner orders and prepares its work — so neither `orbit run readiness` nor the Drain card reports the pilot as off there.
 
 `orbit routine disable` and `orbit routine enable` print the switch when they turn the pilot off or on. The dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 
