@@ -430,9 +430,9 @@ is the write boundary: `orbit_tools` makes `orbit.db` writable but never `plugin
 `fs` grant may write beneath the global root only inside the plugin's `{{plugin_state}}`
 (§4.3) [ORB-12778].
 
-- A row with non-empty grants and no witness is refused. Witnesses are not back-filled from
-  existing rows, so hosts upgrading past this change re-run
-  `orbit plugin enable <ns> --grant …` once per granted plugin.
+- An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
+  from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
+  a legacy installation. A new disabled install records a disabled, empty-grant witness.
 - When a manifest's request widens without re-consent, the installer first writes a disabled,
   empty-grant witness, so the old witness cannot be replayed against the new manifest.
 - The witness also records the path each `requires.programs` entry resolved to at that

@@ -81,6 +81,7 @@ fn a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_ac
 
     let store = Store::open(&global_root.join("orbit.db")).expect("open store");
     for name in ["a", "b"] {
+        record_authorized_grants(&global_root, name, true, &[]).expect("authorize fixture");
         store
             .write(|tx| tx.plugin().put(&record(&global_root, name)))
             .expect("record the install");
