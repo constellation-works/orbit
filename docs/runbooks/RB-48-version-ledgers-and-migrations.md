@@ -8,7 +8,7 @@ tags: [operations, upgrades, migrations]
 paths: ["crates/orbit-store/src/migrate/layout/**", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-common/src/storage/compatibility.rs"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10014, ORB-11280, ORB-11344, ORB-11695, ORB-11753, ORB-12013, ORB-12434, ORB-13631, ORB-14320, ORB-20262, ORB-20272, ORB-20980, ORB-24410, ORB-24411]
-last_validated: 2026-11-14
+last_validated: 2026-12-20
 created_date: 2026-12-10
 ---
 
@@ -212,12 +212,13 @@ Each ledger also carries a compatibility record written by the binary that appli
 
 > **Warning:** Both compatibility files are Orbit-owned state. Read them for diagnosis, never edit them.
 
-### Coordinated workspace layout upgrades (v9 and v10)
+### Coordinated workspace layout and store schema upgrades
 
-| Layout version | What it guards | Rollout rule |
+| Ledger & version | What it guards | Rollout rule |
 |---|---|---|
-| v10 | Resident consensus checkpoints (older binaries misread no-approval decisions and quorum requests) | Upgrade every host with access before opening with the new binary; records floor and preserves records |
-| v9 | Skipped-step checkpoint markers (older writers drop the marker; older readers restore null as output on resume) | Update every host and stop older clients before opening or migrating to v9 |
+| Store schema v116 (`remove_consensus_lease`) | Breaking: drops the retired `consensus_lease` table after resident consensus removal (ephemeral lease state only; historical `consensus_call` and `consensus_decision` records stay readable read-only) | Upgrade every host together before opening with the new binary; older binaries refuse the migrated store |
+| Layout v10 (`resident-consensus-checkpoints`) | Retained historical floor for resident consensus checkpoints (resident consensus was removed; stored checkpoints carrying `consensus_decisions` remain readable) | Upgrade every host with access before opening with the new binary; records floor and preserves records |
+| Layout v9 (`skipped-step-checkpoints`) | Skipped-step checkpoint markers (older writers drop the marker; older readers restore null as output on resume) | Update every host and stop older clients before opening or migrating to v9 |
 
 For layout v9, the layout fence protects the workspace even though the marker field itself is not always rejected by older binaries. Follow the coordinated rollout in [Workspaces on multiple hosts](../../crates/orbit-core/assets/skills/orbit-setup/references/multi-host-operations.md#upgrading-a-workspace-together).
 

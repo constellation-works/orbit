@@ -682,3 +682,6 @@ v115 remove_path_leases
 - ["index","sqlite_autoindex_lease_notices_1","lease_notices",null]
 - ["table","lease_notices","lease_notices","CREATE TABLE lease_notices (\n            seq INTEGER PRIMARY KEY AUTOINCREMENT,\n            workspace_id TEXT,\n            workspace_orbit_dir TEXT NOT NULL,\n            lease_id TEXT NOT NULL REFERENCES task_reservations(reservation_id),\n            kind TEXT NOT NULL,\n            payload_json TEXT NOT NULL,\n            event_key TEXT NOT NULL,\n            UNIQUE(lease_id, event_key)\n        )"]
 
+v116 remove_consensus_lease
+- ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        , elected_term INTEGER)"]
+

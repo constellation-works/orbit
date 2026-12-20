@@ -2208,5 +2208,10 @@
     "identifier": "shadow",
     "doc": "website/src/content/docs/reference/resident-authority.md",
     "reason": "Names unrelated shadow modes (auto-concurrency, experiments, act council, or policy shadow), not the removed `[consensus].shadow` field."
+  },
+  {
+    "identifier": "consensus_lease",
+    "doc": "docs/runbooks/RB-48-version-ledgers-and-migrations.md",
+    "reason": "Names the retired SQLite table dropped by breaking store schema v116 (`remove_consensus_lease`), not the removed `Store::consensus_lease` repository method."
   }
 ]

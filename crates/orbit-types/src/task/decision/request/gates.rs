@@ -22,10 +22,10 @@ pub const MODEL_ANSWER_CONFIRM: &str = "confirm";
 /// Answer id that vetoes a model answer.
 pub const MODEL_ANSWER_VETO: &str = "veto";
 
-/// Answer id that approves a held `consensus_call` request for one identical run.
+/// Retired answer id that approved a historical `consensus_call` request.
 pub const CONSENSUS_CALL_APPROVE: &str = "approve";
 
-/// Answer id that declines a held `consensus_call` request.
+/// Retired answer id that declined a historical `consensus_call` request.
 pub const CONSENSUS_CALL_DECLINE: &str = "decline";
 
 /// The gate a [`DecisionRequest`](super::model::DecisionRequest) waits on.
@@ -61,11 +61,14 @@ pub enum DecisionGate {
     ScriptGrant,
     /// A plugin asks a human to decide what should happen to its object.
     PluginRequest,
-    /// A resident cycle write held by a consensus list: `approve` lets the
-    /// requester repeat the identical call once while its bindings hold,
-    /// `decline` refuses it.
+    /// Retired: resident cycle write held by a consensus list. Resident
+    /// consensus has been removed: nothing raises or answers this gate any
+    /// more, and it stays read-only so historical records still decode.
     ConsensusCall,
-    /// A tagged resident decision without an attached operation.
+    /// Retired: tagged resident decision without an attached operation.
+    /// Resident consensus has been removed: nothing raises or answers this
+    /// gate any more, and it stays read-only so historical records still
+    /// decode.
     ConsensusDecision,
     /// A request with at least one option that carries acts: approving that
     /// option makes its calls, in order, as the operator. Only an operator

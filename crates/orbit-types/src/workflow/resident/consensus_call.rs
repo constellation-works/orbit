@@ -1,9 +1,9 @@
-//! Held resident call records for `consensus_call` decision requests.
+//! Retired held resident call and consensus decision history records.
 //!
-//! A resident write classified into `leader_approval`, `quorum_approval` or
-//! `operator_only` is refused with `consensus_held` and opens a
-//! [`DecisionGate::ConsensusCall`](crate::task::DecisionGate::ConsensusCall)
-//! decision request carrying this payload.
+//! Resident consensus has been removed: nothing raises or settles these
+//! records any more. The types and event constants stay read-only so
+//! historical `consensus_call` and `consensus_decision` entries, verdicts,
+//! disputes and elections still decode.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
