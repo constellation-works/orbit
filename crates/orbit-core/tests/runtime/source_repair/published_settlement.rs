@@ -29,6 +29,7 @@ use close_skip_evidence::{
     scribe_1359_settles_across_close_skips_stamped_completed_before_started,
 };
 use completion_wait::{
+    a_base_moved_before_the_operator_merge_leaves_it_retryable,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     an_unsent_operator_merge_can_be_retried,
@@ -531,6 +532,7 @@ crate::scenario_table!(
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     an_unsent_operator_merge_can_be_retried,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
+    a_base_moved_before_the_operator_merge_leaves_it_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
     scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,

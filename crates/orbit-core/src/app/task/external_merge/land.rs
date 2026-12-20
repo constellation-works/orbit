@@ -582,13 +582,15 @@ pub(super) fn merge_delivery_pull_request(
         &blockers.head_sha,
         number,
     );
-    before_merge()?;
-    // Immediately before the merge, the base this pull request was judged
-    // on is reread. GitHub conditions the merge only on the head: a change
-    // in the seconds between this read and the request is not detected.
+    // Immediately before the merge, and before `before_merge` records any
+    // durable merge intent, the base this pull request was judged on is
+    // reread. `before_merge` only checks and writes local state. GitHub
+    // conditions the merge only on the head: a change in the seconds between
+    // this read and the request is not detected.
     if let Err(reason) = super::confirm_forge_merge_base(forge, &repo_root, number, &blockers) {
         return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason });
     }
+    before_merge()?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,
