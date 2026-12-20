@@ -233,6 +233,13 @@ impl ConfigStore {
     /// resource-throttle resume at or above a workspace high, a crew a
     /// workspace pool names), so the write is refused here instead.
     pub fn validate_global_with_workspace(&self, workspace_root: &Path) -> Result<(), OrbitError> {
+        self.staged_global_resolved(workspace_root).map(|_| ())
+    }
+
+    fn staged_global_resolved(
+        &self,
+        workspace_root: &Path,
+    ) -> Result<Option<ResolvedConfig>, OrbitError> {
         self.require_scope(ConfigScope::Global)?;
         let global_root = self.path.parent().ok_or_else(|| {
             OrbitError::InvalidInput("global config path has no parent directory".to_string())
@@ -250,7 +257,10 @@ impl ConfigStore {
     ) -> Result<(), OrbitError> {
         self.require_scope(ConfigScope::Global)?;
         self.validate_for_set(key)?;
-        self.validate_global_with_workspace(workspace_root)
+        if let Some(resolved) = self.staged_global_resolved(workspace_root)? {
+            self.validate_set_target(key, &resolved)?;
+        }
+        Ok(())
     }
 
     fn validate_set_target(&self, key: &str, resolved: &ResolvedConfig) -> Result<(), OrbitError> {

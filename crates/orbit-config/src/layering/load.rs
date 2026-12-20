@@ -113,11 +113,12 @@ pub(crate) fn validate_staged_global_document(
     roots: &ConfigRoots,
     global_path: &Path,
     raw: &str,
-) -> Result<(), OrbitError> {
+) -> Result<Option<ResolvedConfig>, OrbitError> {
     if !roots.has_workspace_layer() {
-        return Ok(());
+        return Ok(None);
     }
-    load_layered_resolved_with_staged(env, roots, Some((global_path, raw)), None).map(|_| ())
+    load_layered_resolved_with_staged(env, roots, Some((global_path, raw)), None)
+        .map(|loaded| Some(loaded.resolved))
 }
 
 /// Resolve workspace file values with only crew definitions inherited from
