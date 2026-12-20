@@ -190,6 +190,7 @@ impl Owner {
                 context_creation: Vec::new(),
                 creation_decision: None,
                 write_provenance: None,
+                initial_artifacts: Vec::new(),
             })
             .expect("create task");
     }
@@ -793,6 +794,7 @@ fn create_task_with_relations(
             context_creation: Vec::new(),
             creation_decision: None,
             write_provenance: None,
+            initial_artifacts: Vec::new(),
         })
         .expect("create task")
 }

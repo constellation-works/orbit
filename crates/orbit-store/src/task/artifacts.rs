@@ -1,5 +1,12 @@
+use chrono::DateTime;
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::claim::{coverage_witness, reject_reserved_artifact, review_report_history};
+
+/// One initial artifact blob staged into a new task bundle: its blob path
+/// and its bytes.
+pub(super) type InitialArtifactBlob = (String, Vec<u8>);
 
 impl TaskV2Store {
     pub(crate) fn get_task_artifacts(
@@ -151,32 +158,10 @@ impl TaskV2Store {
             ));
         }
 
-        use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence};
-        let mut artifacts = fields.upsert_artifacts.clone();
-        for artifact in &mut artifacts {
-            artifact.path = normalize_v2_artifact_path(&artifact.path)?;
-            reject_reserved_artifact(&artifact.path, false)?;
-            // Settlement reads these bytes only after the action stops, when
-            // nobody can fix them; refusing here hands the submitter the
-            // exact error while its run can still re-put the file.
-            if artifact.path == COVERAGE_ARTIFACT {
-                let invalid_coverage = |error| {
-                    OrbitError::InvalidInput(format!(
-                        "{COVERAGE_ARTIFACT} is not valid coverage evidence: {error}; \
-                         correct the named field using the assigned task's evidence template \
-                         (preserve its version and frozen identity), then re-put the corrected file"
-                    ))
-                };
-                let mut decoder = serde_json::Deserializer::from_slice(&artifact.content);
-                serde_path_to_error::deserialize::<_, CoverageEvidence>(&mut decoder)
-                    .map_err(|error| invalid_coverage(error.to_string()))?;
-                // Like from_slice, reject anything after the one JSON value.
-                decoder
-                    .end()
-                    .map_err(|error| invalid_coverage(error.to_string()))?;
-            }
-        }
-        if let Some(artifact) = artifacts.iter().find(|a| a.path == COVERAGE_ARTIFACT)
+        let mut artifacts = normalize_and_validate_artifacts(&fields.upsert_artifacts)?;
+        if let Some(artifact) = artifacts
+            .iter()
+            .find(|a| a.path == orbit_types::workflow::automation::COVERAGE_ARTIFACT)
             && let Some(run_id) = &fields.owner_run_id
         {
             artifacts.push(coverage_witness(id, &artifact.content, run_id, None)?);
@@ -292,6 +277,92 @@ impl TaskV2Store {
             Ok(())
         })
     }
+}
+
+fn normalize_and_validate_artifacts(raw: &[TaskArtifact]) -> Result<Vec<TaskArtifact>, OrbitError> {
+    use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence};
+    let mut artifacts = raw.to_vec();
+    for artifact in &mut artifacts {
+        artifact.path = normalize_v2_artifact_path(&artifact.path)?;
+        reject_reserved_artifact(&artifact.path, false)?;
+        // Settlement reads these bytes only after the action stops, when
+        // nobody can fix them; refusing here hands the submitter the
+        // exact error while its run can still re-put the file.
+        if artifact.path == COVERAGE_ARTIFACT {
+            let invalid_coverage = |error| {
+                OrbitError::InvalidInput(format!(
+                    "{COVERAGE_ARTIFACT} is not valid coverage evidence: {error}; \
+                     correct the named field using the assigned task's evidence template \
+                     (preserve its version and frozen identity), then re-put the corrected file"
+                ))
+            };
+            let mut decoder = serde_json::Deserializer::from_slice(&artifact.content);
+            serde_path_to_error::deserialize::<_, CoverageEvidence>(&mut decoder)
+                .map_err(|error| invalid_coverage(error.to_string()))?;
+            // Like from_slice, reject anything after the one JSON value.
+            decoder
+                .end()
+                .map_err(|error| invalid_coverage(error.to_string()))?;
+        }
+    }
+    Ok(artifacts)
+}
+
+/// Validate and build manifest entries plus `(blob_path, bytes)` pairs for
+/// initial artifacts published in the same bundle commit as task creation.
+pub(super) fn prepare_initial_artifacts(
+    raw: &[TaskArtifact],
+    actor: &str,
+    write_provenance: Option<&orbit_types::task::TaskWriteProvenance>,
+    now: DateTime<Utc>,
+) -> Result<(Option<ArtifactManifestV2>, Vec<InitialArtifactBlob>), OrbitError> {
+    if raw.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let artifacts = normalize_and_validate_artifacts(raw)?;
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::with_capacity(artifacts.len());
+    let mut blobs = Vec::with_capacity(artifacts.len());
+    for artifact in artifacts {
+        if !seen.insert(artifact.path.clone()) {
+            return Err(OrbitError::InvalidInput(format!(
+                "duplicate initial artifact path '{}'",
+                artifact.path
+            )));
+        }
+        if artifact.media_type.trim().is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "artifact media type must not be empty".to_string(),
+            ));
+        }
+        let sha256 = sha256_hex(&artifact.content);
+        let blob = immutable_artifact_blob(&artifact.path, &sha256);
+        let created_by = artifact
+            .created_by
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| actor.to_string());
+        files.push(ArtifactManifestFileV2 {
+            actor: write_provenance.and_then(|write| write.actor.clone()),
+            origin: None,
+            writer: None,
+            path: artifact.path,
+            blob: blob.clone(),
+            sha256,
+            media_type: artifact.media_type,
+            size_bytes: artifact.content.len() as u64,
+            created_by,
+            created_at: now,
+        });
+        blobs.push((blob, artifact.content));
+    }
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok((
+        Some(ArtifactManifestV2 {
+            schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+            files,
+        }),
+        blobs,
+    ))
 }
 
 /// Builds the durable blob path from an artifact path and its content digest.

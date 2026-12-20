@@ -16,11 +16,12 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision as Decision, create_resident_mandate_for_test,
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
-    unfilled_seat_stall_for_test, with_next_keeper_opening_audit_interrupt,
-    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
-    with_resident_activation_signal_for_test, with_seat_admission_arrival_hook_for_test,
-    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
-    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
+    unfilled_seat_stall_for_test, with_next_keeper_mandate_attachment_failure,
+    with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
+    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
+    with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
+    with_seat_admission_for_test, with_seat_admission_probe_for_test,
+    with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::Run;
@@ -2405,6 +2406,54 @@ fn manual_admission_ignores_settled_opening() {
     assert_ne!(successor, outgoing);
 }
 
+/// Failing `resident/mandate.json` attachment during the atomic opening write
+/// leaves no stray `resident` task behind, and the next tick opens exactly one
+/// shift task carrying both mandate and keeper-opening artifacts.
+fn mandate_attachment_failure_leaves_one_shift_task() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let error = failed(
+        with_next_keeper_mandate_attachment_failure(|| shift_tick(&runtime)),
+        "expected mandate attachment failure",
+    );
+    assert!(
+        error.contains("injected initial artifact write failure"),
+        "{error}"
+    );
+    assert!(
+        resident_ids(&runtime).is_empty(),
+        "atomic opening failure must leave no stray resident task: {:?}",
+        resident_ids(&runtime)
+    );
+    assert_fill_failed(&runtime, "injected initial artifact write failure");
+
+    let (seat, task_id, rights) = opened(
+        shift_tick(&runtime),
+        "expected the retry tick to open one shift task",
+    );
+    assert_eq!(seat, "alpha");
+    assert_eq!(rights, dispatch_recover());
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    for path in [RESIDENT_MANDATE_ARTIFACT, "resident/keeper-opening.json"] {
+        let artifact = task::get_task_artifact(runtime.stored(), &task_id, path)
+            .unwrap()
+            .unwrap_or_else(|| panic!("expected {path} on {task_id}"));
+        assert_eq!(
+            artifact.created_by.as_deref(),
+            Some("resident-shift-keeper"),
+            "{path}"
+        );
+    }
+    assert_granted_default_rights(&runtime, &task_id);
+    assert_eq!(one_open_audit(&runtime, &task_id)["mandate"], task_id);
+    assert_eq!(shift_tick(&runtime), skip("seat_filled"));
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(successful_open_audits(&runtime, &task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+    let filled = seat_list_row(&runtime);
+    assert_eq!(filled["status"], "filled");
+    assert_eq!(filled["stalled"], json!(false));
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2412,6 +2461,7 @@ crate::scenario_table!(
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     due_empty_seat_reports_keeper_tick_and_future_start,
     unsettled_outgoing_shift_is_reported_as_the_wait_before_the_next_tick,
+    mandate_attachment_failure_leaves_one_shift_task,
     interrupted_opening_is_finished_on_the_next_tick,
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,

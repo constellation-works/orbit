@@ -404,6 +404,7 @@ pub fn add_task_with_options(
             comments: comments.clone(),
             context_creation: params.context_creation.authorize.clone(),
             creation_decision: params.creation_decision.clone(),
+            initial_artifacts: params.initial_artifacts.clone(),
         },
         action_key,
         digest,

@@ -23,6 +23,7 @@ use crate::driver::file::task_bundle::{
     publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
     read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
     read_verified_manifest_blob, recover_pending_write, write_bundle_at,
+    write_bundle_with_inline_artifacts_at,
 };
 use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
 use crate::driver::file::yaml::write_yaml_durable_with;
@@ -237,6 +238,7 @@ impl TaskBundleStoreV2 {
     pub(crate) fn create_or_recover_action_bundle(
         &self,
         proposed: &TaskBundleV2,
+        initial_blobs: &[(String, Vec<u8>)],
     ) -> Result<(TaskBundleV2, bool), OrbitError> {
         let id = &proposed.envelope.id;
         let path = self.bundle_path(id)?;
@@ -253,7 +255,7 @@ impl TaskBundleStoreV2 {
                         .into(),
                 ));
             }
-            self.create_bundle_locked(id, &path, proposed)?;
+            self.create_bundle_locked(id, &path, proposed, initial_blobs)?;
             Ok((proposed.clone(), false))
         })
     }
@@ -261,13 +263,14 @@ impl TaskBundleStoreV2 {
     pub(crate) fn create_bundle(
         &self,
         bundle: &TaskBundleV2,
+        initial_blobs: &[(String, Vec<u8>)],
     ) -> Result<TaskBundleCreateResult, OrbitError> {
         let task_id = bundle.envelope.id.clone();
         let bundle_dir = self.bundle_path(&task_id)?;
         with_exclusive_file_lock(
             &bundle_lock_target(&bundle_dir),
             "task bundle create",
-            || self.create_bundle_locked(&task_id, &bundle_dir, bundle),
+            || self.create_bundle_locked(&task_id, &bundle_dir, bundle, initial_blobs),
         )
     }
 
@@ -276,6 +279,7 @@ impl TaskBundleStoreV2 {
         task_id: &str,
         bundle_dir: &Path,
         bundle: &TaskBundleV2,
+        initial_blobs: &[(String, Vec<u8>)],
     ) -> Result<TaskBundleCreateResult, OrbitError> {
         if deletion_path(bundle_dir).try_exists()? {
             return Err(OrbitError::Store(
@@ -289,7 +293,12 @@ impl TaskBundleStoreV2 {
             )));
         }
 
-        if let Err(err) = write_bundle_at(bundle_dir, bundle) {
+        let write_result = if initial_blobs.is_empty() {
+            write_bundle_at(bundle_dir, bundle)
+        } else {
+            write_bundle_with_inline_artifacts_at(bundle_dir, bundle, initial_blobs)
+        };
+        if let Err(err) = write_result {
             cleanup_partial_bundle_best_effort(bundle_dir, "bundle write", &err);
             return Err(err);
         }
