@@ -118,7 +118,7 @@ Common parked cases include:
 - `delivery_completion_budget_expired`: the completion budget expired while the task stays in `review` and the pull request was last seen unmerged; or
 - `delivery_base_checks_pending`: failed checks need the base's own result before candidate recovery can proceed.
 
-When `delivery_completion_budget_expired` occurs, the pull request may have merged since the run's last check, through auto-merge (a held run does not cancel it) or another actor. Check the **forge** (the hosted Git service).
+When `delivery_completion_budget_expired` occurs, the pull request may have merged since the run's last check, through forge auto-merge that was already enabled (a held run does not cancel it, and completion newly requests no auto-merge) or another actor. Check the **forge** (the hosted Git service).
 
 ### Candidate resume holds (`delivery_source_repair_decision`)
 
@@ -140,9 +140,9 @@ In auto-fix, a permanent required-check evidence read failure, including a crede
 
 Permanent forge-read failures at other boundaries, including non-transport subprocess timeouts, remain failures. Eligible transient transport failures may use the [read-only recovery](./RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation).
 
-Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge or auto-merge request is sent. The same hold applies after a completion rebase without a merge request, when the read may need to reconcile a branch that already changed.
+Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge request is sent. The same hold applies after a completion rebase without a merge request, when the read may need to reconcile a branch that already changed.
 
-In completion's primary observation, after a merge or auto-merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
+In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks is a separate route. A read that persists through the provider's bounded retries holds as `delivery_check_evidence_inconclusive` with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion.
 

@@ -230,7 +230,7 @@ These keep their ordinary failure:
 
 If the completion budget expires between reads or while waiting, completion instead returns the typed `delivery_completion_budget_expired` hold. The task stays in review, and this read-only final-recovery path is not dispatched.
 
-The PR state the hold reports is the last one completion read. The PR may have merged since, through auto-merge (a hold does not cancel it) or another actor, so check the forge.
+The PR state the hold reports is the last one completion read. The PR may have merged since, through forge auto-merge that was already enabled (a hold does not cancel it; completion newly requests no auto-merge) or another actor, so check the forge.
 
 A provider read that itself errors or exhausts its subprocess timeout is not reclassified as a budget hold, even when the completion deadline has also passed. Unless a completion mutation started, a qualifying failure holds as `delivery_forge_observation_unavailable` (see [How a run ends held](#how-a-run-ends-held)). Any other failure remains a failure.
 
@@ -257,7 +257,7 @@ A missing capture, deferred result, known-red result or damaged receipt grants n
 
 ### What limits the continuation
 
-This continuation is limited to a failed observation before any merge, automatic merge, post-publication rebase or repair mutation. Merge, auto-merge and local rebase attempts record write-ahead mutation provenance, and unknown replies keep it.
+This continuation is limited to a failed observation before any merge, automatic merge, post-publication rebase or repair mutation. Merge and local rebase attempts record write-ahead mutation provenance (as did earlier auto-merge attempts), and unknown replies keep it.
 
 These do not exclude reuse:
 
@@ -305,9 +305,9 @@ In auto-fix, a failed forge read can hold the run under a different code, or fai
 
 | Situation | Outcome |
 |---|---|
-| A transient required-check read in completion's primary observation, after a merge or auto-merge mutation in this run, or with recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_check_evidence_inconclusive`. The next auto-fix pass rereads PR status and reconciles the mutation. |
-| A read-only PR status, required-check or merge-capability transport failure after a completion rebase, without a merge or auto-merge request | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
-| A transport failure at any other observation boundary after a merge or auto-merge request | Still fails. |
+| A transient required-check read in completion's primary observation, after a merge mutation in this run, or with recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_check_evidence_inconclusive`. The next auto-fix pass rereads PR status and reconciles the mutation. |
+| A read-only PR status, required-check or merge-capability transport failure after a completion rebase, without a merge request | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
+| A transport failure at any other observation boundary after a merge request in this run or a recorded auto-merge request | Still fails. |
 | The auto-fix base-tip comparison and repair-admission recheck of required checks, when the read persists through the provider's bounded retries | Holds as `delivery_check_evidence_inconclusive`, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
 | A permanent required-check evidence read failure in auto-fix, including a credential or permission refusal | Holds as `delivery_check_evidence_inconclusive`, before or after mutation. It admits neither a repair agent nor a merge. |
 | A permanent forge-read refusal at any other boundary | Still fails. |
