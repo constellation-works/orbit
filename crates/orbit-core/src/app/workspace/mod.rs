@@ -50,9 +50,7 @@ use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 use crate::app::doctor::Host;
-use crate::runtime::workspace::claim::acquire;
-use crate::runtime::workspace::claim::release;
-use crate::runtime::workspace::claim::show;
+use crate::runtime::workspace::claim;
 
 pub use self::listing::{
     HostWorkspaceListing, WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
@@ -547,9 +545,13 @@ impl<'a> App for WorkspaceApp<'a> {
             } => {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
-                    WorkspaceClaimVerb::Acquire => acquire(core.stored()?, input, agent, model)?,
-                    WorkspaceClaimVerb::Release => release(core.stored()?, input, agent, model)?,
-                    WorkspaceClaimVerb::Show => show(core.stored()?)?,
+                    WorkspaceClaimVerb::Acquire => {
+                        claim::acquire(core.stored()?, input, agent, model)?
+                    }
+                    WorkspaceClaimVerb::Release => {
+                        claim::release(core.stored()?, input, agent, model)?
+                    }
+                    WorkspaceClaimVerb::Show => claim::show(core.stored()?)?,
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
