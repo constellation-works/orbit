@@ -705,6 +705,66 @@ fn sync_version_drift_and_missing_pin_quote_metacharacters_and_neutralize_contro
     );
 }
 
+fn sync_reports_relocated_host_disabled_row_as_inactive() {
+    let fixture = SkillPluginFixture::new();
+    let source = fixture.source("1.0.0", &[]);
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions::default(),
+    )
+    .unwrap();
+    let pins_path = fixture.runtime.base().shared_root().join("plugins.yaml");
+    std::fs::write(
+        &pins_path,
+        "schemaVersion: 1\nplugins:\n  - name: guide\n    enabled: false\n",
+    )
+    .unwrap();
+
+    // A verified host-disabled row still projects as Disabled, with no
+    // install-path diagnostic appended.
+    let outcomes = sync_plugins(fixture.runtime.host(), true, &[]).unwrap();
+    let verified = outcomes
+        .iter()
+        .find(|outcome| outcome.name == "guide")
+        .unwrap();
+    assert_eq!(verified.status, PluginStatus::Disabled);
+    assert!(
+        !verified.message.contains("does not resolve beneath"),
+        "verified host-disabled row must carry no install-path diagnostic: {verified:?}"
+    );
+
+    // Relocate the stored row outside this host's plugin namespace while it
+    // stays host-disabled, as a tampered `orbit.db` row would present. The
+    // loader refuses such a row, so sync must project the same refusal
+    // instead of reporting the row as merely Disabled.
+    let relocated = fixture.root.path().join("outside/guide/1.0.0");
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let mut installed = store
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("guide"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        !installed.enabled,
+        "fixture install must be host-disabled: {installed:?}"
+    );
+    installed.install_path = relocated.to_string_lossy().into_owned();
+    store.write(|tx| tx.plugin().put(&installed)).unwrap();
+
+    let outcomes = sync_plugins(fixture.runtime.host(), true, &[]).unwrap();
+    let refused = outcomes
+        .iter()
+        .find(|outcome| outcome.name == "guide")
+        .unwrap();
+    assert_eq!(refused.status, PluginStatus::Inactive, "{refused:?}");
+    assert!(
+        refused.message.contains("does not resolve beneath")
+            && refused.message.contains(relocated.to_str().unwrap()),
+        "sync must surface the verify_install_path diagnostic: {refused:?}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins_scenarios,
@@ -713,5 +773,6 @@ crate::scenario_table!(
     enabled_upgrade_reconciles_dropped_and_renamed_skills,
     doctor_reports_dangling_skill_links_across_namespace_versions,
     archive_digest_drift_doctor_quotes_metacharacters_and_neutralizes_controls,
-    sync_version_drift_and_missing_pin_quote_metacharacters_and_neutralize_controls
+    sync_version_drift_and_missing_pin_quote_metacharacters_and_neutralize_controls,
+    sync_reports_relocated_host_disabled_row_as_inactive
 );
