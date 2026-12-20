@@ -597,17 +597,26 @@ login.
 `pressure_window` names the binding `window`, the model `scope`, `used_percent` and
 `resets_at`. It is `null` for neutral, unknown usage.
 
-`provider_auth_failures` lists each host and provider with an uncleared authentication
-failure (`provider_unavailable`) in the last 7 days. A failure clears when a run of that
-provider on that host, started after the failure, succeeds. The scan covers at most 200
-recent failures and 200 recent successes. Each item has these fields:
+`provider_auth_failures` lists each host and provider account with an uncleared
+authentication failure (`provider_unavailable`) in the last 7 days (by run recency: finish
+time, else start time, else creation time). A failure clears when a matching run or
+invocation of that provider account on that host (matched by machine ID when recorded),
+started strictly after the failure, succeeds. When a failure remains open behind a busy
+`provider.invocation.observed` stream, readiness checks the crew-indexed observations
+first and then scans up to 20 additional 200-event pages backward so unrelated activity
+does not keep a recovered warning standing. The run scan covers at most 200 recent
+failures, 200 recent held runs and 200 recent successes. Each item has these fields:
 
 - `host` and `provider`;
 - `account`, present only for a crew that sets `env`, which is grouped and cleared on
-  its own;
+  its own (when the owner host defines that crew without `env`, a matching run of that
+  same crew can still clear it unless an explicit observation on that run reports a
+  different account);
 - `runs`, as `run_id` and `at`, oldest first;
 - `fix_command`: the executor's auth-probe hint, else the provider's re-login command.
-  For a crew account, it names the variables its `env` passes.
+  For a crew account, it names only the variable names its `env` passes (never secret
+  values or local file paths) and omits the variable list when none are configured on
+  this host.
 
 Crew attribution uses the same recorded draws and verifier partitions as the routine's
 [provider failure hold](28-crew-recovery-details.md#which-crew-a-pipelines-failure-counts-against). So a successful
@@ -701,8 +710,10 @@ The Drain card shows:
 - every live reading, with its age: `today` for a reading that is not stale, otherwise
   how long ago;
 - a stale marker when `stale` is set, and `gating off` for a reading whose gate is off;
-- each standing `provider_auth_failures` item, with its host, provider, run links and
-  fix command;
+- each standing `provider_auth_failures` item, with its host, provider, run links,
+  fix command and a per-group dismiss button (browser-local per workspace, host,
+  provider, account and failing runs; a fresh failure reappears, and dismissing does
+  not mutate drains, credentials, audit history or Fleet holds);
 - tasks waiting with `provider_limit`.
 
 ## Usage pressure

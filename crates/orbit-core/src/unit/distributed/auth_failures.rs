@@ -191,54 +191,51 @@ fn project_provider_auth_failures(
         false,
     ))?;
     let crews = recorded_run_crews(rt, failures.iter().chain(successes.iter()))?;
-    let fallback_host = fallback_host(rt);
+    let (fallback_id, fallback_name) = fallback_host_location(rt);
+    let mut host_displays: HashMap<String, String> = HashMap::new();
     let mut cleared_at: BTreeMap<(String, String, Option<String>), DateTime<Utc>> = BTreeMap::new();
-    for item in observations.iter().filter(|item| item.success) {
-        cleared_at
-            .entry((
-                item.host.clone(),
-                item.provider.clone(),
-                item.account.clone(),
-            ))
-            .and_modify(|at| *at = (*at).max(item.started_at))
-            .or_insert(item.started_at);
-    }
-    for run in &successes {
-        for crew in crews.crews(run, None) {
-            let Some(provider) = provider_of_crew(rt.base(), &crew) else {
-                continue;
-            };
-            let key = (
-                host_of(run, &fallback_host),
-                provider,
-                account_of_crew(rt.base(), &crew),
-            );
-            let at = clearing_at(run);
+    let mut observed_success_accounts: HashMap<(String, String), BTreeSet<Option<String>>> =
+        HashMap::new();
+    for item in &observations {
+        note_display(&mut host_displays, &item.host_key, &item.host, false);
+        if item.success {
+            observed_success_accounts
+                .entry((item.run_id.clone(), item.provider.clone()))
+                .or_default()
+                .insert(item.account.clone());
             cleared_at
-                .entry(key)
-                .and_modify(|latest| {
-                    if at > *latest {
-                        *latest = at;
-                    }
-                })
-                .or_insert(at);
+                .entry((
+                    item.host_key.clone(),
+                    item.provider.clone(),
+                    item.account.clone(),
+                ))
+                .and_modify(|at| *at = (*at).max(item.started_at))
+                .or_insert(item.started_at);
         }
     }
 
     let mut open: BTreeMap<(String, String, Option<String>), Vec<ProviderAuthFailureRun>> =
         BTreeMap::new();
     for run in &failures {
-        for (provider, account) in unavailable_providers(rt.base(), run, &crews) {
+        let host_key = host_key_of(run, fallback_id.as_deref(), &fallback_name);
+        let host_display = host_of(run, &fallback_name);
+        note_display(
+            &mut host_displays,
+            &host_key,
+            &host_display,
+            has_machine_name(run),
+        );
+        for (provider, account, explicit_account) in unavailable_providers(rt.base(), run, &crews) {
             if observations.iter().any(|item| {
                 item.run_id == run.run_id
                     && item.provider == provider
-                    && item.account == account
+                    && (item.account == account || (account.is_none() && !explicit_account))
                     && item.class == Some(ProviderFailureClass::Unavailable)
             }) {
                 continue;
             }
             let at = run.recency_at();
-            let key = (host_of(run, &fallback_host), provider, account);
+            let key = (host_key.clone(), provider, account);
             if cleared_at.get(&key).is_some_and(|cleared| *cleared > at) {
                 continue;
             }
@@ -254,7 +251,7 @@ fn project_provider_auth_failures(
         .filter(|item| item.class == Some(ProviderFailureClass::Unavailable))
     {
         let key = (
-            item.host.clone(),
+            item.host_key.clone(),
             item.provider.clone(),
             item.account.clone(),
         );
@@ -277,12 +274,108 @@ fn project_provider_auth_failures(
         }
     }
 
+    // Look past the initial 200-row observation window for clearing successes
+    // of groups that still appear open (e.g. on a busy host where unrelated
+    // invocations crowded out the recovery proof).
+    let open_bounds = open
+        .iter()
+        .filter_map(|(key, runs)| {
+            let min_at = runs.iter().map(|run| run.at).min()?;
+            let max_at = runs.iter().map(|run| run.at).max()?;
+            Some((key.clone(), (min_at, max_at)))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if !open_bounds.is_empty() {
+        let extra = super::provider_observation::provider_clearing_observations_for_open(
+            rt,
+            since,
+            &open_bounds,
+            &cleared_at,
+        )?;
+        for (key, at) in extra.cleared_at {
+            cleared_at
+                .entry(key)
+                .and_modify(|latest| *latest = (*latest).max(at))
+                .or_insert(at);
+        }
+        for (key, accounts) in extra.observed_accounts {
+            observed_success_accounts
+                .entry(key)
+                .or_default()
+                .extend(accounts);
+        }
+    }
+
+    // Apply `JobRunState::Success` rows last so any explicit observation
+    // account takes precedence over the owner-config `crew_base_name` fallback.
+    let mut crew_name_cleared_at: BTreeMap<(String, String, Option<String>), DateTime<Utc>> =
+        BTreeMap::new();
+    for run in &successes {
+        let host_key = host_key_of(run, fallback_id.as_deref(), &fallback_name);
+        let host_display = host_of(run, &fallback_name);
+        note_display(
+            &mut host_displays,
+            &host_key,
+            &host_display,
+            has_machine_name(run),
+        );
+        for crew in crews.crews(run, None) {
+            let Some(provider) = provider_of_crew(rt.base(), &crew) else {
+                continue;
+            };
+            let account = account_of_crew(rt.base(), &crew);
+            let at = clearing_at(run);
+            let key = (host_key.clone(), provider.clone(), account.clone());
+            cleared_at
+                .entry(key)
+                .and_modify(|latest| {
+                    if at > *latest {
+                        *latest = at;
+                    }
+                })
+                .or_insert(at);
+            // When the owner host defines a follower's crew without `env`,
+            // `account_of_crew` returns `None`, which would never clear a
+            // failure tagged `account=<crew>`. Allow that exact crew (or its
+            // `<crew>@<effort>` variants) to clear its own account name unless
+            // a trusted observation on this run reported a different account.
+            if account.is_none() {
+                let base_name = orbit_types::identity::crew_reference_base(&crew);
+                let contradicted = observed_success_accounts
+                    .get(&(run.run_id.clone(), provider.clone()))
+                    .is_some_and(|accounts| !accounts.contains(&Some(base_name.to_string())));
+                if !contradicted {
+                    let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
+                    crew_name_cleared_at
+                        .entry(fallback_key)
+                        .and_modify(|latest| {
+                            if at > *latest {
+                                *latest = at;
+                            }
+                        })
+                        .or_insert(at);
+                }
+            }
+        }
+    }
+
     let mut items = Vec::new();
-    for ((host, provider, account), mut runs) in open {
+    for ((host_key, provider, account), mut runs) in open {
+        let key = (host_key.clone(), provider.clone(), account.clone());
+        let cleared = cleared_at
+            .get(&key)
+            .copied()
+            .into_iter()
+            .chain(crew_name_cleared_at.get(&key).copied())
+            .max();
+        if let Some(cleared) = cleared {
+            runs.retain(|run| run.at >= cleared);
+        }
         runs.sort_by(|left, right| left.at.cmp(&right.at).then(left.run_id.cmp(&right.run_id)));
         if runs.is_empty() {
             continue;
         }
+        let host = host_displays.get(&host_key).cloned().unwrap_or(host_key);
         let fix_command = match &account {
             Some(account) => super::auth_recovery::account_relogin_hint(rt.base(), account),
             None => fix_command(rt, &provider),
@@ -295,17 +388,24 @@ fn project_provider_auth_failures(
             fix_command,
         });
     }
+    items.sort_by(|left, right| {
+        left.host
+            .cmp(&right.host)
+            .then(left.provider.cmp(&right.provider))
+            .then(left.account.cmp(&right.account))
+    });
     Ok(items)
 }
 
 /// The provider account the authentication step names, else those of the
 /// recorded agent assignments of that failure. Ordinary jobs use their
-/// resolved crew.
+/// resolved crew. The boolean reports whether the step message explicitly
+/// named an account.
 fn unavailable_providers(
     rt: &Base,
     run: &JobRun,
     crews: &RunCrewLookup,
-) -> Vec<(String, Option<String>)> {
+) -> Vec<(String, Option<String>, bool)> {
     let Some(step) = run
         .steps
         .iter()
@@ -320,10 +420,9 @@ fn unavailable_providers(
     if let Some(message) = step.error_message.as_deref()
         && let Some(named) = failed_provider(message)
     {
-        return vec![(
-            canonical_provider(named),
-            failed_account(message).map(ToOwned::to_owned),
-        )];
+        let account = failed_account(message).map(ToOwned::to_owned);
+        let explicit = account.is_some();
+        return vec![(canonical_provider(named), account, explicit)];
     }
     crews
         .crews(run, step.error_message.as_deref())
@@ -331,6 +430,7 @@ fn unavailable_providers(
         .filter_map(|crew| Some((provider_of_crew(rt, &crew)?, account_of_crew(rt, &crew))))
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .map(|(provider, account)| (provider, account, false))
         .collect()
 }
 
@@ -383,17 +483,19 @@ fn fix_command(rt: &Stored, provider: &str) -> String {
 }
 
 pub(crate) fn fallback_host(rt: &Stored) -> String {
+    fallback_host_location(rt).1
+}
+
+pub(crate) fn fallback_host_location(rt: &Stored) -> (Option<String>, String) {
     let Some(location) = rt.automation_execution_location() else {
-        return "this host".to_string();
+        return (None, "this host".to_string());
     };
-    named(&location.machine_name).unwrap_or_else(|| {
-        let id = location.machine_id.trim();
-        if id.is_empty() {
-            "this host".to_string()
-        } else {
-            id.to_string()
-        }
-    })
+    let id = location.machine_id.trim();
+    let machine_id = (!id.is_empty()).then(|| id.to_string());
+    let display = named(&location.machine_name)
+        .or_else(|| machine_id.clone())
+        .unwrap_or_else(|| "this host".to_string());
+    (machine_id, display)
 }
 
 pub(crate) fn bounded_query(
@@ -403,7 +505,7 @@ pub(crate) fn bounded_query(
 ) -> JobRunQuery {
     JobRunQuery {
         state: Some(state),
-        created_since: Some(since),
+        recency_since: Some(since),
         limit: Some(SCAN_LIMIT),
         order_by: JobRunOrder::Recency,
         include_steps,
@@ -427,6 +529,43 @@ pub(crate) fn host_of(run: &JobRun, fallback: &str) -> String {
             })
         })
         .unwrap_or_else(|| fallback.to_string())
+}
+
+/// Stable host identity key: prefers non-empty `machine_id` so runs recorded
+/// with and without `machine_name` still match the same host.
+pub(crate) fn host_key_of(run: &JobRun, fallback_id: Option<&str>, fallback_name: &str) -> String {
+    if let Some(location) = run.executed_on.as_ref() {
+        let id = location.machine_id.trim();
+        if !id.is_empty() {
+            return id.to_string();
+        }
+        if let Some(name) = named(&location.machine_name) {
+            return name;
+        }
+    }
+    fallback_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or(fallback_name)
+        .to_string()
+}
+
+fn has_machine_name(run: &JobRun) -> bool {
+    run.executed_on
+        .as_ref()
+        .and_then(|location| named(&location.machine_name))
+        .is_some()
+}
+
+fn note_display(displays: &mut HashMap<String, String>, key: &str, display: &str, prefer: bool) {
+    match displays.get_mut(key) {
+        Some(existing) if prefer && existing != display => {
+            *existing = display.to_string();
+        }
+        Some(_) => {}
+        None => {
+            displays.insert(key.to_string(), display.to_string());
+        }
+    }
 }
 
 fn named(value: &Option<String>) -> Option<String> {

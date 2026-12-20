@@ -770,7 +770,9 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
     autoDrainIntentNote(payload),
     autoDrainThrottleLine(payload.capacity),
     autoDrainProviderLimitNote(payload.provider_limits),
-    autoDrainProviderAuth(payload.provider_auth_failures),
+    autoDrainProviderAuth(payload.provider_auth_failures, {
+      workspaceId: scope?.workspace?.id || selectedWorkspace()?.id || "",
+    }),
     drainCrewNote(payload),
     drainPilotNote(payload),
     drainTaskPilotOffNote(payload),

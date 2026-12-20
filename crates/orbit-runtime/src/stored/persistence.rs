@@ -71,6 +71,20 @@ impl Stored {
         self.stores().host.read()?.v2_audit().list(&filter)
     }
 
+    pub fn list_v2_audit_events_for_body_kind_crew(
+        &self,
+        body_kind: &str,
+        crew: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
+        let workspace_id = self.base().workspace_id()?;
+        self.stores()
+            .host
+            .read()?
+            .v2_audit()
+            .list_for_body_kind_crew(&workspace_id, body_kind, crew, limit)
+    }
+
     pub fn insert_v2_audit_event(
         &self,
         params: &orbit_store::contract::V2AuditEventInsertParams,

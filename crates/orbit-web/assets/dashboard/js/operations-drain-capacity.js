@@ -424,30 +424,111 @@ export function autoDrainProviderLimitNote(readings) {
   return note;
 }
 
+// A dismissed provider-auth warning stays hidden in this browser for that
+// workspace, host, provider, account and set of failing runs. Any fresh failure
+// (a new run_id or newer timestamp) makes the group reappear. Only the most
+// recent entries are kept, so storage cannot grow without bound.
+const DISMISSED_PROVIDER_AUTH_KEY = "orbit.dashboard.dismissedProviderAuth";
+const DISMISSED_PROVIDER_AUTH_MAX = 50;
+const DISMISSED_PROVIDER_AUTH_RUNS_MAX = 200;
+
+function providerAuthScopeKey(workspaceId, item) {
+  return JSON.stringify([
+    workspaceId || "",
+    item.host || "",
+    item.provider || "",
+    item.account || "",
+  ]);
+}
+
+function providerAuthRunKeys(item) {
+  const runs = Array.isArray(item.runs) ? item.runs : [];
+  const keys = runs
+    .filter(run => run && run.run_id)
+    .map(run => `${run.run_id}@${run.at || ""}`);
+  return [...new Set(keys)];
+}
+
+function dismissedProviderAuth() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(DISMISSED_PROVIDER_AUTH_KEY) || "{}");
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+    return stored;
+  } catch {
+    return {};
+  }
+}
+
+function isProviderAuthDismissed(dismissedMap, scopeKey, runKeys) {
+  const saved = dismissedMap[scopeKey];
+  if (!Array.isArray(saved)) return false;
+  const seen = new Set(saved.filter(entry => typeof entry === "string"));
+  if (runKeys.length === 0) return seen.has("");
+  return runKeys.every(key => seen.has(key));
+}
+
+function dismissProviderAuth(scopeKey, runKeys) {
+  const stored = dismissedProviderAuth();
+  delete stored[scopeKey];
+  const entries = runKeys.length ? runKeys.slice(-DISMISSED_PROVIDER_AUTH_RUNS_MAX) : [""];
+  stored[scopeKey] = entries;
+  const keys = Object.keys(stored);
+  const trimmed = {};
+  for (const key of keys.slice(-DISMISSED_PROVIDER_AUTH_MAX)) trimmed[key] = stored[key];
+  try {
+    window.localStorage.setItem(DISMISSED_PROVIDER_AUTH_KEY, JSON.stringify(trimmed));
+  } catch {
+    /* localStorage unavailable: the warning stays dismissed until the next repaint */
+  }
+}
+
 // One row per host and provider account whose login is still failing: the
 // provider's default login, or a crew that sets `env` (`provider/crew`). A
-// later successful run of that account on that host drops the row.
-export function autoDrainProviderAuth(failures) {
+// later successful run of that account on that host drops the row. Operators
+// may dismiss a grouped warning in this browser without altering drains,
+// credentials, audit history or genuine holds; any fresh failure reappears.
+export function autoDrainProviderAuth(failures, { workspaceId = "" } = {}) {
   const items = Array.isArray(failures) ? failures : [];
   if (items.length === 0) return null;
+  const dismissedMap = dismissedProviderAuth();
   const list = el("ul", { class: "drain-provider-auth" });
   list.setAttribute("aria-label", "Provider authentication failures");
   for (const item of items) {
-    const row = el("li", { class: "drain-provider-auth-item" }, [
-      `${item.provider || "provider"}${item.account ? `/${item.account}` : ""} auth failed on ${item.host || "this host"}`,
+    const scopeKey = providerAuthScopeKey(workspaceId, item);
+    const runKeys = providerAuthRunKeys(item);
+    if (isProviderAuthDismissed(dismissedMap, scopeKey, runKeys)) continue;
+    const accountLabel = `${item.provider || "provider"}${item.account ? `/${item.account}` : ""}`;
+    const hostLabel = item.host || "this host";
+    const body = el("div", { class: "drain-provider-auth-body" }, [
+      `${accountLabel} auth failed on ${hostLabel}`,
     ]);
     const runs = Array.isArray(item.runs) ? item.runs : [];
     runs.forEach((run, index) => {
-      row.append(index === 0 ? " " : ", ");
-      if (run?.run_id) row.append(runLink(run.run_id));
+      body.append(index === 0 ? " " : ", ");
+      if (run?.run_id) body.append(runLink(run.run_id));
     });
     if (item.fix_command) {
-      row.append(" ");
-      row.append(el("code", { class: "drain-provider-auth-fix", text: item.fix_command }));
+      body.append(" ");
+      body.append(el("code", { class: "drain-provider-auth-fix", text: item.fix_command }));
     }
+    const dismiss = el("button", {
+      class: "drain-note-dismiss",
+      type: "button",
+      "aria-description": "Dismiss until a new failure occurs",
+      "aria-label": `Dismiss ${accountLabel} authentication warning on ${hostLabel}`,
+    });
+    const row = el("li", { class: "drain-provider-auth-item" }, [body, dismiss]);
+    dismiss.addEventListener("click", () => {
+      dismissProviderAuth(scopeKey, runKeys);
+      const nextFocus = row.nextElementSibling?.querySelector(".drain-note-dismiss")
+        || row.previousElementSibling?.querySelector(".drain-note-dismiss");
+      row.remove();
+      if (list.childElementCount === 0) list.remove();
+      else nextFocus?.focus();
+    });
     list.append(row);
   }
-  return list;
+  return list.childElementCount ? list : null;
 }
 
 // [ORB-25965] The workspace's drain intent: a hand Stop records "paused" with
