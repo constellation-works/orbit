@@ -526,9 +526,9 @@ pub fn witnessed_program_grants(
 ///
 /// The row is read again and must still be enabled and hold the grant set its
 /// witness authorizes ([`verify_recorded_grants`]), so a plugin disabled,
-/// re-scoped or tampered with since load grants nothing. A verified row with
-/// no witness (enabled without `--grant` on an Orbit that did not record
-/// programs) grants no program. `Err` is the diagnostic the refusal names.
+/// re-scoped or tampered with since load grants nothing. An enabled row with
+/// no witness is refused, even when it holds no grants. `Err` is the
+/// diagnostic the refusal names.
 pub fn call_time_program_grants(
     global_root: &Path,
     name: &str,
