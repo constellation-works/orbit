@@ -2,6 +2,7 @@ use super::*;
 use crate::app::port::JobReview;
 use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
+use crate::app::run::host_validation_gates;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::adoption::admitted_repair_crew;
@@ -281,7 +282,7 @@ pub(in crate::app::run::resume::source_repair) fn source_rework_policy(
         "schema_version":1, "workspace":rt.base().workspace_id()?,
         "machine":rt.stored().automation_machine_identity(), "actor":actor, "provenance":provenance,
         "definition":definition, "review":fresh,
-        "gates":crate::app::run::host_validation_gates(rt).gates,
+        "gates":host_validation_gates(rt).gates,
         "operation":rt.base().operation_policy(), "crews":rt.base().settings().crews(),
         "validation_policy":format!("{:?}",rt.base().settings().validation_env()),
         "environment":format!("{environment:?}"),
