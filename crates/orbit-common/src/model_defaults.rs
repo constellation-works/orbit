@@ -21,9 +21,8 @@
 //! The Claude CLI accepts the unversioned `opus`/`sonnet`/`haiku` aliases and resolves
 //! them to the current flagship, so the CLI defaults never drift. The Fable
 //! crew is pinned instead: the CLI's `fable` alias moves only with a CLI
-//! release, so it can trail the newest Fable model. codex, gemini, and grok
-//! use provider-specific version pins because no stable unversioned aliases
-//! are available for those CLIs.
+//! release, so it can trail the newest Fable model. Codex, Antigravity,
+//! Copilot, Grok, and Muse use provider-specific version-pinned ids.
 
 /// Default "strong" Claude model: the unversioned `opus` CLI alias.
 pub const CLAUDE_DEFAULT_STRONG: &str = "opus";
@@ -84,7 +83,7 @@ pub const GROK_DEFAULT_MODEL: &str = "grok-4.7";
 /// Copilot routes to several vendors' models; Orbit pins an explicit id rather
 /// than letting the CLI fall back to `COPILOT_MODEL` or its persisted `/model`
 /// choice, so a run's model comes from the resolved crew and not from ambient
-/// operator state. Both ids below were verified against the account-visible
+/// operator state. This id was verified against the account-visible
 /// model catalog in Copilot CLI 1.0.84. The provider identity stays `copilot`
 /// regardless of which vendor supplies the model. [ORB-10946]
 pub const COPILOT_DEFAULT_MODEL: &str = "claude-sonnet-5";
