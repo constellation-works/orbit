@@ -147,12 +147,15 @@ pub(crate) fn backlog_return_refused_locally(
         }
         return None;
     }
-    if refused_pr_candidate_requeue(rt, task).is_err() {
+    if TaskJob(rt).unbound_publication(task).ok() == Some(true) {
         return Some(BacklogReturnOverride::DiscardCandidate);
     }
-    if TaskJob(rt).unbound_publication(task).ok() == Some(true)
-        || kept_claim_requeue(rt.stored(), task).is_err()
-    {
+    match refused_pr_candidate_requeue(rt, task) {
+        Ok(Some(_)) => return None,
+        Err(_) => return Some(BacklogReturnOverride::DiscardCandidate),
+        Ok(None) => {}
+    }
+    if kept_claim_requeue(rt.stored(), task).is_err() {
         return Some(BacklogReturnOverride::DiscardCandidate);
     }
     None
