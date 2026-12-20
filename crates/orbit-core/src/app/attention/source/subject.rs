@@ -147,6 +147,9 @@ struct KindDerivation {
 
 fn hold_description(hold: &PilotAdmissionHold) -> (&'static str, Option<String>) {
     match hold {
+        PilotAdmissionHold::StableTierBreaking(hold) => {
+            (pilot::STABLE_TIER_BREAKING_HOLD, Some(hold.detail()))
+        }
         PilotAdmissionHold::StaleAssessment(reason) => {
             ("pilot_assessment_stale", Some(reason.clone()))
         }
@@ -348,7 +351,12 @@ fn derive_pilot_hold(
     } else {
         subject.show_next()
     };
-    next.summary = pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into();
+    next.summary = if matches!(hold, PilotAdmissionHold::StableTierBreaking(_)) {
+        "Record an operator sign-off (`task-pilot-admission: clear` or `approve-anyway` with evidence) or remove the `stable-tier-breaking` tag."
+            .into()
+    } else {
+        pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into()
+    };
     let state = json!({
         "hold": classification,
         "operation_id": operation_id.or_else(|| entry.and_then(|entry| entry.operation_id.clone())),

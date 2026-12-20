@@ -60,9 +60,10 @@ use super::pilot_coordination::{
 use crate::app::task;
 use crate::app::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
-    PILOT_VERIFIED_NO_DIFF, UNRESOLVED_PILOT_EVENT, approval_disqualification,
-    classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
-    promote_reusable_assessment, unresolved_pilot_run_id,
+    PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, UNRESOLVED_PILOT_EVENT,
+    approval_disqualification, classify_explicit_assessment_reuse, held_classification,
+    live_execution_claim_tasks, promote_reusable_assessment, stable_tier_breaking_hold,
+    unresolved_pilot_run_id,
 };
 use crate::app::task::{TaskAutomationPort, TaskListFilter, metadata_task};
 use crate::runtime::Run;
@@ -186,6 +187,18 @@ pub(super) fn approval_snapshot(
             approval_disqualification(&task.tags, &task.context_files, task.complexity);
         let operator_opt_out =
             disqualified == Some(NO_AUTO_APPROVE_TAG) || disqualified == Some(NO_DRAIN_TAG);
+        if !operator_opt_out
+            && let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
+                task::get_task_history(runtime.stored(), &task.id)
+            })?
+        {
+            snapshot.held.push(held(
+                STABLE_TIER_BREAKING_HOLD,
+                Some(hold.detail()),
+                Vec::new(),
+            ));
+            continue;
+        }
         if !operator_opt_out
             && let Some((_, finding)) = crate::app::task::pilot::verified_no_diff(
                 runtime.stored(),

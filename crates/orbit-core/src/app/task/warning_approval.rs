@@ -269,6 +269,9 @@ fn ensure_prepared(rt: &Host, task: &Task) -> Result<(), OrbitError> {
 
 fn hold_reason(hold: &PilotAdmissionHold) -> &str {
     match hold {
+        PilotAdmissionHold::StableTierBreaking(_) => {
+            "stable-tier breaking change requires owner sign-off"
+        }
         PilotAdmissionHold::StaleAssessment(detail)
         | PilotAdmissionHold::FootprintUnresolved(detail) => detail,
         PilotAdmissionHold::Duplicate => "potential duplicate",

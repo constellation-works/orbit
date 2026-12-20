@@ -799,6 +799,10 @@ fn prepare_pilot_admission_comment(
             format!(
                 "`{answer_id}` does not resolve a stale pilot assessment, which needs a new pilot; nothing was applied"
             )
+        } else if matches!(hold, PilotAdmissionHold::StableTierBreaking(_)) {
+            format!(
+                "`{answer_id}` does not resolve a stable-tier-breaking hold; use `clear` or `approve_anyway` instead. Nothing was applied and the request stays open"
+            )
         } else {
             format!(
                 "`{answer_id}` does not resolve a duplicate, already-landed or unresolved-footprint pilot hold; nothing was applied and the request stays open"

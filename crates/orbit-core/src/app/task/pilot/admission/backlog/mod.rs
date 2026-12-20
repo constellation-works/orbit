@@ -18,7 +18,7 @@ pub(in crate::app::task::pilot) use handoff::{
 pub(crate) use hold::{
     OwnerHostClaimContext, explicit_owner_host_claim_hold, pilot_admission_hold,
     pilot_admission_hold_from_row, pilot_admission_hold_in, pilot_admission_hold_with_audit,
-    pilot_native_hold_ignoring_pilot_skip,
+    pilot_native_hold_ignoring_pilot_skip, stable_tier_breaking_hold,
 };
 
 #[cfg(feature = "test-support")]

@@ -99,12 +99,13 @@ use reuse::task_pilot_scheduling_assessment;
 pub(crate) use admission::{
     HostOperationalHold, MachineRequirement, NativeOsHold, NativeOsRequirement,
     OperatorValidationHold, OperatorValidationRequirement, OwnerHostClaimContext,
-    PilotAdmissionHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
+    PilotAdmissionHold, STABLE_TIER_BREAKING_HOLD, STABLE_TIER_BREAKING_TAG,
+    StableTierBreakingHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
     operator_validation_requirements, pilot_admission_hold, pilot_admission_hold_from_row,
     pilot_admission_hold_in, pilot_admission_hold_with_audit, pilot_hold_resolution,
     record_backlog_pilot_operator_handoffs, record_host_operational_hold,
     record_operator_validation_hold, record_pilot_admission_as_human,
-    record_pilot_handoffs_from_rows, task_pilot_assessed,
+    record_pilot_handoffs_from_rows, stable_tier_breaking_hold, task_pilot_assessed,
 };
 pub(crate) use apply::apply;
 pub(super) use assessment::member_ready;

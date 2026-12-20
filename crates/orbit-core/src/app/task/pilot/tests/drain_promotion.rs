@@ -1285,3 +1285,601 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
     );
     assert_eq!(approvals(runtime, &task), 0);
 }
+
+fn write_stable_tier_architecture_guide(workspace: &Workspace) {
+    std::fs::write(
+        workspace.repo.join("ARCHITECTURE.md"),
+        "# Architecture\n\n## Stability tiers\n\n- **stable**: breaking changes need owner sign-off.\n- **experimental**: free to refactor.\n- **internal**: refactor freely.\n",
+    )
+    .expect("write ARCHITECTURE.md");
+    super::persist::git_out(&workspace.repo, &["add", "ARCHITECTURE.md"]);
+    super::persist::git_out(
+        &workspace.repo,
+        &["commit", "-m", "add architecture stability tiers"],
+    );
+}
+
+fn stable_tier_tagged_proposal(runtime: &Run, extra_tags: &[&str]) -> Task {
+    let mut tags = vec!["stable-tier-breaking".to_string()];
+    tags.extend(extra_tags.iter().map(|tag| (*tag).to_string()));
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Breaking stable-tier API change".to_string(),
+            description: "Remove a public helper from a stable-tier crate.".to_string(),
+            acceptance_criteria: vec!["The deprecated helper is removed.".to_string()],
+            tags,
+            plan: "Edit README.md.".to_string(),
+            context_files: vec!["file:README.md".to_string()],
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .expect("add tagged proposal")
+}
+
+#[test]
+fn stable_tier_breaking_tag_holds_auto_drain_even_when_pilot_is_clean() {
+    let workspace = workspace(None);
+    write_stable_tier_architecture_guide(&workspace);
+    let runtime = &workspace.runtime;
+    let task = stable_tier_tagged_proposal(runtime, &[]);
+
+    // Auto-drain selection holds the tagged proposal immediately.
+    let select_drain = running(
+        runtime,
+        "workspace_auto_pipeline",
+        json!({"approve_proposed": true}),
+    );
+    let selected = action(
+        runtime,
+        "select_proposed_approvals",
+        json!({
+            "approve_proposed": true,
+            "run_id": select_drain,
+        }),
+    );
+    assert_eq!(selected["candidate_count"], 0, "{selected}");
+    assert_eq!(
+        selected["held_by_reason"]["stable_tier_breaking"], 1,
+        "{selected}"
+    );
+    let held_detail = selected["held"][0]["detail"].as_str().expect("hold detail");
+    assert!(held_detail.contains("ARCHITECTURE.md"), "{held_detail}");
+    assert!(held_detail.contains("Stability tiers"), "{held_detail}");
+    assert!(
+        held_detail.contains("task-pilot-admission: clear"),
+        "{held_detail}"
+    );
+
+    // Even when a clean, warning-free pilot assessment applies under drain
+    // authority, admission holds the tagged proposal.
+    let (drain, pilot) = drain_with_pilot(runtime, &task.id);
+    let applied = pilot_with_race(&workspace, &task, &drain, &pilot, None);
+    let decision = &applied["drain_approval"][0];
+    assert_eq!(
+        decision["decision"], "withhold",
+        "tagged stable-tier-breaking proposal must not promote: {decision}"
+    );
+    assert_eq!(
+        decision["classification"], "stable_tier_breaking",
+        "hold must name stable_tier_breaking: {decision}"
+    );
+    assert!(
+        decision["evidence"].as_str().is_some_and(
+            |text| text.contains("ARCHITECTURE.md") && text.contains("Stability tiers")
+        ),
+        "hold evidence must name ARCHITECTURE.md and the rule: {decision}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Proposed
+    );
+    assert_eq!(approvals(runtime, &task), 0);
+
+    // Editing the task text does not release the hold.
+    task::update_task_as_human(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            description: Some("Clarified description: clearly additive change.".to_string()),
+            acceptance_criteria: Some(vec!["Updated criterion text.".to_string()]),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("edit text");
+    assert!(
+        matches!(
+            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id)
+                .expect("hold check"),
+            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+        ),
+        "editing description/criteria must not release stable-tier-breaking hold"
+    );
+
+    // Tasks already in backlog are not retroactively held.
+    let backlog_task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Already approved stable-tier task".to_string(),
+            description: "Already in backlog.".to_string(),
+            acceptance_criteria: vec!["Done.".to_string()],
+            tags: vec!["stable-tier-breaking".to_string()],
+            context_files: vec!["file:README.md".to_string()],
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .expect("add backlog task");
+    assert!(
+        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &backlog_task.id)
+            .expect("backlog hold check")
+            .is_none(),
+        "backlog tasks must not be retroactively held"
+    );
+
+    // A workspace without a stable-tier sign-off rule in its guide does not
+    // hold a `stable-tier-breaking` proposal.
+    let no_rule_ws = super::persist::workspace(None);
+    let no_rule_rt = &no_rule_ws.runtime;
+    let no_rule_task = stable_tier_tagged_proposal(no_rule_rt, &[]);
+    let (no_rule_drain, no_rule_pilot) = drain_with_pilot(no_rule_rt, &no_rule_task.id);
+    let no_rule_applied = pilot_with_race(
+        &no_rule_ws,
+        &no_rule_task,
+        &no_rule_drain,
+        &no_rule_pilot,
+        None,
+    );
+    assert_eq!(
+        no_rule_applied["drain_approval"][0]["decision"], "promote",
+        "{no_rule_applied}"
+    );
+    assert_eq!(
+        task::get_task(no_rule_rt.stored(), &no_rule_task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+}
+
+#[test]
+fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_promotes() {
+    use crate::app::task::TaskRecords;
+    use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskDecision};
+
+    let workspace = workspace(None);
+    write_stable_tier_architecture_guide(&workspace);
+    let runtime = &workspace.runtime;
+    let task = stable_tier_tagged_proposal(runtime, &[]);
+
+    assert!(
+        crate::app::task::pilot::has_resolvable_pilot_admission_hold(runtime.host(), &task.id)
+            .expect("resolvable check"),
+        "stable-tier-breaking hold must be resolvable even before pilot runs"
+    );
+
+    // Free-text human comment cannot resolve the hold.
+    task::update_task_as_human(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("Owner signed off on this stable-tier breaking change.".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("free-text comment");
+    assert!(
+        matches!(
+            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+        ),
+        "free-text comment must not release the hold"
+    );
+
+    // `evaluated` verdict does not resolve the hold.
+    task::update_task_as_human(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("task-pilot-admission: evaluated\nLooked at it.".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("evaluated comment");
+    assert!(
+        matches!(
+            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+        ),
+        "`evaluated` must not release the hold"
+    );
+
+    let sign_off_record = PilotAdmissionOperatorRecord::from_verdict(
+        PilotAdmissionVerdict::Clear,
+        "Owner sign-off for breaking stable-tier change.",
+    )
+    .expect("record");
+
+    // Agent, system and pilot actors cannot resolve the hold through the human
+    // sign-off entry point or through their own task update paths.
+    for non_human in ["codex", "claude", "system", "task-pilot"] {
+        let error = crate::app::task::pilot::record_pilot_admission_as_human(
+            runtime,
+            &task.id,
+            &sign_off_record,
+            non_human.into(),
+        )
+        .expect_err("non-human actor must be refused");
+        assert!(
+            matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+            "{non_human}: {error}"
+        );
+    }
+    task::update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some(sign_off_record.comment()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("gpt-5.3-codex".into()),
+    )
+    .expect("agent comment");
+    task::update_task_as_system(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some(sign_off_record.comment()),
+            ..Default::default()
+        },
+        None,
+    )
+    .expect("system comment");
+    // Even a directly forged history entry attributed to task-pilot, system or
+    // an agent must not satisfy the hold.
+    for forged_by in ["codex", "system", "task-pilot"] {
+        runtime
+            .stored()
+            .stores()
+            .task_records()
+            .update(
+                &task.id,
+                crate::app::task::TaskRecordUpdateParams {
+                    actor: forged_by.into(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            forged_by,
+                            "stable_tier_breaking_resolved",
+                        )
+                        .with_decision(Some(
+                            TaskDecision::PilotAdmission {
+                                operation_id: String::new(),
+                                verdict: PilotAdmissionVerdict::Clear,
+                                hold: Some(json!({ "guide_file": "ARCHITECTURE.md" })),
+                            },
+                        )),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .expect("append forged entry");
+    }
+    assert!(
+        matches!(
+            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+        ),
+        "agent, system and pilot actors must leave the task held"
+    );
+
+    // First drain withholds the task before operator sign-off.
+    let (drain1, pilot1) = drain_with_pilot(runtime, &task.id);
+    let applied1 = pilot_with_race(&workspace, &task, &drain1, &pilot1, None);
+    runtime
+        .stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&pilot1, JobRunState::Success, Utc::now(), None)
+        .expect("finish pilot1");
+    assert_eq!(applied1["drain_approval"][0]["decision"], "withhold");
+    assert_eq!(
+        applied1["drain_approval"][0]["classification"],
+        "stable_tier_breaking"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Proposed
+    );
+
+    // Operator-attributed typed sign-off resolves the hold.
+    crate::app::task::pilot::record_pilot_admission_as_human(
+        runtime,
+        &task.id,
+        &sign_off_record,
+        "human:daniel".into(),
+    )
+    .expect("operator sign-off");
+    assert!(
+        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id)
+            .expect("hold after sign-off")
+            .is_none(),
+        "operator typed sign-off must release the hold"
+    );
+
+    // Next drain selects and promotes the task.
+    let drain2 = running(
+        runtime,
+        "workspace_auto_pipeline",
+        json!({"approve_proposed": true}),
+    );
+    let selected = action(
+        runtime,
+        "select_proposed_approvals",
+        json!({
+            "approve_proposed": true,
+            "run_id": drain2,
+        }),
+    );
+    assert_eq!(selected["task_ids"], json!([task.id]), "{selected}");
+
+    let (drain3, pilot3) = drain_with_pilot(runtime, &task.id);
+    let current = task::get_task(runtime.stored(), &task.id).expect("current task");
+    let applied3 = pilot_with_race(&workspace, &current, &drain3, &pilot3, None);
+    assert_eq!(
+        applied3["drain_approval"][0]["decision"], "promote",
+        "{applied3}"
+    );
+    assert_eq!(
+        applied3["drain_approval"][0]["approved"], true,
+        "{applied3}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+    assert_eq!(approvals(runtime, &task), 1);
+}
+
+#[test]
+fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behaviour() {
+    let workspace = workspace(None);
+    write_stable_tier_architecture_guide(&workspace);
+    let runtime = &workspace.runtime;
+
+    // 1. Removing the tag releases the hold so the next drain promotes it.
+    let tagged = stable_tier_tagged_proposal(runtime, &[]);
+    assert!(matches!(
+        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &tagged.id).expect("hold"),
+        Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+    ));
+    task::update_task_as_human(
+        runtime,
+        &tagged.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("remove stable-tier-breaking tag");
+    assert!(
+        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &tagged.id)
+            .expect("hold after tag removal")
+            .is_none(),
+        "removing the tag must release the hold"
+    );
+    let (drain, pilot) = drain_with_pilot(runtime, &tagged.id);
+    let refreshed = task::get_task(runtime.stored(), &tagged.id).expect("refreshed");
+    let applied = pilot_with_race(&workspace, &refreshed, &drain, &pilot, None);
+    assert_eq!(
+        applied["drain_approval"][0]["decision"], "promote",
+        "{applied}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &tagged.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+
+    // 2. Untagged task with additive prose and clean pilot promotes as before.
+    let additive = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Additive helper on stable crate".to_string(),
+            description: "Clearly additive new helper in a stable-tier crate.".to_string(),
+            acceptance_criteria: vec!["New helper exists.".to_string()],
+            plan: "Edit README.md.".to_string(),
+            context_files: vec!["file:README.md".to_string()],
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .expect("add untagged additive task");
+    let (drain_add, pilot_add) = drain_with_pilot(runtime, &additive.id);
+    let applied_add = pilot_with_race(&workspace, &additive, &drain_add, &pilot_add, None);
+    assert_eq!(
+        applied_add["drain_approval"][0]["decision"], "promote",
+        "{applied_add}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &additive.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+
+    // 3. Untagged task where the pilot raises a holding stable-tier warning is
+    // still held as `warnings`.
+    let prose_break = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Prose-declared stable break".to_string(),
+            description: "Removes a public type from stable-tier orbit-types.".to_string(),
+            acceptance_criteria: vec!["Type is removed.".to_string()],
+            plan: "Edit README.md.".to_string(),
+            context_files: vec!["file:README.md".to_string()],
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .expect("add untagged breaking task");
+    let (drain_warn, pilot_warn) = drain_with_pilot(runtime, &prose_break.id);
+    let applied_warn = pilot_with_findings(
+        &workspace,
+        &prose_break,
+        &drain_warn,
+        &pilot_warn,
+        None,
+        json!({
+            "utility_warnings": [{
+                "text": "ARCHITECTURE.md Stability tiers requires owner sign-off for \
+                         breaking changes to stable-tier crates.",
+                "holds_promotion": true,
+            }],
+        }),
+    );
+    assert_eq!(
+        applied_warn["drain_approval"][0]["decision"], "withhold",
+        "{applied_warn}"
+    );
+    assert_eq!(
+        applied_warn["drain_approval"][0]["classification"], "warnings",
+        "{applied_warn}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &prose_break.id)
+            .expect("task")
+            .status,
+        TaskStatus::Proposed
+    );
+}
+
+#[test]
+fn resident_promote_held_respects_stable_tier_breaking_hold() {
+    use orbit_common::governance::task::TaskVerb;
+    use orbit_tools::OrbitBuiltinAction;
+    use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionVerdict};
+
+    let workspace = workspace(None);
+    write_stable_tier_architecture_guide(&workspace);
+    let runtime = &workspace.runtime;
+    let tool_host = resident_promotion_tool_host(&workspace);
+
+    let held = stable_tier_tagged_proposal(runtime, &[NO_AUTO_APPROVE_TAG]);
+    let applied = pilot_without_promotion(&workspace, &held, json!({}));
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+
+    // Resident `promote_held` cannot promote while unsigned.
+    let error = resident_task_update(tool_host.as_ref(), &held.id)
+        .expect_err("stable-tier-breaking must refuse promote_held");
+    let message = error.to_string();
+    assert!(
+        message.contains("resident_held_promotion_refused"),
+        "{message}"
+    );
+    assert!(message.contains("ARCHITECTURE.md"), "{message}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &held.id)
+            .expect("task")
+            .status,
+        TaskStatus::Proposed
+    );
+
+    // Resident cannot strip `stable-tier-breaking` to bypass the hold.
+    let strip_error = tool_host
+        .execute(
+            OrbitBuiltinAction::Task(TaskVerb::Update),
+            json!({"id": held.id, "tags": [NO_AUTO_APPROVE_TAG]}),
+            Some("codex".into()),
+            None,
+            None,
+        )
+        .expect_err("resident must not strip stable-tier-breaking");
+    assert!(
+        strip_error
+            .to_string()
+            .contains("resident_held_promotion_refused"),
+        "{strip_error}"
+    );
+
+    // After operator typed sign-off, resident `promote_held` promotes it.
+    let sign_off = PilotAdmissionOperatorRecord::from_verdict(
+        PilotAdmissionVerdict::ApproveAnyway,
+        "Owner sign-off granted for breaking change.",
+    )
+    .expect("sign-off record");
+    crate::app::task::pilot::record_pilot_admission_as_human(
+        runtime,
+        &held.id,
+        &sign_off,
+        "human:daniel".into(),
+    )
+    .expect("operator sign-off");
+
+    let response = resident_task_update(tool_host.as_ref(), &held.id)
+        .expect("promote_held must succeed after operator sign-off");
+    assert_eq!(response["status"], "backlog", "{response}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &held.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+}
+
+#[test]
+fn stable_tier_breaking_added_before_approval_lock_holds_drain_approval() {
+    let workspace = workspace(None);
+    write_stable_tier_architecture_guide(&workspace);
+    let runtime = &workspace.runtime;
+    let task = qualifying_task(runtime);
+    let (drain, pilot) = drain_with_pilot(runtime, &task.id);
+    let applied = pilot_with_race(
+        &workspace,
+        &task,
+        &drain,
+        &pilot,
+        Some(Box::new(|runtime, task_id| {
+            task::update_task_as_human(
+                runtime,
+                task_id,
+                TaskUpdateParams {
+                    tags: Some(vec!["stable-tier-breaking".to_string()]),
+                    ..Default::default()
+                },
+                "human:daniel".into(),
+            )
+            .expect("add stable-tier-breaking tag before lock");
+        })),
+    );
+    let decision = &applied["drain_approval"][0];
+    assert_eq!(decision["decision"], "withhold", "{decision}");
+    assert_eq!(
+        decision["classification"], "stable_tier_breaking",
+        "{decision}"
+    );
+    assert_eq!(decision["approved"], false, "{decision}");
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Proposed
+    );
+}
