@@ -211,3 +211,71 @@ fn merge_permission_refusal_stays_refused() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Drive `base_branch_checks` against a fake `gh` for a base branch with no
+/// classic protection and no rulesets, so it requires no checks. `nodes` is
+/// the tip commit's rollup contexts, or `null` for no rollup.
+#[cfg(unix)]
+fn base_checks_with_fake_gh(
+    scratch: &std::path::Path,
+    nodes: &str,
+) -> Option<crate::host::forge::BaseBranchChecks> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tip = "b".repeat(40);
+    let rollup = if nodes == "null" {
+        "null".to_string()
+    } else {
+        format!("{{\"contexts\":{{\"pageInfo\":{{\"hasNextPage\":false}},\"nodes\":{nodes}}}}}")
+    };
+    let graphql = format!(
+        "{{\"data\":{{\"repository\":{{\"ref\":{{\"branchProtectionRule\":null,\
+         \"target\":{{\"oid\":\"{tip}\",\"statusCheckRollup\":{rollup}}}}}}}}}}}"
+    );
+    std::fs::write(scratch.join("graphql.json"), graphql).unwrap();
+    let gh = scratch.join("gh");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1 $2\" in\n 'api graphql') cat '{dir}/graphql.json';;\n \
+         'api repos/'*) echo '[]';;\n *) exit 99;;\nesac\n",
+        dir = scratch.display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.display()),
+        ),
+        ("HOME".to_string(), scratch.display().to_string()),
+        ("GH_TOKEN".to_string(), "test-token".to_string()),
+    ]);
+    GhTaskPrForge::new(&env)
+        .base_branch_checks(
+            scratch,
+            "agent-main",
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
+        .unwrap()
+}
+
+/// A base branch that requires no checks is green only when it reports
+/// checks and every one passed — never vacuously [ORB-39377].
+#[cfg(unix)]
+#[test]
+fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
+    let pass =
+        r#"{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}"#;
+    let fail =
+        r#"{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}"#;
+    for (nodes, green) in [
+        (format!("[{pass},{fail}]"), false),
+        ("[]".to_string(), false),
+        ("null".to_string(), false),
+        (format!("[{pass}]"), true),
+    ] {
+        let scratch = TempDir::new().unwrap();
+        let answer = base_checks_with_fake_gh(scratch.path(), &nodes).expect("a readable base");
+        assert_eq!(answer.tip_sha, "b".repeat(40), "{nodes}");
+        assert_eq!(answer.green, green, "{nodes}");
+    }
+}
