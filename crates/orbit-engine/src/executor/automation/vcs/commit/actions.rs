@@ -15,13 +15,10 @@ use super::checkpoint::{
 };
 use super::diagnostics::{changed_head_error, empty_stage_error};
 use super::finding_invalid;
-use super::git_ops::{
-    ensure_named_branch, git_commit_paths_with_identity, git_commit_with_identity, stage_paths,
-    staged_changed_files,
-};
+use super::git_ops::{Index, ensure_named_branch, staged_changed_files};
 use super::message::delivery_commit_message;
 use super::published_replay::final_recovery_published_candidate;
-use super::recovery::{RecoveryCommit, RecoveryCommitRequest, commit_recovery_repair};
+use super::recovery::{RecoveryCommit, RecoveryCommitRequest, commit_recovery_repair_with_writer};
 use super::regression::resolve_regression_landed_commits;
 use super::scope::{
     NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,
@@ -35,7 +32,7 @@ use crate::executor::automation::input::{
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::handoff::{
-    claimed_attempt_summary, reject_failed_attempt, reject_failed_delivery,
+    claimed_attempt_summary, executing_git_run, reject_failed_attempt, reject_failed_delivery,
 };
 use crate::executor::automation::vcs::resume::commit_head_matches_failure_handoff;
 
@@ -86,6 +83,8 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
         }));
     }
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
     ensure_resolved_index(host, &workspace_path)?;
@@ -125,7 +124,8 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
 
     let mut committed_task_ids = Vec::new();
     let mut skipped_task_ids = Vec::new();
-    let pr_config = &host.run_settings().pr_config;
+    let settings = host.run_settings();
+    let pr_config = &settings.pr_config;
     let landed = resolve_regression_landed_commits(host, &workspace_path, &tasks, pr_config);
 
     for task in tasks {
@@ -139,19 +139,10 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
             continue;
         }
 
-        stage_paths(
-            &host.run_settings().execution.delivery,
-            &workspace_path,
-            &changed_files,
-        )?;
+        let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
+        index.stage_paths(&changed_files)?;
         let message = delivery_commit_message(std::slice::from_ref(&task), pr_config, &landed, &[]);
-        git_commit_paths_with_identity(
-            &host.run_settings().execution.delivery,
-            &workspace_path,
-            &message,
-            resolved_model.as_deref(),
-            &changed_files,
-        )?;
+        index.commit(&message, resolved_model.as_deref(), Some(&changed_files))?;
         committed_task_ids.push(task.id);
     }
 
@@ -172,6 +163,8 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
         return Ok(json!({}));
     }
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
     ensure_resolved_index(host, &workspace_path)?;
@@ -212,24 +205,16 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
     }
 
     let files_to_commit: Vec<String> = files_to_commit.into_iter().collect();
-    stage_paths(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &files_to_commit,
-    )?;
-    let pr_config = &host.run_settings().pr_config;
+    let settings = host.run_settings();
+    let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
+    index.stage_paths(&files_to_commit)?;
+    let pr_config = &settings.pr_config;
     let landed =
         resolve_regression_landed_commits(host, &workspace_path, &affected_tasks, pr_config);
     let (_, coauthors) = commit_author_for_tasks(&affected_tasks);
     let message = delivery_commit_message(&affected_tasks, pr_config, &landed, &coauthors);
     let resolved_model = host.resolved_crew_model(batch_id)?;
-    git_commit_paths_with_identity(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &message,
-        resolved_model.as_deref(),
-        &files_to_commit,
-    )?;
+    index.commit(&message, resolved_model.as_deref(), Some(&files_to_commit))?;
 
     Ok(json!({
         "workspace_path": workspace_path.to_string_lossy().to_string(),
@@ -251,6 +236,8 @@ where
         )));
     };
 
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_index_writer(executing.as_deref())?;
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
 
@@ -413,7 +400,8 @@ where
         // Metadata-only replay preserves the host candidate without staging
         // or creating a commit. File edits use the existing host repair guard;
         // the replay reruns all candidate validation and review afterward.
-        let repaired = commit_recovery_repair(
+        let repaired = commit_recovery_repair_with_writer(
+            writer,
             &host.run_settings().execution.delivery,
             &RecoveryCommitRequest {
                 workspace_path: &workspace_path,
@@ -466,14 +454,11 @@ where
             "candidate_branch": candidate_branch,
         }));
     }
-    stage_paths(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate_paths,
-    )?;
+    let settings = host.run_settings();
+    let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
+    index.stage_paths(&candidate_paths)?;
 
-    let changed_files =
-        staged_changed_files(&host.run_settings().execution.delivery, &workspace_path)?;
+    let changed_files = staged_changed_files(&settings.execution.delivery, &workspace_path)?;
     if changed_files.is_empty() {
         // ORB-10380: no failure path mutates worktree state on its way out.
         // `git add --all` staged nothing here, so the index already matches
@@ -567,7 +552,7 @@ where
         std::slice::from_ref(&task),
         true,
     );
-    let pr_config = &host.run_settings().pr_config;
+    let pr_config = &settings.pr_config;
     let landed = resolve_regression_landed_commits(
         host,
         &workspace_path,
@@ -577,14 +562,9 @@ where
     let message = delivery_commit_message(std::slice::from_ref(&task), pr_config, &landed, &[]);
     let resolved_model = host.resolved_crew_model(batch_id)?;
 
-    git_commit_with_identity(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &message,
-        resolved_model.as_deref(),
-    )?;
+    index.commit(&message, resolved_model.as_deref(), None)?;
     let commit_sha = git_output(
-        &host.run_settings().execution.delivery,
+        &settings.execution.delivery,
         &workspace_path,
         &["rev-parse", "HEAD"],
     )?;
@@ -622,13 +602,14 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
         workspace_path,
         NewPathPolicy::Owner,
     )?;
-    stage_paths(
-        &host.run_settings().execution.delivery,
+    let settings = host.run_settings();
+    let index = Index::new(
+        host.git_index_writer(Some(run_id))?,
+        &settings.execution.delivery,
         workspace_path,
-        &candidate_paths.into_iter().collect::<Vec<_>>(),
-    )?;
-    let changed_files =
-        staged_changed_files(&host.run_settings().execution.delivery, workspace_path)?;
+    );
+    index.stage_paths(&candidate_paths.into_iter().collect::<Vec<_>>())?;
+    let changed_files = staged_changed_files(&settings.execution.delivery, workspace_path)?;
     if !changed_files.is_empty() {
         attribute_candidate_paths(
             host,
@@ -642,7 +623,7 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
             std::slice::from_ref(task),
             true,
         );
-        let pr_config = &host.run_settings().pr_config;
+        let pr_config = &settings.pr_config;
         let landed = resolve_regression_landed_commits(
             host,
             workspace_path,
@@ -651,15 +632,10 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
         );
         let message = delivery_commit_message(std::slice::from_ref(task), pr_config, &landed, &[]);
         let resolved_model = host.resolved_crew_model(run_id)?;
-        git_commit_with_identity(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            &message,
-            resolved_model.as_deref(),
-        )?;
+        index.commit(&message, resolved_model.as_deref(), None)?;
     }
     let head_sha = git_output(
-        &host.run_settings().execution.delivery,
+        &settings.execution.delivery,
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;

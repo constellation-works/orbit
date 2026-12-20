@@ -797,6 +797,16 @@ impl Drop for Worker {
     }
 }
 
+/// Direct actions share the worker's executing run even when their input
+/// names a source run. Owner-only calls have no claimed worker.
+fn action_host(runtime: &Run) -> orbit_core::test_support::EngineHost<'_> {
+    let host = orbit_core::test_support::EngineHost::new(runtime);
+    match runtime.base().role().claimed_run() {
+        Some(leaf) => host.with_run_id(leaf),
+        None => host,
+    }
+}
+
 /// These fixtures exercise landing evidence, not elapsed subprocess budgets.
 /// Real commands still must exit and all size/identity guards still apply.
 fn evaluate_landing(

@@ -17,14 +17,13 @@ use crate::executor::automation::input::{input_string_field, required_input_stri
 use crate::executor::automation::vcs::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
-use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
-    GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_failure_error, git_output,
-    git_run, git_success, resolve_worktree_start_point,
+    self, GitTimeoutBudget, GitTimeoutBudgetGuard, commit_sha, git_command_success,
+    git_failure_error, git_output, resolve_worktree_start_point,
 };
 use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
-    record_failed_handoff,
+    FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
+    rebase_in_progress, record_failed_handoff,
 };
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
@@ -136,10 +135,12 @@ where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let context = load_handoff_context(host, input, "git_rebase")?;
+    let executing = executing_git_run(host, input)?;
+    let writer = host.git_rewriter(executing.as_deref())?;
     let result = {
         let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
         super::preparation::synchronize(host, input, &context, |prepared, stale| {
-            rebase_pr_branch_inner(host, prepared, &context, stale)
+            rebase_pr_branch_inner(host, writer, prepared, &context, stale)
         })
     };
     // Absorption bypasses the later validate step. Run its captured commands
@@ -184,6 +185,7 @@ where
 
 fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
+    writer: Option<&dyn git::Rewriter>,
     input: &Value,
     context: &HandoffContext,
     stale: &mut bool,
@@ -221,6 +223,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         &context.workspace_path,
     )? {
         return refuse_or_recover_existing_rebase(
+            writer,
             &host.run_settings().execution.delivery,
             &context.workspace_path,
             head,
@@ -297,6 +300,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
     if let RecoveredRewrite::Overtaken(checkpoint) = &recovery {
         return crate::executor::automation::vcs::base::chase::chase_advanced_base(
             host,
+            writer,
             input,
             context,
             checkpoint,
@@ -339,12 +343,14 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
                     // conflict-recovery path, which certifies fresh evidence
                     // on completion.
                     discard_rewrite(
+                        writer,
                         &host.run_settings().execution.delivery,
                         &context.workspace_path,
                         head_sha_before,
                         "an unauthenticated rewritten HEAD",
                     )?;
                     perform_rebase_onto_base(
+                        writer,
                         &host.run_settings().execution.delivery,
                         &context.workspace_path,
                         head,
@@ -374,6 +380,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
             ));
         }
         perform_rebase_onto_base(
+            writer,
             &host.run_settings().execution.delivery,
             &context.workspace_path,
             head,
@@ -453,6 +460,7 @@ fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized
 /// routes into the existing supported conflict-recovery path via
 /// [`rebase_conflict_error`].
 pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
+    writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
@@ -460,9 +468,15 @@ pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
     base_ref: &str,
     base_sha: &str,
 ) -> Result<(&'static str, bool, String), OrbitError> {
-    let rebase_outcome = git_run(process_env, workspace_path, &["rebase", base_sha])?;
+    let rebase_outcome = git::rewrite(
+        writer,
+        process_env,
+        workspace_path,
+        git::Rewrite::Onto(base_sha),
+    )?;
     if rebase_outcome.timed_out {
         return recover_started_rebase_timeout(
+            writer,
             process_env,
             workspace_path,
             head,
@@ -514,17 +528,21 @@ pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
 /// whenever the worktree is not already clean, naming every dirty path so an
 /// operator can recover the state themselves before retrying.
 pub(in crate::executor::automation::vcs) fn discard_rewrite(
+    writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head_sha_before: &str,
     what: &str,
 ) -> Result<(), OrbitError> {
     ensure_clean_for_rewrite(process_env, workspace_path, head_sha_before, what)?;
-    git_success(
+    git::rewrite(
+        writer,
         process_env,
         workspace_path,
-        &["reset", "--hard", head_sha_before],
+        git::Rewrite::Reset(head_sha_before),
     )
+    .and_then(|outcome| outcome.checked(workspace_path, &["reset", "--hard", head_sha_before]))
+    .map(|_| ())
     .map_err(|error| {
         OrbitError::Execution(format!(
             "git_rebase: failed to discard {what} before redoing the rebase from checkpoint \

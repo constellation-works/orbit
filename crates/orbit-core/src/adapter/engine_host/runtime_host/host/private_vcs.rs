@@ -15,23 +15,36 @@ impl EngineHost<'_> {
         &self,
         requested: Option<&str>,
     ) -> Result<&Env, OrbitError> {
+        self.authorize_git_write("git_push", requested)?;
+        Ok(self.runtime.base().env())
+    }
+
+    /// The batch owner can differ from the executing target on a resumed run.
+    /// Check the host binding even when an operation carries no explicit run ID.
+    pub(in crate::adapter::engine_host) fn authorize_git_write(
+        &self,
+        operation: &str,
+        requested: Option<&str>,
+    ) -> Result<(), OrbitError> {
         let run_id = self
             .bound_run_id()
             .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| OrbitError::JobValidation("git_push requires a bound job run".into()))?;
+            .ok_or_else(|| {
+                OrbitError::JobValidation(format!("{operation} requires a bound job run"))
+            })?;
         if requested.is_some_and(|requested| requested != run_id) {
-            return Err(OrbitError::JobValidation(
-                "git_push request does not match the bound job run".into(),
-            ));
+            return Err(OrbitError::JobValidation(format!(
+                "{operation} request does not match the bound job run"
+            )));
         }
         // The private transport fences terminal runs, but permits missing rows
-        // for legacy callers. A scoped push also requires the bound row to exist.
+        // for legacy callers. A scoped Git write requires the bound row to exist.
         let state = get_job_run_state_backend(self.runtime.stored(), run_id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_owned()))?;
         if state.is_terminal() {
             return Err(terminal_run_error(run_id, state));
         }
-        Ok(self.runtime.base().env())
+        Ok(())
     }
 }
 

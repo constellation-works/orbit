@@ -43,3 +43,48 @@ pub struct PushResult {
 pub trait Writer: Send + Sync {
     fn push(&self, request: Push<'_>) -> Result<PushResult, OrbitError>;
 }
+
+/// A staging or commit operation selected by the engine for one checkout.
+/// Only the commit workflow can supply the operation and its attribution.
+pub struct IndexWrite<'a> {
+    pub(crate) workspace: &'a Path,
+    pub(crate) change: orbit_exec::git::IndexChange<'a>,
+    pub(crate) timeout_ms: u64,
+}
+
+impl IndexWrite<'_> {
+    /// Use the delivery environment selected by the adapter after authorization.
+    pub fn execute(self, env: &orbit_common::Env) -> Result<(), OrbitError> {
+        self.change.execute(env, self.workspace, self.timeout_ms)
+    }
+}
+
+/// A commit workflow can change the index and record a commit, never push a branch.
+pub trait IndexWriter: Send + Sync {
+    fn write_index(&self, request: IndexWrite<'_>) -> Result<(), OrbitError>;
+}
+
+/// One validated rebase step. Its caller interprets conflicts and timeouts.
+pub struct RewriteRequest<'a> {
+    pub(crate) workspace: &'a Path,
+    pub(crate) action: orbit_exec::git::Rewrite<'a>,
+    pub(crate) timeout_ms: u64,
+}
+
+impl RewriteRequest<'_> {
+    /// Preserve a failed Git exit for the caller's recovery decision.
+    pub fn execute(
+        self,
+        env: &orbit_common::Env,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        self.action.execute(env, self.workspace, self.timeout_ms)
+    }
+}
+
+/// A rebase workflow cannot stage, commit or publish.
+pub trait Rewriter: Send + Sync {
+    fn rewrite(
+        &self,
+        request: RewriteRequest<'_>,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError>;
+}

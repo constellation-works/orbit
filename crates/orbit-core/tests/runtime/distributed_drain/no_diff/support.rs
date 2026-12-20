@@ -807,7 +807,7 @@ impl CleanLeaf {
             input,
             &self.leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(&self.bound).with_run_id(&self.leaf),
             Some(&resume),
         )
     }
@@ -1013,7 +1013,7 @@ impl CleanLeaf {
 
 pub(crate) fn engine_action(host: &Run, action: &str, input: &Value) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &action_host(host),
         action,
         &json!({}),
         input,

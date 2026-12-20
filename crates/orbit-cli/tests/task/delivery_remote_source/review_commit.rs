@@ -45,7 +45,7 @@ fn git_commit(
     worktree: &Path,
 ) -> Result<Value, orbit_common::OrbitError> {
     orbit_core::test_support::fixture_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime).with_run_id(run_id),
         "git_commit",
         &json!({}),
         &json!({ "job_run_id": run_id, "workspace_path": worktree }),

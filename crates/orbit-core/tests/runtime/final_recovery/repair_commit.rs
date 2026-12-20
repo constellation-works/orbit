@@ -680,7 +680,7 @@ fn run_pipeline<'a>(
         // Exercise authoritative checkpoint refusals without changing task
         // policy or teaching the deterministic commit action a fixture hook.
         let mut committed = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime).with_run_id(run),
             "git_commit",
             &json!({}),
             &fixture.input,
@@ -1074,7 +1074,8 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
         git(&fixture, &["add", "candidate.txt"]);
         git(&fixture, &["commit", "-m", "unrecorded HEAD change"]);
         let error = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .with_run_id(fixture.input["job_run_id"].as_str().unwrap()),
             "git_commit",
             &json!({}),
             &fixture.input,
@@ -1316,7 +1317,7 @@ fn final_recovery_evidence_refuses_unisolatable_object_store() {
 fn interrupted_and_resumed(fixture: &Fixture) -> (PipelineState, String, PipelineState) {
     let owner = fixture.input["job_run_id"].as_str().unwrap();
     let committed = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime).with_run_id(owner),
         "git_commit",
         &json!({}),
         &fixture.input,
@@ -1369,13 +1370,13 @@ fn interrupted_and_resumed(fixture: &Fixture) -> (PipelineState, String, Pipelin
     (state, resumed, seeded)
 }
 
-fn commit_as(fixture: &Fixture, run: Option<&str>) -> Result<Value, OrbitError> {
+fn commit_as(fixture: &Fixture, executing: &str, include_run: bool) -> Result<Value, OrbitError> {
     let mut input = fixture.input.clone();
-    if let Some(run) = run {
-        input["run_id"] = json!(run);
+    if include_run {
+        input["run_id"] = json!(executing);
     }
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime).with_run_id(executing),
         "git_commit",
         &json!({}),
         &input,
@@ -1386,8 +1387,8 @@ fn commit_as(fixture: &Fixture, run: Option<&str>) -> Result<Value, OrbitError> 
     .map_err(|error| OrbitError::Execution(error.to_string()))
 }
 
-fn assert_head_refused(fixture: &Fixture, run: Option<&str>, case: &str) {
-    let error = commit_as(fixture, run).unwrap_err();
+fn assert_head_refused(fixture: &Fixture, executing: &str, include_run: bool, case: &str) {
+    let error = commit_as(fixture, executing, include_run).unwrap_err();
     assert!(
         error.to_string().contains("worktree_head_changed"),
         "{case}: a moved HEAD needs this lineage's exact receipt: {error}"
@@ -1462,8 +1463,13 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
 
     // The authenticated lineage accepts the exact repair; the original
     // owner's state alone, which holds no receipt, still refuses it.
-    commit_as(&fixture, Some(&resumed)).unwrap();
-    assert_head_refused(&fixture, None, "original owner without a receipt");
+    commit_as(&fixture, &resumed, true).unwrap();
+    assert_head_refused(
+        &fixture,
+        &resumed,
+        false,
+        "original owner without a receipt",
+    );
     let receipt = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &resumed)
         .unwrap()
         .unwrap();
@@ -1483,7 +1489,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         let mut state = receipt.clone();
         state.run_id = copy.clone();
         orbit_core::app::run::write_run_state(fixture.runtime.stored(), &copy, &state).unwrap();
-        assert_head_refused(&fixture, Some(&copy), case);
+        assert_head_refused(&fixture, &copy, true, case);
     }
     for case in ["head", "before", "workspace", "key", "decision"] {
         let mut state = receipt.clone();
@@ -1502,7 +1508,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
             _ => unreachable!(),
         }
         orbit_core::app::run::write_run_state(fixture.runtime.stored(), &resumed, &state).unwrap();
-        assert_head_refused(&fixture, Some(&resumed), case);
+        assert_head_refused(&fixture, &resumed, true, case);
     }
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), &resumed, &receipt).unwrap();
     for rebound in [resumed.as_str(), "jrun-foreign"] {
@@ -1519,7 +1525,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         .unwrap();
         // The batch no longer owns the task, so the commit refuses before
         // any receipt can be consulted.
-        let error = commit_as(&fixture, Some(&resumed)).unwrap_err();
+        let error = commit_as(&fixture, &resumed, true).unwrap_err();
         assert!(
             error.to_string().contains("expected exactly one task"),
             "a task rebound away from the owner gains no commit authority: {error}"
@@ -1536,12 +1542,12 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         None,
     )
     .unwrap();
-    commit_as(&fixture, Some(&resumed)).unwrap();
+    commit_as(&fixture, &resumed, true).unwrap();
     git(
         &fixture,
         &["commit", "--allow-empty", "-m", "unrecorded descendant"],
     );
-    assert_head_refused(&fixture, Some(&resumed), "descendant of the repair");
+    assert_head_refused(&fixture, &resumed, true, "descendant of the repair");
 }
 
 // Recreate the validated candidate in isolation, then apply its captured patch.

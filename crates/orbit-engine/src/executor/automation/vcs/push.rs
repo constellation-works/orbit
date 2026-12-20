@@ -15,8 +15,8 @@ use super::git::{
 };
 use super::handoff::{
     FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
-    completed_task_ids_from_input, ensure_executing_run_not_terminal, forge_hold_operation_id,
-    load_handoff_context, record_failed_handoff,
+    completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
+    forge_hold_operation_id, load_handoff_context, record_failed_handoff,
 };
 use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
 use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
@@ -67,7 +67,7 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
         }
     };
 
-    let executing = publication_run(host, input)?;
+    let executing = executing_git_run(host, input)?;
     let fallback = git::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
     match push_with_writer(host, input, &workspace_path, writer, executing.as_deref()) {
@@ -225,28 +225,10 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
     input: &Value,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let executing = publication_run(host, input)?;
+    let executing = executing_git_run(host, input)?;
     let fallback = git::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
     push_with_writer(host, input, workspace_path, writer, executing.as_deref())
-}
-
-/// The dispatcher normally injects the executing run into `run_id`. When
-/// that field already names a worktree token, it supplies `job_run_id`
-/// instead. An existing run must never be mistaken for a token.
-fn publication_run<H: RunLifecycle + ?Sized>(
-    host: &H,
-    input: &Value,
-) -> Result<Option<String>, OrbitError> {
-    let requested = input_string_field(input, "run_id");
-    if let Some(id) = requested.as_deref()
-        && let Some(job) = input_string_field(input, "job_run_id")
-        && job != id
-        && host.job_run_state(id)?.is_none()
-    {
-        return Ok(Some(job));
-    }
-    Ok(requested)
 }
 
 fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(

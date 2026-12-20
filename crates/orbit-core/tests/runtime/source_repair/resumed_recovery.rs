@@ -197,7 +197,7 @@ fn resumed_fixture() -> Resumed {
 
     // The commit boundary of the time read only the owner's state.
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&resumed),
         "git_commit",
         &json!({}),
         &commit_input,

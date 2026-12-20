@@ -73,6 +73,8 @@ During migration the [parent module](../../../crates/orbit-engine/src/executor/a
 
 The [core Git adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) now resolves commit IDs and reads raw status through `git::Reader`. Its branch writer checks the bound run before publication and immediately before each attempt. For example, if a run is cancelled while the engine checks a refused push, the next attempt stops before spawning Git. The [retry policy](../../../crates/orbit-engine/src/executor/automation/vcs/operations/push_retry.rs) still owns lease checks and confirmation. Both the adapter and the remaining engine callers use the same [supervised Git commands](../../../crates/orbit-exec/src/git.rs). Candidate and evidence refs still use the private operation route.
 
+For a local commit the [index](../../../crates/orbit-engine/src/executor/automation/vcs/commit/git_ops.rs) borrows a `git::IndexWriter`. It supplies exact additions, removals and commit metadata. A [rebase](../../../crates/orbit-engine/src/executor/automation/vcs/freshness/rebase.rs) borrows a separate `git::Rewriter` for the rewrite and any authorized reset or abort. The host checks the executing target at admission and at each write. The original batch can still supply the task list on a resumed run. Standalone recovery outside the commit action and reviewer repairs retain their existing drivers.
+
 ## Allowed dependencies
 
 This table is the complete allowlist of direct production dependencies **within VCS**. Each row reads from consumer to supplier. The six layers give a construction order. A lower rank alone grants no access. Same-rank domains are independent.
@@ -199,7 +201,7 @@ Bind the [caller-owned ports](../run-execution/2_design.md#activities-and-automa
 | Consumer | Constructor inputs or immutable facts |
 | --- | --- |
 | Git observation | `git::Reader` |
-| Git mutation | `git::Writer` scoped to the authorized change, plus a reader when needed |
+| Git mutation | `git::IndexWriter` for staging and commits, `git::Rewriter` for branch rewrites, or `git::Writer` for publication, plus a reader when needed |
 | PR observation, publication and merge | `pr::Reader`, `pr::Publisher` and `pr::Merger` respectively, bound to separate collaborators |
 | Validation | Git observations, `validation::CommandPort` and `validation::EvidencePort` |
 | Candidate | Pinned identity, revision reader, checkout, validation and publication collaborators |

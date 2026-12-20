@@ -137,7 +137,7 @@ fn try_keep_timed_out_candidate(
         "run_id": run.run_id,
     });
     let output = orbit_engine::execute_deterministic_action(
-        &rt.engine_host(),
+        &rt.engine_host_for_run(&run.run_id),
         FAILURE_HANDOFF,
         &json!({}),
         &input,

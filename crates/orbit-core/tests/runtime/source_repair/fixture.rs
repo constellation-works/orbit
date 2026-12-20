@@ -605,13 +605,15 @@ impl Fixture {
 
     fn action_host(&self, name: &str, input: &Value) -> orbit_core::test_support::EngineHost<'_> {
         let host = orbit_core::test_support::EngineHost::new(&self.runtime);
-        // Direct and failure-handoff pushes use the admitted repair job as the
-        // worker when no separate executing run is injected by a dispatcher.
-        if matches!(name, "git_push" | "pr_failure_handoff")
-            && let Some(id) = input
-                .get("run_id")
-                .or_else(|| input.get("job_run_id"))
-                .and_then(Value::as_str)
+        // Git writes use the admitted repair job as the worker when no
+        // separate executing run is injected by a dispatcher.
+        if matches!(
+            name,
+            "git_commit" | "git_rebase" | "git_push" | "pr_failure_handoff"
+        ) && let Some(id) = input
+            .get("run_id")
+            .or_else(|| input.get("job_run_id"))
+            .and_then(Value::as_str)
         {
             return host.with_run_id(id);
         }
