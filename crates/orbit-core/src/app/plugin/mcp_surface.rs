@@ -145,6 +145,7 @@ impl PluginStamp {
         let definitions = rows
             .iter()
             .map(|row| {
+                grants::verify_install_path(global_root, row).ok()?;
                 let plugin = cache::load_installed_plugin(row).ok()?;
                 // Resolve membership even for a refused contribution, so fixing
                 // an invalid file or a missing literal restores admission. Read

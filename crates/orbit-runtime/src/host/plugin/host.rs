@@ -17,7 +17,7 @@ use orbit_tools::plugin::{
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginDisabledLayer, PluginMcpScope, PluginProvenance, PluginStatus,
-    RenderedShellArg, parse_stored_grants, render_shell_arg,
+    RenderedShellArg, is_valid_namespace, parse_stored_grants, render_shell_arg,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpToolScope;
@@ -152,12 +152,17 @@ impl PluginHostLoad {
     /// off on the host or in this workspace, or refused at load. `None` when no
     /// installed plugin ships that name, or only an active one does.
     ///
-    /// A row whose grants could not be verified is skipped: nothing is read
-    /// from a tree this host does not trust, not even to name it.
+    /// A row whose grants or install path could not be verified is skipped:
+    /// nothing is read from a tree this host does not trust, not even to name
+    /// it.
     pub fn inactive_job_owner(&self, job: &str) -> Option<InactiveJobOwner> {
         self.registered
             .iter()
-            .filter(|entry| entry.status != PluginStatus::Active && entry.grants_authorized)
+            .filter(|entry| {
+                entry.status != PluginStatus::Active
+                    && entry.grants_authorized
+                    && is_valid_namespace(&entry.name)
+            })
             .find_map(|entry| {
                 let plugin = entry.loaded.clone().or_else(|| {
                     // A host-disabled row keeps no manifest; read it here, on
@@ -376,9 +381,16 @@ fn load_host_plugins_with_audit(
         // but points them at a tree outside `plugins/<ns>/` is a tree the
         // backend could have written itself, and nothing is read from it
         // [ORB-12785].
-        if plugin.enabled
-            && let Err((check, message)) = verify_enabled_row(global_root, plugin)
-        {
+        // A host-disabled row skips the grant and build witnesses because it
+        // is not being registered, but its `install_path` (including namespace
+        // validity) is still checked before any lazy reader touches the tree.
+        let row_check = if plugin.enabled {
+            verify_enabled_row(global_root, plugin)
+        } else {
+            verify_install_path(global_root, plugin)
+                .map_err(|message| ("verify_install_path", message))
+        };
+        if let Err((check, message)) = row_check {
             if let Some(env) = audit_env {
                 audit_refused_row(env, store, plugin, check, &message);
             }
