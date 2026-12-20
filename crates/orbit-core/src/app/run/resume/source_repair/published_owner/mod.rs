@@ -10,7 +10,7 @@ mod candidate;
 mod requeue;
 mod source_checks;
 
-use serde::{Deserialize, Serialize};
+use orbit_types::workflow::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
 
 use requeue::{footprint_held_adopted_source, published_source_through_footprint_hold};
 
@@ -31,20 +31,6 @@ pub(super) use requeue::{
 pub(super) use source_checks::{
     footprint_held, held_for_review_decision, require_stopped_published_requeue_source,
 };
-
-const PRESERVED: &str = "published_owner_requeued";
-
-#[derive(Clone, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-struct PreservedPublication {
-    schema_version: u32,
-    source_run_id: String,
-    task_digest: String,
-    /// The publication is the source's failure-handoff PR, authenticated
-    /// from its handoff receipt rather than pipeline checkpoints.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    failure_handoff: bool,
-}
 
 /// A `backlog` task whose next run resumes the publication a final-recovery
 /// requeue preserved: it adopts the existing branch and pull request and

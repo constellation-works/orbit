@@ -28,6 +28,52 @@ pub const SOURCE_REPAIR_RETAINED_PATCH_APPLIED: &str = "source_repair_retained_p
 /// The original reservation and its budget charge remain immutable.
 pub const SOURCE_REPAIR_RECONCILED: &str = "source_repair_reconciled";
 
+/// Append-only history event preserving a stopped run's publication across a requeue.
+pub const PUBLISHED_OWNER_REQUEUED_EVENT: &str = "published_owner_requeued";
+
+/// Publication preserved across a requeue, recorded on
+/// [`PUBLISHED_OWNER_REQUEUED_EVENT`] as
+/// [`crate::task::TaskDecision::PreservedPublication`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreservedPublication {
+    pub schema_version: u32,
+    pub source_run_id: String,
+    pub task_digest: String,
+    /// The publication is the source's failure-handoff PR, authenticated
+    /// from its handoff receipt rather than pipeline checkpoints.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failure_handoff: bool,
+}
+
+impl PreservedPublication {
+    /// Decode a [`PUBLISHED_OWNER_REQUEUED_EVENT`] history entry.
+    ///
+    /// Prefers [`crate::task::TaskDecision::PreservedPublication`] when present
+    /// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
+    /// JSON note only when `entry.decision` is `None`. Returns an error for
+    /// any other event or any mismatched `Some(_)` decision without reading
+    /// `entry.note`.
+    pub fn from_history_entry(
+        entry: &crate::task::TaskHistoryEntry,
+    ) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if entry.event != PUBLISHED_OWNER_REQUEUED_EVENT {
+            return Err(serde_json::Error::custom(format!(
+                "expected `{PUBLISHED_OWNER_REQUEUED_EVENT}` event, got `{}`",
+                entry.event
+            )));
+        }
+        match &entry.decision {
+            Some(crate::task::TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
+            Some(_) => Err(serde_json::Error::custom(
+                "published_owner_requeued entry carries a mismatched decision",
+            )),
+            None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
 /// Observed immutable source and current task scope the operator authorizes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
