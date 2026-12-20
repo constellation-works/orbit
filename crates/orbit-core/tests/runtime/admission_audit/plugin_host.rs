@@ -451,11 +451,98 @@ fn tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner() {
     );
 }
 
+/// The invalid-namespace diagnostic names a rendered `remove` command built
+/// from row-controlled text, so the name must be POSIX-quoted behind `--`,
+/// and control characters in the name or the recorded path must never reach
+/// the terminal raw (STD-05@3 §R28).
+fn invalid_namespace_diagnostic_quotes_the_recorded_name_in_its_remove_command() {
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global");
+
+    let message_for = |name: &str, install_path: &str| -> String {
+        let mut row = disabled_record(name, Path::new("/recorded/1.0.0"));
+        row.install_path = install_path.to_string();
+        verify_install_path(&global_root, &row)
+            .expect_err("an invalid namespace must fail verify_install_path")
+    };
+
+    // Shell metacharacters and a single quote survive only as one quoted
+    // literal word, never as bare command text.
+    for (name, quoted) in [
+        ("$(id)", "'$(id)'"),
+        ("a;id", "'a;id'"),
+        ("a'b", r"'a'\''b'"),
+        ("a`id`b", "'a`id`b'"),
+    ] {
+        let error = message_for(name, "/recorded/1.0.0");
+        assert!(
+            error.contains("namespace is invalid"),
+            "name={name:?}: {error}"
+        );
+        assert!(
+            error.contains(&format!(
+                "`orbit plugin remove --yes --record-only -- {quoted}`"
+            )),
+            "name={name:?} must be quoted behind `--`: {error}"
+        );
+    }
+
+    // An empty name still renders one (empty) quoted positional, and a
+    // leading-dash name is kept behind `--` with the flags ahead of it, so
+    // it cannot be parsed as `--purge-state`.
+    let error = message_for("", "/recorded/1.0.0");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- ''`"),
+        "empty name: {error}"
+    );
+    let error = message_for("--purge-state", "/recorded/1.0.0");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- --purge-state`"),
+        "leading-dash name must stay behind `--`: {error}"
+    );
+    assert!(
+        !error.contains("remove '--purge-state' --yes") && !error.contains("remove --purge-state"),
+        "leading-dash name must not be flag-shaped: {error}"
+    );
+
+    // Control characters in the name are presented escaped, separately from
+    // a `<name>` placeholder in the command, and never reach the output raw.
+    let error = message_for("bad\u{1b}[31m\u{202e}", "/recorded/bad\u{1b}[31m\npath");
+    assert!(
+        !error.contains('\u{1b}') && !error.contains('\n') && !error.contains('\u{202e}'),
+        "raw terminal control characters leaked: {error:?}"
+    );
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- <name>`"),
+        "control-bearing name must not be inlined into the command: {error}"
+    );
+    assert!(
+        error.contains(r"terminal control characters: bad\u{1b}[31m\u{202e}"),
+        "escaped name must be presented separately: {error}"
+    );
+    // The recorded install path is displayed with its newline escaped too.
+    assert!(
+        error.contains(r"/recorded/bad\u{1b}[31m\npath"),
+        "install path controls must be escaped: {error}"
+    );
+
+    // Control characters confined to the install path are escaped in place
+    // while a printable name is still quoted.
+    let error = message_for("$(id)", "/recorded/\u{1b}[31m");
+    assert!(!error.contains('\u{1b}'), "raw escape leaked: {error:?}");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- '$(id)'`"),
+        "{error}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool_scenarios,
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool,
     fs_write_covering_the_plugin_root_is_refused_at_registration,
     fs_write_traversal_to_a_protected_global_path_is_refused_at_registration,
-    tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner
+    tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner,
+    invalid_namespace_diagnostic_quotes_the_recorded_name_in_its_remove_command
 );

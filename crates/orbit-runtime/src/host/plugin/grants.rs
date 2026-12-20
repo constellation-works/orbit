@@ -83,7 +83,10 @@ use orbit_tools::plugin::{
     PluginProgramGrants, PluginSandboxProfile, ResolvedPluginTool, physical_with_missing_tail,
 };
 use orbit_types::identity::lower_hex;
-use orbit_types::plugin::{InstalledPlugin, is_valid_namespace};
+use orbit_types::plugin::{
+    InstalledPlugin, RenderedShellArg, escape_terminal_control, is_valid_namespace,
+    render_shell_arg,
+};
 use orbit_types::telemetry::AuditEventStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -714,12 +717,29 @@ pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> R
 }
 
 fn invalid_namespace_install_message(installed: &InstalledPlugin) -> String {
+    // This branch runs precisely because the name is not a valid namespace,
+    // so both fields are attacker-controlled text from a tampered row:
+    // shell-quote the name in the rendered command (STD-05@3 §R28), keep
+    // `--` ahead of it so even a quoted leading-dash value is parsed as the
+    // positional, and escape terminal control characters in everything
+    // displayed. A name with control characters cannot be quoted as one
+    // literal shell word, so the command names `<name>` and the escaped
+    // form is presented separately.
+    let display_name = escape_terminal_control(&installed.name);
+    let displayed_path = escape_terminal_control(&installed.install_path);
+    let (command_name, control_note) = match render_shell_arg(&installed.name) {
+        RenderedShellArg::Quoted(quoted) => (quoted.into_owned(), String::new()),
+        RenderedShellArg::Separated(escaped) => (
+            "<name>".to_string(),
+            format!(" (the recorded plugin name contains terminal control characters: {escaped})"),
+        ),
+    };
     format!(
-        "plugin '{}' is refused: its plugin namespace is invalid, so this Orbit will not read \
-         or trust its recorded install path {}, and no plugin command will write to or delete \
-         anything under its recorded path. Run `orbit plugin remove {} --yes --record-only` to \
-         drop this host's record of it without touching the recorded path.",
-        installed.name, installed.install_path, installed.name,
+        "plugin '{display_name}' is refused: its plugin namespace is invalid, so this Orbit will \
+         not read or trust its recorded install path {displayed_path}, and no plugin command will \
+         write to or delete anything under its recorded path. Run `orbit plugin remove --yes \
+         --record-only -- {command_name}` to drop this host's record of it without touching the \
+         recorded path.{control_note}"
     )
 }
 
