@@ -172,7 +172,7 @@ Use distinct types for a new seed, ordinary progress and a recovery transition. 
 
 The application reads the optional source through its repository before a target host exists. It [seeds the target](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L46-L99) before worker handoff. Preserve target controls already recorded, including stop, cancellation, limits and window changes. [Re-key the copy](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L620-L652) while retaining the original batch owner and any admitted final recovery key. Clear run-local parking, steering and interrupted-review markers. Reconcile ownership under the existing admission rules. A failure after insertion follows the [startup failure path](../../../crates/orbit-core/src/app/run/pipeline/admission.rs#L483-L508) without dispatching a worker.
 
-Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A [replacement worker](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L229-L250) continues from the target's own progress. It never reapplies the source plan.
+Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A [replacement worker](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L193-L209) continues from the target's own progress. It never reapplies the source plan.
 
 ### Activities and automation
 
@@ -321,7 +321,7 @@ Narrow the concrete collaborator too. A reader cannot return a writable reposito
 
 ## Composition and dependency direction
 
-Today the [run entry](../../../crates/orbit-core/src/app/run/exec/entry.rs#L413-L420) asks the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs) for a [run-bound adapter](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs#L126-L136). The [engine entry](../../../crates/orbit-engine/src/activity_job/job_executor/execute.rs#L56-L62) receives `&dyn RuntimeHost`. The proposal moves this binding into core composition. The run app asks to execute an admitted invocation and receives a typed outcome. Existing unrelated host callers stay outside this example.
+The [shared run entry](../../../crates/orbit-core/src/app/run/exec/entry.rs) gives an [admitted invocation](../../../crates/orbit-core/src/app/run/execution/port.rs) to [core composition](../../../crates/orbit-core/src/composition/execution.rs). Composition builds one host bound to the target and passes it to the existing [engine entry](../../../crates/orbit-engine/src/activity_job/job_executor/execute.rs#L56-L62). This intermediate step retains `&dyn RuntimeHost` at the engine entry. The constructor graph below describes the remaining migration to individual ports. Unrelated preflight and repair callers retain the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
 
 ### Construction hierarchy
 
@@ -340,7 +340,7 @@ The first five rows prepare an invocation. The last runs only if the job reaches
 
 ### Binding the target run
 
-For a repair of run A, the app inspects A and seeds run B before invoking the engine. A foreground caller and a detached worker enter the same port. The worker reconstructs its invocation from B's admitted record and [B's latest checkpoint](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L229-L250). The inspected source never supplies the executing host's identity.
+For a repair of run A, the app inspects A and seeds run B before invoking the engine. A foreground caller and a detached worker enter the same port. The worker reconstructs its invocation from B's admitted record and [B's latest checkpoint](../../../crates/orbit-core/src/app/run/exec/entry.rs). The inspected source never supplies the executing host's identity.
 
 This Rust sketch follows the observation path through `ExecutionPort::invoke` in `orbit-core/src/composition/execution.rs`. It omits unrelated action bindings and error conversions. Core supplies [additional effects](../vcs-domain/2_design.md#binding-additional-effects) separately when authorized.
 

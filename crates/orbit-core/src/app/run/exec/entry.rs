@@ -1,14 +1,14 @@
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::activity_job::load_job_asset;
 use orbit_engine::{
-    JobOutcome, V2AuditWriter, dispatch_error_to_orbit, execute_job_with_resume,
+    JobOutcome, V2AuditWriter, dispatch_error_to_orbit,
     resolve_job_catalog_refs_with_scripts_for_execution,
 };
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::activity_job::{
     V2AuditEventKind, run_input_declares_trusted_host, strip_trusted_host_admission,
 };
-use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunTrigger, PipelineState};
+use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -18,27 +18,24 @@ use crate::app::port::JobAutomation;
 use crate::app::port::JobDrain;
 use crate::app::port::JobReview;
 use crate::app::run::DrainEntryPoint;
-use crate::app::run::ResumePlan;
 use crate::app::run::SYSTEM_AUDIT_IDENTITY;
+use crate::app::run::execution::ExecutionTarget;
 use crate::app::run::finalize_pipeline_worker_startup_failure;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::load_v2_job_asset_by_name;
-use crate::app::run::read_run_state;
 use crate::app::run::reserved_reconciliation_key_error;
 use crate::app::run::reserved_trusted_host_key_error;
-use crate::app::run::seed_v2_pipeline_run;
 use crate::app::run::show_job_run;
 use crate::app::run::stamp_run_starter;
 use crate::app::run::submit_persisted_pipeline_run;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::validate_pilot_string_task_ids_input;
-use crate::app::run::write_run_definition_snapshot;
+use crate::app::run::{self, AdmittedInvocation, ExecutionPort};
 use crate::app::run::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
 use crate::app::run::{delivery, log_best_effort};
-use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 use crate::unit::crew_pool;
 
@@ -74,7 +71,7 @@ pub fn run_job_v2_from_yaml(
     yaml_path: &Path,
     input: Value,
 ) -> Result<V2JobRunResult, OrbitError> {
-    run_job_v2_from_yaml_with_retry_source(rt, yaml_path, input, None, 1, None, None)
+    run_job_v2_from_yaml_with_retry_source(rt, yaml_path, input, None, 1, None)
 }
 
 /// Re-run a completed or historical job run from step 0 using the current
@@ -113,7 +110,6 @@ pub fn replay_job_run_with_claim(
         input,
         Some(source.run_id),
         1,
-        None,
         task_writes,
     )
 }
@@ -169,7 +165,6 @@ fn run_job_v2_from_yaml_with_retry_source(
     input: Value,
     retry_source_run_id: Option<String>,
     attempt: u32,
-    resume: Option<&ResumePlan>,
     admission_task_writes: Option<crew_pool::AdmissionTaskWrites>,
 ) -> Result<V2JobRunResult, OrbitError> {
     let (job_name, spec) = load_job_definition(yaml_path)?;
@@ -228,7 +223,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     JobAutoConcurrency(rt.host()).install_auto_concurrency(
         &job_name,
         &mut input,
-        resume.is_some() || retry_source_run_id.is_some(),
+        retry_source_run_id.is_some(),
     )?;
     let scheduled_at = chrono::Utc::now();
     rt.base().ensure_registered_record_workspace()?;
@@ -244,7 +239,7 @@ fn run_job_v2_from_yaml_with_retry_source(
             attempt,
             scheduled_at,
             Some(input.clone()),
-            retry_source_run_id.clone(),
+            retry_source_run_id,
         )?;
     // [ORB-19485] The run is durably inserted, so the draw's task writes
     // may land. A failure before this point wrote nothing to the task.
@@ -255,7 +250,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     // failure must terminalize it: no worker exists to ever pick it up, and
     // a stranded pending run would hold its concurrency slot and retry key.
     let started_at = chrono::Utc::now();
-    let start = seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger)
+    let start = run::seed_v2_pipeline_run(rt.host(), &run, &input, None, trigger)
         .and_then(|()| {
             rt.stored().stores().jobs().mark_job_run_running(
                 &run.run_id,
@@ -300,14 +295,7 @@ fn run_job_v2_from_yaml_with_retry_source(
             },
         )?;
 
-        run_job_v2_from_yaml_with_run_context(
-            rt,
-            yaml_path,
-            input.clone(),
-            Some(run.run_id.clone()),
-            retry_source_run_id,
-            resume.and_then(|plan| plan.resume_state.as_ref()),
-        )
+        execute_started_job(rt, &ExecutionTarget::new(&run), yaml_path)
     })();
     let finished_at = chrono::Utc::now();
 
@@ -323,38 +311,27 @@ fn run_job_v2_from_yaml_with_retry_source(
     outcome
 }
 
-/// [ORB-10470] Execute a persisted run against its own checkpoints.
-///
-/// The pipeline worker uses this so a run whose `PipelineState` already
-/// records successful top-level steps — a resumed run seeded at submission,
-/// or a run whose earlier worker died after checkpointing — continues from
-/// the first non-successful step instead of replaying completed work.
-pub(crate) fn run_job_v2_from_yaml_with_run_id_and_resume(
+/// Execute the target that won Start or worker adoption. A replacement
+/// reloads this run's own progress, never the source attempt's checkpoint.
+pub(in crate::app::run) fn execute_started_job(
     rt: &Run,
+    target: &ExecutionTarget<'_>,
     yaml_path: &Path,
-    input: Value,
-    run_id_override: Option<String>,
-    retry_source_run_id: Option<String>,
-    resume: Option<&PipelineState>,
 ) -> Result<V2JobRunResult, OrbitError> {
-    run_job_v2_from_yaml_with_run_context(
-        rt,
-        yaml_path,
-        input,
-        run_id_override,
-        retry_source_run_id,
-        resume,
-    )
-}
-
-fn run_job_v2_from_yaml_with_run_context(
-    rt: &Run,
-    yaml_path: &Path,
-    input: Value,
-    run_id_override: Option<String>,
-    retry_source_run_id: Option<String>,
-    resume: Option<&PipelineState>,
-) -> Result<V2JobRunResult, OrbitError> {
+    let run = target.run();
+    let run_id = &run.run_id;
+    // Start can leave the caller holding the original pending row.
+    let state = run::get_job_run_state_backend(rt.stored(), run_id)?
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.clone()))?;
+    if state.is_terminal() {
+        return Err(run::terminal_run_error(run_id, state));
+    }
+    if state != JobRunState::Running {
+        return Err(OrbitError::JobRunStartConflict(format!(
+            "job run '{run_id}' has not started"
+        )));
+    }
+    let snapshot = run::read_run_state(rt.stored(), run_id)?;
     let yaml = std::fs::read_to_string(yaml_path)
         .map_err(|err| OrbitError::InvalidInput(format!("read {}: {err}", yaml_path.display())))?;
     let mut asset = load_job_asset(&yaml)
@@ -374,54 +351,38 @@ fn run_job_v2_from_yaml_with_run_context(
     resolve_job_catalog_refs_with_scripts_for_execution(&mut asset.spec, &catalog, &scripts)
         .map_err(dispatch_error_to_orbit)?;
 
-    let run_id = run_id_override.unwrap_or_else(|| {
-        format!(
-            "job-{}-{}",
-            asset.name,
-            chrono::Utc::now().format("%Y%m%dT%H%M%S%.3f")
-        )
-    });
-
-    // Preserve the exact executing definition for consumers of checkpointed
-    // script evidence, including foreground runs without submission snapshots.
-    write_run_definition_snapshot(rt.base(), &run_id, &yaml)?;
-
     let audit_root = rt.base().paths().audit_dir.clone();
     let workspace_path = rt.base().paths().repo_root.clone();
     let writer = V2AuditWriter::with_disk_sinks(
         &audit_root,
         rt.stored().stores().host_store().clone(),
         rt.base().workspace_id()?,
-        &run_id,
+        run_id,
         SYSTEM_AUDIT_IDENTITY,
         Some(workspace_path.as_path()),
     )
     .map_err(|err| OrbitError::Execution(format!("audit sinks: {err}")))?;
+    let invocation = AdmittedInvocation::new(target, &asset, writer.clone(), snapshot.as_ref())?;
+
+    // Capture only the definition that matched this run and its checkpoint.
+    run::write_run_definition_snapshot(rt.base(), run_id, &yaml)?;
     crate::runtime::record_event(
         rt.base(),
         OrbitEvent::ActivityRunStarted {
             id: asset.name.clone(),
         },
     )?;
-    let audit_job_name = read_run_state(rt.stored(), &run_id)
-        .ok()
-        .flatten()
-        .and_then(|state| state.trigger)
+    let audit_job_name = snapshot
+        .as_ref()
+        .and_then(|state| state.trigger.clone())
         .unwrap_or_else(JobRunTrigger::cli)
         .audit_job_name(&asset.name);
     writer.emit_lossy(V2AuditEventKind::RunStarted {
         job_name: audit_job_name,
-        retry_source_run_id,
+        retry_source_run_id: run.retry_source_run_id.clone(),
     });
 
-    let dispatch_result = execute_job_with_resume(
-        &asset.spec,
-        input,
-        &run_id,
-        writer.clone(),
-        &rt.engine_host_for_run(&run_id),
-        resume,
-    );
+    let dispatch_result = ExecutionPort::invoke(rt, invocation);
     let error_diagnostic = dispatch_result
         .as_ref()
         .err()
@@ -462,7 +423,7 @@ fn run_job_v2_from_yaml_with_run_context(
 
     match outcome_res {
         Ok(o) => Ok(V2JobRunResult {
-            run_id,
+            run_id: run_id.clone(),
             job_name: asset.name,
             success: o.success,
             evidence_hold: o.evidence_hold,

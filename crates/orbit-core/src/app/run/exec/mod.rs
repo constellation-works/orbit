@@ -9,7 +9,7 @@ mod entry;
 mod finalize;
 
 pub use entry::V2JobRunResult;
-pub(crate) use entry::run_job_v2_from_yaml_with_run_id_and_resume;
+pub(super) use entry::execute_started_job;
 pub use entry::{replay_job_run_with_claim, submit_replay_run};
 pub(super) use finalize::seeded_resume_state;
 pub(crate) use finalize::{V2RunFinalizationOptions, audit_terminal_outcome};
