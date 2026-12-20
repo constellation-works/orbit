@@ -805,7 +805,8 @@ locks.`, or a generic sentence about tasks with no context files when the count 
 zero), never task ids or gaps. On a replica checkout the readiness payload omits the
 `task_pilot` block — its owner orders and prepares its work — so neither the CLI
 readiness output nor the Drain card reports the pilot as off there. A
-multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
+local multi-slot drain prints one line at start while the pilot is off; a pull
+drain never emits that line. `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
 its tasks until that run settles.
