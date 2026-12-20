@@ -172,13 +172,21 @@ Where it appears:
 2. **The write.** A task write that leaves a task in `backlog` with no footprint returns the
    `missing_context_files` message and fix as its warning, as it does today with the
    run-alone wording.
-3. **The drain.** `orbit run readiness`, `GET /api/workflows/auto/readiness` and the Drain
-   card report `task_pilot: {state: "off", unprepared: {total, tasks}}` and the unprepared
-   backlog tasks it would admit. On a replica checkout the readiness payload omits the
-   `task_pilot` block — its owner orders and prepares its work — so those surfaces show no
-   pilot-off note there. A drain with more than one slot prints one line at start:
-   "Task pilot is off: backlog tasks with no context files run beside other work without
-   file locks."
+3. **The drain.** The readiness payload carries
+   `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` while the
+   pilot is off, and `GET /api/workflows/auto/readiness` serves that block; `orbit run
+   readiness --json` preserves it unchanged, with `tasks` bounded by the readiness
+   limit. Plain `orbit run readiness` text instead prints the total and one bounded
+   line per unprepared backlog task it would admit — task id and its waived gaps —
+   then `and N more; use --limit N` when the limit cuts the list. The Drain card reads
+   only `state` and `unprepared.total`: it shows `Task pilot off: N unprepared backlog
+   tasks run beside other work without file locks.`, or a generic sentence about tasks
+   with no context files when the count is zero, and never lists task ids or gaps. On a
+   replica checkout the readiness payload omits the `task_pilot` block — its owner
+   orders and prepares its work — so neither the CLI readiness output nor the Drain
+   card shows a pilot-off note there. A drain with more than one slot prints one line
+   at start: "Task pilot is off: backlog tasks with no context files run beside other
+   work without file locks."
 4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
    what changes for admission, and `orbit routine enable` prints that the footprint and
    complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`
