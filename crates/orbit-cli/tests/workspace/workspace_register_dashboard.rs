@@ -144,6 +144,26 @@ fn dashboard_registers_a_replica_and_refuses_without_writing() {
         requests += 1;
         assert_eq!(written(&fleet), before, "{code} writes nothing");
     }
+    // A redaction placeholder or unparseable redacted remote is the owner's
+    // remote. It is not a mismatch of this checkout's `origin`.
+    for remote in ["***", "<local-path>", "***@github.com:"] {
+        let mut redacted = body.clone();
+        redacted["workspace"]["git_remote"] = json!(remote);
+        let refusal = refused(
+            dashboard.send("POST", "/api/workspaces", Some(redacted)),
+            400,
+            "invalid_input",
+        );
+        requests += 1;
+        let message = refusal["error"].as_str().expect("error");
+        assert!(
+            message.contains("redacted")
+                && message.contains("terminal")
+                && !message.contains("origin"),
+            "{remote}: {message}"
+        );
+        assert_eq!(written(&fleet), before, "{remote} writes nothing");
+    }
     // There is no `force`.
     refused(
         dashboard.send(
@@ -155,6 +175,22 @@ fn dashboard_registers_a_replica_and_refuses_without_writing() {
         "invalid_input",
     );
     assert_eq!(written(&fleet), before);
+
+    // A redacted URL that is still a Git remote matches the checkout origin.
+    let mut matching = body.clone();
+    matching["workspace"]["git_remote"] = json!("https://***@github.com/example/onboard.git");
+    let matching_dry = ok(dashboard.send(
+        "POST",
+        "/api/workspaces",
+        Some(with(matching, "dry_run", json!(true))),
+    ));
+    requests += 1;
+    assert_eq!(matching_dry["outcome"], "would_register", "{matching_dry}");
+    assert_eq!(
+        written(&fleet),
+        before,
+        "a matching redacted remote writes nothing"
+    );
 
     // A dry run reports what it would write and writes nothing.
     let alpha_entry = with(body.clone(), "owner_ssh", json!("alpha"));

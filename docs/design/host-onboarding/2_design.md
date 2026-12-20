@@ -126,7 +126,7 @@ The body of `orbit workspace init` for a replica moves from the command-line cra
 
 ### From the serving dashboard
 
-The form opens in the drawer of an unregistered cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The prefill and the remote come from the owner's `GET /api/workspaces`, which lists each checkout's path home-abbreviated and the workspace's credential-free `git_remote`. The dashboard then sends:
+The form opens in the drawer of an unregistered cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The prefill and the remote come from the owner's `GET /api/workspaces`, which lists each checkout's path home-abbreviated and the workspace's `git_remote` after `redact_git_remote`. That projection strips credentials (`https://***@github.com/example/orbit.git` still names the repository) and replaces a local path with `<local-path>`. An ambiguous or malformed credential-bearing remote can instead be the placeholder `***` or an unusable redacted string such as `***@github.com:`. The form does not open for a missing remote or for any listed value that is not still a Git remote, and it tells the operator to register from a terminal on the target. `POST /api/workspaces` refuses that same unusable remote as `invalid_input` rather than `origin_mismatch`. A credential-free remote, and a redacted URL that is still a Git remote, are unchanged. The dashboard then sends:
 
 1. `POST /api/on-id/<target-machine-id>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.

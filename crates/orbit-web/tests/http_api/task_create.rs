@@ -42,6 +42,37 @@ fn workspace_listing_redacts_source_remote_credentials_and_local_paths() {
             assert_eq!(workspaces[0]["git_remote"], "<local-path>");
             assert!(!workspaces.to_string().contains("private-repo"));
 
+            // Ambiguous or delimiter-bearing credentials stay on the wire as
+            // the shared placeholder, with no credential text.
+            for (remote, leaked) in [
+                (
+                    "https://deploy:abc/def@github.com/example/tasks.git",
+                    "abc/def",
+                ),
+                ("https://deploy:ab?cd@host/repo", "ab?cd"),
+                ("deploy:p@ss:word@github.com:example/tasks.git", "p@ss:word"),
+            ] {
+                edit_registry(&fixture, |registry| {
+                    registry.workspaces[0].git_remote = Some(remote.into());
+                });
+                let workspaces = json_ok(server.get("/api/workspaces"));
+                assert_eq!(workspaces[0]["git_remote"], "***", "{remote}");
+                assert!(
+                    !workspaces.to_string().contains(leaked),
+                    "{remote} leaked {leaked} in {workspaces}"
+                );
+            }
+
+            // A malformed scp credential keeps the redacted fragment and drops
+            // the password. The field stays present so callers can tell a
+            // redacted remote from an omitted one.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = Some("deploy:hunter2@github.com:".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(workspaces[0]["git_remote"], "***@github.com:");
+            assert!(!workspaces.to_string().contains("hunter2"));
+
             // Credential-free portable remote is preserved verbatim.
             edit_registry(&fixture, |registry| {
                 registry.workspaces[0].git_remote =
