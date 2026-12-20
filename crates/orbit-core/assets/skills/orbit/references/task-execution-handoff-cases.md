@@ -213,9 +213,11 @@ test, for example) therefore compiles and then skips at its guard with a
 
 Neither focused result is deferrable evidence or a blocker. Do not set
 `ORBIT_REQUIRE_SANDBOX_EXEC=1` for the gate run, and do not declare
-`task_blocked_by_agent` for the nested refusal: on a macOS host that
-blocker settles as a candidate failure and loses an otherwise sound
-candidate.
+`task_blocked_by_agent` for the nested refusal: on the same macOS host that
+blocker fails the claim (a candidate failure), but the candidate attaches
+independently and candidate carry can preserve dirty work as a partial
+candidate — so a failed claim does not lose recoverable work when carry
+succeeds. Use sanctioned deferral below instead.
 
 Verify compilation and the non-sandbox checks instead, then run the
 required affected-test gate without `ORBIT_REQUIRE_SANDBOX_EXEC=1`, as
