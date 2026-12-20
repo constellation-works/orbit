@@ -353,6 +353,20 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
     use crate::host::resource::platform::{CpuTickSeam, NativeProbe};
     use crate::host::resource::{HostCpuTickHistory, RESOURCE_CACHE_TTL};
 
+    const PEER_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+    fn receive_peer_signal<T>(receiver: &mpsc::Receiver<T>, peer: &str, signal: &str) -> T {
+        match receiver.recv_timeout(PEER_WAIT_TIMEOUT) {
+            Ok(value) => value,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("timed out waiting for {peer} to {signal} within {PEER_WAIT_TIMEOUT:?}")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("{peer} exited before signaling {signal}")
+            }
+        }
+    }
+
     struct State {
         mono_secs: u64,
         thread_b: Option<std::thread::ThreadId>,
@@ -413,14 +427,14 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
                         )
                     };
                     // Release B to publish [20, 30]. If `cpu_ticks` was not
-                    // held across this read, wait for B to land right between
-                    // the read and A's lock acquisition so the regression
-                    // deterministically wipes [20, 30] to [None, 15].
+                    // held across this read, wait for B to land between the
+                    // read and A's lock acquisition. The old ordering then
+                    // overwrites B's window with A's stale [10, 15] window.
                     if let Some(tx) = publish_tx {
                         tx.send(()).unwrap();
                     }
                     if let Some(rx) = published_rx {
-                        rx.recv().unwrap();
+                        receive_peer_signal(&rx, "thread B", "publish its prepared CPU window");
                     }
                     Some(tick_sample(15, [40, 0, 80, 0]))
                 }
@@ -437,7 +451,7 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
                 tx.send(()).unwrap();
             }
             if let Some(rx) = publish_rx {
-                rx.recv().unwrap();
+                receive_peer_signal(&rx, "thread A", "release thread B to publish its window");
             }
         }
 
@@ -501,7 +515,11 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
             probe_b.prepare(&HostCpuTickHistory::default);
             b_published_tx.send(()).unwrap();
         });
-        b_in_wait_rx.recv().unwrap();
+        receive_peer_signal(
+            &b_in_wait_rx,
+            "thread B",
+            "signal that it entered the publication wait",
+        );
         let status_a = monitor_a.snapshot(&[]);
         thread_b.join().unwrap();
         status_a
@@ -517,9 +535,10 @@ fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publicat
         "snapshot A must compute CPU from its ordered reading instead of returning unknown"
     );
     let persisted_a = read_persisted_cpu_window(root_a.path());
-    assert!(
-        persisted_a == (tick_at(10), tick_at(15)) || persisted_a == (tick_at(20), tick_at(30)),
-        "snapshot A must persist either its ordered [10, 15] window or B's newer [20, 30] window, got {persisted_a:?}"
+    assert_eq!(
+        persisted_a,
+        (tick_at(20), tick_at(30)),
+        "snapshot A must preserve B's newer [20, 30] window; the old ordering overwrites it with [10, 15]"
     );
 
     {
