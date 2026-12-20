@@ -11,7 +11,10 @@ pub(crate) const EVIDENCE_REF_PUSH: &str = "push.evidence_ref";
 
 pub(crate) const PR_LIST: &str = "pr.list";
 
-/// Every open pull request, for closing a task's earlier delivery PRs.
+/// Up to [`super::PR_LIST_OPEN_LIMIT`] (500) open pull requests, for
+/// best-effort closure of a task's earlier delivery PRs. Reports
+/// `limit_reached` when the provider cap is hit, because additional open PRs
+/// may be omitted.
 pub(crate) const PR_LIST_OPEN: &str = "pr.list_open";
 
 pub(crate) const PR_ADD_LABELS: &str = "pr.add_labels";

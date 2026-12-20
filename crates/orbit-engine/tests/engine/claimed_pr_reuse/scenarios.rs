@@ -74,13 +74,28 @@ url() { printf 'https://github.com/orbit/test/pull/%s' "$1"; }
 case "$1 ${2:-}" in
     "pr list")
         # With `--head`, the open pull requests on that branch; without it,
-        # every open one with its body.
+        # open ones with their bodies, capped by `--limit` when passed.
         head=$(flag --head "$@")
+        limit=$(flag --limit "$@")
+        if [ -z "$head" ] && [ -n "$limit" ]; then
+            printf '%s\n' "$limit" > "$forge/last_list_open_limit"
+        fi
+        count=0
         printf '['
         sep=
+        if [ -z "$head" ] && [ -f "$forge/extra_open_prs" ]; then
+            while IFS= read -r entry; do
+                [ -n "$entry" ] || continue
+                if [ -n "$limit" ] && [ "$count" -ge "$limit" ]; then break; fi
+                printf '%s%s' "$sep" "$entry"
+                sep=,
+                count=$((count + 1))
+            done < "$forge/extra_open_prs"
+        fi
         for dir in "$forge"/prs/*; do
             [ "$(cat "$dir/state")" = OPEN ] || continue
             [ -z "$head" ] || [ "$(cat "$dir/head")" = "$head" ] || continue
+            if [ -n "$limit" ] && [ "$count" -ge "$limit" ]; then break; fi
             author=orbit
             [ ! -f "$dir/author" ] || author=$(cat "$dir/author")
             body=
@@ -88,6 +103,7 @@ case "$1 ${2:-}" in
             printf '%s{"number":%s,"title":"Delivery","headRefName":"%s","author":{"login":"%s"},"body":"%s"}' \
                 "$sep" "${dir##*/}" "$(cat "$dir/head")" "$author" "$body"
             sep=,
+            count=$((count + 1))
         done
         printf ']\n' ;;
     "pr create")
@@ -492,6 +508,20 @@ impl Fixture {
         self.describe_pr(number, author, &format!("Delivery of {names}."));
     }
 
+    /// Seeds unrelated open pull requests returned ahead of `forge/prs/*`
+    /// so a capped `pr list --limit 500` fills up deterministically.
+    fn seed_filler_open_prs(&self, count: usize) {
+        let mut lines = String::with_capacity(count * 96);
+        for index in 0..count {
+            let number = 1000 + index;
+            lines.push_str(&format!(
+                r#"{{"number":{number},"title":"Other","headRefName":"other/{number}","author":{{"login":"other"}},"body":""}}"#
+            ));
+            lines.push('\n');
+        }
+        fs::write(self.forge.join("extra_open_prs"), lines).unwrap();
+    }
+
     fn remote_tip(&self, branch: &str) -> String {
         git(
             &self.forge.join("remote.git"),
@@ -528,6 +558,7 @@ struct Host {
     /// The PR-closure convention, which also closes a task's earlier delivery
     /// pull requests when a run publishes its own.
     close_superseded: bool,
+    delivery_authors: Vec<String>,
 }
 
 impl Host {
@@ -535,12 +566,21 @@ impl Host {
         Self {
             repo: repo.to_path_buf(),
             close_superseded: false,
+            delivery_authors: Vec::new(),
         }
     }
 
     fn closing_superseded(repo: &Path) -> Self {
         Self {
             close_superseded: true,
+            ..Self::new(repo)
+        }
+    }
+
+    fn closing_superseded_with_authors(repo: &Path, authors: &[&str]) -> Self {
+        Self {
+            close_superseded: true,
+            delivery_authors: authors.iter().map(|author| (*author).to_string()).collect(),
             ..Self::new(repo)
         }
     }
@@ -561,6 +601,7 @@ impl_test_host! {
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 pr_config: PrConfig {
                     close_superseded: self.close_superseded,
+                    delivery_authors: self.delivery_authors.clone(),
                     ..PrConfig::default()
                 },
                 ..orbit_engine::RunSettings::default()
@@ -694,6 +735,107 @@ fn a_fresh_attempt_closes_the_tasks_earlier_open_pull_request() {
             assert_eq!(again["closed_stale_pull_requests"], json!([]), "{again}");
             let closes = fx.calls().iter().filter(|call| *call == "pr close").count();
             assert_eq!(closes, 1, "{:?}", fx.calls());
+        },
+    );
+}
+
+/// When the open-PR listing reaches its 500-result cap, cleanup still closes
+/// qualifying PRs that were returned and appends a `lookup_incomplete` entry.
+/// When the cap omits the earlier qualifying PR (even with explicit
+/// `delivery_authors`), cleanup leaves it open and still reports
+/// `lookup_incomplete` instead of returning an empty list.
+fn a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit() {
+    isolated(
+        "a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit",
+        |sandbox| {
+            // 1. 498 filler PRs + #41 + newly created #42 = 500 returned.
+            let fx = Fixture::new(sandbox);
+            fx.describe_pr(PRIOR_PR, None, &format!("Blocked delivery of {TASK_ID}."));
+            fx.seed_filler_open_prs(498);
+            let host = Host::closing_superseded(&fx.repo);
+
+            fs::write(fx.claim.join("fresh.txt"), "fresh attempt\n").unwrap();
+            git(&fx.claim, &["add", "fresh.txt"]);
+            git(&fx.claim, &["commit", "-q", "-m", "fresh attempt"]);
+            let pushed = action(&host, "git_push", &fx.push_input(OURS, &Value::Null)).unwrap();
+            assert_eq!(pushed["decision"], "performed_create", "{pushed}");
+
+            let opened = action(&host, "pr_open", &fx.open_input(OURS, &Value::Null)).unwrap();
+            assert_eq!(opened["decision"], "performed", "{opened}");
+            assert_eq!(
+                fs::read_to_string(fx.forge.join("last_list_open_limit"))
+                    .unwrap()
+                    .trim(),
+                "500"
+            );
+            let closed = opened["closed_stale_pull_requests"].as_array().unwrap();
+            assert_eq!(closed.len(), 2, "{opened}");
+            assert_eq!(closed[0]["number"], PRIOR_PR, "{opened}");
+            assert_eq!(closed[0]["decision"], "closed", "{opened}");
+            assert_eq!(closed[1]["decision"], "lookup_incomplete", "{opened}");
+            assert_eq!(closed[1]["limit"], 500, "{opened}");
+            assert_eq!(closed[1]["returned"], 500, "{opened}");
+            assert!(
+                closed[1]["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("500") && detail.contains("incomplete")),
+                "{opened}"
+            );
+            assert_eq!(fx.pr_file(PRIOR_PR, "state"), "CLOSED");
+            assert!(!fx.pr_file(PRIOR_PR, "comment").is_empty());
+
+            // 2. 500 unrelated filler PRs omit #41 past the cap even with explicit delivery_authors.
+            let fx_omitted = Fixture::new(sandbox);
+            fx_omitted.describe_pr(PRIOR_PR, None, &format!("Blocked delivery of {TASK_ID}."));
+            fx_omitted.seed_filler_open_prs(500);
+            let host_omitted = Host::closing_superseded_with_authors(&fx_omitted.repo, &["orbit"]);
+
+            fs::write(fx_omitted.claim.join("fresh.txt"), "fresh attempt\n").unwrap();
+            git(&fx_omitted.claim, &["add", "fresh.txt"]);
+            git(&fx_omitted.claim, &["commit", "-q", "-m", "fresh attempt"]);
+            let pushed = action(
+                &host_omitted,
+                "git_push",
+                &fx_omitted.push_input(OURS, &Value::Null),
+            )
+            .unwrap();
+            assert_eq!(pushed["decision"], "performed_create", "{pushed}");
+
+            let opened = action(
+                &host_omitted,
+                "pr_open",
+                &fx_omitted.open_input(OURS, &Value::Null),
+            )
+            .unwrap();
+            assert_eq!(opened["decision"], "performed", "{opened}");
+            assert_eq!(
+                fs::read_to_string(fx_omitted.forge.join("last_list_open_limit"))
+                    .unwrap()
+                    .trim(),
+                "500"
+            );
+            let closed = opened["closed_stale_pull_requests"].as_array().unwrap();
+            assert_eq!(closed.len(), 1, "{opened}");
+            assert_eq!(closed[0]["decision"], "lookup_incomplete", "{opened}");
+            assert_eq!(closed[0]["limit"], 500, "{opened}");
+            assert_eq!(closed[0]["returned"], 500, "{opened}");
+            assert!(
+                closed[0]["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("500") && detail.contains("incomplete")),
+                "{opened}"
+            );
+            assert_eq!(fx_omitted.pr_file(PRIOR_PR, "state"), "OPEN");
+            assert_eq!(
+                fx_omitted
+                    .calls()
+                    .iter()
+                    .filter(|call| *call == "pr close")
+                    .count(),
+                0,
+                "{:?}",
+                fx_omitted.calls()
+            );
         },
     );
 }
@@ -1414,6 +1556,10 @@ fn published_lease_contracts_2() {
             (
                 "a_fresh_attempt_closes_the_tasks_earlier_open_pull_request",
                 a_fresh_attempt_closes_the_tasks_earlier_open_pull_request,
+            ),
+            (
+                "a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit",
+                a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit,
             ),
         ]);
     });

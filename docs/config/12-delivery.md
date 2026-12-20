@@ -301,7 +301,7 @@ This is how a re-admitted task's earlier `[BLOCKED]` PR closes. The failure hand
 
 If a run stops between creating its PR and closing the others, the others stay open. Three things close them: the task's next created PR, an attributed requeue or a terminal decision. Close them by hand meanwhile.
 
-Orbit lists at most 500 open PRs at a time. In a repository with more, an earlier PR beyond that page stays open. The same cap applies to the terminal and requeue closures.
+Orbit lists at most 500 open PRs at a time. In a repository with more, an earlier PR beyond that page stays open. When the superseded-PR lookup hits that 500-result limit, it still processes any qualifying PRs returned and appends a `lookup_incomplete` entry (with `limit`, `returned` and `detail`) to `closed_stale_pull_requests`. The same cap applies to the terminal and requeue closures.
 
 ### When a task goes back to the backlog
 
