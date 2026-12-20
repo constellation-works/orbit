@@ -43,20 +43,20 @@ use crate::app::agent::{
     backfill_dispatch_effort,
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
+use crate::app::doctor::Host;
 use crate::app::task::{TaskCandidateKey, TaskListFilter, TaskRow};
+use crate::runtime::workspace::claim;
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
-// Surface re-exports: what the CLI, dashboard and composition name from this subject.
-use crate::app::doctor::Host;
-use crate::runtime::workspace::claim;
 
 pub use self::listing::{
     HostWorkspaceListing, WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
     list_host_workspaces,
 };
 pub use self::migrate::MigrateStatus;
+// Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
 };
