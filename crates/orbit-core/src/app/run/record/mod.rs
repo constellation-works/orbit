@@ -174,7 +174,7 @@ pub(crate) use worker_exit::{
     NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
     WorkerExit,
 };
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) use worker_exit::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 // Linux workers write stop evidence and unix tests read it back; no other build uses these names.
 #[cfg(any(target_os = "linux", all(unix, test)))]

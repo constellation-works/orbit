@@ -30,11 +30,11 @@ pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";
 pub(crate) const SIGNAL_SENDER_MARKER: &str = "orbit pipeline worker terminating signal:";
 
 /// Maximum byte length of the sanitized sender cgroup written on one line.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) const SENDER_CGROUP_MAX_BYTES: usize = 512;
 
 /// Maximum byte length of the sender `comm` written on one line.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) const SENDER_COMM_MAX_BYTES: usize = 64;
 
 /// Reconciliation's clause for a worker nobody was seen reaping.
