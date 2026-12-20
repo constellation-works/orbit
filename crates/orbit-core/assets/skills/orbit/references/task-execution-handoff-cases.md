@@ -205,6 +205,29 @@ when every corresponding sandbox probe refuses in the implementer's lane.
 For an eligible case, use this route instead of failing the step for the
 deferred test coverage.
 
+On macOS, a worker already inside Seatbelt cannot apply a second
+`sandbox-exec` profile. A focused Seatbelt test (an `orbit-exec` sandbox
+test, for example) therefore compiles and then skips at its guard with a
+`SKIP: sandbox-exec cannot apply a profile:` notice, or — with
+`ORBIT_REQUIRE_SANDBOX_EXEC=1` set — fails before its child launches.
+
+Neither focused result is deferrable evidence or a blocker. Do not set
+`ORBIT_REQUIRE_SANDBOX_EXEC=1` for the gate run, and do not declare
+`task_blocked_by_agent` for the nested refusal: on a macOS host that
+blocker settles as a candidate failure and loses an otherwise sound
+candidate.
+
+Verify compilation and the non-sandbox checks instead, then run the
+required affected-test gate without `ORBIT_REQUIRE_SANDBOX_EXEC=1`, as
+below. When that gate exits 0 printing only the eligible notices, hand
+it off through `deferred_sandbox_validation` so the claim host replays
+it outside Seatbelt, and record the deferred coverage as `not_run`.
+
+A focused test that skips on its own proves nothing; only the required
+gate with its validation summary defers. Compilation failures,
+non-sandbox failures, and probe failures other than a nested refusal
+stay ordinary failures.
+
 Run the gate with its comparison base pinned to `input.base_sha` and set
 `ORBIT_VALIDATION_SUMMARY` to a new file under `.orbit/tmp/`. The summary must
 record the gate command, exit status, executed-test count, pinned base and
