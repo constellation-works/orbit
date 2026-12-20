@@ -5,7 +5,10 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::host::resource::monitor::RESOURCE_TICK_IDLE;
-use crate::host::resource::{HostResourceMonitor, HostResourceProbe, HostResourceSample};
+use crate::host::resource::platform::CpuTickSample;
+use crate::host::resource::{
+    HostResourceMonitor, HostResourceProbe, HostResourceSample, ResourcePressureEvaluator,
+};
 
 struct CountingProbe(AtomicUsize);
 
@@ -139,8 +142,8 @@ fn tick_at(millis: i64) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + millis).unwrap()
 }
 
-fn tick_sample(millis: i64, ticks: [u32; 4]) -> crate::host::resource::platform::CpuTickSample {
-    crate::host::resource::platform::CpuTickSample {
+fn tick_sample(millis: i64, ticks: [u32; 4]) -> CpuTickSample {
+    CpuTickSample {
         sampled_at: tick_at(millis),
         ticks,
     }
@@ -161,7 +164,7 @@ fn write_shared_cpu_history(
     };
     let payload = serde_json::json!({
         "schema_version": 1,
-        "evaluator": crate::host::resource::ResourcePressureEvaluator::default(),
+        "evaluator": ResourcePressureEvaluator::default(),
         "cpu_ticks": {
             "previous": previous.map(sample_json),
             "latest": sample_json(latest),
