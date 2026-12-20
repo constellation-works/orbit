@@ -3735,7 +3735,7 @@
       },
       {
         "name": "fields",
-        "description": "`delivery` must be requested alone (cannot be combined with other fields); use `field: \"delivery\"`. Other values name task fields; omit `fields` for the full task. Rejects `view`, claimed pagination.",
+        "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination.",
         "param_type": "string_list",
         "required": false
       },
