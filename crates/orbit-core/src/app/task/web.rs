@@ -195,6 +195,7 @@ fn apply(
                 Some("dashboard".to_string()),
                 (
                     |request| {
+                        super::audit::note_target_id(&request.task_id);
                         use orbit_common::governance::authorization::{
                             DASHBOARD_ACT_APPROVE, DASHBOARD_PLUGIN_PAGE_ACTION,
                             DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
