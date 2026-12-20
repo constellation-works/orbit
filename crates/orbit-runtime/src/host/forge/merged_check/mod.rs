@@ -88,6 +88,15 @@ pub(super) fn read_merged_pull_request_checks(
         }
     };
 
+    let coverage_entries = parse_rollup_entries(&pull, false).unwrap_or_default();
+    // A base that requires no check, and whose forge flags none required,
+    // holds every check the head reports, as landing judges it: an unflagged
+    // failed or pending run is not green.
+    let configured = if configured.is_empty() && required_rollup.is_empty() {
+        every_reported_gate(&coverage_entries)
+    } else {
+        configured
+    };
     if configured.is_empty() && required_rollup.is_empty() {
         blockers.requires_status_checks = Some(false);
         blockers.unreported_required_checks.clear();
@@ -96,7 +105,6 @@ pub(super) fn read_merged_pull_request_checks(
     blockers.requires_status_checks = Some(true);
     let names = configured_names(&configured);
     apply_configured_contexts(&mut blockers, &pull, &names);
-    let coverage_entries = parse_rollup_entries(&pull, false).unwrap_or_default();
     let mut rollup_entries = required_rollup.clone();
     for entry in &coverage_entries {
         let configured_name = names.iter().any(|name| name == &entry.name);
@@ -279,6 +287,22 @@ fn parse_ruleset_gates(rules: &Value) -> Option<Vec<RequiredGate>> {
         }
     }
     Some(gates)
+}
+
+/// Every check the head reports, by name and from any source: the requirement
+/// of a base whose rulesets and classic protection configure none.
+fn every_reported_gate(entries: &[RollupEntry]) -> Vec<RequiredGate> {
+    let mut gates = Vec::new();
+    for entry in entries {
+        let gate = RequiredGate {
+            context: entry.name.clone(),
+            app_id: None,
+        };
+        if !gates.contains(&gate) {
+            gates.push(gate);
+        }
+    }
+    gates
 }
 
 fn configured_names(gates: &[RequiredGate]) -> Vec<String> {

@@ -391,15 +391,15 @@ fn final_pass_policy_read_spends_the_delivery_reserve() {
             assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
             assert_eq!(core.refused.delivery, 0, "{core:?}");
             // Landing rules and protection, both again before the merge, the
-            // owed-evidence rules read, and the merge. All six spend Core as
-            // delivery mutations.
-            assert_eq!(core.calls.delivery_mutation, 6, "{core:?}");
+            // owed-evidence rules and protection reads, and the merge. All
+            // seven spend Core as delivery mutations.
+            assert_eq!(core.calls.delivery_mutation, 7, "{core:?}");
             assert_eq!(
                 policy_consumer_calls(&core, "delivery_mutation"),
                 3,
                 "{core:?}"
             );
-            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 6), "{core:?}");
+            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 7), "{core:?}");
         },
     );
 }

@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use close_skip_evidence::{
+    an_empty_policy_holds_settlement_on_every_reported_check,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
     existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
@@ -539,5 +540,6 @@ crate::scenario_table!(
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,
-    changes_during_forge_lookup_refuse_the_settlement_write
+    changes_during_forge_lookup_refuse_the_settlement_write,
+    an_empty_policy_holds_settlement_on_every_reported_check
 );

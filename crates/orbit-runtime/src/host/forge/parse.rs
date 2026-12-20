@@ -286,6 +286,23 @@ pub(super) fn populate_requires_status_checks(
             names.push(name);
         }
     }
+    // A base that requires no check, and whose forge flags none required,
+    // holds every check the head reports, as landing judges it: an unflagged
+    // failed or pending run is not green. A forge-flagged check keeps the
+    // unflagged ones beside it optional, as it does in landing.
+    if names.is_empty() {
+        let Some(head) = super::rollup::head_rollup(pull) else {
+            return;
+        };
+        let Some(flagged) = head.required_checks() else {
+            return;
+        };
+        if flagged.is_empty() {
+            for name in head.contexts.iter().filter_map(super::rollup::check_name) {
+                push_unique(&mut names, name);
+            }
+        }
+    }
     if names.is_empty() {
         blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
         return;

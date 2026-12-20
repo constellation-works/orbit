@@ -366,9 +366,10 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// run and its suite identity on that commit, superseded runs included, so a
 /// skipped or neutral rerun is told apart from a check that never failed.
 /// When `include_policy` is true, it also reads the base branch's classic
-/// `branchProtectionRule.requiredStatusChecks` and active repository or
-/// organization branch rulesets so callers can verify the head rollup covers
-/// every configured check. The answer carries the head commit it describes;
+/// `branchProtectionRule.requiredStatusChecks`, its REST classic protection
+/// (`classic_protection`, `{"absent": true}` on GitHub's 404) and active
+/// repository or organization branch rulesets so callers can verify the head
+/// rollup covers every configured check. The answer carries the head commit it describes;
 /// the reader in `pr_answers/answer/` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
@@ -463,12 +464,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             .filter(|branch| !branch.is_empty())
         && pr.get("baseRef").is_some_and(Value::is_object)
     {
-        result["effective_rules"] = branch_rules(
+        let policy = branch_check_policy(
             process_env,
             Path::new(workspace_path),
             base_branch,
             deadline,
         )?;
+        result["effective_rules"] = policy["effective_rules"].clone();
+        result["classic_protection"] = policy["classic_protection"].clone();
     }
     Ok(result)
 }

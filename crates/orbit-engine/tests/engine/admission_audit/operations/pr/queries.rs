@@ -665,6 +665,8 @@ fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_ru
                      if [ \"$1 $2\" = \"api graphql\" ]; then\n\
                        for arg in \"$@\"; do case \"$arg\" in query=*) printf '%s\\n' \"${{arg#query=}}\" >> {documents} ;; esac; done\n\
                        cat {graphql_out}\n\
+                     elif [ \"${{2%/protection}}\" != \"$2\" ]; then\n\
+                       echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1\n\
                      else\n\
                        cat {rules_out}\n\
                      fi\n",
@@ -720,11 +722,16 @@ fn required_checks_include_policy_reads_classic_protection_and_encoded_branch_ru
             .expect("include_policy reads classic rule and branch rulesets");
             assert_eq!(got["pull_request"]["baseRefName"], "release/1.0");
             assert_eq!(got["effective_rules"][0]["type"], "required_status_checks");
+            assert_eq!(got["classic_protection"], json!({"absent": true}));
             let doc = fs::read_to_string(&documents).unwrap();
             assert_eq!(graphql_syntax_fault(doc.trim()), Ok(()), "{doc}");
             let calls = fs::read_to_string(&log).unwrap();
             assert!(
                 calls.contains("repos/{owner}/{repo}/rules/branches/release%2F1.0?per_page=100"),
+                "{calls}"
+            );
+            assert!(
+                calls.contains("repos/{owner}/{repo}/branches/release%2F1.0/protection"),
                 "{calls}"
             );
 

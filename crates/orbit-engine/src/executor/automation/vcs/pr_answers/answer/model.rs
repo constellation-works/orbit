@@ -619,18 +619,27 @@ impl RequiredChecks {
 
     /// Every reported and configured check has passed on the same candidate.
     /// An empty policy is evidence only when the policy was read completely.
+    /// When it is empty and the forge flags no check required, every check
+    /// the head reports is required, as landing judges it.
     pub(in crate::executor::automation::vcs) fn complete_pass(
         &self,
         head: &str,
         explicitly_passed: bool,
     ) -> bool {
+        let passed = |check: &StatusCheck| {
+            check.state == Some(CheckState::Passed)
+                && (check.owed_state == Some(CheckState::Passed)
+                    || (!explicitly_passed && self.never_failed(check)))
+        };
+        let every_reported = self.checks.is_empty()
+            && self
+                .configured
+                .as_ref()
+                .is_some_and(|configured| configured.is_empty());
         self.head_sha == head
             && self.reported_head_sha.as_deref() == Some(head)
-            && self.checks.iter().all(|check| {
-                check.state == Some(CheckState::Passed)
-                    && (check.owed_state == Some(CheckState::Passed)
-                        || (!explicitly_passed && self.never_failed(check)))
-            })
+            && self.checks.iter().all(passed)
+            && (!every_reported || self.contexts.iter().all(passed))
             && self.configured.as_ref().is_some_and(|configured| {
                 configured.iter().all(|gate| {
                     self.checks.iter().any(|check| {

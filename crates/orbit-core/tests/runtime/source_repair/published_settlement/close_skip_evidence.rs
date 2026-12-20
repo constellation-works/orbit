@@ -646,6 +646,57 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
     );
 }
 
+/// A base whose rulesets and classic protection require no check holds every
+/// check the merged head reports, as landing judges it. An unflagged failed
+/// run holds settlement; the same run passing settles, as it lands. A merged
+/// head that reports no check at all has no passing proof and stays held,
+/// although landing would merge it.
+pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
+    for (conclusion, settles) in [("FAILURE", false), ("SUCCESS", true), ("", false)] {
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
+        let mut ci = rollup_check_run(&RollupRunSpec {
+            id: 7101,
+            name: "ci",
+            status: "COMPLETED",
+            conclusion,
+            started_at: "2026-12-18T06:30:00Z",
+            completed_at: "2026-12-18T06:36:00Z",
+            suite_id: 9101,
+            app_id: ACTIONS_APP_ID,
+            workflow_run_id: SCRIBE_1337_PRE_RUN,
+            workflow_id: CI_WORKFLOW_ID,
+        });
+        ci["isRequired"] = json!(false);
+        let rollup = if conclusion.is_empty() {
+            Vec::new()
+        } else {
+            vec![ci]
+        };
+        let graphql = fx.graphql_doc(Value::Null, rollup, Vec::new());
+        fx.forge.write_all(
+            &fx.merged_pr_json(),
+            &graphql,
+            &json!([]),
+            &json!({"total_count": 0, "workflow_runs": []}),
+        );
+
+        let settled = task::settle_externally_merged_tasks(&fx.runtime).unwrap();
+        assert_eq!(
+            settled.len(),
+            usize::from(settles),
+            "{conclusion}: settled={settled:?} refusals={:?}",
+            fx.refusal_entries()
+        );
+        if !settles {
+            assert!(
+                !fx.refusal_entries().is_empty(),
+                "{conclusion}: the hold is recorded"
+            );
+        }
+    }
+}
+
 pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced() {
     // 1. Completion hold stays enforced even with valid #1337 check proof.
     {

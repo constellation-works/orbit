@@ -1988,6 +1988,7 @@ fn pending_policy(head: &str, status: &str, required: bool) -> Value {
 fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&[&str]>) -> Value {
     let mut policy = pending_policy(head, "COMPLETED", true);
     policy["effective_rules"] = json!([]);
+    policy["classic_protection"] = json!({"absent": true});
     policy["pull_request"]["baseRefName"] = json!("main");
     policy["pull_request"]["baseRef"] = json!({
         "branchProtectionRule": {
@@ -4396,7 +4397,10 @@ fn multi_check_policy(
             "branchProtectionRule": null
         });
     }
-    let mut response = json!({ "pull_request": pr });
+    let mut response = json!({
+        "pull_request": pr,
+        "classic_protection": {"absent": true},
+    });
     if let Some(rules) = effective_rules {
         response["effective_rules"] = rules;
     }
@@ -4423,7 +4427,7 @@ fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str)
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 23] = [
+    let rows: [(&str, ChecksAnswer, bool); 24] = [
         (
             "successful rerun after failure",
             |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
@@ -4641,6 +4645,29 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
                     Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
                     Some(Value::Array(rules)),
                 )
+            },
+            false,
+        ),
+        (
+            "REST classic protection requires an unreported check",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
             },
             false,
         ),

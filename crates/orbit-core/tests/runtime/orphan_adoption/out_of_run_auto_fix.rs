@@ -1549,7 +1549,32 @@ crate::scenario_table!(
 crate::scenario_table!(
     unknown_mergeability_scenarios,
     unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs,
+    an_empty_policy_holds_an_auto_fix_stop_on_every_reported_check,
 );
+
+/// A base whose rulesets and classic protection require no check holds every
+/// check the head reports, as landing judges it. An unflagged failed run keeps
+/// an auto-fix stop held; the same run passing hands it back.
+#[cfg(unix)]
+fn an_empty_policy_holds_an_auto_fix_stop_on_every_reported_check() {
+    for (conclusion, green) in [("FAILURE", false), ("SUCCESS", true)] {
+        let fx = fixture();
+        let drain = fx.drain();
+        let stopped = fx.delivered_leaf(153, "done", Shelf::Review, LeafEnd::HeldAutoFixStop);
+        fx.report_no_required_checks(&stopped, PUBLISHED, BOT);
+        fx.empty_policy_with_check(&stopped, PUBLISHED, conclusion);
+
+        let pass = fx.pass(&drain, "done", true);
+
+        if green {
+            assert_started_with(&pass, &stopped.task, "reason", "checks_green_after_hold");
+            fx.assert_resumed(&stopped, 1);
+        } else {
+            assert_skip(&pass, &stopped.task, "auto_fix_stopped");
+            fx.assert_not_resumed(&stopped);
+        }
+    }
+}
 
 #[cfg(unix)]
 fn unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs() {

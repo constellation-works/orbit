@@ -202,6 +202,15 @@ pub(super) fn configured_required_checks(
             push(RequiredGate { context, app_id });
         }
     }
+    // REST classic protection is the same source landing reads; a policy
+    // answer that omits it, or a document that does not read as protection,
+    // establishes no policy. Only the operation's 404 marker is empty.
+    let protection = response.get("classic_protection")?;
+    if protection != &json!({"absent": true}) {
+        for gate in orbit_tools::github_cli::classic_protection_checks(protection).ok()? {
+            push(gate);
+        }
+    }
     let rules = response
         .get("effective_rules")
         .and_then(Value::as_array)
