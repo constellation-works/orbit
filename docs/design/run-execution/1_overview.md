@@ -22,6 +22,8 @@ A run can outlive the process that started it. When someone asks Orbit to resume
 | Step order, activity dispatch, replay or retry | [Engine](2_design.md#engine-layout-and-interfaces) |
 | Submission, authorization, ownership or observation | [Run application](2_design.md#run-application-layout-and-interfaces) |
 | A host callback, binding or external effect | [Host adapter](2_design.md#host-adapter-layout-and-interfaces) |
+| Where a run gets its dependencies | [Construction hierarchy](2_design.md#construction-hierarchy) and [port wiring](2_design.md#binding-the-target-run) |
+| How a resumed step reads its PR | [Completion example](../vcs-domain/2_design.md#assembling-a-resumed-completion) |
 | Whether to restart, continue or repair | [Resume routes](2_design.md#selecting-a-resume-route) and [which run changes](2_design.md#which-run-changes) |
 | Which calls and effects are allowed | [Consumer capabilities](2_design.md#what-each-consumer-receives) and [direct dependencies](2_design.md#direct-dependencies) |
 | How the three collaborate | [Composition](2_design.md#composition-and-dependency-direction) and [two recovery paths](2_design.md#completion-repair-and-final-recovery) |

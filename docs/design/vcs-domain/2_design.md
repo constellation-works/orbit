@@ -19,6 +19,7 @@ Use the domain name to locate behavior, the owning type to discover operations a
 - [Allowed dependencies](#allowed-dependencies)
 - [Public interfaces](#public-interfaces)
 - [Construction and injection](#construction-and-injection)
+  - [Assembling a resumed completion](#assembling-a-resumed-completion)
 - [Two execution paths](#two-execution-paths)
 - [Proposed Rust rules](#proposed-rust-rules)
 - [Acceptance and compatibility](#acceptance-and-compatibility)
@@ -27,7 +28,7 @@ For reusable examples, see [module hierarchy](../../design-patterns/module_hiera
 
 ## Directory map
 
-The [current root](../../../crates/orbit-engine/src/executor/automation/vcs/mod.rs) collects exports from several depths. A reader must follow them to tell whether a name represents an operation, a policy or a provider response. The proposed root contains a module summary and eight module declarations. Each directory below has its own `mod.rs`. Braces group separate private files. Tests and platform variants are omitted.
+The [current root](../../../crates/orbit-engine/src/executor/automation/vcs/mod.rs) collects exports from several depths. A reader must follow them to tell whether a name represents an operation, a policy or a provider response. The proposed root exposes eight subjects and the entry points to their private assembly. Each directory below has its own `mod.rs`. Braces group separate private files. Tests and platform variants are omitted.
 
 ```text
 automation/
@@ -35,6 +36,7 @@ automation/
 ├── dispatcher/                    deterministic action dispatch
 └── vcs/
     ├── mod.rs
+    ├── assembly.rs                    private action construction
     ├── operations/                shared values only
     │   └── {identifier,attribution}.rs
     ├── git/
@@ -115,6 +117,10 @@ Here public means available to the intended caller. Start private, use `pub(supe
 
 ```rust
 // vcs/mod.rs, selected namespaces exposed to core for port binding
+mod assembly;
+pub use assembly::CompletionPorts;
+pub(crate) use assembly::CompletionAction;
+
 pub(crate) mod candidate;
 pub(crate) mod delivery;
 pub mod git;
@@ -149,8 +155,8 @@ The proposed interface below names the principal types and methods. A dot denote
 | Namespace | Operations | Returned values and supporting types |
 | --- | --- | --- |
 | `operations` | `Identifier::parse`, `Attribution::new` | Shared values only. Each port owns its feature-specific request and result. |
-| `git` | `Repository.revision`, `.diff`, `.commit`, `.branch`, `.remote`, `Branch.rebase`, `Remote.fetch`, `.push` | Commit, Diff, Branch, Remote, BaseSyncMode |
-| `pr` | `PullRequests.open`, `.find`, `PullRequest.prepare`, `.promote`, `.status`, `.close` | PullRequest, Identity, Body, Status |
+| `git` | `ReadView.revision`, `.diff`, `Repository.commit`, `.branch`, `.remote`, `Branch.rebase`, `Remote.fetch`, `.push` | Commit, Diff, Branch, Remote, BaseSyncMode |
+| `pr` | `ReadView.status`, `.find`, `PullRequests.open`, `PullRequest.prepare`, `.promote`, `.close` | PullRequest, Identity, Body, Status |
 | `pr::checks` | `Checks.observe`, `.required`, `RequiredChecks.verify`, `Failure.classify`, `Rerun.execute` | Check, State, RequiredChecks, Failure, rerun outcome |
 | `pr::merge` | `Capabilities.preferred_strategy`, `.allows_auto_merge`, `Merge.execute`, `Evidence.verify` | Capabilities, Strategy, Outcome, Evidence |
 | `worktree` | `Worktree::setup`, `Worktree::open`, `.integrate`, `.recover`, `Dependency.scan` | Worktree, Identity, Recovery, dependency evidence |
@@ -159,7 +165,7 @@ The proposed interface below names the principal types and methods. A dot denote
 | `validation::command` | `Command.execute`, `Execution.output`, `.evidence` | Execution, Output |
 | `validation::evidence` | `CommandEvidence::capture`, `Manifest.verify`, `Retention.retain`, `ValidationLog.attach` | CaptureOutcome, Manifest, ValidationLog |
 | `validation::baseline` | `Baseline.compare`, `Comparison.inherited`, `Hold.evaluate` | Comparison, KnownFailure, Hold |
-| `candidate` | `Candidate.validate`, `.publish`, `.resume`, `.refresh`, `.recover` | Identity, Checkout, Publication, validation summary |
+| `candidate` | `Observation::new`, `Candidate.validate`, `.publish`, `.resume`, `.refresh`, `.recover` | Observation, Identity, Checkout, Publication, validation summary |
 | `candidate::claim` | `Claim::current`, `.carry`, `.validate`, `.handoff`, `Observation.verify` | Observation, Handoff |
 | `review` | `Gate.evaluate`, `Requirements.verify`, `Repair.verify`, `Deferral.probe`, `LightDelivery.evaluate` | Decision, Requirements, repair and deferral results |
 | `delivery` | `Delivery.merge`, `Handoff.accept`, `Failure.handoff`, `Recovery.resume` | Accepted handoff or refusal, recovery result |
@@ -182,7 +188,7 @@ Keep translation of existing JSON action payloads at [the dispatcher boundary](.
 
 ## Construction and injection
 
-Core composition binds a run-scoped [EngineHost](../run-execution/2_design.md#host-adapter-layout-and-interfaces) to the engine's public port traits through `automation::vcs`. Expose only those traits and the values their signatures need across the crate boundary. The engine assembles the private collaborators for the chosen action. Construction decides no business outcome.
+Core composition [binds the target run](../run-execution/2_design.md#binding-the-target-run) to the engine's public port traits through `automation::vcs`. Core can name the traits, their request and result values and the constructor inputs. The engine owns the action handlers and all private collaborators. Construction decides no business outcome.
 
 Bind the [caller-owned ports](../run-execution/2_design.md#activities-and-automation) separately. A domain edge permits the operations needed by that caller. It never grants every operation in a namespace.
 
@@ -199,6 +205,52 @@ Bind the [caller-owned ports](../run-execution/2_design.md#activities-and-automa
 Candidate coordinates checkout, validation and publication. Delivery passes a candidate-owned summary and hosted observations to review. Review reads the judgment from that summary through its own allowed validation edge. Delivery never names the validation type. Review returns a decision or identifies missing evidence. It has no callback, clock, client or repository. A changed candidate invalidates the previous decision.
 
 Keep the graph on the stack for the operation. Use owned handles for independently scheduled work. A shared immutable capability can use a borrowed trait object or a generic bound. Use shared ownership only where lifetimes and concurrency require it. No global registry or self-referential container is needed.
+
+### Assembling a resumed completion
+
+Follow the [resumed observation of PR 85](../run-execution/2_design.md#from-a-checkpoint-to-a-pr-observation). Core supplies two borrowed readers. The automation dispatcher calls `vcs::CompletionAction::new` at construction. This constructor consumes the input and stores the two typed references separately. The dispatcher retains the handler. The handler has no access to the concrete host.
+
+```rust
+// Proposed automation/vcs/assembly.rs, observation path
+pub struct CompletionPorts<'a> {
+    pub git: &'a dyn git::Reader,
+    pub forge: &'a dyn pr::Reader,
+}
+
+pub(crate) struct CompletionAction<'a> {
+    git: &'a dyn git::Reader,
+    forge: &'a dyn pr::Reader,
+}
+```
+
+At step 8 the dispatcher decodes `PrComplete` and calls `CompletionAction.complete` with the pinned identity, requirements and retained evidence. The handler builds the collaborators and calls the [dispatcher's designated receiver](#dispatcher-contract), `delivery::completion::Completion.complete`. The sketch shows only the dependencies for observing the current head.
+
+```rust
+let repository = git::ReadView::new(self.git);
+let pull_requests = pr::ReadView::new(self.forge);
+let observed = candidate::Observation::new(
+    request.identity(), &repository, request.retained_evidence(),
+);
+let gate = review::Gate::new(request.requirements());
+let completion = delivery::completion::Completion::new(
+    &observed, &pull_requests, &gate,
+);
+completion.complete(request.query())
+```
+
+Each read view exposes observation methods only. Inside `Completion.poll`, the candidate checks the local revision and supplies its summary. The PR view calls `pr::Reader.observe` on run B's adapter and interprets the returned facts. The gate evaluates the summary and hosted status for `ddd3`. A failed lookup propagates an error. A different head invalidates the pinned view. Neither permits a write. Delivery owns the decision to wait, refuse or proceed. The assembler returns the owned outcome before the local values drop.
+
+### Binding additional effects
+
+Keep the remaining operations separate from the poll. Core supplies only the capabilities admitted for the invocation, each to its own handler. The VCS assembler builds the following collaborators when the workflow selects the corresponding operation. An unavailable binding yields a typed refusal. Never open a default client to fill a missing port.
+
+| Operation | Wiring inside VCS | Lifetime and checks |
+| --- | --- | --- |
+| Validate | `git::Reader` → revision facts, `validation::CommandPort` → command, `validation::EvidencePort` → retention. Validation owns both collaborators. | Run only when validation is requested. Return a judgment and evidence references for the pinned revision. |
+| Publish a repair | A scoped `git::Writer` supplies the push. `pr::Publisher` supplies the PR publication operation. Candidate coordinates checkout, validation and publication. | Require repair authority. A changed head requires fresh observations and review. |
+| Land through the forge | `pr::Merger` → `pr::merge::Merge` → owner landing. | Require owner authority, the reviewed head and a current decision. Recheck the binding and use the audited path at dispatch. |
+
+The candidate used for publication has more collaborators than the immutable observation above. The assembler creates it only for that workflow.
 
 ```rust
 // Representative interface notation. The candidate owns a pinned identity.
@@ -264,6 +316,7 @@ Review a future implementation against these observable cases.
 - Exercise claim and owner validation, including missing evidence, withheld partial output and an uncertain attachment. Confirm ownership checks and archive behavior remain intact.
 - Exercise local holds, PR review refusal, stale heads, missing merge flags, ambiguous merges and successful settlement. Confirm a worker cannot land and a repeated observation cannot duplicate a mutation.
 - Verify every dependency row and the negative cases above. Confirm existing consumers compile and that the action names and serialized formats remain stable.
+- Assemble the observation path with fake Git and forge readers alone. Verify the requested revision, typed read failure and changed-head outcome. Supplying a publisher in place of a merger must fail to compile. Verify missing owner authority leaves the merge call count at zero.
 
 The review question is whether these boundaries hold for both delivery routes and the claim path. Approval of the design and adoption of shared rules are separate decisions.
 
