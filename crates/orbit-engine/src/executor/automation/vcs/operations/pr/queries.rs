@@ -3,8 +3,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
+use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::{
     execute_with_transient_retry, execute_with_transient_retry_accepting,
 };
@@ -329,8 +331,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         fields.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?
-            .execute(process_env, "gh", args, Path::new(workspace_path), label)?
+        Deadline::from_input(input)?.execute(
+            process_env,
+            "gh",
+            args,
+            Path::new(workspace_path),
+            label,
+        )?
     } else {
         execute_with_transient_retry(
             process_env,
@@ -476,13 +483,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     Ok(result)
 }
 
-fn input_deadline(
-    input: &Value,
-) -> Result<Option<crate::executor::automation::vcs::completion_deadline::Deadline>, OrbitError> {
+fn input_deadline(input: &Value) -> Result<Option<Deadline>, OrbitError> {
     if input.get("deadline_ms").is_some() {
-        Ok(Some(
-            crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?,
-        ))
+        Ok(Some(Deadline::from_input(input)?))
     } else {
         Ok(None)
     }
@@ -498,7 +501,7 @@ fn branch_check_policy(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_branch: &str,
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
 ) -> Result<Value, OrbitError> {
     let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
     let protection = classic_protection(process_env, workspace, base_branch, deadline)?;
@@ -514,11 +517,10 @@ fn classic_protection(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_branch: &str,
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
 ) -> Result<Value, OrbitError> {
     const LABEL: &str = "PR branch protection";
-    let encoded_base =
-        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let encoded_base = encoded(base_branch);
     let args = vec![
         "api".to_string(),
         format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
@@ -556,10 +558,9 @@ fn branch_rules(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_branch: &str,
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
 ) -> Result<Value, OrbitError> {
-    let encoded_base =
-        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let encoded_base = encoded(base_branch);
     let rules_args = vec![
         "api".to_string(),
         format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
@@ -577,7 +578,7 @@ fn execute_gh_json(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[String],
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
     operation: &str,
 ) -> Result<Value, OrbitError> {
     // [ORB-21412] An empty or truncated `gh` answer, or a failed read whose
