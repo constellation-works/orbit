@@ -4,8 +4,8 @@
 //! and the script's output on the act's row. A missing grant is written by
 //! "Grant and run", with the operator as grantor, before the run starts.
 
+use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
-use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Input};
 use orbit_core::app::{DashboardOrigin, Session};
 use orbit_core::composition::{core_for_command, core_for_session};
@@ -472,10 +472,10 @@ fn grant_and_run_grants_as_the_operator_then_runs_once() {
 
     // A dashboard without the operator session cannot press it.
     let error = press(&fx, &request_id, false).unwrap_err();
-    let OrbitError::DecisionRefused { code, .. } = &error else {
+    let OrbitError::AuthorizationDenied(denial) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(*code, DecisionRefusalCode::CallerNotAllowed);
+    assert_eq!(denial.operation.id, "decision.act_approve");
     assert!(
         fx.runtime
             .stored()
