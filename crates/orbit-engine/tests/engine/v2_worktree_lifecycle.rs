@@ -392,6 +392,19 @@ impl PreservedCandidate {
 // Fixtures
 // ---------------------------------------------------------------------------
 
+/// State for resuming a run whose `sync_base` step failed after a
+/// `blocked_*_pr` / `blocked_pr_refused` handoff.
+struct SyncBaseRefreshFixture {
+    _fixture: Fixture,
+    host: LifecycleHost,
+    advanced_base: String,
+    candidate_sha: String,
+    branch: String,
+    original_base_sha: String,
+    job: orbit_types::workflow::activity_job::JobV2,
+    resume: PipelineState,
+}
+
 /// A primary checkout on `agent-main` whose `.orbit/` scratch is ignored, as
 /// in an initialized workspace.
 struct Fixture {
@@ -1232,26 +1245,27 @@ fn blocked_pr_refused_preservation_commit_resumes_through_git_commit() {
 /// Resuming a `blocked_pr_refused` run after a `sync_base` failure refreshes
 /// `prepare_branch` without requiring `pr_number` or a GitHub PR ref.
 fn blocked_pr_refused_sync_base_failure_refreshes_prepare_branch() {
-    let (_fixture, host, advanced_base, candidate_sha, branch, original_base_sha, job, resume) =
-        setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+    let setup = setup_sync_base_refresh_fixture("blocked_pr_refused", None);
     assert!(
-        host.get_task(RESUME_TASK)
+        setup
+            .host
+            .get_task(RESUME_TASK)
             .unwrap()
             .github_pr_number()
             .is_none()
     );
 
-    let outcome = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+    let outcome = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
         .expect("resuming blocked_pr_refused sync_base failure should refresh prepare_branch");
     assert!(outcome.success, "{outcome:?}");
     assert_eq!(
         outcome.pipeline["prepare_branch"]["base_sha"],
-        advanced_base
+        setup.advanced_base
     );
-    assert_eq!(outcome.pipeline["prepare_branch"]["head"], branch);
+    assert_eq!(outcome.pipeline["prepare_branch"]["head"], setup.branch);
     assert_eq!(
         outcome.pipeline["prepare_branch"]["head_sha"],
-        candidate_sha
+        setup.candidate_sha
     );
     assert_eq!(outcome.pipeline["prepare_branch"]["sync_required"], true);
     assert_eq!(
@@ -1259,23 +1273,22 @@ fn blocked_pr_refused_sync_base_failure_refreshes_prepare_branch() {
         json!({
             "kind": "stale_delivery_checkpoint",
             "source_run_id": FAILED_RUN,
-            "previous_base_sha": original_base_sha,
+            "previous_base_sha": setup.original_base_sha,
             "attempt": 1,
             "max_attempts": 1,
         })
     );
-    let sync_calls = host.stub_calls_of("sync_base");
+    let sync_calls = setup.host.stub_calls_of("sync_base");
     assert_eq!(sync_calls.len(), 1);
-    assert_eq!(sync_calls[0]["base_sha"], advanced_base);
+    assert_eq!(sync_calls[0]["base_sha"], setup.advanced_base);
 }
 
 /// `blocked_failure_pr` and `blocked_conflict_pr` still require matching
 /// `pr_number` evidence and a GitHub PR ref on the task during refresh.
 fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
     for decision in ["blocked_failure_pr", "blocked_conflict_pr"] {
-        let (_fixture, host, _advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
-            setup_sync_base_refresh_fixture(decision, None);
-        let err = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+        let setup = setup_sync_base_refresh_fixture(decision, None);
+        let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
             .expect_err("blocked PR decision without pr_number must fail");
         assert!(
             matches!(
@@ -1288,9 +1301,8 @@ fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
             "{decision} without pr_number: {err:?}"
         );
 
-        let (_fixture, host, _advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
-            setup_sync_base_refresh_fixture(decision, Some("42"));
-        let err = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+        let setup = setup_sync_base_refresh_fixture(decision, Some("42"));
+        let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
             .expect_err("blocked PR decision with missing task PR ref must fail");
         assert!(
             matches!(
@@ -1303,21 +1315,21 @@ fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
             "{decision} with missing task PR ref: {err:?}"
         );
 
-        let (_fixture, host, advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
-            setup_sync_base_refresh_fixture(decision, Some("42"));
-        host.edit_task(RESUME_TASK, |task| {
+        let setup = setup_sync_base_refresh_fixture(decision, Some("42"));
+        setup.host.edit_task(RESUME_TASK, |task| {
             task.external_refs.push(ExternalRef {
                 system: orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM.to_string(),
                 id: "42".to_string(),
                 url: None,
             });
         });
-        let outcome = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
-            .unwrap_or_else(|err| panic!("{decision} with matching PR ref: {err:?}"));
+        let outcome =
+            run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
+                .unwrap_or_else(|err| panic!("{decision} with matching PR ref: {err:?}"));
         assert!(outcome.success, "{decision}: {outcome:?}");
         assert_eq!(
             outcome.pipeline["prepare_branch"]["base_sha"],
-            advanced_base
+            setup.advanced_base
         );
     }
 }
@@ -1325,16 +1337,7 @@ fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
 fn setup_sync_base_refresh_fixture(
     decision: &str,
     pr_number: Option<&str>,
-) -> (
-    Fixture,
-    LifecycleHost,
-    String,
-    String,
-    String,
-    String,
-    orbit_types::workflow::activity_job::JobV2,
-    PipelineState,
-) {
+) -> SyncBaseRefreshFixture {
     let (fixture, host) = Fixture::hosted();
     let (setup, checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
     let original_base_sha = setup["base_sha"].as_str().unwrap().to_string();
@@ -1468,16 +1471,16 @@ fn setup_sync_base_refresh_fixture(
     .unwrap()
     .spec;
 
-    (
-        fixture,
+    SyncBaseRefreshFixture {
+        _fixture: fixture,
         host,
         advanced_base,
         candidate_sha,
-        checkout.branch,
+        branch: checkout.branch,
         original_base_sha,
         job,
         resume,
-    )
+    }
 }
 
 fn run_resumed_task_pr_pipeline(
