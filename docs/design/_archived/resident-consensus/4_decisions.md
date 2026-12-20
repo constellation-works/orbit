@@ -25,7 +25,7 @@ One entry is recorded below — [Retire resident consensus at 1.0.0](#retire-res
 - **A peer answer is never a human answer.** Nothing a seat records counts as the operator's resolution ([2_design.md §4](./2_design.md#4-holds-and-requests)).
 - **A seat is known by its seat, never by its model.** Any surface a resident reads about another seat carries no crew, model or provider ([2_design.md §10](./2_design.md#10-blind-seats)).
 
-The former build also amended three existing records, listed in [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes).
+The former design's [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) listed three existing records with the after-state it planned for each. Those were plans, not recorded changes: the build did not make the planned changes, and the linked resident-orchestrator records still state the rules that §13 planned to change.
 
 ## Retire resident consensus at 1.0.0
 
