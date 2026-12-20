@@ -45,9 +45,10 @@ pub use ci_rerun::{
     ci_rerun_is_infrastructure, decide_ci_rerun_with_policy,
 };
 pub use completion::{
-    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
-    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
-    pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
+    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
+    pr_completion_mutation_attempts,
 };
 pub use delivery_refresh::{
     DeliveryRefreshRequest, PR_BASE_INHERITED_REFRESH_CAUSE, PullRequestRefreshOutcome,
