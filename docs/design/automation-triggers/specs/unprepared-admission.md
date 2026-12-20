@@ -184,8 +184,8 @@ Where it appears:
    only `state` and `unprepared.total`: it shows the compact status
    `Task pilot off: N unprepared.` when the count is positive and `Task pilot off.`
    when it is zero, with the waiver sentence (`The pilot-off waiver applies to N
-   tasks.`) and the lock policy (`Tasks with no context files run beside other work
-   without file locks; tasks with selectors keep their file locks.`) behind its
+   unprepared backlog tasks.`) and the lock policy (`Tasks with no context files run
+   beside other work without file locks; tasks with selectors keep their file locks.`) behind its
    **Details** disclosure — at zero the disclosure carries only the lock policy —
    and never lists task ids or gaps. On a
    replica checkout the readiness payload omits the `task_pilot` block — its owner
