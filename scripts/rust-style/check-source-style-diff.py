@@ -52,8 +52,9 @@ through `super::`. Exempt: a `use` item (including `pub use`), a `pub(in crate::
 restriction, a doc comment or other comment, an intra-doc link, a string literal,
 a path inside `macro_rules!` or a macro invocation (`path!(…)`), and a same-line
 comment `style-guard: inline-crate-path:` whose reason is at least two words.
-A line already at the merge base is not reported, including when its file is renamed
-without that line changing.
+A single colon immediately before the path does not exempt it, with or without
+a following space. A line already at the merge base is not reported, including
+when its file is renamed without that line changing.
 """
 
 import contextlib
@@ -398,8 +399,12 @@ def new_findings(base, head):
 
 # Cite this repository's style guard until the canon adopts the rule; then cite that STD-12 rule.
 INLINE_RULE = "style-guard"
+# A single colon may sit between a JSON field or a type and the path
+# (`"gates":crate::…`, `value:crate::…`), with or without a space. `::` is a
+# path separator, so it does not open a new `crate::` root. `$` and `#` keep
+# `$crate` and `r#crate` from matching.
 CRATE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_$:#])crate(?:::(?:r#)?[A-Za-z_][A-Za-z0-9_]*){3,}"
+    r"(?<![A-Za-z0-9_$#])(?<!::)crate(?:::(?:r#)?[A-Za-z_][A-Za-z0-9_]*){3,}"
 )
 PUB_IN_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9_])pub[ \t]*\([ \t]*in(?:[ \t\n])*$")
 MACRO_INVOCATION = re.compile(r"[ \t]*![ \t\n]*[(\[{]")

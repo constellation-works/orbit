@@ -176,7 +176,7 @@ Existing findings for the diff-gated rules are recorded debt in [the architectur
 
 ### Inline crate paths
 
-An added line that names an item through `crate::` followed by three or more segments (`crate::a::b::Item`) fails the gate. Import the item with `use`, or reach a sibling module through `super::`. A `crate::module::Item` path, two segments after `crate`, is left alone. Lines already at the merge base are not reported, including when the file is renamed and that line is unchanged.
+An added line that names an item through `crate::` followed by three or more segments (`crate::a::b::Item`) fails the gate. Import the item with `use`, or reach a sibling module through `super::`. A `crate::module::Item` path, two segments after `crate`, is left alone. A single colon immediately before the path does not exempt it, with or without a following space. Lines already at the merge base are not reported, including when the file is renamed and that line is unchanged.
 
 The finding cites this repository's style guard. It will cite the STD-12 rule once the canon adopts one.
 
