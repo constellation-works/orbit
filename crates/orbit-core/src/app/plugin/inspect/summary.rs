@@ -377,8 +377,12 @@ fn summary_from_runtime(runtime: &Host, installed: &InstalledPlugin) -> PluginSu
     );
     // Disabled rows are deliberately not loaded during ordinary runtime
     // construction. `plugin list` still reports their manifest details, but
-    // only this command pays that one cached load.
-    let disabled = if installed.enabled {
+    // only this command pays that one cached load — and never for a row whose
+    // path or namespace this host refused.
+    let disabled = if installed.enabled
+        || registered.is_some_and(|entry| !entry.grants_authorized)
+        || grants::verify_install_path(&runtime.base().global_root(), installed).is_err()
+    {
         None
     } else {
         load_installed_plugin(installed).ok()

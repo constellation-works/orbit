@@ -681,10 +681,21 @@ pub fn verify_recorded_grants(
 /// refuse a row that fails it rather than seeding from, unlinking by, or
 /// deleting a path this host did not install [ORB-12800].
 ///
+/// An invalid plugin namespace is refused before resolving any path, so a
+/// crafted `name` such as `../outside` cannot widen the expected root.
+///
 /// `Err` is the operator-facing diagnostic naming the recorded and the
 /// expected path. Like [`verify_recorded_grants`], the caller refuses the
 /// plugin and audits the refusal.
 pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> Result<(), String> {
+    if !is_valid_namespace(&installed.name) {
+        return Err(format!(
+            "plugin '{}' is refused: its plugin namespace is invalid, so this Orbit will not \
+             read or trust its recorded install path {}. Run `orbit plugin remove {} --yes \
+             --record-only` to drop this host's record of it without touching the recorded path.",
+            installed.name, installed.install_path, installed.name,
+        ));
+    }
     let expected = plugin_namespace_dir(global_root, &installed.name);
     let recorded = Path::new(&installed.install_path);
     // A relative path would resolve against whatever the current directory
