@@ -781,6 +781,7 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
     body.append(...[autoDrainWindow(payload), autoDrainForecast(payload), ...holds, autoDrainQueued(payload)].filter(Boolean), el("div", { class: "operations-readonly-note", text: reasons.submit }));
     retargetDrainLinks(body, scope);
     renderAutoDrainStart(payload, reasons);
+    if (focusKey) document.querySelector?.(`[data-drain-focus="${focusKey}"]`)?.focus();
     // Last, so the optional summary's settle moves nothing above it [ORB-31466].
     placeBacklogForecast(body);
     restoreBacklogForecastFocus(body, forecastFocus);
