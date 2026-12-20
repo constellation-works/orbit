@@ -230,6 +230,44 @@ pub struct SourceRepairReconciliation {
     pub authorization: SourceRepairAdmission,
 }
 
+/// Durable link between a source-repair reservation (`request_key`) and the
+/// one admitted repair run (`run_id`), recorded on [`SOURCE_REPAIR_LINKED`] as
+/// [`crate::task::TaskDecision::SourceRepairLinked`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRepairLink {
+    pub request_key: String,
+    pub run_id: String,
+}
+
+impl SourceRepairLink {
+    /// Decode a [`SOURCE_REPAIR_LINKED`] history entry.
+    ///
+    /// Prefers [`crate::task::TaskDecision::SourceRepairLinked`] when present
+    /// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
+    /// JSON note only when `entry.decision` is `None`. Returns an error for
+    /// any other event or any mismatched `Some(_)` decision without reading
+    /// `entry.note`.
+    pub fn from_history_entry(
+        entry: &crate::task::TaskHistoryEntry,
+    ) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if entry.event != SOURCE_REPAIR_LINKED {
+            return Err(serde_json::Error::custom(format!(
+                "expected `{SOURCE_REPAIR_LINKED}` event, got `{}`",
+                entry.event
+            )));
+        }
+        match &entry.decision {
+            Some(crate::task::TaskDecision::SourceRepairLinked(record)) => Ok(record.clone()),
+            Some(_) => Err(serde_json::Error::custom(
+                "source_repair_linked entry carries a mismatched decision",
+            )),
+            None => serde_json::from_str(entry.note.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
 fn decode_source_repair_reservation(
     entry: &crate::task::TaskHistoryEntry,
 ) -> Result<SourceRepairAdmission, serde_json::Error> {

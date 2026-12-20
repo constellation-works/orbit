@@ -21,13 +21,6 @@ pub(in crate::app::run::resume::source_repair) struct Request {
     pub(in crate::app::run::resume::source_repair) adopt_retained_edits: Option<bool>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::app::run::resume::source_repair) struct RepairLink {
-    pub(in crate::app::run::resume::source_repair) request_key: String,
-    pub(in crate::app::run::resume::source_repair) run_id: String,
-}
-
 struct NormalizedSubmitRequest<'a> {
     source_id: &'a str,
     task_id: &'a str,
@@ -199,18 +192,16 @@ impl SourceRepairSubmission<'_> {
             .iter()
             .any(|entry| {
                 entry.event == SOURCE_REPAIR_LINKED
-                    && entry
-                        .note
-                        .as_deref()
-                        .and_then(|note| serde_json::from_str::<RepairLink>(note).ok())
-                        .is_some_and(|link| link.request_key == self.request.request_key)
+                    && entry.by == "system"
+                    && SourceRepairLink::from_history_entry(entry)
+                        .is_ok_and(|link| link.request_key == self.request.request_key)
             })
         {
-            source_repair_event(
+            append_source_repair_link(
                 self.rt,
                 self.request.task_id,
-                SOURCE_REPAIR_LINKED,
-                json!({"request_key": self.request.request_key, "run_id": run.run_id}),
+                self.request.request_key,
+                &run.run_id,
             )?;
         }
         Ok(Some(json!({
@@ -505,11 +496,11 @@ impl SourceRepairSubmission<'_> {
                 )
             },
         )?;
-        source_repair_event(
+        append_source_repair_link(
             self.rt,
             &task.id,
-            SOURCE_REPAIR_LINKED,
-            json!({"request_key": self.request.request_key, "run_id": submitted.run_id}),
+            self.request.request_key,
+            &submitted.run_id,
         )?;
         Ok(json!({
             "run_id": submitted.run_id,
@@ -717,4 +708,24 @@ fn validate_submit_request<'a>(
         provenance,
         allow_base_only_merge,
     })
+}
+
+fn append_source_repair_link(
+    rt: &Run,
+    task_id: &str,
+    request_key: &str,
+    run_id: &str,
+) -> Result<(), OrbitError> {
+    let link = SourceRepairLink {
+        request_key: request_key.into(),
+        run_id: run_id.into(),
+    };
+    let note = serde_json::to_string(&link).map_err(|err| refuse(err.to_string()))?;
+    super::observe::source_repair_decision_event(
+        rt,
+        task_id,
+        SOURCE_REPAIR_LINKED,
+        note,
+        orbit_types::task::TaskDecision::SourceRepairLinked(link),
+    )
 }

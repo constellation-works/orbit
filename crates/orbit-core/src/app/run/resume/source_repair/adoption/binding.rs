@@ -60,8 +60,7 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
         .iter()
         .filter(|entry| entry.event == SOURCE_REPAIR_LINKED)
         .map(|entry| {
-            serde_json::from_str::<RepairLink>(entry.note.as_deref().unwrap_or_default())
-                .map(|link| (entry.by.as_str(), link))
+            SourceRepairLink::from_history_entry(entry).map(|link| (entry.by.as_str(), link))
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| refuse(format!("unreadable prior repair link: {error}")))?;
@@ -323,10 +322,7 @@ fn admission_write_back_window<'a>(
         if entry.by != "system" || entry.event != SOURCE_REPAIR_LINKED {
             continue;
         }
-        let Some(note) = entry.note.as_deref() else {
-            continue;
-        };
-        let Ok(link) = serde_json::from_str::<RepairLink>(note) else {
+        let Ok(link) = SourceRepairLink::from_history_entry(entry) else {
             continue;
         };
         if link.run_id != run_id {

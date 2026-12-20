@@ -2269,3 +2269,107 @@ fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy
     );
     assert!(source_repair_authorizations(&[typed_reserved, drifted_entry]).is_err());
 }
+
+/// `SourceRepairLink::from_history_entry` decodes legacy decisionless JSON
+/// notes, prefers a matching `TaskDecision::SourceRepairLinked` even when
+/// `entry.note` disagrees, is non-JSON, or is absent, and refuses a mismatched
+/// decision, wrong event, or unknown legacy field without falling back to the
+/// note.
+#[test]
+fn source_repair_link_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{SOURCE_REPAIR_LINKED, SourceRepairLink};
+
+    let record = SourceRepairLink {
+        request_key: "repair-1".into(),
+        run_id: "jrun-repair-1".into(),
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixture decodes cleanly.
+    let raw_note = r#"{"request_key":"repair-1","run_id":"jrun-repair-1"}"#;
+    let raw_legacy = json!({
+        "at": "2026-12-19T10:01:00Z",
+        "by": "system",
+        "event": SOURCE_REPAIR_LINKED,
+        "note": raw_note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+    assert_eq!(legacy.decision, None);
+    assert_eq!(
+        SourceRepairLink::from_history_entry(&legacy).unwrap(),
+        record
+    );
+
+    // Typed entry persists `kind = "source_repair_linked"` beside the retained
+    // JSON note and round-trips cleanly.
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::SourceRepairLinked(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    assert_eq!(
+        SourceRepairLink::from_history_entry(&restored).unwrap(),
+        record
+    );
+    let decision_json = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("typed entry persists decision");
+    assert_eq!(
+        decision_json,
+        json!({
+            "kind": "source_repair_linked",
+            "request_key": "repair-1",
+            "run_id": "jrun-repair-1",
+        })
+    );
+    assert_eq!(stored, raw_legacy);
+
+    // (2) Matching typed decision wins even when note disagrees, is non-JSON, or is absent.
+    let disagreeing_note = serde_json::to_string(&SourceRepairLink {
+        request_key: "other-key".into(),
+        run_id: "jrun-other".into(),
+    })
+    .unwrap();
+    for note in [Some(disagreeing_note), Some("not-json-at-all".into()), None] {
+        let mut entry = entry(
+            SOURCE_REPAIR_LINKED,
+            String::new(),
+            Some(TaskDecision::SourceRepairLinked(record.clone())),
+        );
+        entry.note = note;
+        assert_eq!(
+            SourceRepairLink::from_history_entry(&entry).unwrap(),
+            record
+        );
+    }
+
+    // (3) Mismatched decision beside a valid JSON note is refused.
+    for wrong_decision in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::RunTransition {
+            run_id: "jrun-repair-1".into(),
+        },
+    ] {
+        let mismatched = entry(SOURCE_REPAIR_LINKED, raw_note.into(), Some(wrong_decision));
+        assert!(SourceRepairLink::from_history_entry(&mismatched).is_err());
+    }
+
+    // Wrong event is refused even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        raw_note.into(),
+        Some(TaskDecision::SourceRepairLinked(record)),
+    );
+    assert!(SourceRepairLink::from_history_entry(&wrong_event).is_err());
+
+    // Unknown fields in legacy note are rejected by deny_unknown_fields.
+    let unknown_field = entry(
+        SOURCE_REPAIR_LINKED,
+        r#"{"request_key":"repair-1","run_id":"jrun-repair-1","extra":true}"#.into(),
+        None,
+    );
+    assert!(SourceRepairLink::from_history_entry(&unknown_field).is_err());
+}
