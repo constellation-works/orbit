@@ -23,6 +23,8 @@ Use the domain name to locate behavior, the owning type to discover operations a
 - [Proposed Rust rules](#proposed-rust-rules)
 - [Acceptance and compatibility](#acceptance-and-compatibility)
 
+For reusable examples, see [module hierarchy](../../design-patterns/module_hierarchy.md), [dependency injection](../../design-patterns/dependency_injection.md) and [composition root](../../design-patterns/composition_root.md).
+
 ## Directory map
 
 The [current root](../../../crates/orbit-engine/src/executor/automation/vcs/mod.rs) collects exports from several depths. A reader must follow them to tell whether a name represents an operation, a policy or a provider response. The proposed root contains a module summary and eight module declarations. Each directory below has its own `mod.rs`. Braces group separate private files. Tests and platform variants are omitted.
