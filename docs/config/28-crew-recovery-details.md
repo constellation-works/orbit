@@ -771,6 +771,10 @@ These stop the watcher with the reason:
 - other infrastructure failures;
 - optional checks failing alone.
 
+A runner or network failure in a failed job's log holds as
+`delivery_runner_or_network` without launching a repair agent. Other
+non-repairable stops leave the leaf stopped in `review` with the reason.
+
 Closed or merged PRs, and heads superseded by a newer push, get no repair.
 
 ### The attempt ledger
