@@ -73,6 +73,7 @@ pub use light_delivery::{
     judge_light_delivery, judge_light_delivery_with_key, review_skip_decision,
     run_review_skip_guard,
 };
+pub use operations::PR_MERGE_ATTRIBUTION_FIELD;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
@@ -116,12 +117,6 @@ pub use worktree::with_host_target_removal_hook;
 /// every request of it, so no Orbit-initiated merge leaves the trail.
 pub const PRIVATE_VCS_PR_MERGE: &str = operations::PR_MERGE;
 
-/// The [`PRIVATE_VCS_PR_MERGE`] input field naming the run and step that
-/// request the merge and the task it delivers:
-/// `{"run_id": …, "step_id": …, "task_id": …}`, each `null` when the
-/// caller's input carried none.
-pub const PR_MERGE_ATTRIBUTION_FIELD: &str = "attribution";
-
 /// Run one engine-private VCS/PR operation against the real `git` and `gh`,
 /// outside the public tool registry. A host answers
 /// [`crate::HostEnvironment::run_private_vcs_operation`] with it.
@@ -144,27 +139,8 @@ pub fn is_mutating_private_vcs_operation(operation: &str) -> bool {
 /// run as `job_run_id`/`run_id` and the step as `step_id`; the task is the
 /// input's `task_id`, else the first of its `task_ids`.
 pub(crate) fn pr_merge_attribution(input: &serde_json::Value) -> serde_json::Value {
-    let step_id = input
-        .get("step_id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|step| !step.is_empty());
-    let task_id = input
-        .get("task_id")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            input
-                .get("task_ids")
-                .and_then(serde_json::Value::as_array)
-                .and_then(|ids| ids.first())
-                .and_then(serde_json::Value::as_str)
-        })
-        .filter(|id| !id.is_empty());
-    serde_json::json!({
-        "run_id": super::input::required_job_run_id(input, "pr.merge").ok(),
-        "step_id": step_id,
-        "task_id": task_id,
-    })
+    let run_id = super::input::required_job_run_id(input, PRIVATE_VCS_PR_MERGE).ok();
+    operations::Attribution::new(run_id, input).to_value()
 }
 
 #[cfg(test)]
