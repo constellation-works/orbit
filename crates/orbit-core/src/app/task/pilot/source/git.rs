@@ -8,7 +8,7 @@ use orbit_common::fs::git::{
 use orbit_engine::DispatchError;
 use orbit_types::plugin::is_full_commit_id;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,15 +16,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Namespace of the per-call refs [`fetch_origin_branch`] fetches into.
 const PRIVATE_SOURCE_REF_PREFIX: &str = "refs/orbit/pilot-source/";
 
-/// Dotfile that keeps [`PRIVATE_SOURCE_REF_PREFIX`]'s directory from being removed.
+/// Empty subdirectory that keeps [`PRIVATE_SOURCE_REF_PREFIX`]'s directory
+/// from being removed.
 ///
-/// Git skips directory entries that start with `.` when it scans loose refs, so
-/// this is not a ref and `for-each-ref` does not list it. A non-dot file in the
-/// same directory is reported as a broken ref.
+/// Git's files backend removes an empty loose-ref directory when deleting its
+/// last ref, while leaving a directory that contains a subdirectory alone.
+/// Unlike a dotfile (which `for-each-ref` ignores but `git fsck` and
+/// `git refs verify` reject with `badRefName`/`badRefContent`), an empty
+/// subdirectory passes both ref-database integrity checks and cannot collide
+/// with a refname.
 const PRIVATE_SOURCE_NAMESPACE_KEEP: &str = ".orbit-keep";
 
-/// Text stored in [`PRIVATE_SOURCE_NAMESPACE_KEEP`] for whoever finds the file.
-const PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE: &str = "\
+/// Exact note written by older Orbit versions that pinned the namespace with a
+/// `.orbit-keep` regular file. Kept only to recognize and replace that legacy
+/// file without removing unrelated files.
+const LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE: &str = "\
 Orbit keeps this directory so deleting a pilot source ref cannot remove it
 while another fetch is creating one.
 ";
@@ -101,9 +107,10 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 ///
 /// The namespace directory is shared. Git's files backend removes it when the
 /// last loose ref inside it is deleted, and a concurrent fetch then fails with
-/// `unable to create directory` while locking its own ref. A dotfile Git does
-/// not treat as a ref (`.orbit-keep`) pins the directory before the fetch and
-/// again before a contention retry, so deleting a private ref cannot remove it.
+/// `unable to create directory` while locking its own ref. An empty subdirectory
+/// (`.orbit-keep/`) pins the directory before the fetch and again before a
+/// contention retry, so deleting a private ref cannot remove it and `git fsck`
+/// and `git refs verify` stay clean.
 ///
 /// Two kinds of retry keep separate budgets:
 /// - A timed-out fetch is retried once. A timeout is not charged to the
@@ -250,14 +257,17 @@ fn ensure_private_source_namespace(workspace: &Path) {
     );
 }
 
-/// `true` when the namespace needs no pin or the dotfile is in place.
+/// `true` when the namespace needs no pin or the empty keep subdirectory is in
+/// place.
 ///
 /// A missing `refs/` directory means this checkout is not using the files
 /// backend's loose refs, so there is no empty directory for Git to remove.
 /// Each component is created only as a real directory: a symlink is left
-/// untouched rather than followed out of the git directory.
+/// untouched rather than followed out of the git directory. A regular file left
+/// at `.orbit-keep` by older Orbit versions is replaced only when its content
+/// matches [`LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE`].
 fn pin_private_source_namespace(common: &Path, namespace: &Path, keep: &Path) -> bool {
-    if namespace_keep_is_file(keep) {
+    if is_real_directory(keep) {
         return true;
     }
     let refs_dir = common.join("refs");
@@ -270,7 +280,10 @@ fn pin_private_source_namespace(common: &Path, namespace: &Path, keep: &Path) ->
     if !ensure_real_directory(namespace) {
         return false;
     }
-    write_namespace_keep(keep) && namespace_keep_is_file(keep)
+    if !remove_legacy_keep_file(keep) {
+        return false;
+    }
+    ensure_real_directory(keep)
 }
 
 fn is_real_directory(path: &Path) -> bool {
@@ -292,28 +305,54 @@ fn ensure_real_directory(path: &Path) -> bool {
     }
 }
 
-fn namespace_keep_is_file(keep: &Path) -> bool {
-    fs::symlink_metadata(keep).is_ok_and(|meta| meta.is_file())
+/// Remove a legacy `.orbit-keep` regular file left by older Orbit versions so
+/// it can be replaced with the empty keep subdirectory. Symlinks and
+/// non-matching files are left untouched and return `false`.
+fn remove_legacy_keep_file(keep: &Path) -> bool {
+    let meta = match fs::symlink_metadata(keep) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(_) => return false,
+    };
+    if meta.is_dir() {
+        return true;
+    }
+    if !meta.is_file() || meta.len() != LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.len() as u64 {
+        return false;
+    }
+    if !is_legacy_keep_file(keep) {
+        return false;
+    }
+    match fs::remove_file(keep) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
 }
 
-fn write_namespace_keep(keep: &Path) -> bool {
-    let Ok(mut file) = open_namespace_keep(keep) else {
+fn is_legacy_keep_file(keep: &Path) -> bool {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    orbit_common::fs::io::apply_no_follow_flags(&mut options);
+    let Ok(file) = options.open(keep) else {
         return false;
     };
-    file.write_all(PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.as_bytes())
-        .is_ok()
-}
-
-fn open_namespace_keep(keep: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    // A symlink planted at the keep path must not be followed.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    let expected = LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.as_bytes();
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return false;
     }
-    options.open(keep)
+    let mut contents = Vec::with_capacity(expected.len() + 1);
+    if file
+        .take((expected.len() + 1) as u64)
+        .read_to_end(&mut contents)
+        .is_err()
+    {
+        return false;
+    }
+    contents == expected
 }
 
 /// Best-effort removal of a [`private_source_ref`]. A leftover only keeps its
