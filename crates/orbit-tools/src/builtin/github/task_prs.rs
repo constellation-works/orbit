@@ -278,7 +278,7 @@ pub fn review_delivery_head_activity(
     ))
 }
 
-fn encode_branch(base_branch: &str) -> String {
+pub(super) fn encode_branch(base_branch: &str) -> String {
     base_branch
         .bytes()
         .map(|byte| {

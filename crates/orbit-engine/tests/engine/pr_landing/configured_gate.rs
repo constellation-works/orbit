@@ -5,6 +5,12 @@
 
 use super::*;
 
+const PROTECTION_WITHOUT_CHECKS: &str = r#"{
+    "url":"https://api.github.com/repos/acme/repo/branches/agent-main/protection",
+    "enforce_admins":{"enabled":false},
+    "required_signatures":{"enabled":false}
+}"#;
+
 const UBUNTU: &str = "ci (ubuntu-latest)";
 
 const MACOS: &str = "ci (macos-latest)";
@@ -130,7 +136,7 @@ fn ruleset_only_lands_when_the_check_passes_and_refuses_when_it_fails() {
                 &fx,
                 &[rollup(&[run("lint", "COMPLETED", "SUCCESS")])],
                 Some(&rules_body),
-                None,
+                Some(PROTECTION_WITHOUT_CHECKS),
             );
             let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("pass: {error}"));
             expect_landed(&fx, &host, &completed, "ruleset pass");
@@ -140,7 +146,7 @@ fn ruleset_only_lands_when_the_check_passes_and_refuses_when_it_fails() {
                 &fx,
                 &[rollup(&[run("lint", "COMPLETED", "FAILURE")])],
                 Some(&rules_body),
-                None,
+                Some(PROTECTION_WITHOUT_CHECKS),
             );
             let error = finish(&fx, &host, 30).expect_err("ruleset failure");
             expect_refusal(
@@ -328,7 +334,7 @@ fn an_unrequired_base_waits_for_every_reported_check_and_lands_a_head_with_none(
                     rollup(&[run("evidence", "COMPLETED", "SUCCESS")]),
                 ],
                 None,
-                None,
+                Some(PROTECTION_WITHOUT_CHECKS),
             );
             let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("wait: {error}"));
             assert!(
@@ -515,6 +521,12 @@ fn a_policy_answer_that_is_not_an_explicit_empty_policy_refuses_landing() {
                 &[unread, "classic branch protection was omitted"],
                 "omitted classic protection",
             );
+
+            let (fx, host) = opened(sandbox);
+            let other = PROTECTION_WITHOUT_CHECKS.replace("agent-main", "other");
+            plant(&fx, std::slice::from_ref(&passed), None, Some(&other));
+            let error = finish(&fx, &host, 30).expect_err("wrong protection branch");
+            expect_refusal(&fx, &host, &error, &[unread], "wrong protection branch");
 
             let (fx, host) = opened(sandbox);
             plant(&fx, std::slice::from_ref(&passed), Some("[{}]"), None);
