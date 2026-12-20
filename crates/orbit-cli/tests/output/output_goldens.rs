@@ -584,6 +584,11 @@ spec:
             .expect("witness JSON"),
     )
     .expect("witness");
+    std::fs::set_permissions(
+        global.join("plugins/.grants/demo.build.json"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .expect("owner-only build witness");
     let plugin = parse_json_stdout(
         &fixture.run(&["plugin", "doctor", "--format", "json"], &[]),
         "plugin doctor",

@@ -61,6 +61,42 @@ impl<T> LayeredCatalog<T> {
         Ok(skipped)
     }
 
+    pub(super) fn load_files_best_effort<A, F>(
+        &mut self,
+        files: &[PathBuf],
+        adapter: &A,
+        include_name: F,
+        withdrawn_names: &BTreeSet<String>,
+    ) -> (Vec<PathBuf>, Vec<CatalogError>)
+    where
+        A: CatalogAdapter<Asset = T>,
+        F: FnMut(&str) -> bool,
+    {
+        let mut entries = BTreeMap::new();
+        let mut skipped = Vec::new();
+        let mut errors = Vec::new();
+        let mut duplicates = BTreeSet::new();
+        for path in files {
+            match read_layer_asset(path, adapter, &mut skipped) {
+                Ok(Some(asset)) => {
+                    if let Err(error) = admit_layer_entry(&mut entries, adapter, path, asset) {
+                        if let CatalogError::DuplicateName { name, .. } = &error {
+                            duplicates.insert(name.clone());
+                        }
+                        errors.push(error);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => errors.push(error),
+            }
+        }
+        self.publish_layer(entries, withdrawn_names, {
+            let mut include_name = include_name;
+            move |name| !duplicates.contains(name) && include_name(name)
+        });
+        (skipped, errors)
+    }
+
     fn load_dir_inner<A, F>(
         &mut self,
         dir: &Path,

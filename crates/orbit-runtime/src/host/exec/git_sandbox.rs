@@ -76,6 +76,7 @@ impl ObjectLinks {
                 reported: path.to_path_buf(),
                 reported_is_temp: temp,
             });
+        entry.nlink = entry.nlink.max(metadata.nlink());
         entry.names_seen += 1;
         if temp && !entry.reported_is_temp {
             entry.reported = path.to_path_buf();
@@ -93,6 +94,7 @@ impl ObjectLinks {
                 }
                 std::collections::hash_map::Entry::Occupied(mut slot) => {
                     let entry = slot.get_mut();
+                    entry.nlink = entry.nlink.max(inode.nlink);
                     entry.names_seen += inode.names_seen;
                     if inode.reported_is_temp && !entry.reported_is_temp {
                         entry.reported = inode.reported;

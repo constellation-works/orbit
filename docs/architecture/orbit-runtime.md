@@ -108,7 +108,7 @@ The original context is split by capability. Configuration and policy belong to 
 | `browser_kit_home` | `Host` | read by admission to place `ui` work on this machine |
 | `claim_known_red_budget` | `Host` | the time budget of a base validation run |
 | `validated_trees` | `Host` | validated trees |
-| `pr_repair_checks` | `Host` | PR repair checks |
+| `clean_pr_repair_checks` | `Host` | recent clean PR repair observations |
 | `worker_invocation` | `Base` (`Role`) | resolved once into `Role::Worker` when `Base` is built |
 | `owner_coordinator` | `Stored` (`task_route`) | a worker's task reads go through the owner, and a task read needs only the stores layer |
 | `drain_route` | `Run` | Local drain or federated transport supplied by the registry |
@@ -134,7 +134,7 @@ Callers read these values through their owning layer.
 | `ci_failure_time` | `ci_failure_time()` |
 | `claim_known_red_budget` | `claim_known_red_budget()` |
 | `validated_trees` | `validated_trees()` |
-| `pr_repair_checks` | `pr_repair_checks()` |
+| Clean PR repair checks | `pr_repair_checked_recently()`, `remember_clean_pr_repair_check()` |
 
 ## Ownership by module
 

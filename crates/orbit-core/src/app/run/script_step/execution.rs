@@ -20,18 +20,10 @@ use super::step::{Refusal, refuse};
 use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
 use crate::runtime::Base;
 
+pub(super) use orbit_types::workflow::activity_job::SCRIPT_FIXED_ENV;
+
 /// The timeout a step gets when neither the step nor the manifest sets one.
 const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
-
-/// The names [`script_env_with_env`] sets itself; a grant's `env_pass` never
-/// replaces them.
-pub(super) const SCRIPT_FIXED_ENV: [&str; 5] = [
-    env_vars::PATH,
-    env_vars::HOME,
-    env_vars::TMPDIR,
-    env_vars::LANG,
-    env_vars::TZ,
-];
 
 /// The step's scratch directory under the workspace state, removed after
 /// the attempt.

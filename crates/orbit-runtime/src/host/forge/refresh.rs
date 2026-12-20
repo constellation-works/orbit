@@ -5,7 +5,10 @@
 
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
-use orbit_common::fs::git::{GitAncestry, GitCommandOutput, git_ancestry};
+use orbit_common::fs::git::{
+    GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, GitAncestry, GitCommandOutput, git_ancestry,
+    with_git_fetch_lock,
+};
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_tools::github_auth::GH_ALLOWLIST;
 use orbit_types::plugin::is_full_commit_id;
@@ -18,8 +21,6 @@ use std::time::Duration;
 use super::{
     FORGE_QUOTA_CALLER, PullRequestRefreshOutcome, forge_refusal_reason, view_pull_request,
 };
-
-const GIT_TIMEOUT_MS: u64 = 30_000;
 
 /// Additional environment variables admitted only for network Git operations
 /// (`ls-remote`, `fetch`).
@@ -159,18 +160,17 @@ pub(super) fn update_pull_request_branch_with_gh(
             "refreshing pull request #{number} requires its exact head commit"
         )));
     }
-    if head_branch.trim().is_empty() || base_branch.trim().is_empty() {
-        return Err(OrbitError::InvalidInput(format!(
-            "refreshing pull request #{number} requires non-empty head and base branch names"
-        )));
-    }
-    // Check remote head lease before fetching/merging so a concurrent move is
-    // refused cleanly without modifying anything.
     let head_ref = format!("refs/heads/{head_branch}");
+    let base_ref = format!("refs/heads/{base_branch}");
+    for reference in [&head_ref, &base_ref] {
+        orbit_types::workspace::validate_publication_branch(reference)
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+    }
+    // Verify the exact remote head before acquiring the fetch lock.
     let ls_remote = run_git(
         env,
         repo_root,
-        &["ls-remote", "--heads", "origin", &head_ref],
+        &["ls-remote", "--heads", "--", "origin", &head_ref],
     )?;
     if !ls_remote.success {
         return Err(OrbitError::Execution(format!(
@@ -178,7 +178,7 @@ pub(super) fn update_pull_request_branch_with_gh(
             ls_remote.stderr.trim()
         )));
     }
-    let remote_head = ls_remote.stdout.split_whitespace().next();
+    let remote_head = exact_remote_head(&ls_remote.stdout, &head_ref);
     if remote_head != Some(expected_head_sha) {
         return Ok(PullRequestRefreshOutcome::Refused {
             reason: format!(
@@ -187,55 +187,71 @@ pub(super) fn update_pull_request_branch_with_gh(
             ),
         });
     }
-    let base_refspec = format!("refs/heads/{base_branch}:refs/remotes/origin/{base_branch}");
-    let fetch_base = run_git(
-        env,
-        repo_root,
-        &["fetch", "--no-tags", "--quiet", "origin", &base_refspec],
-    )?;
-    if !fetch_base.success {
-        return Err(OrbitError::Execution(format!(
-            "git fetch of base branch `{base_branch}` failed: {}",
-            fetch_base.stderr.trim()
-        )));
-    }
-    let base_rev = run_git(
-        env,
-        repo_root,
-        &[
-            "rev-parse",
-            "--verify",
-            &format!("origin/{base_branch}^{{commit}}"),
-        ],
-    )?;
-    if !base_rev.success {
-        return Err(OrbitError::Execution(format!(
-            "base branch `origin/{base_branch}` could not be resolved: {}",
-            base_rev.stderr.trim()
-        )));
-    }
-    let base_sha = base_rev.stdout.trim().to_string();
+    let git_env = refresh_git_env(env, false);
+    let base_sha = with_git_fetch_lock(&git_env, repo_root, || {
+        let tracking_ref = format!("refs/remotes/origin/{base_branch}");
+        let base_refspec = format!("+{base_ref}:{tracking_ref}");
+        let fetch_base = run_git(
+            env,
+            repo_root,
+            &[
+                "fetch",
+                "--no-tags",
+                "--quiet",
+                "--",
+                "origin",
+                &base_refspec,
+            ],
+        )?;
+        if !fetch_base.success {
+            return Err(OrbitError::Execution(format!(
+                "git fetch of base branch `{base_branch}` failed: {}",
+                fetch_base.stderr.trim()
+            )));
+        }
+        let base_rev = run_git(
+            env,
+            repo_root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{tracking_ref}^{{commit}}"),
+            ],
+        )?;
+        if !base_rev.success {
+            return Err(OrbitError::Execution(format!(
+                "base branch `origin/{base_branch}` could not be resolved: {}",
+                base_rev.stderr.trim()
+            )));
+        }
+        Ok::<_, OrbitError>(base_rev.stdout.trim().to_owned())
+    })?;
     let head_present = run_git(
         env,
         repo_root,
         &[
             "rev-parse",
             "--verify",
+            "--end-of-options",
             &format!("{expected_head_sha}^{{commit}}"),
         ],
     )?;
     if !head_present.success {
-        let fetch_head = run_git(
-            env,
-            repo_root,
-            &["fetch", "--no-tags", "--quiet", "origin", &head_ref],
-        )?;
-        if !fetch_head.success {
-            return Err(OrbitError::Execution(format!(
-                "git fetch of pull request #{number} head `{head_branch}` failed: {}",
-                fetch_head.stderr.trim()
-            )));
-        }
+        with_git_fetch_lock(&git_env, repo_root, || {
+            let fetch_head = run_git(
+                env,
+                repo_root,
+                &["fetch", "--no-tags", "--quiet", "--", "origin", &head_ref],
+            )?;
+            if !fetch_head.success {
+                return Err(OrbitError::Execution(format!(
+                    "git fetch of pull request #{number} head `{head_branch}` failed: {}",
+                    fetch_head.stderr.trim()
+                )));
+            }
+            Ok(())
+        })?;
     }
     match inspect_base_merge(env, repo_root, expected_head_sha, &base_sha)? {
         BaseMergeInspection::AlreadyUpToDate => {
@@ -279,32 +295,60 @@ pub(super) fn update_pull_request_branch_with_gh(
 
     // GitHub's update-branch endpoint returns HTTP 202 and creates the merge
     // commit asynchronously; observe the new head SHA before returning.
-    for delay_secs in REFRESH_HEAD_POLL_BACKOFF_SECS {
-        if let Ok(entry) = view_pull_request(env, repo_root, number)
-            && let Some(new_head) = entry
-                .get("headRefOid")
-                .and_then(Value::as_str)
-                .filter(|sha| is_full_commit_id(sha) && *sha != expected_head_sha)
-        {
-            return Ok(PullRequestRefreshOutcome::Updated {
-                head_sha: new_head.to_string(),
-            });
+    for delay in std::iter::once(0).chain(REFRESH_HEAD_POLL_BACKOFF_SECS) {
+        if delay != 0 {
+            std::thread::sleep(Duration::from_secs(delay));
         }
-        std::thread::sleep(Duration::from_secs(delay_secs));
-    }
-    if let Ok(entry) = view_pull_request(env, repo_root, number)
-        && let Some(new_head) = entry
-            .get("headRefOid")
-            .and_then(Value::as_str)
-            .filter(|sha| is_full_commit_id(sha) && *sha != expected_head_sha)
-    {
-        return Ok(PullRequestRefreshOutcome::Updated {
-            head_sha: new_head.to_string(),
-        });
+        let entry = view_pull_request(env, repo_root, number)?;
+        if let Some(outcome) = refreshed_head(&entry, number, expected_head_sha)? {
+            return Ok(outcome);
+        }
     }
     Err(OrbitError::Execution(format!(
         "gh api update-branch for pull request #{number} was accepted, but the new head commit was not observed yet"
     )))
+}
+
+fn exact_remote_head<'a>(stdout: &'a str, reference: &str) -> Option<&'a str> {
+    let mut lines = stdout.lines();
+    let (sha, name) = lines.next()?.split_once('\t')?;
+    (name == reference && is_full_commit_id(sha) && lines.next().is_none()).then_some(sha)
+}
+
+fn refreshed_head(
+    entry: &Value,
+    number: u64,
+    expected_head: &str,
+) -> Result<Option<PullRequestRefreshOutcome>, OrbitError> {
+    match entry.get("state").and_then(Value::as_str) {
+        Some("OPEN") => {}
+        Some(state @ ("CLOSED" | "MERGED")) => {
+            return Ok(Some(PullRequestRefreshOutcome::Refused {
+                reason: format!(
+                    "pull request #{number} became {state} while waiting for its refreshed head"
+                ),
+            }));
+        }
+        _ => {
+            return Err(OrbitError::Execution(format!(
+                "gh pr view for pull request #{number} did not report a recognized state"
+            )));
+        }
+    }
+    let head = entry
+        .get("headRefOid")
+        .and_then(Value::as_str)
+        .filter(|head| is_full_commit_id(head))
+        .ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "gh pr view for pull request #{number} did not report a valid head commit"
+            ))
+        })?;
+    Ok(
+        (head != expected_head).then(|| PullRequestRefreshOutcome::Updated {
+            head_sha: head.to_owned(),
+        }),
+    )
 }
 
 fn refresh_git_env(env: &orbit_common::Env, network: bool) -> orbit_common::Env {
@@ -344,6 +388,10 @@ fn run_git(
         &child_env,
         repo_root,
         args,
-        Duration::from_millis(GIT_TIMEOUT_MS),
+        if network {
+            GIT_REMOTE_TIMEOUT
+        } else {
+            GIT_LOCAL_TIMEOUT
+        },
     )
 }

@@ -91,6 +91,11 @@ pub trait HostResourceProbe: Send + Sync {
         None
     }
 
+    /// Prepare any observation window that requires waiting. The monitor
+    /// calls this before taking its evaluator or cross-process history lock.
+    /// The history hint is read on demand and may be superseded at sampling.
+    fn prepare(&self, _history_hint: &dyn Fn() -> HostCpuTickHistory) {}
+
     /// Sample with the host's persisted CPU window. Injected probes that do not
     /// measure tick deltas retain their ordinary sampling behavior.
     fn sample_with_cpu_history(

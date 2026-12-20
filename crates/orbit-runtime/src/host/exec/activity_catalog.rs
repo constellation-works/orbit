@@ -126,14 +126,19 @@ impl Host {
         // `orbit run show` prints which layer answered
         // for each reference, which is what makes the shadowing legible.
         for plugin in self.plugin_load().active() {
-            let files: Vec<PathBuf> = plugin.definitions.activities.clone();
-            if files.is_empty() {
-                continue;
+            let (skipped, failures) = catalog
+                .load_plugin_files(&plugin.definitions.activities, |name| {
+                    !is_default_activity_name(name)
+                });
+            warn_skipped_retired_activity_assets(&plugin.root, skipped);
+            for failure in failures {
+                tracing::warn!(
+                    target: "orbit.core.assets",
+                    plugin = %plugin.namespace(),
+                    error = %failure,
+                    "activity withdrawn from the plugin catalog"
+                );
             }
-            warn_skipped_retired_activity_assets(
-                &plugin.root,
-                catalog.load_files_prefer_existing(&files)?,
-            );
         }
         // An activity whose allowlist names a tool this workspace does not
         // register (say, one from a plugin that is not installed) is withdrawn

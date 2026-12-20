@@ -371,3 +371,40 @@ fn symlinked_metadata_pointer_targets_fail_closed() {
         );
     }
 }
+
+#[test]
+fn git_scan_tracks_link_count_growth_between_object_names() {
+    use crate::git_sandbox::{GitScanHookGuard, GitScanStage, append_git_denies};
+    use std::cell::Cell;
+    use std::fs;
+
+    let root = short_socket_dir();
+    let root = root.path().canonicalize().unwrap();
+    let checkout = root.join("checkout");
+    let objects = checkout.join(".git/objects");
+    fs::create_dir_all(&objects).unwrap();
+    let first = objects.join("first");
+    let second = objects.join("second");
+    fs::write(&first, "object").unwrap();
+    fs::hard_link(&first, &second).unwrap();
+    let outside = root.join("outside");
+    let seen = Cell::new(false);
+    let _hook = GitScanHookGuard::install(move |stage, path| {
+        if stage == GitScanStage::InspectEntry
+            && (path == first || path == second)
+            && seen.replace(true)
+        {
+            fs::hard_link(path, &outside)?;
+        }
+        Ok(())
+    });
+    let mut profile = orbit_types::policy::ResolvedFsProfile {
+        name: "fixture".into(),
+        read: Vec::new(),
+        modify: Vec::new(),
+    };
+    assert!(matches!(
+        append_git_denies(&checkout, &mut profile),
+        Err(orbit_common::OrbitError::PolicyDenied(_))
+    ));
+}

@@ -564,3 +564,47 @@ fn an_already_elapsed_deadline_releases_the_broker_fixture_without_a_connection(
     );
     broker.release_and_finish();
 }
+
+#[test]
+fn resident_drain_read_refusals_are_attributed_to_the_broker() {
+    use crate::host::plugin::broker::protocol::write_frame;
+
+    let root = super::broker::short_tempdir();
+    let socket = root.path().join("broker.sock");
+    for (tool, input) in [
+        ("orbit.workflow.auto", json!({"action": "status"})),
+        ("orbit.drain.claims", json!({})),
+    ] {
+        let listener = UnixListener::bind(&socket).unwrap();
+        let broker = BrokerFixture::spawn(
+            &socket,
+            listener,
+            "read-request",
+            |listener, phase_tx, done_tx| {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(FIXTURE_TIMEOUT)).unwrap();
+                read_frame(&mut stream, MAX_REQUEST_BYTES).unwrap();
+                phase_tx.send(()).unwrap();
+                let response = json!({
+                    "schema_version": 1,
+                    "ok": false,
+                    "error": {"code": "denied", "message": "fixture refusal", "retryable": false},
+                });
+                write_frame(&mut stream, response.to_string().as_bytes()).unwrap();
+                done_tx.send(()).unwrap();
+            },
+        );
+        let result = forward_call_with_status(&socket, tool, input, root.path(), None, "cli");
+        broker.finish();
+        let Err(ForwardCallError::BrokerAudit(error)) = result else {
+            panic!("expected a broker-audited resident observation refusal");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("brokered tool '{tool}'")),
+            "{error}"
+        );
+        std::fs::remove_file(&socket).unwrap();
+    }
+}

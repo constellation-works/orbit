@@ -92,7 +92,7 @@ fn closed_without_reply(stream: &mut UnixStream) -> bool {
 
 /// Keep making progress until the server closes, with a bounded writer lifetime
 /// even if the assertion fails. All bytes belong to a valid request frame.
-fn assert_trickle_expires(prefix_sent: bool, interval: Duration) {
+fn assert_trickle_expires(interval: Duration) {
     let running = with_request_timeout(REQUEST_TIMEOUT, || start(own_anchor()));
     // The worker can start its deadline as soon as the connection is accepted.
     let started = Instant::now();
@@ -103,10 +103,6 @@ fn assert_trickle_expires(prefix_sent: bool, interval: Duration) {
     let body = tool_request();
     let mut wire = Vec::new();
     write_frame(&mut wire, &body).expect("encode request");
-    if prefix_sent {
-        stream.write_all(&wire[..4]).expect("send prefix");
-        wire.drain(..4);
-    }
     let mut writer = stream.try_clone().expect("clone peer");
     let closed = std::thread::scope(|scope| {
         let (stop, stopped) = std::sync::mpsc::sync_channel::<()>(1);
@@ -140,5 +136,5 @@ fn assert_trickle_expires(prefix_sent: bool, interval: Duration) {
 
 #[test]
 fn a_trickling_header_cannot_extend_the_request_deadline() {
-    assert_trickle_expires(false, REQUEST_TIMEOUT * 2 / 5);
+    assert_trickle_expires(REQUEST_TIMEOUT * 2 / 5);
 }

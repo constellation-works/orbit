@@ -57,7 +57,7 @@ fn the_store_is_private_to_the_host_user() {
 
     let root =
         tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
-    std::fs::create_dir_all(root.path().join("state")).expect("state dir");
+    orbit_common::fs::io::create_private_dir_all(&root.path().join("state")).expect("state dir");
     let store = PluginSecretStore::new(root.path());
     store.put("demo", "token", &value("x")).expect("put");
 
@@ -79,7 +79,7 @@ fn a_symlinked_store_directory_is_refused() {
         tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let elsewhere = root.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).expect("elsewhere");
-    std::fs::create_dir_all(root.path().join("state")).expect("state dir");
+    orbit_common::fs::io::create_private_dir_all(&root.path().join("state")).expect("state dir");
     std::os::unix::fs::symlink(&elsewhere, plugin_secret_store_dir(root.path()))
         .expect("link the store elsewhere");
 

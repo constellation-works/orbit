@@ -430,6 +430,9 @@ is the write boundary: `orbit_tools` makes `orbit.db` writable but never `plugin
 `fs` grant may write beneath the global root only inside the plugin's `{{plugin_state}}`
 (§4.3) [ORB-12778].
 
+- Grant and build witnesses use private files. The loader requires an owner-only regular file
+  and host-owned, non-symlink directories beneath the global root. Reauthorization replaces
+  a regular witness with owner-only permissions.
 - An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
   from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
   a legacy installation. A new disabled install records a disabled, empty-grant witness.
@@ -1206,6 +1209,9 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 - **Delivery jobs.** A plugin job can deliver a task through `orbit run ship` and the drain,
   behind the same gate as the shipped pipelines. See "Routing a task to a plugin delivery
   job" below.
+- A plugin may declare each activity, job, routine or auto-task name only once within its
+  definition type. If an active plugin activity file becomes unreadable, the host withdraws
+  that activity and continues resolving the rest of the catalog.
 - Activity and job names are unique across active plugins. Loading is deterministic: the first
   valid plugin keeps the name, a later one is refused with a diagnostic naming both.
 - An activity whose tool allowlist names a tool the workspace does not register (say, one
@@ -1436,8 +1442,8 @@ Typed definition hashes retain their existing struct field order.
 
 ### 4.8 Compatibility
 
-- `requires.host_api` must equal the host's `PLUGIN_HOST_API` or be one major behind it; one
-  behind still registers, and `doctor` prints a deprecation. Anything else refuses
+- `requires.host_api` must equal the host's `PLUGIN_HOST_API` or be one supported major behind it.
+  The supported majors begin at 1. A plugin one supported major behind still registers, and `doctor` prints a deprecation. Anything else refuses
   (`unmet_requirement` in `orbit-runtime/src/host/plugin/requirements.rs`).
 - `requires.orbit` is checked on `enable` and again at runtime build; a mismatch after an
   upgrade flips the plugin Inactive with a diagnostic rather than failing the runtime.

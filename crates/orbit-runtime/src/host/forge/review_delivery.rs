@@ -161,6 +161,7 @@ fn read_delivery(
         repo,
         deadline,
         github_cli::review_delivery_request(number, "{owner}", "{repo}"),
+        github_quota::GithubCaller::Agent,
     )?;
     let pull = &answer["data"]["repository"]["pullRequest"];
     let head_push = if pull["state"] == "OPEN" && head_rollup(pull).is_some() {
@@ -170,7 +171,14 @@ fn read_delivery(
             .and_then(|(repository, branch)| {
                 let request =
                     github_cli::review_delivery_head_activity_request(repository, branch).ok()?;
-                query(env, repo, deadline, request).ok()
+                query(
+                    env,
+                    repo,
+                    deadline,
+                    request,
+                    github_quota::GithubCaller::Agent,
+                )
+                .ok()
             })
             .map(|activity| activity[0].clone())
     } else {
@@ -316,6 +324,7 @@ pub(super) fn read_base_branch_checks(
         repo,
         deadline,
         github_cli::base_check_rollup_request(branch),
+        super::FORGE_QUOTA_CALLER,
     )?;
     let base = &answer["data"]["repository"]["ref"];
     let Some(tip_sha) = base["target"]["oid"]
@@ -349,6 +358,7 @@ pub(super) fn read_base_branch_checks(
         repo,
         deadline,
         github_cli::branch_protection_rules_request(branch),
+        super::FORGE_QUOTA_CALLER,
     )?;
     let Some(configured) = ruleset_required_contexts(&rules) else {
         return Ok(None);
@@ -380,6 +390,7 @@ fn query(
     repo: &Path,
     deadline: Instant,
     mut request: ExecRequest,
+    caller: github_quota::GithubCaller,
 ) -> Result<Value, OrbitError> {
     let timeout = deadline
         .saturating_duration_since(Instant::now())
@@ -391,7 +402,7 @@ fn query(
     }
     request.timeout_ms = Some(timeout);
     request.current_dir = Some(repo.to_string_lossy().into_owned());
-    let result = github_quota::run_gh_request(env, github_quota::GithubCaller::Agent, &request)?;
+    let result = github_quota::run_gh_request(env, caller, &request)?;
     github_cli::check_gh_read_result(&result, "GitHub review delivery read")?;
     github_cli::parse_gh_json(&result.stdout, "GitHub review delivery read")
 }

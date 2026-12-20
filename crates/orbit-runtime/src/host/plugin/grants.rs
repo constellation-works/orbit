@@ -75,7 +75,6 @@
 //! replacement that requires fresh page-action consent (STD-05 §R21).
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_store::Store;
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_tools::plugin::{
@@ -94,13 +93,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::paths::{plugin_install_root, plugin_namespace_dir};
-
-/// Host-owned directory beside the namespace install directories. A namespace
-/// must start with a lowercase letter (`is_valid_segment`), so the leading dot
-/// cannot collide with one. Named in `orbit-tools` because the plugin sandbox
-/// decides who may read it: the directory is denied to every confined backend,
-/// which is granted its own witness file and no other.
-const GRANT_WITNESS_DIR: &str = orbit_tools::plugin::PLUGIN_GRANT_WITNESS_DIR;
+use super::witness_file::{
+    GRANT_WITNESS_DIR, check_witness_directories, read_witness_text, remove_witness,
+    write_witness_text,
+};
 
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
 /// namespace, which must start with a lowercase letter.
@@ -282,6 +278,7 @@ impl PluginProgramGrantStore for HostProgramGrants {
     ) -> Result<BTreeMap<String, PathBuf>, OrbitError> {
         let name = &spec.provenance.name;
         let path = plugin_grant_witness_path(&spec.global_root, name);
+        check_witness_directories(&spec.global_root)?;
         let _lock = orbit_common::fs::io::acquire_exclusive_file_lock(
             &path.with_extension("lock"),
             "plugin namespace",
@@ -313,7 +310,7 @@ impl PluginProgramGrantStore for HostProgramGrants {
         if paths != witness.program_grants.programs {
             self.audit_changes(spec, &witness.program_grants.programs, &paths)?;
             witness.program_grants.programs.clone_from(&paths);
-            write_witness(&path, &witness)?;
+            write_witness(&spec.global_root, &path, &witness)?;
         }
         spec.publish_program_paths(&paths)?;
         Ok(paths)
@@ -444,20 +441,18 @@ pub fn record_authorization(
         program_grants: programs.clone(),
         page_action_consent: page_action_consent.clone(),
     };
-    write_witness(&path, &witness)
+    write_witness(global_root, &path, &witness)
 }
 
-fn write_witness(path: &Path, witness: &GrantAuthorization) -> Result<(), OrbitError> {
+fn write_witness(
+    global_root: &Path,
+    path: &Path,
+    witness: &GrantAuthorization,
+) -> Result<(), OrbitError> {
     let body = serde_json::to_string_pretty(witness).map_err(|error| {
         OrbitError::Execution(format!("serialize grant authorization: {error}"))
     })?;
-    // Rename-into-place, so a crash mid-write leaves either the previous
-    // witness or the new one, never a truncated file that refuses the plugin
-    // until an operator notices and re-runs `orbit plugin enable`. Creates
-    // `dir` as needed, same as the old explicit `create_dir_all`.
-    atomic_write_text(path, &format!("{body}\n"))
-        .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
-    Ok(())
+    write_witness_text(global_root, path, &format!("{body}\n"))
 }
 
 /// The program paths the last enabling command recorded for `name`, empty
@@ -497,21 +492,12 @@ pub fn witnessed_page_actions(
         .unwrap_or_default()
 }
 
-/// Read a host-owned witness without following a final symlink, so a planted
-/// link is refused as unreadable instead of read.
-pub(super) fn read_witness_text(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut raw = String::new();
-    open_read_only_no_follow(path)?.read_to_string(&mut raw)?;
-    Ok(raw)
-}
-
 /// The readable witness written for `name`, at this schema.
 fn read_witness(global_root: &Path, name: &str) -> Option<GrantAuthorization> {
     if !is_valid_namespace(name) {
         return None;
     }
-    read_witness_text(&plugin_grant_witness_path(global_root, name))
+    read_witness_text(global_root, &plugin_grant_witness_path(global_root, name))
         .ok()
         .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
         .filter(|witness| {
@@ -569,9 +555,7 @@ pub fn forget_authorized_grants(global_root: &Path, name: &str) {
         return;
     }
     let path = plugin_grant_witness_path(global_root, name);
-    if path.exists()
-        && let Err(error) = std::fs::remove_file(&path)
-    {
+    if let Err(error) = remove_witness(global_root, &path) {
         tracing::warn!(
             target: "orbit.core.plugin",
             plugin = %name,
@@ -594,14 +578,11 @@ pub fn verify_recorded_grants(
     installed: &InstalledPlugin,
 ) -> Result<(), String> {
     if !is_valid_namespace(&installed.name) {
-        return Err(unauthorized_message(
-            installed,
-            "its plugin namespace is invalid, so this Orbit will not read an authorization record for it",
-        ));
+        return Err(invalid_namespace_install_message(installed));
     }
     let path = plugin_grant_witness_path(global_root, &installed.name);
     let expected = plugin_grants_digest(&installed.name, installed.enabled, &installed.grants);
-    let raw = match read_witness_text(&path) {
+    let raw = match read_witness_text(global_root, &path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(unauthorized_message(
@@ -754,7 +735,7 @@ fn relocated_message(installed: &InstalledPlugin, expected: &Path) -> String {
          or run `orbit plugin remove {} --yes --record-only` to drop this host's record of it \
          without touching the recorded path.",
         installed.name,
-        installed.install_path,
+        escape_terminal_control(&installed.install_path),
         expected.display(),
         installed.name,
     )
@@ -770,10 +751,11 @@ fn unauthorized_message(installed: &InstalledPlugin, reason: &str) -> String {
         installed
             .grants
             .iter()
-            .map(|grant| format!("`{grant}`"))
+            .map(|grant| format!("`{}`", escape_terminal_control(grant)))
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let reason = escape_terminal_control(reason);
     format!(
         "plugin '{}' is refused: {reason}. The stored record claims {claimed}; grants are only \
          authority when `orbit plugin enable` recorded them, so this Orbit will not register the \

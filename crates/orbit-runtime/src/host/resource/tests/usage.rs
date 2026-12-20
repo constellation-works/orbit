@@ -155,3 +155,13 @@ fn malformed_proc_files_read_as_unknown() {
         );
     }
 }
+
+#[test]
+fn proc_usage_refuses_counter_overflow_and_ignores_blank_meminfo_lines() {
+    let root = tempfile::tempdir().unwrap();
+    let meminfo = format!("\n{MEMINFO}\n");
+    write_proc(root.path(), &stat(1000, 5000, 100), &meminfo);
+    assert!(read_host_usage(root.path()).is_some());
+    write_proc(root.path(), &stat(u64::MAX, 5000, 100), &meminfo);
+    assert!(read_host_usage(root.path()).is_none());
+}

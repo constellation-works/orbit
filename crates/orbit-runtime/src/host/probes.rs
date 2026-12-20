@@ -268,7 +268,7 @@ impl Host {
         self.resource_profiles.profiles(
             &store,
             &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.base().crew_models(),
+            self.crew_models(),
             ProfileBounds::from(&self.auto_concurrency_settings()),
             Utc::now(),
         )
@@ -407,10 +407,20 @@ impl Host {
         Ok(Arc::new(build_uncached(
             &store,
             &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.base().crew_models(),
+            self.crew_models(),
             bounds,
             Utc::now(),
         )?))
+    }
+
+    /// Each configured crew's model by crew name: what a task's assigned
+    /// crew looks its crew profile up by.
+    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
+        self.admission_crew_settings()
+            .crews
+            .iter()
+            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
+            .collect()
     }
 }
 
@@ -657,16 +667,6 @@ impl Base {
     /// The starvation guard's `(max wait minutes, stuck passes)`.
     pub fn auto_concurrency_head_guard(&self) -> (u32, u32) {
         self.settings().auto_concurrency_head_guard()
-    }
-
-    /// Each configured crew's model by crew name: what a task's assigned
-    /// crew looks its crew profile up by.
-    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
-        self.settings()
-            .crews()
-            .iter()
-            .map(|(name, crew)| (name.clone(), crew.assignment.model.clone()))
-            .collect()
     }
 
     fn host_resource_paths(&self) -> Vec<PathBuf> {
