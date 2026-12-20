@@ -306,8 +306,8 @@ In auto-fix, a failed forge read can hold the run under a different code, or fai
 | Situation | Outcome |
 |---|---|
 | A transient required-check read in completion's primary observation, after a merge mutation in this run, or with recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_check_evidence_inconclusive`. The next auto-fix pass rereads PR status and reconciles the mutation. |
-| A read-only PR status, required-check or merge-capability transport failure after a completion rebase, without a merge request | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
-| A transport failure at any other observation boundary after a merge request in this run or a recorded auto-merge request | Still fails. |
+| A read-only PR status, required-check or merge-capability transport failure after a completion rebase, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
+| A transport failure at any other observation boundary after a merge request in this run or a recorded merge, auto-merge or unclassified completion-mutation provenance | Still fails. |
 | The auto-fix base-tip comparison and repair-admission recheck of required checks, when the read persists through the provider's bounded retries | Holds as `delivery_check_evidence_inconclusive`, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
 | A permanent required-check evidence read failure in auto-fix, including a credential or permission refusal | Holds as `delivery_check_evidence_inconclusive`, before or after mutation. It admits neither a repair agent nor a merge. |
 | A permanent forge-read refusal at any other boundary | Still fails. |
