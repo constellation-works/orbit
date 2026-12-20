@@ -2,7 +2,7 @@
 title: Operator Acts — Decisions
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-12
+updated_date: 2026-12-20
 last_validated: 2026-12-10
 status: Accepted
 feature: operator-act
@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: "Standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
 tags: [operator-act, human-decision-channel]
-related_features: [human-decision-channel, resident-consensus, script-steps]
+related_features: [human-decision-channel, script-steps]
 related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
 ---
 
@@ -77,6 +77,7 @@ dashboard, the command line, mail and a council's brief.
 ## Act approval has its own table
 
 **Recorded:** 2026-12-10 · [ORB-34865]
+**Note (2026-12-20):** The `[consensus.decisions]` routing table referenced in the context below was subsequently retired at Orbit 1.0.0 ([ORB-38938], [ORB-38939]); `[acts]` remains the sole act approval table.
 **Principles:** CP-9 over CP-3: the operator set approval per kind of act, at the cost of a second table beside the routing lists.
 
 ### Context
@@ -224,5 +225,7 @@ council may be turned on.
 - [ORB-22824] — recorded that a plugin's effect is never written under the human's label, which the fourth entry extends to a council.
 - [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra.
 - [ORB-35808] — confirmed the council's twelve points stand as built.
+- [ORB-38938] — removed resident consensus in favour of the act route.
+- [ORB-38939] — retired the `[consensus]` configuration table.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

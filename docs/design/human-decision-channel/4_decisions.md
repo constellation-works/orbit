@@ -2,7 +2,7 @@
 title: Human decision channel — Decisions
 owner: claude
 created_date: 2026-11-07
-updated_date: 2026-12-09
+updated_date: 2026-12-20
 last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
@@ -192,6 +192,7 @@ on 2026-12-07 ([ORB-33806]). All five are standing rules
 ## Every request routes through one table, by the kind of its answers
 
 **Recorded:** 2026-12-07 · [ORB-33806]
+**Note (2026-12-20):** Resident consensus and the `[consensus.decisions]` table referenced below were removed at Orbit 1.0.0 ([ORB-38938], [ORB-38939]); this entry stays as historical reasoning.
 
 ### Context
 
@@ -359,5 +360,7 @@ the rule above. This applies to every later pass that writes an operator-owned f
 - [ORB-30021] — proposed the decision history view and this rule.
 - [ORB-29992] — proposed sending standing notices through the channel as fleet notices.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback and proposed these rules.
+- [ORB-38938] — removed resident consensus in favour of the act route.
+- [ORB-38939] — retired the `[consensus]` configuration table.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
