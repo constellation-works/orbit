@@ -362,7 +362,7 @@ with the reset, run, crew and provider text.
 - Recording is advisory. A failure to record logs a warning, and the run is still typed
   and held.
 
-After every Codex, Claude, Muse, Grok or Antigravity run, successful or not, the host also
+After every Codex, Claude, Muse or Antigravity run, successful or not, the host also
 records the provider's own reading of each window, with source `event`. A reading holds
 the percent used (it can exceed 100), the window length when known, and the reset. How
 each provider is read is under [How each provider's usage is read](28-crew-recovery-details.md#how-each-providers-usage-is-read).
