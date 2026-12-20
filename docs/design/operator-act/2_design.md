@@ -506,7 +506,7 @@ approval mechanism:
   behind member letters.
 - **Availability:** whenever the host can start a run (it does not depend on live resident
   seats).
-- **Trigger:** when enabled, a clock tick can first observe an eligible open request and record it as pending. The one-minute debounce (with a five-minute maximum wait) must then be satisfied before a later evaluation may admit its council. Admission constraints can delay that evaluation, so the first observing tick does not promise a start time.
+- **Trigger:** when enabled, a clock tick can first observe an eligible open request and record it as pending. For a fresh pending key, the one-minute debounce (with a five-minute maximum wait) must then be satisfied before a later evaluation may admit its council. A replacement request on the same task is keyed by that task while its fingerprint changes to the new request, so it inherits the pending key's `first_seen` with a fresh `changed_at`: once that wait reaches five minutes, the maximum-wait alternative makes it due in the same pass that first observes it, with zero elapsed debounce, and admission — which rechecks that replacement request — can admit it there. Admission constraints can still delay that evaluation, so neither the first observing tick nor eligibility promises a start time.
 - **Ballot rules:** owned directly by the act council in `CouncilPanel`
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
