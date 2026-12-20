@@ -1,6 +1,7 @@
 //! Composition root joining resolved configuration, the runtime kernel, and adapters.
 
 mod core;
+mod execution;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;
 mod opening;

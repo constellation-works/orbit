@@ -1,7 +1,8 @@
 //! The child process's own work: execute the run it was handed.
 
 use super::*;
-use crate::app::run::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
+use crate::app::run::execution::ExecutionTarget;
+use crate::app::run::{JobAutomationPort, JobPullSettlementPort, exec};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
@@ -171,10 +172,7 @@ pub(super) fn execute_started_pipeline_run(
     started_at: chrono::DateTime<Utc>,
     announce_start: bool,
 ) -> Result<(), OrbitError> {
-    let mut input = run
-        .input
-        .clone()
-        .unwrap_or_else(|| Value::Object(Default::default()));
+    let mut target = ExecutionTarget::new(run);
     // Resource telemetry. Linux samples the worker scope and skips a worker
     // with none; macOS samples the process tree and skips a sample it
     // cannot read. Either way the sampler never touches the run's
@@ -192,28 +190,9 @@ pub(super) fn execute_started_pipeline_run(
             run,
             super::usage::tree::session_tree_reader(std::process::id()),
         )?;
-        if orbit_types::workflow::is_claimed_delivery_leaf_job(&run.job_id) {
-            if let Some(selection) = crate::app::run::read_run_state(rt.stored(), &run.run_id)?
-                .and_then(|state| state.crew_selection)
-            {
-                input["crew"] = selection["crew"].clone();
-                input["crew_selection"] = selection;
-            } else {
-                crate::app::port::JobExperiment(rt)
-                    .install_job_claimed_experiment_crew(&mut input)?;
-                if let Some(selection) = input.get("crew_selection") {
-                    rt.stored().stores().jobs().update_run_state(
-                        &run.run_id,
-                        &mut |_, state| {
-                            state.crew_selection = Some(selection.clone());
-                            Ok(())
-                        },
-                    )?;
-                }
-            }
-        }
-        let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(run, &input);
-        crew_pool::record_run_crew_for_job(rt, &run.run_id, &input, yaml_path, bundle)?;
+        target.resolve_claimed_crew(rt)?;
+        let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(run, target.input());
+        crew_pool::record_run_crew_for_job(rt, &run.run_id, target.input(), yaml_path, bundle)?;
 
         if announce_start {
             crate::runtime::record_event(
@@ -226,29 +205,7 @@ pub(super) fn execute_started_pipeline_run(
             )?;
         }
 
-        // [ORB-10470] The run's own persisted checkpoints are the resume
-        // cursor. A run seeded by `submit_resume_run` starts at the
-        // source's first non-successful step; a run whose previous worker
-        // died after checkpointing continues from where that worker
-        // stopped. Reusing a checkpoint is therefore idempotent — the
-        // successful steps are skipped, never re-dispatched.
-        // [ORB-20158] An auto-task run's checkpoint carries its frozen
-        // bindings and branch results even before any step succeeded.
-        let resume = crate::app::run::read_run_state(rt.stored(), &run.run_id)?.filter(|state| {
-            state.auto_task.is_some()
-                || state
-                    .step_states
-                    .values()
-                    .any(|step_state| *step_state == JobRunState::Success)
-        });
-        crate::app::run::run_job_v2_from_yaml_with_run_id_and_resume(
-            rt,
-            yaml_path,
-            input.clone(),
-            Some(run.run_id.clone()),
-            run.retry_source_run_id.clone(),
-            resume.as_ref(),
-        )
+        exec::execute_started_job(rt, &target, yaml_path)
     })();
     drop(sampler);
     // A parked run stays live with its park recorded; nothing finishes.
@@ -268,7 +225,7 @@ pub(super) fn execute_started_pipeline_run(
     crate::app::run::finalize_v2_pipeline_run(
         rt,
         run,
-        &input,
+        target.input(),
         started_at,
         finished_at,
         outcome.as_ref(),

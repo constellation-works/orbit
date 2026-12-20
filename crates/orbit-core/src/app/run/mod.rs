@@ -25,6 +25,7 @@ mod drain_entry;
 mod drain_leaf_port;
 mod drain_port;
 mod exec;
+mod execution;
 mod experiment_port;
 mod failure;
 mod fields;
@@ -140,12 +141,10 @@ pub use drain_entry::DrainEntryPoint;
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
-pub(crate) use exec::{
-    V2RunFinalizationOptions, finalize_v2_pipeline_run,
-    run_job_v2_from_yaml_with_run_id_and_resume, seed_v2_pipeline_run,
-};
+pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
+pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
 pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
