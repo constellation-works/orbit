@@ -15,7 +15,10 @@ use super::answering::{
 use super::query::{DecisionInputs, local_task_decision_requests};
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::app::task::{HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge};
+use crate::app::task::{
+    HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge,
+    confirm_forge_merge_base,
+};
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
@@ -178,6 +181,11 @@ impl AdmittedHandoffLanding<'_> {
                 }
                 Ok(())
             })?;
+        // Immediately before the merge, the base this answer was judged on
+        // is reread. GitHub conditions the merge only on the head: a change
+        // in the seconds between this read and the request is not detected.
+        confirm_forge_merge_base(forge, repo, number, &pull.blockers)
+            .map_err(handoff_answer_refused)?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,

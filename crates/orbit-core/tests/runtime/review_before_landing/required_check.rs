@@ -77,6 +77,7 @@ impl TaskPrForge for QueuedCheckForge {
             conflicting: false,
             passed_required_checks: vec![UBUNTU.into()],
             requires_status_checks: Some(true),
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         };
         match self.windows {

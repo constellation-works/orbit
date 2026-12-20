@@ -110,7 +110,8 @@ pub fn bound_branch_pull_request(branch: &str) -> ExecRequest {
 pub fn pull_request_blockers(number: u64) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){state body author{login} headRefName headRefOid baseRefName \
-        baseRef{branchProtectionRule{requiredStatusChecks{context}}} isDraft mergeable \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}} \
+        target{oid}} isDraft mergeable \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \

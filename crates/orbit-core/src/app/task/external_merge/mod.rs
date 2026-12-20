@@ -100,6 +100,7 @@ mod interrupted;
 mod land;
 mod landing_stop;
 mod merge_audit;
+mod merge_base;
 mod model;
 mod persistence;
 mod refresh;
@@ -122,6 +123,7 @@ pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
+pub(crate) use merge_base::confirm_forge_merge_base;
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
 pub use refresh::refresh_task_pull_request;

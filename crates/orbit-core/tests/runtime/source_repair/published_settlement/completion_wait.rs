@@ -50,6 +50,7 @@ impl CompletionForge {
             pending_required_checks: if ready { vec![] } else { vec!["CI".into()] },
             passed_required_checks: if ready { vec!["CI".into()] } else { vec![] },
             requires_status_checks: Some(true),
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         }
     }

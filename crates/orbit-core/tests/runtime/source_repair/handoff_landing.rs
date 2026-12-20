@@ -51,6 +51,7 @@ impl Forge {
                     conflicting: false,
                     passed_required_checks: vec!["Check".into()],
                     requires_status_checks: Some(true),
+                    merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
                     ..PullRequestBlockers::default()
                 },
                 base_branch: "main".into(),
@@ -458,6 +459,57 @@ fn competing_requeue(f: &Fixture, request: &DecisionRequest) -> impl FnOnce() + 
 /// A competing answer or task edit that commits after the landing's
 /// unlocked forge reads and preflight return, but before its merge, refuses
 /// the obsolete landing: nothing merges and only the competing write stands.
+fn a_base_that_moves_before_the_decision_merge_refuses_it() {
+    // The 09:10Z ruling: the base this answer was judged on is reread just
+    // before the merge. The hook moves it after the verdict's read.
+    let judged = crate::external_merge_fixture::judged_merge_base;
+    let moves = [
+        (
+            "retarget",
+            orbit_core::runtime::task_pr_forge::ForgeMergeBase {
+                base_branch: "other-base".into(),
+                ..judged()
+            },
+            "now targets base 'other-base'",
+        ),
+        (
+            "advance",
+            orbit_core::runtime::task_pr_forge::ForgeMergeBase {
+                base_sha: "moved-tip".into(),
+                ..judged()
+            },
+            "moved from base-tip to moved-tip",
+        ),
+    ];
+    for (case, moved, names) in moves {
+        let (f, forge, request) = green_landing();
+        let state = forge.0.clone();
+        let hook: Box<dyn FnOnce()> = Box::new(move || {
+            let mut state = state.lock().unwrap();
+            state.pull.as_mut().unwrap().blockers.merge_base = Some(moved);
+        });
+        let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
+            land(&f, &request)
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("delivery_evidence_stale")
+                && error.contains(names)
+                && error.contains("no merge was sent"),
+            "{case}: {error}"
+        );
+        assert_eq!(forge.merges(), 0, "{case}: no merge");
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        assert_ne!(current.status, TaskStatus::Done, "{case}: {current:?}");
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            !history.iter().any(|e| e.event == "external_merge_settled"),
+            "{case}: nothing settled: {history:?}"
+        );
+    }
+}
+
 fn a_competing_decision_before_the_merge_refuses_the_landing() {
     for competitor in ["requeue", "edit"] {
         let (f, forge, request) = green_landing();
@@ -2055,6 +2107,7 @@ crate::scenario_table!(
     accepted_review_does_not_cover_a_later_unreviewed_commit,
     owner_lands_green_handoff_and_refusals_change_nothing,
     a_competing_decision_before_the_merge_refuses_the_landing,
+    a_base_that_moves_before_the_decision_merge_refuses_it,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,

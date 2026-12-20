@@ -1,3 +1,5 @@
+use orbit_types::workflow::RequiredGate;
+
 use super::*;
 
 pub(super) fn has_state(entry: &Value, state: &str) -> bool {
@@ -184,6 +186,7 @@ pub(super) fn pull_request_blockers_from_json(
         requires_status_checks,
         policy_read_failure: None,
         merged_proof_gap: None,
+        merge_base: None,
     })
 }
 
@@ -255,13 +258,14 @@ pub(super) fn populate_requires_status_checks(
     else {
         return;
     };
-    let rest = match read_rest_classic_contexts(env, repo_root, base_branch) {
-        Ok(names) => names,
+    let rest_gates = match super::branch_policy::rest_classic_gates(env, repo_root, base_branch) {
+        Ok(gates) => gates,
         Err(error) => {
             blockers.policy_read_failure = Some(error);
             return;
         }
     };
+    let rest: Vec<String> = rest_gates.iter().map(|gate| gate.context.clone()).collect();
     let rules = task_forge_gh_request(
         env,
         orbit_tools::github_cli::branch_protection_rules_request(base_branch),
@@ -280,6 +284,7 @@ pub(super) fn populate_requires_status_checks(
     let Some(ruleset) = ruleset_required_contexts(&rules) else {
         return;
     };
+    blockers.merge_base = merge_base(pull, base_branch, &rules, rest_gates);
     let mut names = classic_required_contexts(pull);
     for name in ruleset.into_iter().chain(rest) {
         if !names.iter().any(|existing| existing == &name) {
@@ -311,13 +316,41 @@ pub(super) fn populate_requires_status_checks(
     apply_configured_contexts(blockers, pull, &names);
 }
 
-fn read_rest_classic_contexts(
-    env: &orbit_common::Env,
-    repo_root: &Path,
+/// The base `pull` targets, its tip and the sorted union of required gates
+/// from the rulesets, REST classic protection and GraphQL classic rule, or
+/// `None` when the tip or any gate cannot be read.
+fn merge_base(
+    pull: &Value,
     base_branch: &str,
-) -> Result<Vec<String>, String> {
-    super::branch_policy::rest_classic_gates(env, repo_root, base_branch)
-        .map(|gates| gates.into_iter().map(|gate| gate.context).collect())
+    rules: &Value,
+    rest_gates: Vec<RequiredGate>,
+) -> Option<ForgeMergeBase> {
+    let base_sha = pull
+        .pointer("/baseRef/target/oid")
+        .and_then(Value::as_str)
+        .filter(|tip| !tip.is_empty())?;
+    let mut gates = orbit_tools::github_cli::ruleset_required_checks(rules).ok()?;
+    gates.extend(rest_gates);
+    let rule = pull.pointer("/baseRef/branchProtectionRule")?;
+    if !rule.is_null() {
+        for check in rule.get("requiredStatusChecks")?.as_array()? {
+            let app_id = match check.get("app") {
+                None | Some(Value::Null) => None,
+                Some(app) => Some(app.get("databaseId")?.as_u64()?),
+            };
+            gates.push(RequiredGate {
+                context: check.get("context")?.as_str()?.to_string(),
+                app_id,
+            });
+        }
+    }
+    gates.sort_by(|a, b| (a.context.as_str(), a.app_id).cmp(&(b.context.as_str(), b.app_id)));
+    gates.dedup();
+    Some(ForgeMergeBase {
+        base_branch: base_branch.to_string(),
+        base_sha: base_sha.to_string(),
+        required_gates: gates,
+    })
 }
 
 /// Put each configured name into the blocker bucket the full head rollup
