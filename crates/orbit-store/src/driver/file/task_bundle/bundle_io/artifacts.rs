@@ -1,6 +1,43 @@
 //! Artifact manifests and blobs: manifest reads with optional payload
 //! verification, blob copies and manifest-to-file validation.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod initial_artifact_write_fault {
+    use orbit_common::OrbitError;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(path: Option<String>) {
+        ARMED.with(|slot| *slot.borrow_mut() = Some(path));
+    }
+
+    pub(crate) fn clear() {
+        ARMED.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    pub(super) fn take(path: &str) -> Option<OrbitError> {
+        ARMED.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let matches = match guard.as_ref() {
+                Some(Some(expected)) => expected == path,
+                Some(None) => true,
+                None => false,
+            };
+            if matches {
+                *guard = None;
+                Some(OrbitError::Store(format!(
+                    "injected initial artifact write failure for {path}"
+                )))
+            } else {
+                None
+            }
+        })
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
@@ -182,43 +219,6 @@ pub(crate) fn write_inline_artifact_blobs(
         atomic_write_bytes(&dest, bytes).map_err(|err| OrbitError::from_write_io(&dest, err))?;
     }
     Ok(())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) mod initial_artifact_write_fault {
-    use orbit_common::OrbitError;
-    use std::cell::RefCell;
-
-    thread_local! {
-        static ARMED: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
-    }
-
-    pub(crate) fn set(path: Option<String>) {
-        ARMED.with(|slot| *slot.borrow_mut() = Some(path));
-    }
-
-    pub(crate) fn clear() {
-        ARMED.with(|slot| *slot.borrow_mut() = None);
-    }
-
-    pub(super) fn take(path: &str) -> Option<OrbitError> {
-        ARMED.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            let matches = match guard.as_ref() {
-                Some(Some(expected)) => expected == path,
-                Some(None) => true,
-                None => false,
-            };
-            if matches {
-                *guard = None;
-                Some(OrbitError::Store(format!(
-                    "injected initial artifact write failure for {path}"
-                )))
-            } else {
-                None
-            }
-        })
-    }
 }
 
 fn validate_artifact_manifest_files(

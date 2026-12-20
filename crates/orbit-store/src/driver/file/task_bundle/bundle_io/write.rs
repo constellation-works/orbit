@@ -28,6 +28,12 @@ use crate::driver::file::yaml::write_yaml_durable_with;
 
 static STAGING_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+pub(super) enum BundleArtifactSource<'a> {
+    None,
+    Dir(&'a Path),
+    Inline(&'a [(String, Vec<u8>)]),
+}
+
 /// Write a new v2 bundle at `bundle_dir`.
 ///
 /// The complete bundle is assembled in a unique sibling directory and renamed
@@ -96,12 +102,6 @@ pub(crate) fn replace_bundle_at(
         BundleArtifactSource::Dir(source_bundle_dir),
         publish_replacement_bundle,
     )
-}
-
-pub(super) enum BundleArtifactSource<'a> {
-    None,
-    Dir(&'a Path),
-    Inline(&'a [(String, Vec<u8>)]),
 }
 
 /// Creation refuses to write into a bundle directory that already exists;
