@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use crate::Core;
 use crate::app::config::Command::ResidentSet;
-use crate::app::config::{Outcome, exec};
+use crate::app::config::{self, Outcome};
 use crate::app::resident::{self, ResidentActionTicket, ResidentCallAdmission};
 use crate::app::task;
 use crate::app::task::{
@@ -517,7 +517,7 @@ fn execute_admitted(
             ),
         )
         .map(friction::Outcome::into_value),
-        OrbitBuiltinAction::ConfigSet => match exec(core, ResidentSet(input))? {
+        OrbitBuiltinAction::ConfigSet => match config::exec(core, ResidentSet(input))? {
             Outcome::ResidentSet(value) => Ok(value),
             _ => Err(OrbitError::Execution(
                 "config set answered with another command's outcome".into(),
