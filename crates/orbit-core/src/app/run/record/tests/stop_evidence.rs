@@ -13,7 +13,10 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::reconcile::{mark_running, spawn_process};
 use super::run::{insert_pending_run, test_runtime};
-use crate::app::run::record::worker_exit::{StopDisposition, judge_stop_evidence};
+use crate::app::run::record::worker_exit::{
+    SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES, STOP_EVIDENCE_MAX_BYTES, SignalSender,
+    StopDisposition, WorkerExit, judge_stop_evidence,
+};
 use crate::app::run::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, StopEvidenceHeader,
     stop_evidence_path,
@@ -45,6 +48,20 @@ fn header_of(run: &JobRun) -> StopEvidenceHeader {
 fn signal_line(signal: i32, worker_pid: u32, uid: u32, comm: &str) -> String {
     format!(
         " signal={signal} worker_pid={worker_pid} sender_pid=1 sender_uid={uid} sender_comm={comm}"
+    )
+}
+
+fn signal_line_with_cgroup(
+    signal: i32,
+    worker_pid: u32,
+    sender_pid: u32,
+    uid: u32,
+    cgroup: &str,
+    comm: &str,
+) -> String {
+    format!(
+        " signal={signal} worker_pid={worker_pid} sender_pid={sender_pid} sender_uid={uid} \
+         sender_cgroup={cgroup} sender_comm={comm}"
     )
 }
 
@@ -103,13 +120,58 @@ fn stop_evidence_is_a_host_stop_only_when_every_check_passes() {
     };
     let no_scope = || Ok(None);
 
-    let accepted: [(&str, String); 3] = [
-        ("system manager SIGTERM", systemd_sigterm(&run)),
+    let accepted: [(&str, String); 6] = [
+        (
+            "system manager SIGTERM (pre-change line)",
+            systemd_sigterm(&run),
+        ),
+        (
+            "system manager SIGTERM with cgroup",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    1,
+                    0,
+                    "/init.scope",
+                    "systemd",
+                )),
+            ),
+        ),
         (
             "user manager SIGHUP",
             evidence(
                 &header,
                 Some(&signal_line(libc::SIGHUP, pid, own_uid, "systemd")),
+            ),
+        ),
+        (
+            "user manager SIGTERM with empty cgroup",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    100,
+                    own_uid,
+                    "",
+                    "systemd",
+                )),
+            ),
+        ),
+        (
+            "user manager SIGTERM with unit cgroup",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    100,
+                    own_uid,
+                    "/user.slice/user-1000.slice/user@1000.service/init.scope",
+                    "systemd",
+                )),
             ),
         ),
         (
@@ -127,6 +189,89 @@ fn stop_evidence_is_a_host_stop_only_when_every_check_passes() {
             judge_stop_evidence(&text, &run, no_scope)
         );
     }
+
+    // Pre-change line without sender_cgroup= keeps the same describe() text plus
+    // a not-recorded cgroup, and old stored worker-exit JSON deserializes cleanly.
+    let (parsed_sig, parsed_worker, old_sender) =
+        SignalSender::parse_line(&systemd).expect("pre-change line parses");
+    assert_eq!((parsed_sig, parsed_worker), (libc::SIGTERM, pid));
+    assert_eq!(old_sender.cgroup, None);
+    assert_eq!(
+        old_sender.describe(),
+        "pid 1 (uid 0, command 'systemd'), cgroup not recorded"
+    );
+    let old_exit: WorkerExit = serde_json::from_value(serde_json::json!({
+        "worker_pid": pid,
+        "exit_status": format!("signal: {}", libc::SIGTERM),
+        "exit_code": null,
+        "signal": libc::SIGTERM,
+        "signal_name": "SIGTERM",
+        "core_dumped": false,
+        "scope": null,
+        "signal_sender": {"pid": 1, "uid": 0, "command": "systemd"},
+        "observed_at": "2026-12-19T20:06:00Z",
+    }))
+    .expect("old worker exit record deserializes");
+    let old_exit_sender = old_exit.signal_sender.expect("signal sender");
+    assert_eq!(old_exit_sender.cgroup, None);
+    assert_eq!(
+        old_exit_sender.describe(),
+        "pid 1 (uid 0, command 'systemd'), cgroup not recorded"
+    );
+
+    // Crafted new-format line with spaces, control bytes, and fake fields inside
+    // cgroup still parses back to the exact pid, uid and command.
+    let crafted_cgroup = "/user.slice/my unit\x07\x1b[31m signal=99 sender_comm=fake";
+    let crafted_line =
+        signal_line_with_cgroup(libc::SIGTERM, pid, 777, own_uid, crafted_cgroup, "systemd");
+    let (crafted_sig, crafted_worker, crafted_sender) =
+        SignalSender::parse_line(&crafted_line).expect("crafted line parses");
+    assert_eq!((crafted_sig, crafted_worker), (libc::SIGTERM, pid));
+    assert_eq!(crafted_sender.pid, 777);
+    assert_eq!(crafted_sender.uid, own_uid);
+    assert_eq!(crafted_sender.command.as_deref(), Some("systemd"));
+    assert!(
+        crafted_sender
+            .command
+            .as_deref()
+            .is_some_and(|command| !command.contains("user.slice") && !command.contains("fake"))
+    );
+    let parsed_cgroup = crafted_sender.cgroup.expect("sanitized cgroup");
+    assert!(
+        parsed_cgroup
+            .bytes()
+            .all(|byte| (0x21..0x7f).contains(&byte)),
+        "parsed cgroup must be printable without spaces: {parsed_cgroup:?}"
+    );
+
+    // Header plus three maximum-length sender lines fit within STOP_EVIDENCE_MAX_BYTES,
+    // and parsing keeps every fixed field intact.
+    let max_cgroup = format!("/{}", "a".repeat(SENDER_CGROUP_MAX_BYTES - 1));
+    let max_comm = "c".repeat(SENDER_COMM_MAX_BYTES);
+    let max_line = signal_line_with_cgroup(
+        libc::SIGTERM,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        &max_cgroup,
+        &max_comm,
+    );
+    let (max_sig, max_worker, max_sender) =
+        SignalSender::parse_line(&max_line).expect("max-length line parses");
+    assert_eq!((max_sig, max_worker), (libc::SIGTERM, u32::MAX));
+    assert_eq!(max_sender.pid, u32::MAX);
+    assert_eq!(max_sender.uid, u32::MAX);
+    assert_eq!(max_sender.command.as_deref(), Some(max_comm.as_str()));
+    assert_eq!(max_sender.cgroup.as_deref(), Some(max_cgroup.as_str()));
+    let mut three_max = evidence(&header, Some(&max_line));
+    for _ in 0..2 {
+        three_max.push_str(&format!("\n{SIGNAL_SENDER_MARKER}{max_line}\n"));
+    }
+    assert!(
+        (three_max.len() as u64) <= STOP_EVIDENCE_MAX_BYTES,
+        "header + 3 max sender lines ({} bytes) must fit in {STOP_EVIDENCE_MAX_BYTES}",
+        three_max.len()
+    );
 
     let rejected: Vec<(&str, String, &str)> = vec![
         ("empty", String::new(), "malformed"),
@@ -191,9 +336,69 @@ fn stop_evidence_is_a_host_stop_only_when_every_check_passes() {
             "not the host manager",
         ),
         (
+            "bash in systemd unit cgroup",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    1234,
+                    own_uid,
+                    "/user.slice/user-1000.slice/user@1000.service/app.slice/orbit.service",
+                    "bash",
+                )),
+            ),
+            "not the host manager",
+        ),
+        (
+            "bash in init.scope",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    1234,
+                    0,
+                    "/init.scope",
+                    "bash",
+                )),
+            ),
+            "not the host manager",
+        ),
+        (
+            "orbit in another worker scope",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    1234,
+                    own_uid,
+                    "/user.slice/orbit-worker-jrun-other-1234abcd.scope",
+                    "orbit",
+                )),
+            ),
+            "not the host manager",
+        ),
+        (
             "unreadable sender",
             evidence(&header, Some(&signal_line(libc::SIGTERM, pid, 0, ""))),
             "not the host manager",
+        ),
+        (
+            "unreadable sender with empty cgroup",
+            evidence(
+                &header,
+                Some(&signal_line_with_cgroup(
+                    libc::SIGTERM,
+                    pid,
+                    1234,
+                    own_uid,
+                    "",
+                    "bash",
+                )),
+            ),
+            "cgroup not recorded",
         ),
         (
             "foreign uid",

@@ -284,7 +284,7 @@ Historical records may still carry the old last-activity estimate. A short recor
 
 A host shutdown signals the observer and its worker together, so nobody reaps the worker and no `pipeline.worker.exited` row is written. On Linux the worker therefore also creates `<run-id>.worker-stop` next to its log when it starts.
 
-That file is private (`0600`) and regular, never opened through a link, and held on a close-on-exec descriptor that no step or provider inherits. Its first line binds it to the run id, the worker pid and that pid's start identity. When a SIGTERM, SIGINT or SIGHUP arrives from another process, the worker's handler appends the same sender line it writes to the log.
+That file is private (`0600`) and regular, never opened through a link, and held on a close-on-exec descriptor that no step or provider inherits. Its first line binds it to the run id, the worker pid and that pid's start identity. When a SIGTERM, SIGINT or SIGHUP arrives from another process, the worker's handler appends the same sender line it writes to the log, including the sender's unified (`0::`) cgroup path read while the sender is alive (`sender_cgroup=`, sanitized and bounded).
 
 Reconciliation reads that file only when no exit row exists. It settles `held` under `operator_stopped`, and keeps the candidate as described in [Find the candidate kept from a dead worker](#find-the-candidate-kept-from-a-dead-worker), only when every check passes:
 
@@ -294,7 +294,9 @@ Reconciliation reads that file only when no exit row exists. It settles `held` u
 - the last signal line names that pid and a captured signal sent by `systemd` running as root or as this user; and
 - a worker scope that still exists records no memory or task-limit breach.
 
-The clause then reads `stop evidence: host manager sent signal 15, sent by pid <pid> (uid <uid>, command 'systemd') (exit time unobserved)`. The run waits for an explicit `orbit job resume`.
+The sender's cgroup is diagnostic only and never changes the stop disposition. Older stop-evidence files without a cgroup field still parse and report `cgroup not recorded`.
+
+The clause then reads `stop evidence: host manager sent signal 15, sent by pid <pid> (uid <uid>, command 'systemd'), cgroup '<path>' (exit time unobserved)` (or `cgroup not recorded` when absent or unreadable). The run waits for an explicit `orbit job resume`.
 
 Anything else stays `interrupted` / `worker_terminated` and says `stop disposition unknown: <reason>`. The reasons are:
 
@@ -308,14 +310,14 @@ The worker log's lines stay diagnostic. They never decide the disposition. The e
 
 ### Who sent the signal
 
-A signalled exit also names its sender. On Linux a worker catches SIGTERM, SIGINT and SIGHUP for its whole life, unless it inherited them ignored or another handler owns them. When another process sends one, the worker writes that process's pid, uid and command name to its log. It then dies from the same signal, so the reaped status still matches that signal.
+A signalled exit also names its sender. On Linux a worker catches SIGTERM, SIGINT and SIGHUP for its whole life, unless it inherited them ignored or another handler owns them. When another process sends one, the worker writes that process's pid, uid, unified (`0::`) cgroup path (`sender_cgroup=`, sanitized and bounded) and command name to its log. It then dies from the same signal, so the reaped status still matches that signal.
 
-The sender's command changes the outcome only when it is `systemd`, as [Which state the run settles in](#which-state-the-run-settles-in) describes. Every other sender leaves an interrupted or failed run.
+The sender's command changes the outcome only when it is `systemd`, as [Which state the run settles in](#which-state-the-run-settles-in) describes. The sender's cgroup is diagnostic only and never changes the disposition. Every other sender leaves an interrupted or failed run.
 
-The observer reads the line before it records the exit. The `pipeline.worker.exited` row carries it as `signal_sender` (`pid`, `uid` and `command`, which is `null` if the sender had already exited). The diagnostic says `sent by pid <pid> (uid <uid>, command '<name>')`, or `command unreadable`. When the observer settles the run itself, that clause follows the status:
+The observer reads the line before it records the exit. The `pipeline.worker.exited` row carries it as `signal_sender` (`pid`, `uid`, `command`, which is `null` if the sender had already exited, and `cgroup`, which is `null` if absent, unreadable or recorded before this field existed). The diagnostic says `sent by pid <pid> (uid <uid>, command '<name>'), cgroup '<path>'`, using `command unreadable` or `cgroup not recorded` when missing. When the observer settles the run itself, that clause follows the status:
 
 ```text
-held because the host manager stopped the worker; pipeline worker for run '…' exited with status signal: 15 (SIGTERM) (sent by pid 812 (uid 1000, command 'systemd')) after claiming the persisted run …
+held because the host manager stopped the worker; pipeline worker for run '…' exited with status signal: 15 (SIGTERM) (sent by pid 812 (uid 1000, command 'systemd'), cgroup '/init.scope') after claiming the persisted run …
 ```
 
 That example is a host-manager stop: the run is `held` with `operator_stopped`. Resume it with `orbit job resume`.
