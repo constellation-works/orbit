@@ -288,7 +288,7 @@ status() {
             printf '%s\n' "$phase" > "$forge/policy-phase"
             rollup=$(sed -n "${phase}p" "$forge/policy-rollups")
             [ -n "$rollup" ] || rollup=$(tail -n 1 "$forge/policy-rollups")
-            [ "$rollup" != EMPTY ] || rollup=''
+            case "$rollup" in EMPTY|NULL) rollup='' ;; esac
             ;;
         *) echo "fake gh: unknown check state '$observed'" >&2; exit 2 ;;
     esac
@@ -940,7 +940,10 @@ PYVIEW
                         phase=$(cat "$forge/policy-phase" 2>/dev/null || echo 1)
                         rollup=$(sed -n "${phase}p" "$rollups")
                         [ -n "$rollup" ] || rollup=$(tail -n 1 "$rollups")
-                        [ "$rollup" != EMPTY ] || rollup=''
+                        # `NULL` is a head GitHub reports no checks for at
+                        # all: its rollup is null, not an empty list.
+                        [ "$rollup" != NULL ] || rc_null=1
+                        case "$rollup" in EMPTY|NULL) rollup='' ;; esac
                         ;;
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
                     *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
@@ -961,7 +964,9 @@ PYVIEW
                 elif [ -f "$forge/required-classic-checks" ]; then
                     base_ref=$(printf '{"branchProtectionRule":{"requiredStatusChecks":%s}}' "$(cat "$forge/required-classic-checks")")
                 fi
-                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}%s}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup" "$rc_suites"
+                status_rollup=$(printf '{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}' "$rollup")
+                [ -z "${rc_null:-}" ] || status_rollup=null
+                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":%s%s}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$status_rollup" "$rc_suites"
                 exit ;;
         esac
         # The base moves while the merge strategy is being resolved, after

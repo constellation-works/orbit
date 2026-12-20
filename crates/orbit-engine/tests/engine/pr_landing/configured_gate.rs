@@ -313,6 +313,13 @@ fn an_unrequired_base_waits_for_every_reported_check_and_lands_a_head_with_none(
             let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("empty: {error}"));
             expect_landed(&fx, &host, &completed, "no checks");
 
+            // GitHub reports a head with no checks at all as a null rollup,
+            // which still carries the base tip a merge must confirm.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &["NULL".to_string()], None, None);
+            let completed = finish(&fx, &host, 30).unwrap_or_else(|error| panic!("null: {error}"));
+            expect_landed(&fx, &host, &completed, "a null rollup");
+
             let (fx, host) = opened(sandbox);
             plant(
                 &fx,

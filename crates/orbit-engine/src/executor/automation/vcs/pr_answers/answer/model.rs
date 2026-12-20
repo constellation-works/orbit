@@ -554,8 +554,10 @@ impl RequiredChecks {
                 checks: Vec::new(),
                 contexts: Vec::new(),
                 check_runs: Vec::new(),
-                base_failures: None,
-                base_sha: None,
+                // A head with no checks at all reports a null rollup; its
+                // base is still the one the merge must confirm.
+                base_failures: base_failures(pull_request),
+                base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
                 failed_history: None,
                 configured,
             });
