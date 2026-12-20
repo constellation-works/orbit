@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-policy: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-05
+last_validated: 2026-12-20
 tags: [architecture, orbit-policy]
 created_date: 2026-11-08
 ---
