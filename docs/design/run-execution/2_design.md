@@ -20,6 +20,9 @@ A caller asks to repair an existing pull request. Core can decide whether the ca
 - [Run application layout and interfaces](#run-application-layout-and-interfaces)
 - [Host adapter layout and interfaces](#host-adapter-layout-and-interfaces)
 - [Composition and dependency direction](#composition-and-dependency-direction)
+  - [Construction hierarchy](#construction-hierarchy)
+  - [Binding the target run](#binding-the-target-run)
+  - [From a checkpoint to a PR observation](#from-a-checkpoint-to-a-pr-observation)
 - [Direct dependencies](#direct-dependencies)
 - [Completion repair and final recovery](#completion-repair-and-final-recovery)
 - [Placement of existing responsibilities](#placement-of-existing-responsibilities)
@@ -27,7 +30,7 @@ A caller asks to repair an existing pull request. Core can decide whether the ca
 
 ## Reading the proposal
 
-The starting point is Orbit at `f3e567242b`. Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
+The starting point is Orbit at `44650c0c77`. Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
 
 | Boundary | Caller's question | What stays behind it |
 | --- | --- | --- |
@@ -72,6 +75,7 @@ orbit-engine/src/
 │   ├── task/
 │   ├── review/
 │   └── vcs/                               namespace
+│       ├── assembly.rs                    private action construction
 │       ├── operations/                    contract
 │       ├── git/
 │       ├── pr/
@@ -91,7 +95,7 @@ The application supplies the source run's recorded input, resolved definition an
 
 ```text
 job
-  Executor::new(lifecycle, checkpoints, recovery, activities) → Executor
+  Executor::new(lifecycle, checkpoints, recovery_port, activities) → Executor
   Executor.execute(Request) → Result<Outcome, Error>
   Executor.resume(Request, checkpoint::Snapshot) → Result<Outcome, Error>
 
@@ -182,6 +186,7 @@ activity
   tool::Port.invoke(ToolRequest) → Result<ToolResult, Error>
 
 automation::dispatcher
+  Dispatcher::new(completion_ports, …) → Dispatcher
   Dispatcher.execute(ActionRequest) → Result<ActionOutcome, Error>
 
 automation::vcs
@@ -249,6 +254,7 @@ admission::Admission.authorize(&Request) → Result<Grant, Error>
 resume::Resume.submit(Request) → Result<Receipt, Error>
 lifecycle::Registration.seed(job::resume::SourceVersion, AdmittedTarget, job::checkpoint::Seed) → Result<SeededRun, Error>
 execution::Execution.launch(SeededRun) → Result<Started, Error>
+execution::ExecutionPort.invoke(AdmittedInvocation) → Result<job::Outcome, Error>
 recovery::Recovery.admit(AdmissionRequest) → Result<Admission, Error>
 recovery::Recovery.settle(SettlementRequest) → Result<Settlement, Error>
 ```
@@ -315,22 +321,83 @@ Narrow the concrete collaborator too. A reader cannot return a writable reposito
 
 ## Composition and dependency direction
 
-Static dependencies run from core to engine. The engine imports no core implementation. Inside core, app code uses the [existing host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs) or its narrower successor. The [adapter provides it](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs#L124-L134). The following arrows show **runtime calls**.
+Today the [run entry](../../../crates/orbit-core/src/app/run/exec/entry.rs#L413-L420) asks the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs) for a [run-bound adapter](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs#L126-L136). The [engine entry](../../../crates/orbit-engine/src/activity_job/job_executor/execute.rs#L56-L62) receives `&dyn RuntimeHost`. The proposal moves this binding into core composition. The run app asks to execute an admitted invocation and receives a typed outcome. Existing unrelated host callers stay outside this example.
 
-```text
-surface → run::exec → command chokepoint → run application
-                                            │
-                                            ├─ inspect → job::resume::Planner
-                                            └─ execute → job::Executor
-                                                            │
-                                          engine-owned port │
-                                                            ▼
-                                                       EngineHost
-                                                            │
-                          scoped store, runtime or named application operation
+### Construction hierarchy
+
+Static dependencies point from core to engine. Inside core, the run app owns the invocation trait and composition implements it on `Run`. The app imports neither composition nor the adapter. Each engine parent exposes a constructor and assembles its immediate children behind it. The order below follows construction, starting with the admitted target.
+
+| Owner and proposed location | Entry point | What it constructs and keeps |
+| --- | --- | --- |
+| Core application, `app/run/execution/port.rs` | `app::run::ExecutionPort.invoke` | The app prepares an `AdmittedInvocation` from the checked run, request and optional target snapshot. The run parent exposes the trait and input within core. The execution workflow calls `rt.invoke(invocation)` through this trait. |
+| Core composition, `composition/execution.rs` | `impl ExecutionPort for Run` | Bind one `adapter::engine_host::EngineHost` per invocation. Lend narrow interfaces to the automation, activity and job constructors below. |
+| Engine automation, `automation/dispatcher/` | `Dispatcher::new` | Bind typed action handlers through their subject interfaces. Keep one handler per admitted action. |
+| Engine activity, `activity/dispatcher.rs` | `Dispatcher::new` | Construct agent, shell, script and tool handlers from their individual ports. Borrow the automation dispatcher for deterministic actions. |
+| Engine job, `job/executor.rs` | `Executor::new` | Construct and own `recovery::Recovery` from its port. Borrow lifecycle, checkpoint and activity interfaces. Build the private pipeline when executing the request. |
+| Engine VCS, `automation/vcs/assembly.rs` | `CompletionAction.complete` | At dispatch, construct the [collaborators for the pinned revision](../vcs-domain/2_design.md#assembling-a-resumed-completion). Return an owned outcome. |
+
+The first five rows prepare an invocation. The last runs only if the job reaches that action. Binding a handler in advance never selects a step or decides a review result. The [direct dependency tables](#direct-dependencies) apply inside each constructor too. See the [composition root](../../design-patterns/composition_root.md) and [dependency injection](../../design-patterns/dependency_injection.md) patterns.
+
+### Binding the target run
+
+For a repair of run A, the app inspects A and seeds run B before invoking the engine. A foreground caller and a detached worker enter the same port. The worker reconstructs its invocation from B's admitted record and [B's latest checkpoint](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L229-L250). The inspected source never supplies the executing host's identity.
+
+This Rust sketch follows the observation path through `ExecutionPort::invoke` in `orbit-core/src/composition/execution.rs`. It omits unrelated action bindings and error conversions. Core supplies [additional effects](../vcs-domain/2_design.md#binding-additional-effects) separately when authorized.
+
+```rust
+let AdmittedInvocation { target, request, snapshot } = invocation;
+let host = EngineHost::new(self, &target);  // self is &Run, target is B's RunId
+
+let completion = vcs::CompletionPorts {
+    git: &host,                         // &dyn git::Reader
+    forge: &host,                       // &dyn pr::Reader
+};
+let automation = automation::dispatcher::Dispatcher::new(completion, /* … */);
+let activities = activity::Dispatcher::new(
+    &host,                              // &dyn activity::agent::Port
+    &host,                              // &dyn activity::shell::Port
+    &host,                              // &dyn activity::script::Port
+    &host,                              // &dyn activity::tool::Port
+    &automation,
+);
+let executor = job::Executor::new(
+    &host,                              // &dyn job::lifecycle::Port
+    &host,                              // &dyn job::checkpoint::Port
+    &host,                              // &dyn job::recovery::Port
+    &activities,
+);
+
+match snapshot {
+    Some(state) => executor.resume(request, state),
+    None => executor.execute(request),
+}
 ```
 
-Core composition binds the host for this run. Each domain's private assembler takes the selected ports, constructs its collaborators from the bottom up and hands its parent the entry point. Build the selected automation action, then the activity dispatcher and job executor within the invocation lifetime. A detached worker reconstructs the binding from its admitted run. It never persists borrowed handles. Use the existing [composition root](../../design-patterns/composition_root.md) and [dependency injection pattern](../../design-patterns/dependency_injection.md).
+The application verifies the target, request and any reusable snapshot agree before dispatch. Each field or parameter type coerces the same `&host` to a different trait object. For example, the checkpoint reference exposes `load` and `commit` only. The job constructor passes the recovery reference to `Recovery::new`. The pipeline receives the activity dispatcher and cannot obtain a recovery port from it.
+
+Keep these values local to the call. The executor borrows the activity dispatcher, which borrows the automation dispatcher. All their port references expire before the host drops. Return an owned result or typed error. A worker restart rebuilds the graph from durable state. Never serialize a trait object, store a global host or return a graph borrowing these locals.
+
+### From a checkpoint to a PR observation
+
+In the [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738), B reuses steps 0–7 for PR 85. Step 8 runs against `ddd3`. Follow the runtime calls across the worker handoff.
+
+```text
+run::exec → command chokepoint → run application
+  ├─ inspect A through job::resume::Planner
+  └─ admit and seed B, then launch the worker
+
+worker for B
+  └─ ExecutionPort.invoke
+      └─ job::Executor.resume → pipeline
+          └─ activity::Dispatcher.dispatch
+              └─ automation::dispatcher::Dispatcher.execute
+                  └─ vcs::CompletionAction.complete
+                      └─ delivery::completion::Completion.complete → poll
+                          └─ pr::ReadView.status
+                              └─ pr::Reader.observe → EngineHost(B)
+```
+
+The adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
 
 The host callback may reach the named recovery operation, never the enclosing dispatch loop. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md). The command runtime, execution scope and job executor have separate responsibilities.
 
@@ -449,6 +516,8 @@ Before moving code, characterize these cases through the existing entry points. 
 | [Interrupted final recovery](../../../crates/orbit-core/tests/runtime/final_recovery.rs#L479-L680) | One admission, no duplicate effect and no checkpoint rewind without its recorded decision |
 | Same review facts twice, then changed head or ambiguous merge | Same decision without I/O, invalidate on change, reconcile uncertainty without repeating the merge |
 | Forbidden sibling import or a reader exposing a writer | Reject the import or constructor in the future dependency and compile checks |
+| Resume B, interrupt it after progress and replace its worker | Rebuild the host for B, retain B's cursor and observe no calls for reused steps or writes to A |
+| Supply only a fake PR reader to the status check | Observe the expected PR once per lookup and propagate read failures. A merge call through that reader must fail to compile. |
 
 ## Task References
 
