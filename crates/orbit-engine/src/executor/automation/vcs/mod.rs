@@ -18,7 +18,7 @@ mod failure;
 mod flaky;
 mod forge_text;
 mod freshness;
-pub(crate) mod git;
+pub mod git;
 mod handoff;
 mod host_evidence;
 mod interrupted_review;

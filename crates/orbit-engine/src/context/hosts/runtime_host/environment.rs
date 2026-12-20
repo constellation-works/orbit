@@ -8,6 +8,7 @@ use orbit_types::workflow::JobRun;
 use serde_json::Value;
 use std::collections::HashMap;
 
+use crate::context::git;
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
 use crate::context::pr_observation;
 
@@ -198,6 +199,16 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError>;
+
+    /// The local checkout and authorized branch publication are separate ports.
+    /// Existing custom hosts may use their configured local and private drivers.
+    fn git_reader(&self) -> Option<&dyn git::Reader> {
+        None
+    }
+
+    fn git_writer(&self, _run_id: Option<&str>) -> Result<Option<&dyn git::Writer>, OrbitError> {
+        Ok(None)
+    }
 
     /// Bind the reader used by completion. Existing hosts can continue to
     /// answer status reads through their private operation transport.
