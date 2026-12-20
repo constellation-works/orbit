@@ -56,6 +56,10 @@ pub enum DeliveryRefusal {
     BaseChaseExhausted,
     /// An auto-fix stop whose check evidence could not be read conclusively.
     CheckEvidenceInconclusive,
+    /// An auto-fix stop whose failed-job log shows the runner or the network
+    /// failed, not the candidate. No code repair is admitted. The pull request
+    /// stays open, and a later auto-fix pass rereads the job.
+    RunnerOrNetwork,
     /// Completion's read-only forge observations kept failing with a transport
     /// error before any completion mutation, past the bounded completion
     /// retry. Nothing changed on the forge; the task stays in review and the
@@ -127,6 +131,7 @@ impl DeliveryRefusal {
             "delivery_merge_quota_unsent" => Some(Self::MergeQuotaUnsent),
             "base_chase_exhausted" => Some(Self::BaseChaseExhausted),
             "delivery_check_evidence_inconclusive" => Some(Self::CheckEvidenceInconclusive),
+            "delivery_runner_or_network" => Some(Self::RunnerOrNetwork),
             "delivery_forge_observation_unavailable" => Some(Self::ForgeObservationUnavailable),
             "delivery_origin_unavailable" => Some(Self::OriginUnavailable),
             "delivery_dependency_not_delivered" => Some(Self::DependencyNotDelivered),
@@ -168,6 +173,7 @@ impl DeliveryRefusal {
             Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
             Self::BaseChaseExhausted => "base_chase_exhausted",
             Self::CheckEvidenceInconclusive => "delivery_check_evidence_inconclusive",
+            Self::RunnerOrNetwork => "delivery_runner_or_network",
             Self::ForgeObservationUnavailable => "delivery_forge_observation_unavailable",
             Self::OriginUnavailable => "delivery_origin_unavailable",
             Self::DependencyNotDelivered => "delivery_dependency_not_delivered",
@@ -241,6 +247,11 @@ impl DeliveryRefusal {
             Self::CheckEvidenceInconclusive => {
                 "Let the next auto-fix pass reread the pull-request status; do not dispatch a repair on that evidence.".into()
             }
+            Self::RunnerOrNetwork => concat!(
+                "Let the next auto-fix pass reread the failed job; do not dispatch a code repair. ",
+                "The runner or the network failed, not the candidate."
+            )
+            .into(),
             Self::ForgeObservationUnavailable => format!(
                 "Run `orbit job resume {run_id}`: it reads the forge again and continues completion from its checkpoints."
             ),

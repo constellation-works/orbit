@@ -347,6 +347,7 @@ not failed.
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
+| `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
 | `base_chase_exhausted` | The base branch advanced again after the per-run limit of base follows. |
 | `delivery_landing_repair_requeue` | A required check failed because of the candidate. The task returns to `backlog` with the candidate kept, or is blocked once the landing repair budget is spent. |
 | `delivery_origin_unavailable`, `delivery_dependency_not_delivered`, `delivery_stale_branch` | Worktree setup could not start: origin was unreachable, a `done` dependency is not in the base yet, or a retained branch does not match the base. Backlog tasks stay there and a later admission retries. |

@@ -505,6 +505,12 @@ pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
         HeadCheckEvidence::Stop(reason) => {
             return CheckRepair::Ended(verdict::stopped(pr_number, &reason));
         }
+        HeadCheckEvidence::Infrastructure(reason) => {
+            return CheckRepair::Ended(verdict::hold_auto_fix_stop(
+                verdict::stopped(pr_number, &reason),
+                DeliveryRefusal::RunnerOrNetwork,
+            ));
+        }
         HeadCheckEvidence::Inconclusive(reason) => {
             return CheckRepair::Ended(verdict::hold_auto_fix_stop(
                 verdict::stopped(pr_number, &reason),

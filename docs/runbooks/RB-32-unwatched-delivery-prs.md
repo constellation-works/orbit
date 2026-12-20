@@ -247,6 +247,7 @@ Once every required check the base branch configures reports green on the publis
 A task in `review` whose newest leaf ended `held` with its pull request open is handed back when a fresh forge read can clear the hold. These holds qualify:
 
 - `delivery_check_evidence_inconclusive`
+- `delivery_runner_or_network`
 - `delivery_completion_budget_expired`
 - `delivery_evidence_stale`
 - `delivery_requirements_unsatisfied`

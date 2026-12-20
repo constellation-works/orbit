@@ -53,6 +53,7 @@ pub(super) const HELD_BACKOFF_BASE: Duration = Duration::from_secs(300);
 pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
     match refusal {
         DeliveryRefusal::CheckEvidenceInconclusive
+        | DeliveryRefusal::RunnerOrNetwork
         | DeliveryRefusal::CompletionBudgetExpired
         | DeliveryRefusal::EvidenceStale
         | DeliveryRefusal::RequirementsUnsatisfied
