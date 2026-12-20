@@ -2276,7 +2276,11 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         TASK_ARTIFACT_SCHEMA_VERSION, TaskDocumentKind, TaskEventRowV2, schedule_overridden,
     };
 
-    let raw_decision_str = r#"{"kind":"future_widget_recorded","zeta":"last","alpha":1,"ratio":2.5,"whole_float":3.0,"flag":true,"empty":null,"nested":{"b":[1,{"k":"v"},null,false],"a":"first"}}"#;
+    let raw_decision_str = concat!(
+        r#"{"kind":"future_widget_recorded","zeta":"last","alpha":1,"ratio":2.5,"#,
+        r#""whole_float":3.0,"flag":true,"empty":null,"#,
+        r#""nested":{"b":[1,{"k":"v"},null,false],"a":"first"}}"#,
+    );
     let raw_decision: Value = serde_json::from_str(raw_decision_str).unwrap();
 
     // Standalone TaskDecision decodes and re-serializes verbatim (including key order).

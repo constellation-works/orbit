@@ -32,12 +32,18 @@ macro_rules! emit_public_task_decision {
             Unknown(UnknownTaskDecision),
         }
     };
-    (@v [$($enum_meta:tt)*] [$($acc:tt)*] $(#[$var_meta:meta])* $variant:ident ($ty:ty), $($rest:tt)*) => {
+    (
+        @v [$($enum_meta:tt)*] [$($acc:tt)*]
+        $(#[$var_meta:meta])* $variant:ident ($ty:ty), $($rest:tt)*
+    ) => {
         emit_public_task_decision!(
             @v [$($enum_meta)*] [$($acc)* $(#[$var_meta])* $variant($ty),] $($rest)*
         );
     };
-    (@v [$($enum_meta:tt)*] [$($acc:tt)*] $(#[$var_meta:meta])* $variant:ident { $($fields:tt)* }, $($rest:tt)*) => {
+    (
+        @v [$($enum_meta:tt)*] [$($acc:tt)*]
+        $(#[$var_meta:meta])* $variant:ident { $($fields:tt)* }, $($rest:tt)*
+    ) => {
         emit_public_task_decision!(
             @f [$($enum_meta)*] [$($acc)*] [$(#[$var_meta])* $variant] [] [] [$($rest)*] $($fields)*
         );
@@ -47,24 +53,40 @@ macro_rules! emit_public_task_decision {
             @v [$($enum_meta)*] [$($acc)* $($var_head)* { $($facc)* },] $($rest)*
         );
     };
-    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $($more:tt)*) => {
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $($more:tt)*
+    ) => {
         emit_public_task_decision!(
-            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*] [$($cur)*] [$($rest)*] $($more)*
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)*] [$($rest)*] $($more)*
         );
     };
-    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] #[$meta:meta] $($more:tt)*) => {
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[$meta:meta] $($more:tt)*
+    ) => {
         emit_public_task_decision!(
-            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*] [$($cur)* #[$meta]] [$($rest)*] $($more)*
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)* #[$meta]] [$($rest)*] $($more)*
         );
     };
-    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty, $($more:tt)*) => {
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty, $($more:tt)*
+    ) => {
         emit_public_task_decision!(
-            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*] $($more)*
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*] $($more)*
         );
     };
-    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty) => {
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty
+    ) => {
         emit_public_task_decision!(
-            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*]
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*]
         );
     };
 }
