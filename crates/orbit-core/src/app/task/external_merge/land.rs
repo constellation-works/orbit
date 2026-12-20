@@ -514,25 +514,8 @@ pub(super) fn merge_delivery_pull_request(
     let refreshed_head =
         head_is_refreshed_past_reviewed_commit(rt.stored(), &task, &blockers.head_sha)?;
     let require_passed_check = require_passed_check || refreshed_head;
-    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
-        return Ok(DeliveryMergeOutcome::ChecksNotReady {
-            failed: blockers.failed_required_checks,
-            pending: blockers.pending_required_checks,
-        });
-    }
-    if let Some(detail) = incomplete_required_checks_reason(&blockers) {
-        return Ok(DeliveryMergeOutcome::CriteriaNotReady {
-            reason: format!(
-                "complete required-check proof is unavailable for pull request #{number} head {}: {detail}",
-                blockers.head_sha
-            ),
-        });
-    }
-    if require_passed_check && blockers.passed_required_checks.is_empty() {
-        return Ok(DeliveryMergeOutcome::ChecksNotReady {
-            failed: blockers.failed_required_checks,
-            pending: blockers.pending_required_checks,
-        });
+    if let Some(outcome) = check_required_checks_ready(number, &blockers, require_passed_check) {
+        return Ok(outcome);
     }
     // [ORB-34907] Branch protection counts a skipped or neutral required
     // check as satisfied. A hosted job the review owed the pull request
@@ -578,12 +561,39 @@ pub(super) fn merge_delivery_pull_request(
         number,
     );
     // Immediately before the merge, and before `before_merge` records any
-    // durable merge intent, the base this pull request was judged on is
-    // reread. `before_merge` only checks and writes local state. GitHub
-    // conditions the merge only on the head: a change in the seconds between
-    // this read and the request is not detected.
-    if let Err(reason) = super::confirm_forge_merge_base(forge, &repo_root, number, &blockers) {
-        return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason });
+    // durable merge intent, the blockers and base this pull request was
+    // judged on are reread. `before_merge` only checks and writes local state.
+    // GitHub conditions the merge only on the head: a change in the seconds
+    // between this read and the request is not detected.
+    let fresh = match super::confirm_forge_merge_base(forge, &repo_root, number, &blockers) {
+        Ok(fresh) => fresh,
+        Err(reason) => return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason }),
+    };
+    if fresh.head_sha != blockers.head_sha || fresh.pull.head_branch != blockers.pull.head_branch {
+        return Ok(DeliveryMergeOutcome::HeadChanged);
+    }
+    if fresh.conflicting {
+        return Ok(DeliveryMergeOutcome::Conflicting);
+    }
+    if let Some(outcome) = check_required_checks_ready(number, &fresh, require_passed_check) {
+        return Ok(outcome);
+    }
+    let unproven = unproven_owed_checks(&owed, &fresh);
+    if !unproven.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: Vec::new(),
+            pending: unproven,
+        });
+    }
+    if bubblewrap.is_some()
+        && (fresh.requires_status_checks != Some(true) || fresh.passed_required_checks.is_empty())
+    {
+        return Ok(DeliveryMergeOutcome::CriteriaNotReady {
+            reason: format!(
+                "required checks and the deferred Bubblewrap tests must pass on pull request #{number} head {}",
+                fresh.head_sha
+            ),
+        });
     }
     before_merge()?;
     match super::audited_forge_merge(
@@ -591,18 +601,18 @@ pub(super) fn merge_delivery_pull_request(
         forge,
         &repo_root,
         number,
-        &blockers.head_sha,
+        &fresh.head_sha,
         &message,
         attribution,
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
-            let mut pre_merge: Vec<_> = required_checks_evidence(number, &blockers, &merge_commit)
+            let mut pre_merge: Vec<_> = required_checks_evidence(number, &fresh, &merge_commit)
                 .into_iter()
                 .collect();
             if let Some(evidence) = bubblewrap {
                 pre_merge.push(HeadObservedEvidence::new(
                     number,
-                    &blockers.head_sha,
+                    &fresh.head_sha,
                     Some(merge_commit.clone()),
                     evidence,
                 ));
@@ -611,7 +621,7 @@ pub(super) fn merge_delivery_pull_request(
                 record_pre_merge_evidence(rt.stored(), id, evidence);
             }
             Ok(DeliveryMergeOutcome::Merged {
-                head_sha: blockers.head_sha,
+                head_sha: fresh.head_sha,
                 merge_commit,
                 pre_merge,
             })
@@ -682,6 +692,36 @@ pub(super) fn bubblewrap_landing_evidence(
     });
     let [bubblewrap, ..] = observed;
     Ok(Some(bubblewrap))
+}
+
+/// Check whether `blockers` satisfies every required-check gate for merging
+/// pull request `number`.
+fn check_required_checks_ready(
+    number: u64,
+    blockers: &PullRequestBlockers,
+    require_passed_check: bool,
+) -> Option<DeliveryMergeOutcome> {
+    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
+        return Some(DeliveryMergeOutcome::ChecksNotReady {
+            failed: blockers.failed_required_checks.clone(),
+            pending: blockers.pending_required_checks.clone(),
+        });
+    }
+    if let Some(detail) = incomplete_required_checks_reason(blockers) {
+        return Some(DeliveryMergeOutcome::CriteriaNotReady {
+            reason: format!(
+                "complete required-check proof is unavailable for pull request #{number} head {}: {detail}",
+                blockers.head_sha
+            ),
+        });
+    }
+    if require_passed_check && blockers.passed_required_checks.is_empty() {
+        return Some(DeliveryMergeOutcome::ChecksNotReady {
+            failed: blockers.failed_required_checks.clone(),
+            pending: blockers.pending_required_checks.clone(),
+        });
+    }
+    None
 }
 
 /// Why `blockers` does not prove every required check from the base's rulesets

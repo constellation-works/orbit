@@ -105,8 +105,9 @@ pub(crate) struct ForgeState {
     pub(crate) merged_single_reads: u32,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
-    /// Required checks the scripted head reports as failed.
+    /// Required checks the scripted head reports as failed, and per-read overrides.
     pub(crate) failed_checks: Vec<String>,
+    pub(crate) failed_check_answers: VecDeque<Vec<String>>,
     pub(crate) missing_checks: Vec<String>,
     pub(crate) inconclusive_checks: Vec<String>,
     pub(crate) requires_status_checks: Option<bool>,
@@ -114,6 +115,8 @@ pub(crate) struct ForgeState {
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
+    /// Per-read overrides for passed required checks when non-empty.
+    pub(crate) passed_check_answers: VecDeque<Vec<String>>,
     /// The scripted head's SHA once a test moves it; `LAND_HEAD` otherwise.
     pub(crate) head: Option<String>,
     pub(crate) head_answers: VecDeque<String>,
@@ -222,6 +225,26 @@ impl FakeForge {
             .map(|checks| checks.iter().map(|name| (*name).to_string()).collect())
             .collect();
         state.pending_checks = fallback.iter().map(|name| (*name).to_string()).collect();
+    }
+
+    /// Script the failed required checks returned by successive
+    /// `pull_request_blockers` reads, falling back to `fallback`.
+    pub(crate) fn script_failed_checks(&self, per_read: &[&[&str]], fallback: &[&str]) {
+        let mut state = self.0.lock().unwrap();
+        state.failed_check_answers = per_read
+            .iter()
+            .map(|checks| checks.iter().map(|name| (*name).to_string()).collect())
+            .collect();
+        state.failed_checks = fallback.iter().map(|name| (*name).to_string()).collect();
+    }
+
+    /// Script the passed required checks returned by successive
+    /// `pull_request_blockers` reads.
+    pub(crate) fn script_passed_checks(&self, per_read: &[&[&str]]) {
+        self.0.lock().unwrap().passed_check_answers = per_read
+            .iter()
+            .map(|checks| checks.iter().map(|name| (*name).to_string()).collect())
+            .collect();
     }
 
     /// Script the head SHAs returned by successive `pull_request_blockers`
@@ -393,7 +416,13 @@ impl TaskPrForge for FakeForge {
             .pop_front()
             .or_else(|| state.head.clone())
             .unwrap_or_else(|| LAND_HEAD.into());
-        blockers.failed_required_checks = state.failed_checks.clone();
+        if let Some(passed) = state.passed_check_answers.pop_front() {
+            blockers.passed_required_checks = passed;
+        }
+        blockers.failed_required_checks = state
+            .failed_check_answers
+            .pop_front()
+            .unwrap_or_else(|| state.failed_checks.clone());
         blockers.unreported_required_checks = state.missing_checks.clone();
         blockers.inconclusive_required_checks = state.inconclusive_checks.clone();
         blockers.requires_status_checks = state.requires_status_checks;
