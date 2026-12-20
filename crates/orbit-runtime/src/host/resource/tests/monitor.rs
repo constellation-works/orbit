@@ -347,6 +347,200 @@ fn concurrent_prepare_preserves_newer_window_across_reversed_publication() {
 }
 
 #[test]
+fn snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publication() {
+    use std::sync::{Mutex, Weak};
+
+    use crate::host::resource::platform::{CpuTickSeam, NativeProbe};
+    use crate::host::resource::{HostCpuTickHistory, RESOURCE_CACHE_TTL};
+
+    struct State {
+        mono_secs: u64,
+        thread_b: Option<std::thread::ThreadId>,
+        b_read_index: usize,
+        a_read_index: usize,
+        follow_up: bool,
+        final_read_unlocked: bool,
+        probe: Weak<NativeProbe>,
+        b_in_wait_tx: Option<mpsc::Sender<()>>,
+        b_publish_tx: Option<mpsc::Sender<()>>,
+        b_publish_rx: Option<mpsc::Receiver<()>>,
+        b_published_rx: Option<mpsc::Receiver<()>>,
+    }
+
+    struct FinalReadOrderingSeam(Mutex<State>);
+
+    impl CpuTickSeam for FinalReadOrderingSeam {
+        fn read_ticks(&self) -> Option<CpuTickSample> {
+            let current_thread = std::thread::current().id();
+            let (is_b, is_follow_up, b_idx, a_idx, probe) = {
+                let mut state = self.0.lock().unwrap();
+                if state.follow_up {
+                    (false, true, 0, 0, None)
+                } else if state.thread_b == Some(current_thread) {
+                    let idx = state.b_read_index;
+                    state.b_read_index += 1;
+                    (true, false, idx, 0, None)
+                } else {
+                    let idx = state.a_read_index;
+                    state.a_read_index += 1;
+                    let probe = (idx == 1).then(|| state.probe.upgrade()).flatten();
+                    (false, false, 0, idx, probe)
+                }
+            };
+            if is_follow_up {
+                // Repeated latest tick from B's [20, 30] window (75% busy).
+                return Some(tick_sample(40, [110, 0, 110, 0]));
+            }
+            if is_b {
+                return match b_idx {
+                    0 => Some(tick_sample(20, [50, 0, 90, 0])),
+                    1 => Some(tick_sample(30, [110, 0, 110, 0])),
+                    _ => panic!("unexpected prepare read {b_idx} on thread B"),
+                };
+            }
+            match a_idx {
+                // A's prepare reuses the seeded [0, 10] window (25% busy).
+                0 => Some(tick_sample(10, [20, 0, 60, 0])),
+                // A's final sampling read at t=15 (50% busy vs t=10).
+                1 => {
+                    let unlocked = probe.is_some_and(|probe| !probe.cpu_ticks_is_locked());
+                    let (publish_tx, published_rx) = {
+                        let mut state = self.0.lock().unwrap();
+                        state.final_read_unlocked = unlocked;
+                        (
+                            state.b_publish_tx.take(),
+                            unlocked.then(|| state.b_published_rx.take()).flatten(),
+                        )
+                    };
+                    // Release B to publish [20, 30]. If `cpu_ticks` was not
+                    // held across this read, wait for B to land right between
+                    // the read and A's lock acquisition so the regression
+                    // deterministically wipes [20, 30] to [None, 15].
+                    if let Some(tx) = publish_tx {
+                        tx.send(()).unwrap();
+                    }
+                    if let Some(rx) = published_rx {
+                        rx.recv().unwrap();
+                    }
+                    Some(tick_sample(15, [40, 0, 80, 0]))
+                }
+                _ => panic!("unexpected read {a_idx} on thread A"),
+            }
+        }
+
+        fn wait(&self, _duration: Duration) {
+            let (ready_tx, publish_rx) = {
+                let mut state = self.0.lock().unwrap();
+                (state.b_in_wait_tx.take(), state.b_publish_rx.take())
+            };
+            if let Some(tx) = ready_tx {
+                tx.send(()).unwrap();
+            }
+            if let Some(rx) = publish_rx {
+                rx.recv().unwrap();
+            }
+        }
+
+        fn wall_now(&self) -> chrono::DateTime<chrono::Utc> {
+            let current_thread = std::thread::current().id();
+            let state = self.0.lock().unwrap();
+            if state.follow_up {
+                tick_at(40)
+            } else if state.thread_b == Some(current_thread) {
+                tick_at(30)
+            } else {
+                tick_at(15)
+            }
+        }
+    }
+
+    let root_a = tempfile::tempdir().unwrap();
+    let root_b = tempfile::tempdir().unwrap();
+    write_shared_cpu_history(
+        root_a.path(),
+        Some((0, [10, 0, 30, 0])),
+        (10, [20, 0, 60, 0]),
+    );
+
+    let (b_in_wait_tx, b_in_wait_rx) = mpsc::channel();
+    let (b_publish_tx, b_publish_rx) = mpsc::channel();
+    let (b_published_tx, b_published_rx) = mpsc::channel();
+    let base_instant = Instant::now();
+
+    let seam = Arc::new(FinalReadOrderingSeam(Mutex::new(State {
+        mono_secs: 0,
+        thread_b: None,
+        b_read_index: 0,
+        a_read_index: 0,
+        follow_up: false,
+        final_read_unlocked: false,
+        probe: Weak::new(),
+        b_in_wait_tx: Some(b_in_wait_tx),
+        b_publish_tx: Some(b_publish_tx),
+        b_publish_rx: Some(b_publish_rx),
+        b_published_rx: Some(b_published_rx),
+    })));
+    let mono_seam = Arc::clone(&seam);
+    let probe = Arc::new(NativeProbe::with_cpu_tick_seam(
+        Arc::new(move || base_instant + Duration::from_secs(mono_seam.0.lock().unwrap().mono_secs)),
+        seam.clone(),
+    ));
+    seam.0.lock().unwrap().probe = Arc::downgrade(&probe);
+
+    let settings = enabled_resource_settings();
+    let monitor_a = HostResourceMonitor::new(probe.clone(), settings.clone())
+        .with_shared_history(root_a.path());
+    let monitor_b =
+        HostResourceMonitor::new(probe.clone(), settings).with_shared_history(root_b.path());
+
+    let status_a = std::thread::scope(|scope| {
+        let probe_b = Arc::clone(&probe);
+        let seam_b = Arc::clone(&seam);
+        let thread_b = scope.spawn(move || {
+            seam_b.0.lock().unwrap().thread_b = Some(std::thread::current().id());
+            probe_b.prepare(&HostCpuTickHistory::default);
+            b_published_tx.send(()).unwrap();
+        });
+        b_in_wait_rx.recv().unwrap();
+        let status_a = monitor_a.snapshot(&[]);
+        thread_b.join().unwrap();
+        status_a
+    });
+
+    assert!(
+        !seam.0.lock().unwrap().final_read_unlocked,
+        "final CPU tick read must execute while holding the cpu_ticks lock"
+    );
+    assert_eq!(
+        status_a.cpu.percent,
+        Some(50.0),
+        "snapshot A must compute CPU from its ordered reading instead of returning unknown"
+    );
+    let persisted_a = read_persisted_cpu_window(root_a.path());
+    assert!(
+        persisted_a == (tick_at(10), tick_at(15)) || persisted_a == (tick_at(20), tick_at(30)),
+        "snapshot A must persist either its ordered [10, 15] window or B's newer [20, 30] window, got {persisted_a:?}"
+    );
+
+    {
+        let mut state = seam.0.lock().unwrap();
+        state.mono_secs += RESOURCE_CACHE_TTL.as_secs() + 1;
+        state.follow_up = true;
+    }
+    let status_b = monitor_b.snapshot(&[]);
+    assert_eq!(
+        status_b.cpu.percent,
+        Some(75.0),
+        "newer prepared window [20, 30] must survive for subsequent CPU reads"
+    );
+    assert_eq!(
+        read_persisted_cpu_window(root_b.path()),
+        (tick_at(20), tick_at(30)),
+        "newer prepared window [20, 30] must survive in persisted history"
+    );
+}
+
+#[test]
 fn prepare_accepts_hint_published_during_read_and_rejects_future_history() {
     use std::collections::VecDeque;
     use std::sync::Mutex;
