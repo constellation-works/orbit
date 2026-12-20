@@ -16,7 +16,9 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::sync::Arc;
 
-/// Prefix of the test hooks, which only tests and `test-support` builds read.
+/// Prefix of the test hooks. [`Env::var`] suppresses these names outside
+/// tests and `test-support` builds, while `#[debug_hook]` typed accessors
+/// also read them in debug builds.
 const TEST_HOOK_PREFIX: &str = "ORBIT_TEST_";
 
 /// Host-owned GitHub App settings. Never serialized into a child environment.

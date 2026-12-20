@@ -1,8 +1,12 @@
 //! Names and documentation for the fixed environment variables Orbit reads.
 //!
 //! Each entry also names its typed accessor on [`Env`], the one capture of the
-//! process environment. Accessors of test hooks (`ORBIT_TEST_*`, marked
-//! `#[test_support]`) exist only in tests and `test-support` builds.
+//! process environment. Test-hook accessors exist in two tiers: those marked
+//! `#[test_support]` only in tests and `test-support` builds, and those marked
+//! `#[debug_hook]` in debug builds (`debug_assertions`) as well as in tests
+//! and `test-support` builds. [`Env::var`] still reports every `ORBIT_TEST_*`
+//! name as unset outside tests and `test-support` builds, so a debug-hook
+//! value is readable only through its typed accessor.
 //!
 //! Callers retain their own Unicode, parsing, precedence and fallback rules.
 //! The CLI golden suite renders the reference from this same list.
@@ -352,7 +356,7 @@ env_vars! {
         "Unset.",
     );
     const ORBIT_LOG_PATH: orbit_log_path = (
-        "Path read by `orbit log tail` and the dashboard (`orbit-web`) via `resolve_log_path`.",
+        "Path read by `orbit log tail` and the dashboard.",
         "The global Orbit JSONL log.",
         "Overridden by `orbit log tail --path`.",
     );
