@@ -403,6 +403,15 @@ CRATE_PATH = re.compile(
 )
 PUB_IN_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9_])pub[ \t]*\([ \t]*in(?:[ \t\n])*$")
 MACRO_INVOCATION = re.compile(r"[ \t]*![ \t\n]*[(\[{]")
+# A macro call: a name, `!`, then an opening delimiter. A `!` with no name before it
+# (`-> !`, `= ![`, `#![`) is not one.
+MACRO_BANG = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t\n]*![ \t\n]*[(\[{]"
+)
+# A `!` after one of these is unary negation (`return !{ ... }`), not a macro call.
+NEGATION_KEYWORDS = frozenset(
+    {"box", "break", "else", "if", "in", "match", "return", "while", "yield"}
+)
 ALLOW = re.compile(r"style-guard:[ \t]*inline-crate-path:[ \t]*(\S(?:.*\S)?)")
 USE_WORD = re.compile(r"(?<![A-Za-z0-9_#:])use\b")
 MACRO_RULES = re.compile(
@@ -479,11 +488,17 @@ def use_spans(text):
 
 
 def macro_invocation_spans(text):
-    """`[start, end)` spans of macro invocations in blanked source."""
+    """`[start, end)` spans of macro invocations in blanked source.
+
+    A `!` that is an operator (`-> !`, `return !{`, `= ![`) opens no macro body, so a `use`
+    inside it stays an item.
+    """
     spans = []
     closing_for = {"(": ")", "[": "]", "{": "}"}
     closing = set(closing_for.values())
-    for found in re.finditer(r"![ \t\n]*[({\[]", text):
+    for found in MACRO_BANG.finditer(text):
+        if found.group("name") in NEGATION_KEYWORDS:
+            continue
         opener = text[found.end() - 1]
         stack = [closing_for[opener]]
         cursor = found.end()

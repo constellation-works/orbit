@@ -1783,6 +1783,34 @@ class InlineCratePathRules(unittest.TestCase):
         )
         self.assertEqual(self.findings(source), [])
 
+    def test_use_items_in_diverging_bodies_are_exempt(self):
+        cases = (
+            "fn diverge() -> ! {\n    use crate::a::b::Item;\n    panic!(\"{}\", Item::MSG)\n}\n",
+            "fn f() -> ! {\n    pub use crate::a::b::Item;\n    loop {}\n}\n",
+            "fn f() -> /* never */ ! /* body */ {\n    use crate::a::b::Item;\n    loop {}\n}\n",
+            "trait T {\n    fn stop(&self) -> ! {\n        use crate::a::b::Item;\n"
+            "        Item::halt()\n    }\n}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.findings(source), [])
+
+    def test_use_items_in_unary_negation_operands_are_exempt(self):
+        cases = (
+            "fn check() -> bool {\n    !{\n        use crate::a::b::Item;\n"
+            "        Item::flag()\n    }\n}\n",
+            "fn f() -> bool {\n    return !{\n        use crate::a::b::Item;\n"
+            "        Item::ok()\n    };\n}\n",
+            "fn check() -> bool {\n    !({\n        use crate::a::b::Item;\n"
+            "        Item::flag()\n    })\n}\n",
+            "fn f() {\n    if !({ use crate::a::b::Item; Item::ok() }) {}\n}\n",
+            "fn check() -> bool {\n    let _ = ![ { use crate::a::b::Item; Item::ok() } ];\n"
+            "    true\n}\n",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(self.findings(source), [])
+
     def test_bare_use_in_macro_arguments_does_not_exempt_inline_paths(self):
         cases = (
             ("fn f() { take(foo!(use), crate::a::b::Item::new()); }\n", 1),
