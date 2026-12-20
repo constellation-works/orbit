@@ -62,14 +62,14 @@ pub enum Command {
     Export {
         /// Optional lower timestamp cutoff.
         since: Option<DateTime<Utc>>,
-        /// Optional canonical tool filter.
+        /// Optional tool filter (operation name or `family:action`).
         tool: Option<String>,
     },
     /// Compute audit event statistics and policy-denial counts.
     Stats {
         /// Optional lower timestamp cutoff.
         since: Option<DateTime<Utc>>,
-        /// Optional canonical tool filter.
+        /// Optional tool filter (operation name or `family:action`).
         tool: Option<String>,
     },
     /// Prune audit events older than `older_than` (a duration or timestamp
@@ -214,21 +214,33 @@ impl App for AuditApp {
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
-            Command::List { columns, profile } => Outcome::Listed(event::audit_listing_page(
-                core.stored()?,
-                *columns,
+            Command::List {
+                mut columns,
                 profile,
-            )?),
+            } => {
+                columns.tool_name = normalize_tool_filter(columns.tool_name);
+                Outcome::Listed(event::audit_listing_page(
+                    core.stored()?,
+                    *columns,
+                    profile,
+                )?)
+            }
             Command::Show { id } => {
                 Outcome::Shown(Box::new(event::show_audit_event(core.stored()?, id)?))
             }
-            Command::Export { since, tool } => {
-                Outcome::Exported(event::export_audit_events(core.stored()?, since, tool)?)
-            }
+            Command::Export { since, tool } => Outcome::Exported(event::export_audit_events(
+                core.stored()?,
+                since,
+                normalize_tool_filter(tool),
+            )?),
             Command::Stats { since, tool } => {
-                let stats = event::audit_event_stats(core.stored()?, since, tool)?;
-                let policy_denials =
-                    event::audit_policy_denial_stats(core.stored()?, since.as_ref())?;
+                let tool = normalize_tool_filter(tool);
+                let stats = event::audit_event_stats(core.stored()?, since, tool.clone())?;
+                let policy_denials = event::audit_policy_denial_stats_for_tool(
+                    core.stored()?,
+                    since.as_ref(),
+                    tool.as_deref(),
+                )?;
                 Outcome::Stats {
                     stats,
                     policy_denials,
@@ -296,6 +308,15 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         }
         command => exec::run::<AuditApp>(core, command),
     }
+}
+
+/// The stored tool name a tool filter selects. Audit rows record the
+/// operation a family action runs, so `family:action` selects that operation.
+fn normalize_tool_filter(tool: Option<String>) -> Option<String> {
+    tool.map(|tool| match orbit_types::tool::tool_family_action(&tool) {
+        Some((_, action)) => action.operation.to_string(),
+        None => tool,
+    })
 }
 
 fn resolve_log_path(core: &Core, override_path: Option<&Path>) -> Result<PathBuf, OrbitError> {
