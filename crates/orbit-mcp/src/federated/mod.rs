@@ -36,7 +36,7 @@ pub use self::config::{
     load_destinations,
 };
 pub use self::descriptor::{Capability, CheckoutHealth, Reachability, WorkspaceDescriptor};
-pub use self::host::{FEDERATED_WORKSPACE_LIST_TOOL, FederatedMcpHost};
+pub use self::host::{FEDERATED_WORKSPACE_LIST_TOOL, FederatedMcpHost, HostWorkspaceSelector};
 pub use self::probe::{
     CompositeDestinationProbe, DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT,
     DestinationProbe, DestinationSnapshot, InProcessDestinationProbe, RoutedSession,

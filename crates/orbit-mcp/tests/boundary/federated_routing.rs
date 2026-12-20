@@ -663,12 +663,14 @@ mod task_route {
 
         assert_eq!(
             host.host_workspace_selector(OWNER_MACHINE, "orbit")
-                .expect("by name"),
+                .expect("by name")
+                .selector,
             format!("{OWNER_MACHINE}/ws_orbit")
         );
         assert_eq!(
             host.host_workspace_selector(OWNER_MACHINE, "ws_orbit")
-                .expect("by id"),
+                .expect("by id")
+                .selector,
             format!("{OWNER_MACHINE}/ws_orbit")
         );
 
@@ -712,20 +714,64 @@ mod task_route {
         ));
         let host = FederatedMcpHost::new(vec![destination("owner", OWNER_MACHINE)], probe);
 
+        let forwarded = host
+            .host_workspace_selector(OWNER_MACHINE, "boson")
+            .expect("retired name forwards");
+        assert_eq!(forwarded.selector, format!("{OWNER_MACHINE}/ws_boson"));
         assert_eq!(
-            host.host_workspace_selector(OWNER_MACHINE, "boson")
-                .expect("retired name forwards"),
-            format!("{OWNER_MACHINE}/ws_boson")
+            forwarded.forward_warning.as_deref(),
+            Some(
+                "host 'owner': workspace 'boson' was renamed to 'limbus' (ws_boson); forwarding \
+                 to 'limbus' — update references to use 'limbus'"
+            ),
+            "the retired-name forward returns the standard warning naming the host"
         );
-        assert_eq!(
-            host.host_workspace_selector(OWNER_MACHINE, "limbus")
-                .expect("new live name resolves"),
-            format!("{OWNER_MACHINE}/ws_boson")
+        for live in ["limbus", "ws_boson"] {
+            let resolved = host
+                .host_workspace_selector(OWNER_MACHINE, live)
+                .expect("live name and stable id resolve");
+            assert_eq!(resolved.selector, format!("{OWNER_MACHINE}/ws_boson"));
+            assert_eq!(resolved.forward_warning, None, "{live} does not forward");
+        }
+    }
+
+    #[test]
+    fn host_workspace_selector_prefers_live_names_and_refuses_ambiguous_retired_names() {
+        let mut live = workspace("ws_live", Some(OWNER_MACHINE));
+        live.name = "boson".to_string();
+        let mut renamed = workspace("ws_renamed", Some(OWNER_MACHINE));
+        renamed.name = "limbus".to_string();
+        renamed.retired_names = vec!["boson".to_string(), "shared".to_string()];
+        let mut other = workspace("ws_other", Some(OWNER_MACHINE));
+        other.name = "quark".to_string();
+        other.retired_names = vec!["shared".to_string()];
+        let probe = Arc::new(ScriptedProbe::new().answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                crews: Default::default(),
+                machine_id: OWNER_MACHINE.to_string(),
+                workspaces: vec![live, renamed, other],
+                host: Default::default(),
+            },
+        ));
+        let host = FederatedMcpHost::new(vec![destination("owner", OWNER_MACHINE)], probe);
+
+        let live = host
+            .host_workspace_selector(OWNER_MACHINE, "boson")
+            .expect("a live name wins over another workspace's retired name");
+        assert_eq!(live.selector, format!("{OWNER_MACHINE}/ws_live"));
+        assert_eq!(live.forward_warning, None);
+
+        let ambiguous = host
+            .host_workspace_selector(OWNER_MACHINE, "shared")
+            .expect_err("two workspaces retired the same name");
+        assert!(
+            matches!(ambiguous, OrbitError::UnknownSelector(_)),
+            "{ambiguous}"
         );
-        assert_eq!(
-            host.host_workspace_selector(OWNER_MACHINE, "ws_boson")
-                .expect("stable id resolves"),
-            format!("{OWNER_MACHINE}/ws_boson")
+        assert!(
+            ambiguous.to_string().contains("(ws_renamed, ws_other)"),
+            "the refusal names every match: {ambiguous}"
         );
     }
 

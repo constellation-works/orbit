@@ -14,10 +14,17 @@ pub struct ResolvedLogicalWorkspace<'a> {
     pub forwarded_from: Option<&'a str>,
 }
 
-enum LogicalWorkspaceMatch<'a> {
+/// Outcome of matching a workspace selector against a list of workspaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceSelectorMatch<'a> {
+    /// Exactly one workspace matched, by live id or name, or else by one
+    /// retired name.
     Found(ResolvedLogicalWorkspace<'a>),
+    /// No workspace lists the selector as its id, name, or a retired name.
     NotFound,
-    Ambiguous,
+    /// More than one workspace matched at the same precedence (live before
+    /// retired); every match, in list order.
+    Ambiguous(Vec<&'a Workspace>),
 }
 
 /// Standard operator and agent warning emitted when a retired workspace name
@@ -44,10 +51,10 @@ pub fn find_workspace_with_forward<'a>(
     registry: &'a WorkspaceRegistry,
     id_or_name: &str,
 ) -> Result<Option<ResolvedLogicalWorkspace<'a>>, OrbitError> {
-    match resolve_logical_workspace_match(registry, id_or_name) {
-        LogicalWorkspaceMatch::Found(resolved) => Ok(Some(resolved)),
-        LogicalWorkspaceMatch::NotFound => Ok(None),
-        LogicalWorkspaceMatch::Ambiguous => Err(ambiguous_workspace_selector(id_or_name)),
+    match match_workspace_selector(&registry.workspaces, id_or_name) {
+        WorkspaceSelectorMatch::Found(resolved) => Ok(Some(resolved)),
+        WorkspaceSelectorMatch::NotFound => Ok(None),
+        WorkspaceSelectorMatch::Ambiguous(_) => Err(ambiguous_workspace_selector(id_or_name)),
     }
 }
 
@@ -86,49 +93,59 @@ pub fn resolve_logical_workspace_with_forward<'a>(
     registry: &'a WorkspaceRegistry,
     selector: &str,
 ) -> Result<ResolvedLogicalWorkspace<'a>, OrbitError> {
-    match resolve_logical_workspace_match(registry, selector) {
-        LogicalWorkspaceMatch::Found(resolved) => Ok(resolved),
-        LogicalWorkspaceMatch::NotFound => Err(unknown_workspace_selector(selector)),
-        LogicalWorkspaceMatch::Ambiguous => Err(ambiguous_workspace_selector(selector)),
+    match match_workspace_selector(&registry.workspaces, selector) {
+        WorkspaceSelectorMatch::Found(resolved) => Ok(resolved),
+        WorkspaceSelectorMatch::NotFound => Err(unknown_workspace_selector(selector)),
+        WorkspaceSelectorMatch::Ambiguous(_) => Err(ambiguous_workspace_selector(selector)),
     }
 }
 
-fn resolve_logical_workspace_match<'a>(
-    registry: &'a WorkspaceRegistry,
+/// Match `selector` against `workspaces` by live id or name, falling back to a
+/// retired display name only when no live id or name matches.
+///
+/// This is the one id/name/retired-name grammar: the local catalog and the
+/// federated `--host` lookup over a remote host's listed workspaces both call
+/// it, so a selector resolves the same way on every surface. Matching more
+/// than one workspace at the winning precedence is [`WorkspaceSelectorMatch::Ambiguous`];
+/// callers fail closed rather than pick one.
+pub fn match_workspace_selector<'a>(
+    workspaces: &'a [Workspace],
     selector: &str,
-) -> LogicalWorkspaceMatch<'a> {
-    let mut live_matches = registry
-        .workspaces
+) -> WorkspaceSelectorMatch<'a> {
+    let live = workspaces
         .iter()
-        .filter(|workspace| workspace.id == selector || workspace.name == selector);
-    if let Some(workspace) = live_matches.next() {
-        return if live_matches.next().is_some() {
-            LogicalWorkspaceMatch::Ambiguous
-        } else {
-            LogicalWorkspaceMatch::Found(ResolvedLogicalWorkspace {
-                workspace,
-                forwarded_from: None,
-            })
-        };
-    }
-
-    let mut retired_matches = registry.workspaces.iter().filter_map(|workspace| {
-        workspace
-            .retired_names
+        .filter(|workspace| workspace.id == selector || workspace.name == selector)
+        .map(|workspace| (workspace, None))
+        .collect::<Vec<_>>();
+    let mut matches = if live.is_empty() {
+        workspaces
             .iter()
-            .find(|retired| retired.as_str() == selector)
-            .map(|retired| (workspace, retired.as_str()))
-    });
-    let Some((workspace, retired)) = retired_matches.next() else {
-        return LogicalWorkspaceMatch::NotFound;
-    };
-    if retired_matches.next().is_some() {
-        LogicalWorkspaceMatch::Ambiguous
+            .filter_map(|workspace| {
+                workspace
+                    .retired_names
+                    .iter()
+                    .find(|retired| retired.as_str() == selector)
+                    .map(|retired| (workspace, Some(retired.as_str())))
+            })
+            .collect::<Vec<_>>()
     } else {
-        LogicalWorkspaceMatch::Found(ResolvedLogicalWorkspace {
-            workspace,
-            forwarded_from: Some(retired),
-        })
+        live
+    };
+    match matches.len() {
+        0 => WorkspaceSelectorMatch::NotFound,
+        1 => {
+            let (workspace, forwarded_from) = matches.remove(0);
+            WorkspaceSelectorMatch::Found(ResolvedLogicalWorkspace {
+                workspace,
+                forwarded_from,
+            })
+        }
+        _ => WorkspaceSelectorMatch::Ambiguous(
+            matches
+                .into_iter()
+                .map(|(workspace, _)| workspace)
+                .collect(),
+        ),
     }
 }
 

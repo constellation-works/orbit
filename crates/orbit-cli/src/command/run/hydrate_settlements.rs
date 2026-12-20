@@ -161,7 +161,11 @@ impl FollowerRunObserver for OperatorRunObserver {
         let selector = match cached {
             Some(selector) => selector,
             None => {
-                let selector = client.host_workspace_selector(machine_id, &self.workspace)?;
+                let resolved = client.host_workspace_selector(machine_id, &self.workspace)?;
+                if let Some(warning) = resolved.forward_warning.as_deref() {
+                    tracing::warn!("{warning}");
+                }
+                let selector = resolved.selector;
                 self.selectors
                     .borrow_mut()
                     .insert(machine_id.to_string(), selector.clone());
