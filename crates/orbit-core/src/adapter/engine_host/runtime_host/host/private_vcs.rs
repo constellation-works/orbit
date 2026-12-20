@@ -1,26 +1,20 @@
 //! Routing for the engine's private VCS operations.
 
-use orbit_common::{NotFoundKind, OrbitError};
-use orbit_engine::{RuntimeHostRunSettings, git, pr};
+use orbit_common::{Env, NotFoundKind, OrbitError};
+use orbit_engine::pr;
 use serde_json::Value;
-use std::path::Path;
 
 use super::EngineHost;
 use crate::app::run::{get_job_run_state_backend, terminal_run_error};
 use crate::app::task::audited_private_vcs_merge;
 
-impl git::Reader for EngineHost<'_> {
-    fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError> {
-        git::LocalReader::for_run(&self.run_settings()).revision(workspace, reference)
-    }
-
-    fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError> {
-        git::LocalReader::for_run(&self.run_settings()).status(workspace)
-    }
-}
-
 impl EngineHost<'_> {
-    pub(super) fn authorize_git_push(&self, requested: Option<&str>) -> Result<(), OrbitError> {
+    /// Recheck publication authority before admitting a writer and each time
+    /// the retry policy is about to send a push.
+    pub(in crate::adapter::engine_host) fn authorize_git_push(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<&Env, OrbitError> {
         let run_id = self
             .bound_run_id()
             .filter(|id| !id.trim().is_empty())
@@ -37,14 +31,7 @@ impl EngineHost<'_> {
         if state.is_terminal() {
             return Err(terminal_run_error(run_id, state));
         }
-        Ok(())
-    }
-}
-
-impl git::Writer for EngineHost<'_> {
-    fn push(&self, request: git::Push<'_>) -> Result<git::PushResult, OrbitError> {
-        self.authorize_git_push(request.run_id())?;
-        git::HostWriter::new(self).push(request)
+        Ok(self.runtime.base().env())
     }
 }
 

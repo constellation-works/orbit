@@ -26,9 +26,9 @@ pub struct Push<'a> {
     pub(crate) run_id: Option<&'a str>,
 }
 
-impl Push<'_> {
+impl<'a> Push<'a> {
     /// The caller's run when supplied. The adapter verifies its own binding.
-    pub fn run_id(&self) -> Option<&str> {
+    pub fn run_id(&self) -> Option<&'a str> {
         self.run_id
     }
 }
