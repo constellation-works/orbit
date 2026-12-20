@@ -15,7 +15,7 @@ Test-only code is left out. Each listed site was opened and confirmed, except th
 The tables below preserve the baseline for the design in [ORB-33794], before slice 1. [ORB-33862] moved the `gh` lanes
 to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` and binds the installation through `github_auth` in App mode. Network Git remains blocked in that mode pending slice 3.
 
-The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/vcs/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
+The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
 
 ## Lanes and routes
 

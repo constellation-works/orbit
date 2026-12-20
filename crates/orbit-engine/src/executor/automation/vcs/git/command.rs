@@ -1,11 +1,12 @@
 use orbit_common::OrbitError;
-pub(crate) use orbit_exec::git::failure_error as git_failure_error;
 use orbit_exec::git::{Command, Outcome};
 use serde_json::Value;
 use std::path::Path;
 
 use super::timeout::{command_timeout, git_timeout_error};
 use crate::context::VcsEnvironment;
+
+pub(crate) use orbit_exec::git::failure_error as git_failure_error;
 
 /// Git diff flags for producing self-contained patches that recreate binary
 /// changes and exact text lines regardless of user diff configuration.
@@ -22,6 +23,7 @@ pub(crate) const BINARY_PATCH_DIFF_ARGS: &[&str] = &[
 
 /// The supervisor keeps text and byte captures distinct.
 pub(crate) type GitOutcome = Outcome<String>;
+
 pub(crate) type GitBytesOutcome = Outcome<Vec<u8>>;
 
 /// How a run resolves its configured base branch.

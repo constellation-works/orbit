@@ -273,7 +273,7 @@ orbit-core/src/adapter/engine_host/
 │   └── {agent,shell,script,tool,sandbox}.rs
 └── automation/
     ├── {task,ci,review}.rs
-    └── vcs/
+    └── version_control/
         ├── git/                           invocation and response decoding
         ├── forge/                         protocol, quota and diagnostics
         ├── worktree.rs
@@ -294,10 +294,10 @@ EngineHost implements
   activity::shell::Port                → activity/shell.rs
   activity::script::Port               → activity/script.rs
   activity::tool::Port                 → activity/tool.rs
-  automation::vcs::git::{Reader, Writer} → automation/vcs/git/
-  automation::vcs::pr::{Reader, Publisher, Merger} → automation/vcs/forge/
-  automation::vcs::validation::CommandPort  → automation/vcs/command.rs
-  automation::vcs::validation::EvidencePort → automation/vcs/evidence.rs
+  automation::vcs::git::{Reader, Writer} → automation/version_control/git/
+  automation::vcs::pr::{Reader, Publisher, Merger} → automation/version_control/forge/
+  automation::vcs::validation::CommandPort  → automation/version_control/command.rs
+  automation::vcs::validation::EvidencePort → automation/version_control/evidence.rs
 ```
 
 The adapter translates a typed refusal, stale revision or uncertain effect without silently retrying it. Check the bound run before a mutation. Pre-run lookups use narrower read capabilities without a fabricated run ID. Preserve current audit attribution, worker routing and the refusal of writes to terminal runs.

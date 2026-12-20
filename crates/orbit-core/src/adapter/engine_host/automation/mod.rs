@@ -1,3 +1,3 @@
 //! Host capabilities used by deterministic actions.
 
-mod vcs;
+mod version_control;

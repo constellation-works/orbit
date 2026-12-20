@@ -1,8 +1,9 @@
 use orbit_common::OrbitError;
-pub(crate) use orbit_exec::git::timeout_error as git_timeout_error;
 use serde_json::Value;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
+
+pub(crate) use orbit_exec::git::timeout_error as git_timeout_error;
 
 thread_local! {
     pub(super) static GIT_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };

@@ -36,25 +36,6 @@ impl<'a> Command<'a> {
         self.request_with_env(&[])
     }
 
-    fn request_with_env(&self, extra_env: &[(&str, &str)]) -> Result<ExecRequest, OrbitError> {
-        orbit_common::fs::git::require_network_auth(self.env, self.args)?;
-        let mut environment = git_environment(self.env);
-        environment.extend(
-            extra_env
-                .iter()
-                .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
-        );
-        Ok(ExecRequest {
-            program: "git".to_string(),
-            args: git_args(self.args),
-            current_dir: Some(self.dir.to_string_lossy().into_owned()),
-            timeout_ms: Some(self.timeout_ms),
-            stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(environment),
-            debug: false,
-        })
-    }
-
     /// Capture text without trimming whitespace.
     pub fn run(&self, extra_env: &[(&str, &str)]) -> Result<Outcome<String>, OrbitError> {
         let request = self.request_with_env(extra_env)?;
@@ -130,6 +111,25 @@ impl<'a> Command<'a> {
                 &output.stderr,
             ))
         }
+    }
+
+    fn request_with_env(&self, extra_env: &[(&str, &str)]) -> Result<ExecRequest, OrbitError> {
+        orbit_common::fs::git::require_network_auth(self.env, self.args)?;
+        let mut environment = git_environment(self.env);
+        environment.extend(
+            extra_env
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
+        );
+        Ok(ExecRequest {
+            program: "git".to_string(),
+            args: git_args(self.args),
+            current_dir: Some(self.dir.to_string_lossy().into_owned()),
+            timeout_ms: Some(self.timeout_ms),
+            stdin_mode: StdinMode::Null,
+            environment_mode: EnvironmentMode::ClearAndSet(environment),
+            debug: false,
+        })
     }
 }
 
