@@ -426,14 +426,92 @@ fn project_pr_body(body: String, tasks: &[Task], limit: usize) -> String {
     let mut prefix = truncate_utf8(&body, retained_body_bytes);
     loop {
         // Cutting an inline span can expose text that was code in the full
-        // body. Escape that projection too, keeping the joiners in the budget.
+        // body, and cutting inside a fence or HTML comment hides the audit note
+        // and any preserved tail. Keep joiners and closers inside the budget.
         let protected = forge_text::neutralize_mentions(prefix);
-        if protected.len() <= retained_body_bytes {
-            return format!("{protected}{audit_note}");
+        let closing = closing_delimiters(&protected);
+        let total = protected.len() + closing.len();
+        if total <= retained_body_bytes {
+            return format!("{protected}{closing}{audit_note}");
         }
-        let excess = protected.len() - retained_body_bytes;
+        let excess = total - retained_body_bytes;
         prefix = truncate_utf8(prefix, prefix.len().saturating_sub(excess));
     }
+}
+
+/// Closing delimiters needed so text appended after a truncated prefix stays
+/// outside any open HTML comment or CommonMark fenced code block.
+fn closing_delimiters(text: &str) -> String {
+    let mut open_fence: Option<(forge_text::Fence, char, usize)> = None;
+    let mut in_comment = false;
+    let mut rest = text;
+    while !rest.is_empty() {
+        if in_comment {
+            if let Some(end) = rest.find("-->") {
+                in_comment = false;
+                rest = &rest[end + 3..];
+                continue;
+            }
+            break;
+        }
+        let line_end = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
+        let line = &rest[..line_end];
+        if let Some((fence, _, _)) = open_fence {
+            if forge_text::closes_fence(line, fence) {
+                open_fence = None;
+            }
+            rest = &rest[line_end..];
+            continue;
+        }
+        if let Some(opener) = fence_opener(line) {
+            open_fence = Some(opener);
+            rest = &rest[line_end..];
+            continue;
+        }
+        if let Some(comment_start) = line.find("<!--") {
+            in_comment = true;
+            rest = &rest[comment_start + 4..];
+            continue;
+        }
+        rest = &rest[line_end..];
+    }
+    // `missing_required_pr_fields` strips `<!-- ... -->` before tracking
+    // fences, so an unclosed `<!--` inside an open fence also needs `-->`
+    // before the closing fence to keep trailing lines visible.
+    let needs_comment_close =
+        in_comment || (open_fence.is_some() && has_unclosed_html_comment(text));
+    let mut closer = String::new();
+    if needs_comment_close {
+        if !text.is_empty() && !text.ends_with('\n') {
+            closer.push('\n');
+        }
+        closer.push_str("-->");
+    }
+    if let Some((_, marker, len)) = open_fence {
+        if !closer.is_empty() || (!text.is_empty() && !text.ends_with('\n')) {
+            closer.push('\n');
+        }
+        closer.extend(std::iter::repeat_n(marker, len));
+    }
+    closer
+}
+
+fn fence_opener(line: &str) -> Option<(forge_text::Fence, char, usize)> {
+    let fence = forge_text::opens_fence(line)?;
+    let trimmed = line.trim_start_matches(' ');
+    let marker = trimmed.chars().next()?;
+    let len = trimmed.chars().take_while(|c| *c == marker).count();
+    Some((fence, marker, len))
+}
+
+fn has_unclosed_html_comment(mut text: &str) -> bool {
+    while let Some((_, comment)) = text.split_once("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else {
+            return true;
+        };
+        text = rest;
+    }
+    false
 }
 
 fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
