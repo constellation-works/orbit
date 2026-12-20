@@ -1,11 +1,11 @@
 //! The agent sandbox's mask over plugin state, the plugin secret store, the
-//! decision-channel key store and the broker's GitHub run-log cache (design
+//! decision-channel key store, the broker's GitHub run-log cache and protected host state (design
 //! `docs/design/plugins/specs/agent-call-broker.md` §6).
 //!
 //! A host that sandboxes an agent hides `<global_root>/state/plugins/`,
 //! `<global_root>/state/plugin-secrets/`,
-//! `<global_root>/state/decision-channels/` and
-//! `<global_root>/state/github-run-logs/` from it, for reads and writes. On
+//! `<global_root>/state/decision-channels/`, `<global_root>/state/github-run-logs/`
+//! and `<global_root>/protected/` from it, for reads and writes. On
 //! Linux Bubblewrap binds a read-only sentinel directory over each tree; on
 //! macOS the agent profile denies every tree. Agent plugin calls reach the
 //! backend through the run's broker instead, which runs on the host. Sandboxed
@@ -48,7 +48,8 @@ pub struct PreparedPluginMask {
 /// The trees an agent sandbox masks: plugin state, the plugin secret store
 /// and the decision-channel store, whose registrations carry each channel's
 /// token key, and the broker-only GitHub run-log cache, which an agent reads
-/// only through the bounded, redacted `github.run.logs` response.
+/// only through the bounded, redacted `github.run.logs` response, and the
+/// protected host state tree.
 pub fn plugin_masked_trees(global_root: &Path) -> [PathBuf; 5] {
     [
         plugin_state_root(global_root),

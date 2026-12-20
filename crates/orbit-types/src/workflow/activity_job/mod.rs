@@ -43,7 +43,7 @@ pub use response_correction::{
 };
 pub use schema_header::SchemaHeader;
 pub use script::{
-    FREE_FORM_SHELL, SCRIPT_CAPABILITY_HOST, SCRIPT_GRANT_DIGEST_DOMAIN,
+    FREE_FORM_SHELL, SCRIPT_CAPABILITY_HOST, SCRIPT_FIXED_ENV, SCRIPT_GRANT_DIGEST_DOMAIN,
     SCRIPT_INPUT_MAX_TREE_ENTRIES, SCRIPT_INPUT_TREE_DOMAIN, SCRIPT_MANIFEST_SCHEMA_VERSION,
     SCRIPT_OUTPUT_HARD_MAX_FILE_BYTES, SCRIPT_OUTPUT_HARD_MAX_FILES,
     SCRIPT_OUTPUT_HARD_MAX_TOTAL_BYTES, SCRIPT_OUTPUT_MAX_NAME_BYTES, SCRIPT_OUTPUT_SET_DOMAIN,
@@ -54,7 +54,7 @@ pub use script::{
     is_valid_script_output_name, script_content_digest, script_failure, script_grant_id,
     script_interpreter_from_shebang, script_output_media_type, script_output_set_id,
     script_output_total_cap, script_refusal, script_sha256_hex, validate_script_arg_template,
-    validate_script_interpreter, validate_script_spec,
+    validate_script_env_pass, validate_script_interpreter, validate_script_spec,
 };
 pub use script::{
     SCRIPT_GRANT_DIFF_MAX_BYTES, SCRIPT_GRANT_TASK_TAG, ScriptGrantCapabilities,

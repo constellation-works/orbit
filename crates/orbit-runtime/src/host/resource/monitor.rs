@@ -24,6 +24,7 @@ pub(super) const RESOURCE_TICK_IDLE: Duration = Duration::from_secs(300);
 pub(super) struct SamplingState {
     pub(super) demand: Option<Instant>,
     pub(super) sampling: bool,
+    pub(super) paths: Vec<PathBuf>,
 }
 
 impl SamplingState {
@@ -94,6 +95,14 @@ impl HostResourceMonitor {
     }
 
     pub fn snapshot(&self, paths: &[PathBuf]) -> HostResourceStatus {
+        self.probe.prepare(&|| {
+            self.history_path
+                .as_deref()
+                .filter(|_| self.settings.enabled)
+                .and_then(|path| read_history(path).ok())
+                .map(|history| history.cpu_ticks)
+                .unwrap_or_default()
+        });
         // Serialize sampling and evaluation together: a delayed reader cannot apply an
         // older sample after a newer sample and reset its hysteresis.
         let mut evaluator = self
@@ -214,12 +223,14 @@ impl HostResourceMonitor {
         }
         let mut sampling = self.sampling.lock().unwrap_or_else(PoisonError::into_inner);
         sampling.demand = Some(Instant::now());
+        if sampling.paths != paths {
+            sampling.paths = paths.to_vec();
+        }
         if sampling.sampling {
             return;
         }
         sampling.sampling = true;
         let monitor: Weak<Self> = Arc::downgrade(self);
-        let paths = paths.to_vec();
         let spawned = std::thread::Builder::new()
             .name("orbit-host-resource".into())
             .spawn(move || {
@@ -228,14 +239,16 @@ impl HostResourceMonitor {
                     let Some(monitor) = monitor.upgrade() else {
                         return;
                     };
-                    let idle = monitor
-                        .sampling
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .retire_if_idle(Instant::now());
-                    if idle {
-                        return;
-                    }
+                    let paths = {
+                        let mut sampling = monitor
+                            .sampling
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        if sampling.retire_if_idle(Instant::now()) {
+                            return;
+                        }
+                        sampling.paths.clone()
+                    };
                     monitor.snapshot(&paths);
                 }
             });

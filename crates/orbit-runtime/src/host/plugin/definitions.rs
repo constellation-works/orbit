@@ -136,12 +136,15 @@ pub(crate) fn load_plugin_definitions_recording(
     let namespace = plugin.namespace();
     let mut set = PluginDefinitionSet::default();
 
+    let mut names = std::collections::BTreeMap::new();
     for path in &plugin.definitions.activities {
         let yaml = log.read(path)?;
         let asset = load_activity_asset(&yaml)
             .map_err(|error| refusal(path, format!("is not a valid activity asset: {error}")))?;
+        record_definition_name(&mut names, "activity", &asset.name, path)?;
         set.activities.push((asset.name, path.clone()));
     }
+    let mut names = std::collections::BTreeMap::new();
     for path in &plugin.definitions.jobs {
         let yaml = log.read(path)?;
         let asset = load_job_asset(&yaml)
@@ -153,9 +156,11 @@ pub(crate) fn load_plugin_definitions_recording(
             set.activities.iter().map(|(name, _)| name.as_str()),
             shipped_activity_names().into_iter(),
         )?;
+        record_definition_name(&mut names, "job", &asset.name, path)?;
         set.jobs.push((asset.name, path.clone()));
     }
 
+    let mut names = std::collections::BTreeMap::new();
     for path in &plugin.definitions.routines {
         let yaml = log.read(path)?;
         let definition = parse_routine_yaml(&yaml)
@@ -183,6 +188,7 @@ pub(crate) fn load_plugin_definitions_recording(
                 ),
             ));
         }
+        record_definition_name(&mut names, "routine", &definition.name, path)?;
         set.routines.push(PluginDefinition {
             name: definition.name.clone(),
             path: path.clone(),
@@ -190,6 +196,7 @@ pub(crate) fn load_plugin_definitions_recording(
         });
     }
 
+    let mut names = std::collections::BTreeMap::new();
     for path in &plugin.definitions.auto_tasks {
         let yaml = log.read(path)?;
         let definition = parse_auto_task_yaml(&yaml)
@@ -204,6 +211,7 @@ pub(crate) fn load_plugin_definitions_recording(
                 ),
             ));
         }
+        record_definition_name(&mut names, "auto-task", &definition.name, path)?;
         set.auto_tasks.push(PluginDefinition {
             name: definition.name.clone(),
             path: path.clone(),
@@ -212,6 +220,24 @@ pub(crate) fn load_plugin_definitions_recording(
     }
 
     Ok(set)
+}
+
+fn record_definition_name<'a>(
+    names: &mut std::collections::BTreeMap<String, &'a Path>,
+    kind: &str,
+    name: &str,
+    path: &'a Path,
+) -> Result<(), String> {
+    if let Some(first) = names.insert(name.to_owned(), path) {
+        return Err(refusal(
+            path,
+            format!(
+                "duplicates {kind} '{name}' already defined in {}",
+                first.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_job_activity_references<'a>(

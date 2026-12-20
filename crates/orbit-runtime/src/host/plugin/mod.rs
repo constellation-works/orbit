@@ -15,5 +15,7 @@ pub mod paths;
 pub mod requirements;
 pub mod sandbox_mask;
 pub mod secrets;
+mod witness_file;
+
 #[cfg(test)]
 mod tests;

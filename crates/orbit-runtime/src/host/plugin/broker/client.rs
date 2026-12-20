@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::protocol::{
     FrameError, MAX_REQUEST_BYTES, SCHEMA_VERSION, is_listener_code, read_frame, write_frame,
 };
+use crate::base::policy::is_resident_drain_observation_call;
 
 const UNAVAILABLE: &str = RemoteToolCode::PluginBrokerUnavailable.as_str();
 
@@ -189,6 +190,7 @@ pub fn forward_call_with_status(
     // A review-delivery read carries the caller's shared source deadline. It
     // bounds the whole exchange, connect to last response byte, not each
     // socket operation, so a response that makes progress cannot outlive it.
+    let resident_observation = is_resident_drain_observation_call(tool, &input);
     let deadline_ms = (tool == "github.pr.delivery")
         .then(|| input.get("deadline_ms").and_then(Value::as_u64))
         .flatten();
@@ -339,6 +341,7 @@ pub fn forward_call_with_status(
             }
             let kind = if super::is_host_credentialed_read(tool)
                 || orbit_types::tool::is_claimed_owner_tool(tool)
+                || resident_observation
                 || super::is_brokered_resident_tool(tool)
                 || tool == super::BROKERED_RESIDENT_TASK_UPDATE_TOOL
             {

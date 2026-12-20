@@ -44,6 +44,11 @@ fn the_sweep_removes_only_run_directories_whose_owner_is_confirmed_gone() {
     let (overflow, _c) = run_dir(&root, "overflow", "4294967295 1\n");
     let (trailing, _d) = run_dir(&root, "trailing", &format!("{gone} 1 extra\n"));
     let (unterminated, _e) = run_dir(&root, "unterminated", &format!("{gone} 1"));
+    let (oversized, _oversized_socket) =
+        run_dir(&root, "oversized", &format!("{gone} {}\n", "1".repeat(40)));
+    let (linked, _linked_socket) = run_dir(&root, "linked", &format!("{gone} 1\n"));
+    fs::rename(linked.join("owner"), root.join("owner-copy")).expect("move owner aside");
+    std::os::unix::fs::symlink(root.join("owner-copy"), linked.join("owner")).expect("link owner");
     // The owner is gone, but `broker.sock` is not a socket.
     let wrong_type = root.join("state/plugin-broker/wrong-type");
     fs::create_dir_all(&wrong_type).expect("create wrong-type dir");
@@ -64,6 +69,8 @@ fn the_sweep_removes_only_run_directories_whose_owner_is_confirmed_gone() {
         ("pid out of range", &overflow),
         ("field after the start time", &trailing),
         ("record without its newline", &unterminated),
+        ("record exceeds maximum size", &oversized),
+        ("owner name is a symlink", &linked),
         ("socket name is a regular file", &wrong_type),
         ("a name Orbit never creates", &stranger),
     ] {

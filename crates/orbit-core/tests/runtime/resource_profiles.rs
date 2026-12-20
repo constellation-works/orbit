@@ -765,6 +765,41 @@ fn profiles_stay_cached_until_a_delivery_finishes() {
     assert_eq!(fixture.profile("change", Some("hard")).delivery_count, 2);
 }
 
+fn changing_crew_model_rebuilds_both_profile_views() {
+    let fixture = Fixture::new(
+        r#"[workflow]
+default_crew = "test"
+[crews.test]
+provider = "codex"
+model = "first"
+"#,
+    );
+    let before = fixture.runtime.host().resource_profiles().unwrap();
+    assert_eq!(before.crew_model(Some("test")), Some("first"));
+    std::fs::write(
+        fixture.runtime.base().global_root().join("config.toml"),
+        r#"[workflow]
+default_crew = "test"
+[crews.test]
+provider = "codex"
+model = "replacement"
+"#,
+    )
+    .unwrap();
+    let after = fixture.runtime.host().resource_profiles().unwrap();
+    assert!(!Arc::ptr_eq(&before, &after));
+    assert_eq!(after.crew_model(Some("test")), Some("replacement"));
+    assert_eq!(
+        fixture
+            .runtime
+            .host()
+            .resource_profiles_over(10)
+            .unwrap()
+            .crew_model(Some("test")),
+        Some("replacement")
+    );
+}
+
 /// A template's `no-diff-expected` tag edit reclassifies it on the next
 /// profile read, with no delivery finishing in between: a cache hit must not
 /// answer with the class the template had before the edit.
@@ -1023,6 +1058,7 @@ crate::scenario_table!(
     local_base_class_rollups_include_template_only_history,
     a_class_with_no_profile_borrows_the_heaviest_on_the_host,
     profiles_stay_cached_until_a_delivery_finishes,
+    changing_crew_model_rebuilds_both_profile_views,
     no_diff_tag_edit_reclassifies_a_template_on_the_next_read,
     no_diff_profiles_flag_build_like_deliveries_except_templates_that_build_by_design,
     profiles_exclude_untrusted_cpu_without_rewriting_raw_minutes,

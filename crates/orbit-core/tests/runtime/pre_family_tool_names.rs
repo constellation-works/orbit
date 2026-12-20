@@ -294,7 +294,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
 
     // An installed plugin whose manifest 0.46 recorded under its digest.
     let install = fixture.global.join("plugins/callback/1.0.0");
-    std::fs::create_dir_all(&install).unwrap();
+    orbit_common::fs::io::create_private_dir_all(&install).unwrap();
     let manifest = "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: callback\n  version: 1.0.0\nspec:\n  permissions:\n    # callbacks it makes\n    orbit_tools: [orbit.task.show, orbit.task.artifact.get]\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: hello\n      execution_kind: read_only\n      mcp_scope: workspace\n";
     std::fs::write(install.join("plugin.yaml"), manifest).unwrap();
     let plugins = runtime.stored().sqlite_store().unwrap();
@@ -509,7 +509,7 @@ fn healed_callback_manifest() -> String {
 }
 
 fn install_callback_tree(install: &Path) {
-    std::fs::create_dir_all(install.join("bin")).unwrap();
+    orbit_common::fs::io::create_private_dir_all(&install.join("bin")).unwrap();
     let backend = install.join("bin/backend.sh");
     std::fs::write(&backend, "#!/bin/sh\n").unwrap();
     #[cfg(unix)]

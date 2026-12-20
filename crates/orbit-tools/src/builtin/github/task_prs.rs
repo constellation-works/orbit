@@ -24,9 +24,6 @@ const MERGE_FIELDS: &str = "url,state,baseRefName,mergeCommit,headRefOid,mergedA
 /// merged further back is settled through its own number instead.
 const MERGED_PR_LIMIT: &str = "100";
 
-/// How many workflow runs on one commit a check rerun reads.
-const COMMIT_RUN_LIMIT: &str = "100";
-
 /// Every open pull request of the repository `gh` resolves from its working
 /// directory.
 pub fn open_pull_requests() -> ExecRequest {
@@ -172,7 +169,8 @@ pub fn merged_pull_request_checks(number: u64) -> ExecRequest {
 
 /// Workflow runs on commit `head_sha` via the Actions REST API, paginated at
 /// 100 entries per page. Used to authenticate trigger event, attempt number,
-/// pull-request association and timestamps for merged-check history.
+/// pull-request association and timestamps for merged-check history and to
+/// select the latest run of each workflow when requesting a rerun.
 pub fn commit_workflow_runs_api(head_sha: &str, page: usize) -> Result<ExecRequest, OrbitError> {
     if !orbit_types::plugin::is_full_commit_id(head_sha) {
         return Err(OrbitError::InvalidInput(
@@ -344,25 +342,6 @@ pub fn close_pull_request(number: u64, comment: &str) -> ExecRequest {
         ],
         None,
         TIMEOUT_SLOW_MS,
-    )
-}
-
-/// The workflow runs on exactly commit `head_sha`, with the fields a rerun of
-/// the failed ones needs.
-pub fn commit_workflow_runs(head_sha: &str) -> ExecRequest {
-    super::gh_exec_request(
-        vec![
-            "run".into(),
-            "list".into(),
-            "--commit".into(),
-            head_sha.into(),
-            "--limit".into(),
-            COMMIT_RUN_LIMIT.into(),
-            "--json".into(),
-            "databaseId,workflowName,headSha,status,conclusion".into(),
-        ],
-        None,
-        TIMEOUT_DEFAULT_MS,
     )
 }
 

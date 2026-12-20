@@ -80,7 +80,7 @@ pub(super) fn scribe_1337_settles_once_across_authenticated_close_only_skips() {
 }
 
 /// GitHub stamps skipped close-event jobs with completedAt before startedAt
-/// (scribe #1359); both after the merge, that is still close-only bookkeeping.
+/// (scribe #1359), including completion in the same second as the merge.
 pub(super) fn scribe_1359_settles_across_close_skips_stamped_completed_before_started() {
     let fx = InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
     fx.seed_1337_valid();
@@ -92,7 +92,7 @@ pub(super) fn scribe_1359_settles_across_close_skips_stamped_completed_before_st
         ] {
             let run = commit.pointer_mut(pointer).unwrap();
             run["startedAt"] = json!("2026-12-18T06:37:27Z");
-            run["completedAt"] = json!("2026-12-18T06:37:17Z");
+            run["completedAt"] = json!(SCRIBE_1337_MERGED_AT);
         }
     });
 

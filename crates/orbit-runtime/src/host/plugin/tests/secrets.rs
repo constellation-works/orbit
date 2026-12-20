@@ -3,7 +3,11 @@
 
 use crate::host::plugin::paths::plugin_secret_store_dir;
 use crate::host::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE;
-use crate::host::plugin::secrets::{PluginSecretStore, PluginSecretValue};
+#[cfg(unix)]
+use crate::host::plugin::secrets::observe_secret_write;
+use crate::host::plugin::secrets::{
+    PluginSecretStore, PluginSecretValue, observe_secret_lock, observe_secret_syncs,
+};
 
 /// Restores a directory's mode on drop so a failed assertion still lets the
 /// tempdir clean up.
@@ -179,7 +183,7 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     let captured = Rc::clone(&events);
     let observed_file = file.clone();
     let observed_lock = lock.clone();
-    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+    let _observer = observe_secret_syncs(Box::new(move |path| {
         let lock_file = std::fs::OpenOptions::new()
             .write(true)
             .open(&observed_lock)
@@ -191,7 +195,7 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
         captured
             .borrow_mut()
             .push((path.to_path_buf(), observed_file.exists()));
-    })));
+    }));
 
     let syncs_before_create = orbit_common::fs::io::durability_syncs_requested();
     let first = store.put("demo", "token", &value("secret")).expect("put");
@@ -267,7 +271,6 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
             .collect::<Vec<_>>(),
         expected.iter().collect::<Vec<_>>()
     );
-    crate::host::plugin::secrets::observe_secret_syncs(None);
 }
 
 #[test]
@@ -293,11 +296,11 @@ fn first_noop_publishes_directories_before_later_put() {
         let events = Rc::new(RefCell::new(Vec::new()));
         let captured = Rc::clone(&events);
         let observed_file = file.clone();
-        crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+        let _observer = observe_secret_syncs(Box::new(move |path| {
             captured
                 .borrow_mut()
                 .push((path.to_path_buf(), observed_file.exists()));
-        })));
+        }));
         if stale_swap {
             assert!(matches!(
                 store
@@ -337,7 +340,6 @@ fn first_noop_publishes_directories_before_later_put() {
         );
         assert!(file.exists(), "the later put publishes the secret file");
         drop(events);
-        crate::host::plugin::secrets::observe_secret_syncs(None);
     }
 }
 
@@ -363,10 +365,10 @@ fn concurrent_first_writers_publish_ancestor_chain() {
     let (ready_tx, ready_rx) = mpsc::channel();
     let (resume_tx, resume_rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {
-        crate::host::plugin::secrets::observe_secret_lock(Some(Box::new(move || {
+        let _observer = observe_secret_lock(Box::new(move || {
             ready_tx.send(()).expect("signal directory creation");
             resume_rx.recv().expect("resume first writer");
-        })));
+        }));
         first.put("first", "token", &value("a"))
     });
     ready_rx.recv().expect("first writer paused");
@@ -374,11 +376,10 @@ fn concurrent_first_writers_publish_ancestor_chain() {
     assert!(dir.is_dir());
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
-    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+    let _observer = observe_secret_syncs(Box::new(move |path| {
         captured.borrow_mut().push(path.to_path_buf());
-    })));
+    }));
     let result = store.put("second", "token", &value("b"));
-    crate::host::plugin::secrets::observe_secret_syncs(None);
     resume_tx.send(()).expect("release first writer");
     handle
         .join()
@@ -407,14 +408,6 @@ fn concurrent_first_writers_publish_ancestor_chain() {
 fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    struct ClearWriteObserver;
-    impl Drop for ClearWriteObserver {
-        fn drop(&mut self) {
-            crate::host::plugin::secrets::observe_secret_write(None);
-        }
-    }
-
-    let _clear = ClearWriteObserver;
     let root = tempfile::tempdir().expect("tempdir");
     let store = PluginSecretStore::new(root.path());
     let dir = plugin_secret_store_dir(root.path());
@@ -442,14 +435,14 @@ fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
     let outside_first = root.path().join("outside-first.txt");
     std::fs::write(&outside_first, "referent-first").expect("write first referent");
     let planted_first = outside_first.clone();
-    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+    let observer = observe_secret_write(Box::new(move |target| {
         symlink(&planted_first, target).expect("plant first-write symlink");
-    })));
+    }));
     let err = store
         .put("demo", "token", &value("s3cret-first"))
         .expect_err("first write to symlinked leaf must be refused")
         .to_string();
-    crate::host::plugin::secrets::observe_secret_write(None);
+    drop(observer);
     assert!(err.contains("symlink"), "expected symlink refusal: {err}");
     assert!(
         !err.contains("s3cret-first"),
@@ -476,14 +469,14 @@ fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
     std::fs::remove_file(&file).expect("remove first symlink");
     let dangling_target = root.path().join("does-not-exist");
     let planted_dangling = dangling_target.clone();
-    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+    let observer = observe_secret_write(Box::new(move |target| {
         symlink(&planted_dangling, target).expect("plant dangling symlink");
-    })));
+    }));
     let err = store
         .put("demo", "token", &value("s3cret-dangling"))
         .expect_err("dangling symlink leaf must be refused")
         .to_string();
-    crate::host::plugin::secrets::observe_secret_write(None);
+    drop(observer);
     assert!(err.contains("symlink"), "expected symlink refusal: {err}");
     assert!(
         std::fs::symlink_metadata(&file)
@@ -526,15 +519,15 @@ fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
     let outside_swap = root.path().join("outside-swap.txt");
     std::fs::write(&outside_swap, "referent-swap").expect("write swap referent");
     let planted_swap = outside_swap.clone();
-    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+    let observer = observe_secret_write(Box::new(move |target| {
         std::fs::remove_file(target).expect("remove regular target before symlink");
         symlink(&planted_swap, target).expect("plant swap symlink");
-    })));
+    }));
     let err = store
         .compare_and_swap("demo", "token", &value("v2-secret"), Some(&v1))
         .expect_err("swap to symlinked leaf must be refused")
         .to_string();
-    crate::host::plugin::secrets::observe_secret_write(None);
+    drop(observer);
     assert!(err.contains("symlink"), "expected symlink refusal: {err}");
     assert!(
         !err.contains("v2-secret"),
@@ -552,4 +545,18 @@ fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
         "referent-swap"
     );
     assert_no_staging_leftovers();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_state_is_refused_before_any_secret_access() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    symlink(elsewhere.path(), root.path().join("state")).unwrap();
+    let store = PluginSecretStore::new(root.path());
+    assert!(store.get("demo", "token").is_err());
+    assert!(store.put("demo", "token", &value("fixture")).is_err());
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
 }

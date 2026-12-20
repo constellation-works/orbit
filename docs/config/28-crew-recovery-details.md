@@ -423,6 +423,8 @@ A base refresh records `pr_auto_fix_base_refresh` in task history before mutatio
 retains these in `auto-fix/<run>/landed-<failed-head>.json`: the failed and passing job
 identities, the base commit each passing job ran on, and the exact base tip.
 
+- Refresh validates the exact remote head ref and checks that the PR is still open while
+  observing the asynchronously updated head. A forge read error ends that observation.
 - Its owner-side reservation bounds base refreshes independently of the repair-attempt
   budget.
 - Completion prepares one merge of the diagnosed base commit onto the failed head, and
@@ -519,6 +521,9 @@ for that PR, from this run or its authenticated retry ancestors.
 - Missing, unrelated or disconnected push records cannot authorize a different head.
 
 ### An unreadable job log
+
+Workflow rerun requests consider the latest run of each workflow on the exact head and
+wait for any queued or running workflows on that head to settle.
 
 When a required job's log is unreadable, auto-fix can rerun failed jobs once on the
 unchanged head. That includes a truncated log with no complete failing command.

@@ -58,7 +58,7 @@ pub struct ForecastGap {
 }
 
 impl ForecastGap {
-    /// Whether, for every `t` in `0 ..= H` of `profile`'s horizon,
+    /// Whether, for every `t` in `0 .. H` of `profile`'s horizon,
     /// `F(t) + P.cpu(t) · alive(t)` and the memory forecast with the
     /// candidate included in its bounded normal-model estimate stay at or
     /// under their thresholds; otherwise the first minute that does not, CPU
@@ -88,10 +88,11 @@ impl ForecastGap {
     /// The first minute `profile`, over the forecast or over an empty one,
     /// exceeds a threshold.
     fn first_miss(&self, profile: &ResourceProfile, over_forecast: bool) -> Option<GapMiss> {
-        let last = usize::try_from(profile.horizon_minutes)
+        let horizon = usize::try_from(profile.horizon_minutes)
             .unwrap_or(usize::MAX)
-            .min(self.cpu.len().saturating_sub(1));
-        for t in 0..=last {
+            .min(self.cpu.len())
+            .min(self.memory.len());
+        for t in 0..horizon {
             let own = profile.series.get(t);
             let minute = u32::try_from(t).unwrap_or(u32::MAX);
             let cpu = if over_forecast { self.cpu[t] } else { 0.0 }

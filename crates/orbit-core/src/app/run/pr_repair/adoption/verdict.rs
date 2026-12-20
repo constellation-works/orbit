@@ -9,7 +9,6 @@ use orbit_types::workflow::{
     current_completion_hold, is_claimed_run, pr_auto_fix_pushes, run_completion,
 };
 use serde_json::{Value, json};
-use std::time::Instant;
 
 use super::RepairLeaf;
 use super::inherited::{InheritedRoute, RouteCandidate, inherited_route};
@@ -517,12 +516,7 @@ fn observe_pull_request(
     }
     if !reads.fresh
         && leaf.held.hold_code.is_none()
-        && rt
-            .pr_repair_checks()
-            .lock()
-            .ok()
-            .and_then(|checks| checks.get(&pull_number).copied())
-            .is_some_and(|at| at.elapsed() < CLEAN_RECHECK)
+        && rt.pr_repair_checked_recently(pull_number, CLEAN_RECHECK)
     {
         return Err(skip(
             "checked_recently",
@@ -852,9 +846,7 @@ fn repair_or_hand_back(
             Some(refusal)
         }
         (None, None) => {
-            if let Ok(mut checks) = rt.pr_repair_checks().lock() {
-                checks.insert(pull_number, Instant::now());
-            }
+            rt.remember_clean_pr_repair_check(pull_number, CLEAN_RECHECK);
             return skip(
                 "no_blocker",
                 format!(

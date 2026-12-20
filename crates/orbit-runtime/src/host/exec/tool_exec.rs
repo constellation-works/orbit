@@ -2,7 +2,7 @@
 //! context, and redaction helpers on [`Host`].
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{git_common_dir, run_git};
+use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, git_command, git_common_dir, run_git};
 use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
@@ -13,8 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::base::Base;
+use crate::base::path::paths::git_location_override_set;
 use crate::host::Host;
 use crate::stored::Stored;
+
+const ACTIVE_CHECKOUT_ROOT_CACHE_LIMIT: usize = 256;
 
 static ACTIVE_CHECKOUT_ROOT_CACHE: OnceLock<Mutex<ActiveCheckoutRootCache>> = OnceLock::new();
 
@@ -377,7 +380,7 @@ pub(crate) fn active_git_checkout_root(
     let cwd = tool_context.cwd.as_deref()?;
     let cwd = Path::new(cwd);
     let canonical_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let cacheable = !crate::base::path::paths::git_location_override_set(&tool_context.env);
+    let cacheable = checkout_fast_paths_allowed(&tool_context.env);
     let key = (canonical_cwd.clone(), canonical_repo_root.to_path_buf());
     if cacheable && let Some(cached) = active_checkout_root_cache().get(&key) {
         return cached.clone();
@@ -390,12 +393,20 @@ pub(crate) fn active_git_checkout_root(
     ) {
         CheckoutProbe::Definite(resolved) => {
             if cacheable {
-                active_checkout_root_cache().insert(key, resolved.clone());
+                let mut cache = active_checkout_root_cache();
+                if cache.len() >= ACTIVE_CHECKOUT_ROOT_CACHE_LIMIT {
+                    cache.clear();
+                }
+                cache.insert(key, resolved.clone());
             }
             resolved
         }
         CheckoutProbe::Transient => None,
     }
+}
+
+fn checkout_fast_paths_allowed(env: &orbit_common::Env) -> bool {
+    !git_location_override_set(env) && env.var("GIT_CEILING_DIRECTORIES").is_none()
 }
 
 fn active_git_checkout_root_uncached(
@@ -406,7 +417,7 @@ fn active_git_checkout_root_uncached(
 ) -> CheckoutProbe<Option<PathBuf>> {
     // An ordinary path in the runtime checkout needs no git probes. A nested
     // checkout has its own .git marker, even when it is inside this path.
-    if canonical_cwd.starts_with(canonical_repo_root) {
+    if checkout_fast_paths_allowed(env) && canonical_cwd.starts_with(canonical_repo_root) {
         let nested_checkout = canonical_cwd
             .ancestors()
             .take_while(|ancestor| *ancestor != canonical_repo_root)
@@ -428,11 +439,24 @@ fn active_git_checkout_root_uncached(
         GitfileResolution::NeedsGitProbe => {}
     }
 
-    let checkout_root = match git_checkout_root(env, cwd) {
-        CheckoutProbe::Definite(root) => root,
-        CheckoutProbe::Transient => return CheckoutProbe::Transient,
+    let location_override = git_location_override_set(env);
+    let (checkout_root, effective_common_dir) = if location_override {
+        let Some((root, common)) = overridden_git_checkout(env, cwd) else {
+            return CheckoutProbe::Transient;
+        };
+        (root, Some(common))
+    } else {
+        match git_checkout_root(env, cwd) {
+            CheckoutProbe::Definite(root) => (root, None),
+            CheckoutProbe::Transient => return CheckoutProbe::Transient,
+        }
     };
-    let repo_common_dir = match canonical_git_common_dir(env, canonical_repo_root) {
+    // Resolve the candidate and registered repository's intrinsic identity
+    // without caller-supplied discovery limits or location overrides.
+    let registered_env = orbit_common::Env::from_vars(env.vars().filter(|(name, _)| {
+        !name.eq_ignore_ascii_case(std::ffi::OsStr::new("GIT_CEILING_DIRECTORIES"))
+    }));
+    let repo_common_dir = match canonical_git_common_dir(&registered_env, canonical_repo_root) {
         CheckoutProbe::Definite(dir) => dir,
         // The registered root is not a git repository at all, so no checkout can
         // share its common directory or be its inspection slot: definitively
@@ -447,10 +471,13 @@ fn active_git_checkout_root_uncached(
     // materialized for this repository, so it is recognized by its owned
     // layout instead; without it, a pilot's subprocesses would run in the
     // primary rather than at the pinned revision [ORB-13800].
-    let checkout_common_dir = match canonical_git_common_dir(env, &checkout_root) {
+    let checkout_common_dir = match canonical_git_common_dir(&registered_env, &checkout_root) {
         CheckoutProbe::Definite(dir) => dir,
         CheckoutProbe::Transient => return CheckoutProbe::Transient,
     };
+    if effective_common_dir.is_some_and(|common| common != checkout_common_dir) {
+        return CheckoutProbe::Definite(None);
+    }
     let owned_checkout = checkout_common_dir == repo_common_dir
         || orbit_engine::activity_job::cli_runner::is_source_inspection_checkout(
             env,
@@ -493,7 +520,7 @@ fn linked_worktree_root_from_gitfile(
     canonical_cwd: &Path,
     canonical_repo_root: &Path,
 ) -> GitfileResolution {
-    if crate::base::path::paths::git_location_override_set(env) {
+    if git_location_override_set(env) {
         return GitfileResolution::NeedsGitProbe;
     }
     let ceilings = git_ceiling_directories(env);
@@ -579,6 +606,40 @@ fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
         }
     }
     ceilings
+}
+
+/// Read Git's overridden view for this discovery only. The returned paths
+/// must still pass the independent ownership check before selecting a checkout.
+fn overridden_git_checkout(env: &orbit_common::Env, cwd: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut command = git_command(
+        env,
+        cwd,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ],
+    )
+    .ok()?;
+    for name in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"] {
+        if let Some(value) = env.var(name) {
+            command.env(name, value);
+        }
+    }
+    let output =
+        orbit_common::process::run_bounded_capped(&mut command, GIT_LOCAL_TIMEOUT, 16 * 1024)
+            .inspect_err(
+                |error| tracing::debug!(%error, "could not resolve overridden Git checkout"),
+            )
+            .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut lines = std::str::from_utf8(&output.stdout).ok()?.lines();
+    let checkout = Path::new(lines.next()?).canonicalize().ok()?;
+    let common = Path::new(lines.next()?).canonicalize().ok()?;
+    lines.next().is_none().then_some((checkout, common))
 }
 
 /// The checkout `path` sits in; a git failure, timeout (logged) or malformed

@@ -72,3 +72,36 @@ fn provenance_read_rejects_paths_that_leave_the_definition_directory() {
         );
     }
 }
+
+#[test]
+fn plugin_rejects_duplicate_activity_names_and_api_zero() {
+    use crate::host::exec::assets::DEFAULT_ACTIVITY_FILES;
+    use crate::host::plugin::{definitions, requirements};
+
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("backend"), "fixture").unwrap();
+    fs::write(root.path().join("plugin.yaml"), concat!(
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: demo\n  version: 1.0.0\nspec:\n",
+        "  backend:\n    type: exec\n    command: backend\n",
+        "  tools:\n    - name: hello\n      execution_kind: read_only\n      mcp_scope: workspace\n",
+    )).unwrap();
+    let mut plugin = orbit_tools::plugin::load_plugin_dir(root.path()).unwrap();
+    plugin.manifest.spec.requires.host_api = Some(0);
+    assert!(requirements::unmet_requirement(&plugin).is_some());
+    assert!(requirements::host_api_deprecation(&plugin).is_none());
+    plugin.manifest.spec.requires.host_api = Some(orbit_types::plugin::PLUGIN_HOST_API);
+    assert!(requirements::unmet_requirement(&plugin).is_none());
+
+    let activity = DEFAULT_ACTIVITY_FILES[0].1;
+    for file in ["one.yaml", "two.yaml"] {
+        let path = root.path().join(file);
+        fs::write(&path, activity).unwrap();
+        plugin.definitions.activities.push(path);
+    }
+    let error = definitions::load_plugin_definitions(&plugin, &[]).unwrap_err();
+    assert!(error.contains("duplicates activity"), "{error}");
+    assert!(
+        error.contains("one.yaml") && error.contains("two.yaml"),
+        "{error}"
+    );
+}

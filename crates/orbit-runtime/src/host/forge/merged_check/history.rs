@@ -431,7 +431,7 @@ fn verify_gate_pre_merge(
             // A run that completed after the merge is no pre-merge proof;
             // the close-skip check judges it, and GitHub stamps skipped
             // close-event jobs with completedAt before startedAt.
-            if completed > merge.merged_at {
+            if completed_after_merge(run, started, completed, merge.merged_at) {
                 continue;
             }
             if completed < started {
@@ -652,6 +652,18 @@ fn find_substantive_post_merge_issues(
     issues
 }
 
+fn completed_after_merge(
+    run: &HistoryCheckRun,
+    started: DateTime<Utc>,
+    completed: DateTime<Utc>,
+    merged_at: DateTime<Utc>,
+) -> bool {
+    completed > merged_at
+        || (completed == merged_at
+            && started >= merged_at
+            && run.conclusion.as_deref() == Some("SKIPPED"))
+}
+
 fn verify_post_merge_close_skips(
     ctx: &CloseSkipContext<'_>,
     gates: &[RequiredGate],
@@ -710,7 +722,7 @@ fn verify_post_merge_close_skips(
                         ),
                     });
                 };
-                if completed <= ctx.merge.merged_at {
+                if !completed_after_merge(run, started, completed, ctx.merge.merged_at) {
                     continue;
                 }
                 if started < ctx.merge.merged_at {

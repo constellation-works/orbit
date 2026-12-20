@@ -141,3 +141,54 @@ fn verify_install_path_rejects_symlinked_namespace_escaping_plugins_root() {
         "unexpected message: {message}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn witness_rewrite_restores_private_mode_and_refuses_linked_parents() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let root = tempfile::tempdir().unwrap();
+    let plugin = record("demo", true, &[]);
+    let authorize = || record_authorized_grants(root.path(), "demo", true, &[]);
+    authorize().unwrap();
+    let path = plugin_grant_witness_path(root.path(), "demo");
+    let dir = path.parent().unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(verify_recorded_grants(root.path(), &plugin).is_err());
+    authorize().unwrap();
+    verify_recorded_grants(root.path(), &plugin).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let relocated = root.path().join("relocated");
+    std::fs::rename(dir, &relocated).unwrap();
+    symlink(&relocated, dir).unwrap();
+    assert!(verify_recorded_grants(root.path(), &plugin).is_err());
+    assert!(authorize().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn forgetting_plugin_witnesses_unlinks_dangling_leaves() {
+    use crate::host::plugin::build_witness::{forget_build_witness, plugin_build_witness_path};
+    use crate::host::plugin::grants::forget_authorized_grants;
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    record_authorized_grants(root.path(), "demo", true, &[]).unwrap();
+    let grant = plugin_grant_witness_path(root.path(), "other");
+    let build = plugin_build_witness_path(root.path(), "other");
+    for path in [&grant, &build] {
+        symlink(root.path().join("absent"), path).unwrap();
+    }
+    forget_authorized_grants(root.path(), "other");
+    forget_build_witness(root.path(), "other");
+    for path in [grant, build] {
+        assert_eq!(
+            path.symlink_metadata().unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+}

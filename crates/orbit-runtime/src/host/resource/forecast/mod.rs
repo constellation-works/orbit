@@ -203,3 +203,6 @@ pub struct ForecastDecision<T> {
 pub fn pending_pull_reservation_id(request_id: &str) -> String {
     format!("{PENDING_PULL_PREFIX}{request_id}")
 }
+
+#[cfg(test)]
+mod tests;

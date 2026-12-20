@@ -191,7 +191,7 @@ record carries:
 | `interpreter_paths` | Canonical paths resolved at grant |
 | `network` | `none` (default), `https` or `any` (§3) |
 | `read_roots`, `write_roots` | Extra absolute paths beyond the defaults in §3 |
-| `env_pass` | Variable names copied into the child env; `ORBIT_*` refused |
+| `env_pass` | Environment identifiers copied into the child; `ORBIT_*` and fixed launcher names are reserved |
 | `limits` | `timeout_max_seconds`, `scratch_max_bytes`, output-file caps, and the optional scope ceilings `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` (§3 Resources). An unset scope ceiling takes the host's `machine.worker_*` value; a set one is capped at it when the scope is built. Unset ceilings are omitted from the record, so a grant made before they existed keeps its witness, and an older binary refuses a grant that sets one rather than run without it |
 | `host_role` | `owner` (default) or `follower` (§7) |
 | `grantor`, `granted_at`, `provenance` | Human label, time, and `cli`, `dashboard` or `decision-channel <name>` |
@@ -339,8 +339,9 @@ the profile uses `(deny network*)`.
   `ORBIT_SCRIPT_STEP_ID`, `ORBIT_SCRIPT_IN` and `ORBIT_SCRIPT_OUT`.
 - **Granted names:** each `env_pass` name, copied when the job's process has it. A
   missing one is unset, never an empty string, and is recorded (`env_pass_unset` on the
-  `script_execution` entry, beside the passed names in `env_pass`). An `ORBIT_*` name
-  or a fixed name above is never copied, so a grant can't override the profile's values.
+  `script_execution` entry, beside the passed names in `env_pass`). Both the manifest and grant options
+  refuse non-identifiers, `ORBIT_*` names and fixed launcher names. Existing grants also
+  cannot replace the fixed launcher values at execution.
 
 No Orbit credential, claim token or provider key is passed. The script can't call
 `orbit` tools, because no `orbit_tools` inventory is mounted. Writes back to Orbit

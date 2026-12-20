@@ -2,6 +2,8 @@
 //! shell is not evidence about a service that was started earlier.
 
 use orbit_common::Env;
+#[cfg(any(target_os = "macos", test))]
+use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_common::process::run_bounded_capped;
 use orbit_common::security::child_env::crew_env_file_problem;
@@ -9,12 +11,15 @@ use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use std::path::PathBuf;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
+
+#[cfg(test)]
+type LaunchdReply = std::cell::RefCell<Option<Vec<u8>>>;
 
 /// What a crew-source diagnosis could and could not establish. A name in
 /// `unverified` is evidence about nothing: the evaluating process cannot see
@@ -131,10 +136,17 @@ pub fn crew_source_environment_warnings(
     if source_names(crews).is_empty() {
         return warnings;
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     let Some(home) = env.home().map(PathBuf::from) else {
         return warnings;
     };
+    #[cfg(test)]
+    if let Some(reply) = LAUNCHD_TEST_REPLY.with_borrow(Clone::clone) {
+        report_launchd_services(global_root, &home, crews, &mut warnings, |_| {
+            parse_launchd_service_names(&reply)
+        });
+        return warnings;
+    }
     #[cfg(target_os = "linux")]
     for unit in ["orbit-web.service", "orbit-sweep.service"] {
         let Some(path) = [
@@ -188,6 +200,24 @@ pub fn crew_source_environment_warnings(
         );
     }
     #[cfg(target_os = "macos")]
+    report_launchd_services(
+        global_root,
+        &home,
+        crews,
+        &mut warnings,
+        launchd_service_names,
+    );
+    warnings
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn report_launchd_services(
+    global_root: &Path,
+    home: &Path,
+    crews: &[(String, Vec<CrewEnvVar>)],
+    warnings: &mut CrewSourceWarnings,
+    observe: impl Fn(&str) -> Option<BTreeSet<String>>,
+) {
     for label in ["com.orbit.web", "com.orbit.sweep"] {
         let path = home
             .join("Library/LaunchAgents")
@@ -196,7 +226,7 @@ pub fn crew_source_environment_warnings(
             continue;
         }
         let (clock, clock_readable) = if label == "com.orbit.sweep" {
-            clock_source_names(global_root, crews, &mut warnings)
+            clock_source_names(global_root, crews, warnings)
         } else {
             (BTreeSet::new(), true)
         };
@@ -204,14 +234,14 @@ pub fn crew_source_environment_warnings(
         let held = if sources.iter().all(|source| clock.contains(source)) {
             Some(clock)
         } else {
-            launchd_service_names(label).map(|mut held| {
+            observe(label).map(|mut held| {
                 held.extend(clock);
                 held
             })
         };
         let root = global_root.display();
         report_service(
-            &mut warnings,
+            warnings,
             crews,
             held,
             clock_readable,
@@ -233,13 +263,12 @@ pub fn crew_source_environment_warnings(
             ),
         );
     }
-    warnings
 }
 
 /// Sort one managed service's findings: a source its environment lacks is
 /// verified absent, unless an unreadable `clock.env` may hold it; a service
 /// that could not be read leaves every source unverified.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn report_service(
     warnings: &mut CrewSourceWarnings,
     crews: &[(String, Vec<CrewEnvVar>)],
@@ -328,7 +357,7 @@ fn linux_service_names(unit: &str, path: &Path) -> Option<BTreeSet<String>> {
     )
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn clock_source_names(
     global_root: &Path,
     crews: &[(String, Vec<CrewEnvVar>)],
@@ -360,7 +389,15 @@ fn launchd_service_names(label: &str) -> Option<BTreeSet<String>> {
     if !output.status.success() {
         return None;
     }
-    let text = std::str::from_utf8(&output.stdout).ok()?;
+    parse_launchd_service_names(&output.stdout)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_launchd_service_names(stdout: &[u8]) -> Option<BTreeSet<String>> {
+    if stdout.ends_with(OUTPUT_TRUNCATED_MARKER) {
+        return None;
+    }
+    let text = std::str::from_utf8(stdout).ok()?;
     let mut blocks = std::collections::BTreeMap::<String, Vec<(String, bool)>>::new();
     let mut block = None;
     for line in text.lines().map(str::trim) {
@@ -401,4 +438,9 @@ fn launchd_service_names(label: &str) -> Option<BTreeSet<String>> {
         }
     }
     Some(held)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LAUNCHD_TEST_REPLY: LaunchdReply = const { std::cell::RefCell::new(None) };
 }

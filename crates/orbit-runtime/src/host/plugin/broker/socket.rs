@@ -12,13 +12,13 @@
 //! shared temporary roots.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
+use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_common::process::ancestry::{
     ProcessPresence, ProcessStartKey, process_presence, process_start_key,
 };
 use orbit_common::security::token;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -234,15 +234,23 @@ fn owner_record(owner: ProcessStartKey) -> String {
 /// `Err` when what is there is not a record Orbit wrote.
 fn read_owner(dir: &Path) -> Result<Option<ProcessStartKey>, Kept> {
     let path = dir.join(OWNER_NAME);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
+    let file = match open_read_only_no_follow(&path) {
+        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(Kept::BadOwnerRecord),
     };
+    let metadata = file.metadata().map_err(|_| Kept::BadOwnerRecord)?;
     if !is_own(&metadata, Name::Owner) {
         return Err(Kept::BadOwnerRecord);
     }
-    let text = fs::read_to_string(path).map_err(|_error| Kept::BadOwnerRecord)?;
+    const MAX_OWNER_BYTES: u64 = 32; // u32 PID, u64 start time, space and newline
+    let mut text = String::new();
+    file.take(MAX_OWNER_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| Kept::BadOwnerRecord)?;
+    if text.len() as u64 > MAX_OWNER_BYTES {
+        return Err(Kept::BadOwnerRecord);
+    }
     let mut fields = text.split(' ');
     let owner = fields
         .next()

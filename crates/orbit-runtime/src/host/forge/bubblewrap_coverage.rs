@@ -197,6 +197,7 @@ fn read_effective_shards(
 ) -> Result<Option<BTreeMap<String, ShardExecution>>, OrbitError> {
     let mut jobs = Vec::new();
     let mut expected_total: Option<u64> = None;
+    let mut complete = false;
     for page in 1..=MAX_JOB_PAGES {
         let endpoint = if page == 1 {
             format!(
@@ -233,10 +234,11 @@ fn read_effective_shards(
             || (expected_total.is_none() && page_jobs.len() < 100)
             || page_jobs.is_empty()
         {
+            complete = true;
             break;
         }
     }
-    if expected_total.is_some_and(|total| jobs.len() as u64 != total) {
+    if !complete || expected_total.is_some_and(|total| jobs.len() as u64 != total) {
         return Ok(None);
     }
     let mut shards = BTreeMap::new();

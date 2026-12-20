@@ -16,7 +16,7 @@ fn write_plugin(root: &Path, name: &str, requires: &str) {
 }
 
 fn write_plugin_verb(root: &Path, name: &str, verb: &str, requires: &str) {
-    std::fs::create_dir_all(root.join("bin")).expect("create bin dir");
+    orbit_common::fs::io::create_private_dir_all(&root.join("bin")).expect("create bin dir");
     let backend = root.join("bin/backend.sh");
     std::fs::write(
         &backend,

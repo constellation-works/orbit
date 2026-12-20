@@ -62,6 +62,7 @@ fn held_forge_read_is_refused_typed_and_runs_nothing() {
     assert_eq!(gh.calls(), vec!["api rate_limit".to_string()]);
 }
 
+#[cfg(unix)]
 #[test]
 fn live_read_preserves_another_stale_observation() {
     use std::os::unix::fs::PermissionsExt;
@@ -78,12 +79,8 @@ fn live_read_preserves_another_stale_observation() {
     )
     .unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let paths = std::env::join_paths(std::iter::once(scratch.path().to_path_buf()).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .unwrap();
-    let _env = orbit_common::test_env::scoped([("PATH", Some(paths.to_str().unwrap()))]);
-    let forge = GhTaskPrForge::new(&orbit_common::Env::capture());
+    let env = orbit_common::Env::from_vars([("PATH", scratch.path().as_os_str())]);
+    let forge = GhTaskPrForge::new(&env);
     forge.review_deliveries.seed_stale(scratch.path(), 1);
     forge
         .review_delivery(scratch.path(), 2, Instant::now() + Duration::from_secs(10))
@@ -234,10 +231,21 @@ fn base_checks_with_fake_gh(
     );
     std::fs::write(scratch.join("graphql.json"), graphql).unwrap();
     let gh = scratch.join("gh");
+    let reset = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 600;
+    let rate_limit = serde_json::json!({"resources": {
+        "core": {"limit": 1000, "remaining": 1000, "reset": reset},
+        "graphql": {"limit": 1000, "remaining": 1, "reset": reset}
+    }});
     let script = format!(
-        "#!/bin/sh\ncase \"$1 $2\" in\n 'api graphql') cat '{dir}/graphql.json';;\n \
+        "#!/bin/sh\ncase \"$1 $2\" in\n \
+         'api graphql') cat '{dir}/graphql.json';;\n \
+         'api rate_limit') echo '{rate_limit}';;\n \
          'api repos/'*) echo '[]';;\n *) exit 99;;\nesac\n",
-        dir = scratch.display()
+        dir = scratch.display(),
     );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -249,13 +257,19 @@ fn base_checks_with_fake_gh(
         ("HOME".to_string(), scratch.display().to_string()),
         ("GH_TOKEN".to_string(), "test-token".to_string()),
     ]);
-    GhTaskPrForge::new(&env)
-        .base_branch_checks(
+    let store = GithubQuotaStore::new(scratch.join("quota"));
+    let policy = GithubQuotaPolicy {
+        agent_reserve_percent: 20,
+        ..GithubQuotaPolicy::default()
+    };
+    github_quota::with_scoped_guard(store, policy, || {
+        GhTaskPrForge::new(&env).base_branch_checks(
             scratch,
             "agent-main",
             std::time::Instant::now() + std::time::Duration::from_secs(30),
         )
-        .unwrap()
+    })
+    .expect("the base check can spend the GraphQL reserve unavailable to agents")
 }
 
 /// A base branch that requires no checks is green only when it reports
@@ -346,13 +360,13 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
         assert_eq!(
             call_lines.len(),
             5,
-            "expected is-ancestor, merge-base, merge-tree, ls-remote, rev-parse: {call_lines:?}"
+            "expected merge inspection, ls-remote, rev-parse: {call_lines:?}"
         );
         assert!(call_lines[0].starts_with("merge-base --is-ancestor"));
         assert!(call_lines[1].starts_with("merge-base --end-of-options"));
         assert!(call_lines[2].starts_with("merge-tree --write-tree"));
-        assert!(call_lines[3].starts_with("ls-remote --heads origin refs/heads/feat"));
-        assert!(call_lines[4].starts_with("rev-parse --verify HEAD"));
+        assert_eq!(call_lines[3], "ls-remote --heads -- origin refs/heads/feat");
+        assert_eq!(call_lines[4], "rev-parse --verify HEAD");
 
         let git_overrides = [
             "GIT_DIR",
@@ -449,14 +463,14 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
            'merge-base --is-ancestor') exit 1 ;;\n\
            'merge-base --end-of-options') printf '%s\\n' '{base}' ;;\n\
            'merge-tree --write-tree') printf '%s\\0' '{tree}' ;;\n\
-           'ls-remote --heads') printf '%s\\trefs/heads/feat\\n' '{other}' ;;\n\
+           'ls-remote --heads') printf '%s\\trefs/heads/other\\n' '{head}' ;;\n\
            'rev-parse --verify') printf '%s\\n' '{base}' ;;\n\
            *) exit 99 ;;\n\
          esac\n",
         dir = scratch.path().display(),
         base = "b".repeat(40),
         tree = "c".repeat(40),
-        other = "d".repeat(40),
+        head = "a".repeat(40),
     );
     std::fs::write(&fake_git, script).unwrap();
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -496,4 +510,65 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
         &output.stdout,
         &output.stderr,
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_refresh_refuses_closed_pr_and_propagates_poll_throttle() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::host::forge::PullRequestRefreshOutcome;
+
+    let scratch = TempDir::new().unwrap();
+    let git_dir = scratch.path().join(".git");
+    std::fs::create_dir(&git_dir).unwrap();
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let create_command = |name: &str, body: &str| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    create_command(
+        "git",
+        &format!(
+            "case \"$*\" in\n         'ls-remote --heads -- origin refs/heads/feature') printf '%s\\trefs/heads/feature\\n' '{head}';;\n         'rev-parse --path-format=absolute --git-common-dir') printf '%s\\n' '{}';;\n         'fetch --no-tags --quiet -- origin +refs/heads/main:refs/remotes/origin/main') exit 0;;\n         'rev-parse --verify --end-of-options refs/remotes/origin/main^{{commit}}') echo '{base}';;\n         'rev-parse --verify --end-of-options {head}^{{commit}}') echo '{head}';;\n         'merge-base --is-ancestor '*) exit 1;;\n         'merge-base --end-of-options '*) echo '{base}';;\n         'merge-tree --write-tree '*) echo '{base}';;\n         *) exit 99;;\n         esac",
+            git_dir.display()
+        ),
+    );
+    let env = orbit_common::Env::from_vars([("PATH", scratch.path().as_os_str())]);
+    let forge = GhTaskPrForge::new(&env);
+    let refresh = || forge.update_pull_request_branch(scratch.path(), 42, "feature", "main", &head);
+    for (reply, closed) in [
+        (
+            format!(r#"echo '{{"state":"MERGED","headRefOid":"{base}"}}'"#),
+            true,
+        ),
+        (
+            "echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1".into(),
+            false,
+        ),
+    ] {
+        create_command(
+            "gh",
+            &format!(
+                "case \"$1 $2\" in\n             'api rate_limit') echo '{{}}';;\n             'api '* ) exit 0;;\n             'pr view') {reply};;\n             *) exit 99;;\n             esac"
+            ),
+        );
+        let result = refresh();
+        if closed {
+            assert!(matches!(
+                result.unwrap(),
+                PullRequestRefreshOutcome::Refused { .. }
+            ));
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error
+                    .private_vcs_failure()
+                    .is_some_and(|failure| failure.read_throttle.is_some()),
+                "{error}"
+            );
+        }
+    }
 }

@@ -439,9 +439,20 @@ fn withdrawn_workspace_activity_stays_refused_over_plugin_layer() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(catalog.get("probe").is_none());
     assert!(catalog.unavailable_reason("probe").is_some());
-    catalog
-        .load_files_prefer_existing(&[plugin_probe, plugin_only])
-        .expect("plugin layer loads");
+    let reserved = plugin.join("renamed.yaml");
+    std::fs::write(&reserved, agent_loop_yaml("shipped", "")).expect("reserved name");
+    let (_, failures) = catalog.load_plugin_files(
+        &[
+            plugin_probe,
+            plugin.join("missing.yaml"),
+            reserved,
+            plugin_only,
+        ],
+        |name| name != "shipped",
+    );
+    assert_eq!(failures.len(), 1);
+    assert!(catalog.unavailable_reason("missing").is_some());
+    assert!(catalog.get("shipped").is_none());
 
     assert!(
         catalog.get("probe").is_none(),
