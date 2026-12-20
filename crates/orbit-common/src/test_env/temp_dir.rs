@@ -94,6 +94,12 @@ pub fn bulk_write_temp_dir() -> std::path::PathBuf {
 ///
 /// Returns `std::env::temp_dir()` when it already fits; otherwise falls back to a writable
 /// system scratch directory such as `/tmp`.
+///
+/// Both the spelled and the resolved (canonicalized) lengths must fit: a direct
+/// bind uses the spelled path, while the plugin broker canonicalizes its root
+/// before checking the socket length. Budgeting only the spelling lets a short
+/// `TMPDIR` alias to a long directory through, and the broker then refuses the
+/// resolved socket (ORB-39585).
 #[must_use]
 pub fn short_socket_temp_dir(relative_path: &str) -> PathBuf {
     let default = std::env::temp_dir();
@@ -101,8 +107,11 @@ pub fn short_socket_temp_dir(relative_path: &str) -> PathBuf {
     {
         // Account for `/<TempDir 10 chars>/<relative_path>` plus trailing NUL.
         let fits = |dir: &Path| {
-            dir.as_os_str()
-                .len()
+            let spelled = dir.as_os_str().len();
+            let resolved =
+                std::fs::canonicalize(dir).map_or(spelled, |path| path.as_os_str().len());
+            spelled
+                .max(resolved)
                 .saturating_add(12)
                 .saturating_add(relative_path.len())
                 <= MAX_SOCKET_PATH_BYTES
