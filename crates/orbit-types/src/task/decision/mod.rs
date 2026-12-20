@@ -63,6 +63,7 @@ pub use publication::{
 };
 pub use record::{
     FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, PILOT_ADMISSION_DECIDED_EVENT, TaskDecision,
+    UnknownTaskDecision,
 };
 pub use recovery::{
     PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict,

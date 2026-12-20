@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-12-17
+last_validated: 2026-12-20
 created_date: 2026-05-10
 ---
 
@@ -46,6 +46,7 @@ Pre-1.0 semver, `0.<minor>.<patch>`. A breaking change bumps minor (`0.3.1 → 0
 - MCP description-only wording changes (names, types, requiredness, and shape unchanged).
 - Internal refactors, module splits, and performance changes.
 - New optional fields with safe defaults, except on a persisted `deny_unknown_fields` type (above).
+- Adding a `TaskDecision` variant, for readers that include the unknown-kind preservation change (`TaskDecision::Unknown`). Those readers keep unrecognised `kind` payloads verbatim across read/rewrite and treat them as absent to known-variant checks. The preservation change itself is breaking once and must be installed on every host before the first new variant ships without breaking tags; binaries from before it still fail to decode new variants.
 
 When in doubt, ask the human in step 3. Don't promote behavior tightening to breaking on your own.
 

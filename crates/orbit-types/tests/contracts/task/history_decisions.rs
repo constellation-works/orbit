@@ -2269,3 +2269,179 @@ fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy
     );
     assert!(source_repair_authorizations(&[typed_reserved, drifted_entry]).is_err());
 }
+
+#[test]
+fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
+    use orbit_types::task::{
+        TASK_ARTIFACT_SCHEMA_VERSION, TaskDocumentKind, TaskEventRowV2, schedule_overridden,
+    };
+
+    let raw_decision_str = r#"{"kind":"future_widget_recorded","zeta":"last","alpha":1,"ratio":2.5,"whole_float":3.0,"flag":true,"empty":null,"nested":{"b":[1,{"k":"v"},null,false],"a":"first"}}"#;
+    let raw_decision: Value = serde_json::from_str(raw_decision_str).unwrap();
+
+    // Standalone TaskDecision decodes and re-serializes verbatim (including key order).
+    let decoded_decision: TaskDecision = serde_json::from_str(raw_decision_str).unwrap();
+    let reencoded_decision_str = serde_json::to_string(&decoded_decision).unwrap();
+    assert_eq!(reencoded_decision_str, raw_decision_str);
+    assert_eq!(
+        serde_json::to_value(&decoded_decision).unwrap(),
+        raw_decision
+    );
+    assert!(!matches!(
+        decoded_decision,
+        TaskDecision::RunTransition { .. }
+            | TaskDecision::DrainApproved { .. }
+            | TaskDecision::DrainApprovalHeld { .. }
+            | TaskDecision::AgentBlocked { .. }
+            | TaskDecision::FieldsUpdated { .. }
+    ));
+
+    // TaskHistoryEntry carrying an unknown decision beside a valid legacy note
+    // keeps the decision verbatim and never falls back to the note.
+    let blocker_note = format!(
+        "{TASK_BLOCKED_BY_AGENT_MARKER} kind=missing_acceptance_criteria an agent declared a blocker"
+    );
+    let history_json = json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": TASK_BLOCKED_BY_AGENT_EVENT,
+        "note": blocker_note,
+        "decision": raw_decision,
+    });
+    let history_entry: TaskHistoryEntry = serde_json::from_value(history_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&history_entry).unwrap(), history_json);
+    assert_eq!(
+        serde_json::to_string(history_entry.decision.as_ref().unwrap()).unwrap(),
+        raw_decision_str
+    );
+    assert_eq!(history_entry.agent_blocker_kind(), None);
+    assert_eq!(HeldCandidate::from_entry(&history_entry), None);
+    assert_eq!(ContextFilesWidening::from_entry(&history_entry), None);
+    assert_eq!(KnownRedValidation::from_entry(&history_entry), None);
+    assert_eq!(FlakyValidation::from_entry(&history_entry), None);
+    assert_eq!(PostDeployOwed::from_entry(&history_entry), None);
+    assert_eq!(PostDeployResult::from_entry(&history_entry), None);
+    assert!(!schedule_overridden(
+        std::slice::from_ref(&history_entry),
+        history_entry.at
+    ));
+    assert_eq!(history_entry.updated_documents(), None);
+
+    // A known FieldsUpdated entry, a legacy decisionless entry, and an unknown
+    // entry all round-trip together without altering any of them.
+    let legacy_json = json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": "created",
+        "note": "legacy"
+    });
+    let known_json = json!({
+        "at": "2026-12-20T00:00:01Z",
+        "by": "system",
+        "event": "updated",
+        "note": null,
+        "decision": {
+            "kind": "fields_updated",
+            "documents": ["plan"]
+        }
+    });
+    let list_json = Value::Array(vec![legacy_json, known_json, history_json]);
+    let list: Vec<TaskHistoryEntry> = serde_json::from_value(list_json.clone()).unwrap();
+    assert_eq!(
+        list[1].updated_documents().as_deref(),
+        Some(&[TaskDocumentKind::Plan][..])
+    );
+    assert_eq!(serde_json::to_value(&list).unwrap(), list_json);
+
+    // TaskEventRowV2 (events.jsonl persistence shape) also round-trips verbatim.
+    let event_row_json = json!({
+        "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+        "event_id": "EV-0099",
+        "at": "2026-12-20T00:00:02Z",
+        "by": "system",
+        "type": "future_event",
+        "decision": raw_decision,
+    });
+    let event_row: TaskEventRowV2 = serde_json::from_value(event_row_json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&event_row).unwrap(), event_row_json);
+    assert_eq!(
+        serde_json::to_string(event_row.decision.as_ref().unwrap()).unwrap(),
+        raw_decision_str
+    );
+
+    // Exhaustive matches handle Unknown explicitly without panicking.
+    let is_known_variant = match &decoded_decision {
+        TaskDecision::Unknown(_) => false,
+        TaskDecision::ReviewSettlement(_)
+        | TaskDecision::DesktopMutation(_)
+        | TaskDecision::FinalRecovery { .. }
+        | TaskDecision::TransientInfraBlock(_)
+        | TaskDecision::TransientInfraRequeue(_)
+        | TaskDecision::PilotAdmission { .. }
+        | TaskDecision::PilotOperatorHandoff { .. }
+        | TaskDecision::PilotAssessmentEdited { .. }
+        | TaskDecision::PilotUnresolved { .. }
+        | TaskDecision::DrainApproved { .. }
+        | TaskDecision::RunTransition { .. }
+        | TaskDecision::ScheduleOverride(_)
+        | TaskDecision::WorkflowAdmission { .. }
+        | TaskDecision::DrainApprovalHeld { .. }
+        | TaskDecision::CandidateHeld(_)
+        | TaskDecision::ContextFilesWidened(_)
+        | TaskDecision::KnownRedValidation(_)
+        | TaskDecision::FlakyValidation(_)
+        | TaskDecision::BaselineRedHold(_)
+        | TaskDecision::BaselineHoldVerdict(_)
+        | TaskDecision::RegressionRiskMarked(_)
+        | TaskDecision::SourceRepairPublication(_)
+        | TaskDecision::PrSectionGap(_)
+        | TaskDecision::PrEvidenceFollowup(_)
+        | TaskDecision::PrDraftRecovery(_)
+        | TaskDecision::PrAutoFixReadDeferred(_)
+        | TaskDecision::PrAutoFixBaseRed(_)
+        | TaskDecision::PrAutoFixHeadFailure(_)
+        | TaskDecision::CodeScanningAlert(_)
+        | TaskDecision::CodeScanningGroup(_)
+        | TaskDecision::CiFailureIdentity(_)
+        | TaskDecision::TagsChanged(_)
+        | TaskDecision::JobStepInvocation(_)
+        | TaskDecision::AgentBlocked { .. }
+        | TaskDecision::CompletionHeld(_)
+        | TaskDecision::CrewAssignment(_)
+        | TaskDecision::CiRerunReserved(_)
+        | TaskDecision::ExternalMergeSettled(_)
+        | TaskDecision::FieldsUpdated { .. }
+        | TaskDecision::ContextCreationAuthorized(_)
+        | TaskDecision::PostDeployOwed(_)
+        | TaskDecision::PostDeployResult(_)
+        | TaskDecision::ResumeCoupling { .. }
+        | TaskDecision::FindingVerification(_)
+        | TaskDecision::LandingRepairRequeued(_)
+        | TaskDecision::LandingRepairExhausted(_)
+        | TaskDecision::ClaimCandidateKept(_)
+        | TaskDecision::CandidateResume(_)
+        | TaskDecision::PreservedPublication(_)
+        | TaskDecision::SourceRepairReserved(_)
+        | TaskDecision::SourceRepairReconciled(_) => true,
+    };
+    assert!(!is_known_variant);
+
+    // Malformed payloads for known kinds, missing/non-string kind, and non-objects
+    // are still rejected rather than downgraded to Unknown.
+    for invalid in [
+        json!({"kind": "run_transition"}),
+        json!({"kind": "run_transition", "run_id": 123}),
+        json!({"kind": "pilot_admission", "operation_id": "op", "verdict": "not_a_verdict"}),
+        json!({"kind": "fields_updated", "documents": ["not_a_doc"]}),
+        json!({"run_id": "jrun-1"}),
+        json!({"kind": 42}),
+        json!(null),
+        json!("run_transition"),
+        json!([]),
+    ] {
+        assert!(
+            serde_json::from_value::<TaskDecision>(invalid.clone()).is_err(),
+            "malformed decision must still fail to deserialize: {invalid}"
+        );
+    }
+}

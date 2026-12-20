@@ -1,7 +1,7 @@
 //! The [`TaskDecision`] record and the history events that carry its
 //! final-recovery and pilot-admission variants.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::{
@@ -20,6 +20,74 @@ use crate::workflow::{
     SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
+macro_rules! emit_public_task_decision {
+    (@v [$($enum_meta:tt)*] [$($acc:tt)*]) => {
+        $($enum_meta)*
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum TaskDecision {
+            $($acc)*
+            /// A decision whose `kind` this build does not recognise, preserved
+            /// verbatim so reading and rewriting a task never loses it.
+            /// Constructed only by deserialization.
+            Unknown(UnknownTaskDecision),
+        }
+    };
+    (@v [$($enum_meta:tt)*] [$($acc:tt)*] $(#[$var_meta:meta])* $variant:ident ($ty:ty), $($rest:tt)*) => {
+        emit_public_task_decision!(
+            @v [$($enum_meta)*] [$($acc)* $(#[$var_meta])* $variant($ty),] $($rest)*
+        );
+    };
+    (@v [$($enum_meta:tt)*] [$($acc:tt)*] $(#[$var_meta:meta])* $variant:ident { $($fields:tt)* }, $($rest:tt)*) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$(#[$var_meta])* $variant] [] [] [$($rest)*] $($fields)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [] [$($rest:tt)*]) => {
+        emit_public_task_decision!(
+            @v [$($enum_meta)*] [$($acc)* $($var_head)* { $($facc)* },] $($rest)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $($more:tt)*) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*] [$($cur)*] [$($rest)*] $($more)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] #[$meta:meta] $($more:tt)*) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*] [$($cur)* #[$meta]] [$($rest)*] $($more)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty, $($more:tt)*) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*] $($more)*
+        );
+    };
+    (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [$($cur:tt)*] [$($rest:tt)*] $field:ident : $ty:ty) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*]
+        );
+    };
+}
+
+macro_rules! define_task_decision {
+    (
+        $(#[$enum_meta:meta])*
+        pub enum TaskDecision {
+            $($body:tt)*
+        }
+    ) => {
+        emit_public_task_decision!(@v [$(#[$enum_meta])*] [] $($body)*);
+
+        #[derive(Serialize, Deserialize)]
+        #[serde(remote = "TaskDecision", tag = "kind", rename_all = "snake_case")]
+        enum KnownTaskDecision {
+            $($body)*
+            #[serde(skip)]
+            Unknown(UnknownTaskDecision),
+        }
+    };
+}
+
 /// History event the final-recovery applier records its decision on.
 pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
 
@@ -27,9 +95,14 @@ pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
 /// when no typed hold has its own resolution event.
 pub const PILOT_ADMISSION_DECIDED_EVENT: &str = "pilot_admission_decided";
 
+/// Opaque JSON payload of a [`TaskDecision`] whose `kind` this build does not
+/// recognise. Constructed only by deserialization so callers can preserve and
+/// re-serialize records written by newer builds without forging unknown kinds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownTaskDecision(Value);
+
+define_task_decision! {
 /// A decision recorded on a task history event.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TaskDecision {
     /// Review outcome published atomically with its display comment.
     ReviewSettlement(super::RecordedReviewSettlement),
@@ -300,6 +373,38 @@ pub enum TaskDecision {
     /// which decodes legacy notes only when no decision is recorded.
     SourceRepairReconciled(Box<SourceRepairReconciliation>),
 }
+}
+
+impl Serialize for TaskDecision {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Unknown(raw) => raw.0.serialize(serializer),
+            known => KnownTaskDecision::serialize(known, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TaskDecision {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match KnownTaskDecision::deserialize(&value) {
+            Ok(known) => Ok(known),
+            Err(err) => {
+                if is_unknown_decision_kind(&value) {
+                    Ok(Self::Unknown(UnknownTaskDecision(value)))
+                } else {
+                    Err(serde::de::Error::custom(err))
+                }
+            }
+        }
+    }
+}
 
 /// Creation receipt of a task an auto-task job step minted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -313,4 +418,27 @@ pub struct JobStepInvocation {
     /// The job execution and step that minted it.
     pub run_id: String,
     pub step_id: String,
+}
+
+/// Returns `true` only when `value` is a JSON object whose string `kind` tag is
+/// not a variant of [`KnownTaskDecision`]. Probing a single-field object avoids
+/// mistaking an unknown nested enum value on a known variant for an unknown
+/// decision kind, and derives the known tag set directly from
+/// [`KnownTaskDecision`] so adding a variant cannot drift.
+fn is_unknown_decision_kind(value: &Value) -> bool {
+    let Some(kind) = value
+        .as_object()
+        .and_then(|object| object.get("kind"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let mut probe = serde_json::Map::with_capacity(1);
+    probe.insert("kind".to_string(), Value::String(kind.to_string()));
+    match KnownTaskDecision::deserialize(Value::Object(probe)) {
+        Ok(_) => false,
+        Err(err) => err
+            .to_string()
+            .starts_with(&format!("unknown variant `{kind}`, expected ")),
+    }
 }
