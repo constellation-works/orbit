@@ -522,7 +522,9 @@ fn local_quota_refusal_of_auto_merge_names_graphql() {
         |sandbox| {
             let (fx, host) = fx_host(sandbox);
             open_for_completion(&fx, &host);
-            fx.script_lines("checks", &["merge_pending"]);
+            // A BLOCKED head waiting on its required check: the forge holds
+            // it, so completion may hand the merge to auto-merge.
+            fx.script_lines("checks", &["pending"]);
             let mut input = fx.complete_ungated_input();
             input.as_object_mut().unwrap().remove("published_head_sha");
             let now = u64::try_from(Utc::now().timestamp()).unwrap();

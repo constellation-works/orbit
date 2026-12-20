@@ -106,6 +106,10 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// The base and its required-check policy as the latest mergeable
     /// verdict read them. A merge confirms both are unchanged first.
     merge_base: Option<super::base_guard::MergeBaseEvidence>,
+    /// The latest Pending verdict is a required check the forge itself
+    /// holds a BLOCKED head on. Any other Pending is held only locally, so
+    /// the forge would merge it without waiting.
+    forge_holds_pending: bool,
 }
 
 impl UnreportedChecks {
@@ -123,7 +127,14 @@ impl UnreportedChecks {
             cached_required_observation: json!({"state":"not_collected"}),
             configured_policy_refusal: false,
             merge_base: None,
+            forge_holds_pending: false,
         }
+    }
+
+    /// Whether the forge itself holds the head on the pending required
+    /// checks, so its auto-merge would wait for them too.
+    pub(in crate::executor::automation::vcs) fn forge_holds_pending(&self) -> bool {
+        self.forge_holds_pending
     }
 
     /// The base and policy the latest mergeable verdict was judged against.
@@ -475,6 +486,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     unreported.last = UnreportedWait::None;
     unreported.configured_policy_refusal = false;
     unreported.merge_base = None;
+    unreported.forge_holds_pending = false;
     unreported.no_required_check_run = false;
     unreported.head_workflow_present = false;
     unreported.failed_workflow_runs.clear();
@@ -545,6 +557,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             let mut observation = unreported.cached_required_observation.clone();
             observation["reused"] = json!(true);
             unreported.required_observation = observation;
+            unreported.forge_holds_pending = true;
             return Ok(PrMergeState::Pending);
         }
     }
@@ -623,10 +636,14 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             }
         }
     }
-    pending |= checks.iter().any(|check| {
+    let owed_pending = checks.iter().any(|check| {
         check.state == Some(CheckState::Pending) && owed.iter().any(|name| check.matches_name(name))
     });
-    if pending {
+    if pending || owed_pending {
+        // Only a BLOCKED head waiting on its required checks is held by the
+        // forge; an owed check is a local requirement it never enforces.
+        unreported.forge_holds_pending =
+            pending && !owed_pending && matches!(state, PrMergeState::Blocked(_));
         return Ok(PrMergeState::Pending);
     }
     if let Some(reason) = failed {

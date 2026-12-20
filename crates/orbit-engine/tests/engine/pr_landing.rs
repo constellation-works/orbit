@@ -1593,6 +1593,29 @@ fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
     assert_eq!(host.status(TASK_ID), TaskStatus::Done);
 }
 
+/// A batch merge passes the same required-check gate as completion first:
+/// with no policy and a check still running, no merge is sent.
+fn a_pr_merge_batch_waits_for_the_required_check_gate(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    fx.script_checks(&["policy"]);
+    fx.write_forge(
+        "policy-rollups",
+        r#"{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":"","isRequired":false}"#,
+    );
+    fx.write_forge("policy-merge-state", "CLEAN");
+    let error = action_err(&host, "git_merge", &batch_merge_input(&fx));
+    assert!(
+        error
+            .to_string()
+            .contains("still has required checks pending"),
+        "{error}"
+    );
+    assert!(fx.merge_requests().is_empty(), "no merge was sent");
+    assert_eq!(fx.remote_tip(BASE), fx.base_sha);
+    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+}
+
 fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     approve_batch(&fx, &host);
@@ -6309,6 +6332,7 @@ test_groups! {
         active_linear_history_blocks_merge_only_repositories,
         private_vcs_reads_reject_unsafe_selectors_and_incomplete_answers,
         a_pr_merge_batch_lands_the_checked_head_at_its_pin,
+        a_pr_merge_batch_waits_for_the_required_check_gate,
         a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
         a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
     ],

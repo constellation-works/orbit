@@ -21,6 +21,9 @@ use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_command_success, git_output,
 };
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::delivery::{
+    BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
+};
 use crate::executor::automation::vcs::pr_answers::answer::{
     MergeCapabilities, ReviewedMergeOutcome, read_pr_status,
 };
@@ -316,6 +319,17 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         base_sync_mode,
     )?;
 
+    // The same required-check gate as completion: the union of rulesets and
+    // classic protection, or every reported check when the base requires
+    // none, judged on this head before any merge request.
+    let mut unreported = UnreportedChecks::new();
+    ensure_batch_head_passes_gate(
+        host,
+        &workspace_path,
+        &pr_number,
+        &reviewed_head_sha,
+        &mut unreported,
+    )?;
     let merge_strategy =
         resolve_merge_strategy(host, &workspace_path.to_string_lossy(), &pr_number)?;
     let task_ids = batch_tasks
@@ -348,6 +362,15 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
             &pr_number,
         )?);
     }
+    // The base, its tip and its policy are read again immediately before the
+    // merge; the seconds between that read and this request stay open.
+    confirm_merge_base(
+        host,
+        &workspace_path,
+        &pr_number,
+        unreported.merge_base(),
+        None,
+    )?;
     let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
     confirm_batch_merge(
         host,
@@ -415,6 +438,58 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         "merged": true,
         "strategy": merge_strategy.as_str(),
     }))
+}
+
+/// Refuse a batch merge unless the pull request reports `reviewed_head_sha`
+/// and the required-check gate finds that head mergeable now. A pending,
+/// blocked or unreadable verdict sends no merge; the tasks stay in review.
+fn ensure_batch_head_passes_gate<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    reviewed_head_sha: &str,
+    unreported: &mut UnreportedChecks,
+) -> Result<(), OrbitError> {
+    let refuse = |why: &str| OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::RequirementsUnsatisfied,
+        message: format!(
+            "merge_batch_pr: pull request #{pr_number} {why}; no merge was sent and the tasks \
+             stay in review"
+        ),
+    };
+    let status = read_pr_status(host, workspace_path, pr_number)?;
+    if status.head_sha.as_deref() != Some(reviewed_head_sha) {
+        return Err(refuse(&format!(
+            "reports head {} rather than the checked head {reviewed_head_sha}",
+            status.head_sha.as_deref().unwrap_or("<none>")
+        )));
+    }
+    let state = checked_pr_state(
+        host,
+        workspace_path,
+        pr_number,
+        &status,
+        BlockedCheckWait::Completion,
+        unreported,
+        None,
+    )
+    .map_err(|refusal| {
+        refusal.into_error(|reason| {
+            refuse(&format!(
+                "required-check evidence could not be judged ({reason})"
+            ))
+        })
+    })?;
+    match state {
+        PrMergeState::Mergeable => Ok(()),
+        PrMergeState::Pending => Err(refuse("still has required checks pending")),
+        PrMergeState::Blocked(reason) => Err(refuse(&format!("cannot be merged ({reason})"))),
+        PrMergeState::Conflict => Err(refuse("has a merge conflict")),
+        PrMergeState::Merged | PrMergeState::Closed | PrMergeState::Contradictory(_) => {
+            Err(refuse("is not open for a merge"))
+        }
+    }
 }
 
 /// Settle what the `pr.merge` reply means before any merge evidence exists.

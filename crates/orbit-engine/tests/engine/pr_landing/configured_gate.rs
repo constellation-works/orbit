@@ -810,3 +810,31 @@ fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
         },
     );
 }
+
+#[test]
+fn a_head_a_local_gate_holds_never_arms_auto_merge() {
+    isolated(
+        "configured_gate::a_head_a_local_gate_holds_never_arms_auto_merge",
+        |sandbox| {
+            // No policy anywhere and `ci` still running: only the local
+            // every-reported-check gate holds this head, so GitHub's
+            // auto-merge would merge it at once.
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &[rollup(&[run("ci", "IN_PROGRESS", "")])], None, None);
+            let mut input = fx.complete_ungated_input();
+            input.as_object_mut().unwrap().remove("published_head_sha");
+            input["max_wait_seconds"] = json!(1);
+            let error = action(&host, "pr_complete", &input).expect_err("pending");
+            expect_refusal(&fx, &host, &error, &["timed out", "ci"], "no policy");
+            let calls = fx.forge_lines("calls");
+            assert!(
+                !calls.iter().any(|call| call.starts_with("pr merge")),
+                "no auto-merge was armed: {calls:?}"
+            );
+            assert!(
+                !fx.forge.join("merge-requests").exists(),
+                "no merge was sent"
+            );
+        },
+    );
+}

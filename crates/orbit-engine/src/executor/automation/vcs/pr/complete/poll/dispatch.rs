@@ -665,6 +665,14 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         {
             return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
         }
+        // Auto-merge waits only for what the forge enforces. A head held by
+        // a local gate (every reported check when the base requires none,
+        // a pinned source, an owed check, inconsistent evidence or an
+        // unsettled merge state) waits here, and no merge is sent until the
+        // gate passes.
+        if !self.checks.unreported.forge_holds_pending() {
+            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
+        }
         // Required checks are still running. Hand the merge to GitHub's
         // auto-merge when this repository allows it, then keep polling:
         // enabling it is not success. Repositories with auto-merge
