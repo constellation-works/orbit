@@ -561,6 +561,21 @@ No file was left out for in-flight work, and no impl was left for macro scope: t
 
 Five of the 396 findings were unsatisfiable: a type written twice under opposite `cfg`s (`OrphanWatchdog`, `OwnedWorkers`) always had one definition's impls "not directly following" the other. The checker now gives each definition of a name its own run and asks only that an impl follow one of them, so the count at the base is 391 in 245 files. The checker's sha256 pin in the wrapper moved with that edit, and the wrapper's tests cover the case. The wrapper lists R21 in its whole-tree set, and the `STD-12@4 §R21` deviation is removed from `canon.toml`.
 
+## Added lines may not name an item through an inline crate path
+
+**Recorded:** 2026-12-20 · [ORB-39476]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `scripts/rust-style/test-check-source-style-diff.py`
+
+### Context
+
+Implementers name an item with a fully qualified path at the use site (`crate::executor::automation::vcs::operations::prerequisite::encoded`) instead of importing it. On 2026-12-20 about 3,576 such paths were already in `crates/*/src`, apart from `pub(in crate::…)` and doc links. The canon has not adopted a rule for them.
+
+### Decision
+
+`check-source-style-diff.py` refuses an added line that names an item with `crate::` followed by three or more segments, outside a `use` item. The finding tells the author to import the item with `use`, or to reach a sibling module through `super::`. It cites this repository's style guard, not an STD-12 number, until the canon adopts the rule.
+
+A `use` or `pub use` item, a `pub(in crate::…)` restriction, a doc comment, an intra-doc link, any other comment, a string literal, a path inside `macro_rules!`, a macro invocation (`path!(…)`), and a same-line comment `style-guard: inline-crate-path:` with a reason of at least two words are exempt. A line already at the merge base is not reported, including across a rename that leaves the line unchanged. Two segments after `crate` (`crate::module::Item`) are not this rule.
+
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`

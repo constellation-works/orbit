@@ -168,10 +168,29 @@ Action-pin fixtures record interleaved curl attempts and exact sleep requests, i
 |---|---|
 | R12, R16, R21, R26 and R27 | Every finding in the current checkout |
 | R1, R13, R19 and R22 | A new finding against the merge base: `CI_TEST_BASE`, else `origin/agent-main` |
+| Inline `crate::` path | An added line names an item as `crate::a::b::Item` (three or more segments after `crate`) |
 
 Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
 
 Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
+
+### Inline crate paths
+
+An added line that names an item through `crate::` followed by three or more segments (`crate::a::b::Item`) fails the gate. Import the item with `use`, or reach a sibling module through `super::`. A `crate::module::Item` path, two segments after `crate`, is left alone. Lines already at the merge base are not reported, including when the file is renamed and that line is unchanged.
+
+The finding cites this repository's style guard. It will cite the STD-12 rule once the canon adopts one.
+
+These are not findings:
+
+- a `use` item, including `pub use` and `pub(crate) use`, even when the path continues on the next line;
+- a visibility restriction, `pub(in crate::…)`;
+- a doc comment, an intra-doc link, any other comment, and a string literal;
+- a path inside `macro_rules!`, and a macro invocation written `crate::a::b::mac!(…)`, `mac! {…}` or `mac![…]`;
+- a same-line comment `style-guard: inline-crate-path:` whose reason is at least two words, for a real disambiguation where two imported names would collide. A doc comment does not count. One word, or no reason, does not suppress the line.
+
+```rust
+let deadline = crate::a::b::Item; // style-guard: inline-crate-path: the two Item names collide
+```
 
 ### How it compares with the base
 
