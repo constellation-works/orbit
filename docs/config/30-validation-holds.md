@@ -104,7 +104,7 @@ Check the pull request on the forge. If it has merged, retry landing so that mer
 
 ### `delivery_merge_quota_unsent`
 
-The local GitHub quota guard refused a completion merge or auto-merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
+The local GitHub quota guard refused a completion merge before dispatch. The task stays in review on the same candidate. An owner drain started with `--complete` can resume the held run automatically after the recorded reset. It checks the shared quota record before each attempt and spaces recoveries in the workspace at least 60 seconds apart, with up to 15 seconds of additional jitter. The oldest eligible hold goes first.
 
 Automatic recovery requires proof that the merge was unsent and that the run still owns the task's recorded publication. A live owner of the task or pull request, a task hold, a completion hold, `no-drain`, `no-auto-approve`, or a merge that may have been sent prevents automatic recovery. Each attempt records its reset and attempt number in task history. An operator can also resume with `orbit job resume <run_id>`. Every resume rechecks the pull request, head, base, required checks, review and merge policy. A resident can also resume a host-authenticated core-quota hold.
 
@@ -118,11 +118,11 @@ A required check was classified as caused by the candidate. The same hold covers
 
 ### `delivery_completion_budget_expired`
 
-The completion budget (deadline) expired before completion could be confirmed; the last observed pull request state was unmerged and the task stays in review. The pull request may have merged since, through auto-merge (a hold does not cancel it) or another actor, so check the forge.
+The completion budget (deadline) expired before completion could be confirmed; the last observed pull request state was unmerged and the task stays in review. The pull request may have merged since through forge auto-merge that was already enabled (a hold does not cancel it; completion newly requests no auto-merge) or another actor, so check the forge.
 
 ### `delivery_check_evidence_inconclusive`
 
-An auto-fix stop whose check evidence could not be read conclusively; no repair agent runs. In completion's primary observation, after a merge or auto-merge mutation in this invocation, or recorded merge, auto-merge or unclassified completion-mutation provenance in task history, a transient required-checks read failure is held as `delivery_check_evidence_inconclusive`; the next auto-fix pass rereads PR status and reconciles any earlier mutation.
+An auto-fix stop whose check evidence could not be read conclusively; no repair agent runs. In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge or unclassified completion-mutation provenance in task history, a transient required-checks read failure is held as `delivery_check_evidence_inconclusive`; the next auto-fix pass rereads PR status and reconciles any earlier mutation.
 
 After a completion rebase without a merge request, primary PR status, required-checks and merge-capability transport failures instead hold as `delivery_forge_observation_unavailable`. The auto-fix base-tip comparison and repair-admission recheck of required checks are a separate route: a required-checks or log read there that persists through the provider's bounded retries holds as this code with or without mutation provenance; no in-run observation retry follows, and the next auto-fix pass hands it back to completion, which rereads PR status.
 
@@ -228,7 +228,7 @@ A permanent failure to read required-check evidence in auto-fix, including a cre
 
 A candidate-caused required-check failure holds as `delivery_landing_repair_requeue`: the claim ends, the task returns to the backlog with the candidate kept (or blocks once the landing repair budget is spent), and the held run is not resumed.
 
-Transport failures after a merge or auto-merge request (in that run or recorded in the task's history) also remain failures.
+Transport failures after a merge request in that run, or after a recorded merge or auto-merge request in the task's history, also remain failures.
 
 A read-only PR status or merge-capability transport failure after a completion rebase without a merge request holds as `delivery_forge_observation_unavailable` (still refusing the unchanged-publication retry). A narrowly classified synchronous HTTP 500/502/503/504 merge server error, or a merge response that ends before it decodes (`unexpected end of JSON input` with an empty or truncated body), permits one read-only reconciliation within the original deadline.
 

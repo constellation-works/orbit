@@ -1842,11 +1842,13 @@ the ordinary poll wait, completion re-reads the PR, reapplies its head, branch,
 base, check, review and merge-policy gates, and resends the same `sha`, for at
 most three requests within the unchanged wait budget. `handoff_land` applies the
 same retry and ceiling to its synchronous merge, resolving each refused intent as
-unmerged before it asks again [ORB-21765]. Runs without a pinned head retain
-ordinary `gh pr merge` and repository-enabled auto-merge. See the
+unmerged before it asks again [ORB-21765]. Merge-authorized runs
+without a pinned head wait the same way and send the same synchronous
+guarded merge once mergeable; neither pinned nor unpinned completion
+enables auto-merge or queues a deferred merge. See the
 [provider merge contract](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
 
-If the host's GitHub quota guard refuses a completion merge or auto-merge
+If the host's GitHub quota guard refuses a completion merge
 before dispatch, completion records proof against that attempt's write-ahead
 record and holds as `delivery_merge_quota_unsent`. Earlier attempts retain
 their mutation provenance. A resumed completion waits for the recorded reset
@@ -1894,7 +1896,8 @@ the original merge diagnostic, mutation provenance and task review state.
 A failed response does not establish managed-merge attribution. Exact
 server diagnostics and consistent error bodies are required; policy, queue,
 protection, auth, timeout, mixed diagnostics and invalid successful responses
-retain their existing failures. Unpinned or deferred merges do not opt in.
+retain their existing failures. A merge sent without a head condition
+does not opt in.
 
 After a before-landing review (§3.2) `complete_pr` also receives
 `landing_reviewed_head_sha`. When set, that head is the reviewed head the PR

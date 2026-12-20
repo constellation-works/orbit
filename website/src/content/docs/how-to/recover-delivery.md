@@ -343,7 +343,7 @@ not failed.
 | `delivery_base_checks_pending` | Failed checks are inherited from the base; wait for the base's own result. |
 | `delivery_repair_dispatched` | A repair is already admitted for this head. Let it finish; a new head would be refused as `delivery_head_changed`. |
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
-| `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge, since auto-merge may have merged it. |
+| `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
