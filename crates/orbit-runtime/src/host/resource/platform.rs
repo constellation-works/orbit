@@ -122,15 +122,11 @@ impl NativeProbe {
             .cpu_ticks
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if history.latest.as_ref().is_some_and(|shared| {
-            local
-                .latest
-                .as_ref()
-                .is_none_or(|latest| shared.sampled_at > latest.sampled_at)
-        }) {
-            *local = history.clone();
+        let current = read_mach_ticks(host);
+        if let Some(current) = current.as_ref() {
+            local.adopt_newer_at(history.clone(), current.sampled_at);
         }
-        let percent = local.observe(read_mach_ticks(host));
+        let percent = local.observe(current);
         *history = local.clone();
         percent
     }
@@ -163,16 +159,19 @@ impl HostResourceProbe for NativeProbe {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        history.adopt_newer(history_hint());
+        let now = chrono::Utc::now();
+        history.adopt_newer_at(history_hint(), now);
         with_mach_host(|host| {
             history.measure(|| read_mach_ticks(host), std::thread::sleep);
         });
         // A concurrent preparation or sample may already have advanced the
-        // local history. Never publish an older window over a newer one.
+        // local history. Never publish an older window over a newer one, and
+        // never let a future-dated clock reading block a freshly measured one.
+        let now = chrono::Utc::now();
         self.cpu_ticks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .adopt_newer(history);
+            .adopt_newer_at(history, now);
     }
 
     fn cached_sample_at(&self, _paths: &[PathBuf]) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -329,12 +328,17 @@ impl HostCpuTickHistory {
         self.observe(read())
     }
 
+    /// Adopt `candidate` when its latest reading is not in the future relative
+    /// to `now` and either `self` has no reading, `self`'s reading is in the
+    /// future, or `candidate` is strictly newer.
     #[cfg(target_os = "macos")]
-    fn adopt_newer(&mut self, candidate: Self) {
+    fn adopt_newer_at(&mut self, candidate: Self, now: chrono::DateTime<chrono::Utc>) {
         if candidate.latest.as_ref().is_some_and(|new| {
-            self.latest
-                .as_ref()
-                .is_none_or(|old| new.sampled_at > old.sampled_at)
+            new.sampled_at <= now
+                && self
+                    .latest
+                    .as_ref()
+                    .is_none_or(|old| old.sampled_at > now || new.sampled_at > old.sampled_at)
         }) {
             *self = candidate;
         }
