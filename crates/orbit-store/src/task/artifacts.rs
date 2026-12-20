@@ -4,6 +4,10 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::claim::{coverage_witness, reject_reserved_artifact, review_report_history};
 
+/// One initial artifact blob staged into a new task bundle: its blob path
+/// and its bytes.
+pub(super) type InitialArtifactBlob = (String, Vec<u8>);
+
 impl TaskV2Store {
     pub(crate) fn get_task_artifacts(
         &self,
@@ -311,7 +315,7 @@ pub(super) fn prepare_initial_artifacts(
     actor: &str,
     write_provenance: Option<&orbit_types::task::TaskWriteProvenance>,
     now: DateTime<Utc>,
-) -> Result<(Option<ArtifactManifestV2>, Vec<(String, Vec<u8>)>), OrbitError> {
+) -> Result<(Option<ArtifactManifestV2>, Vec<InitialArtifactBlob>), OrbitError> {
     if raw.is_empty() {
         return Ok((None, Vec::new()));
     }
