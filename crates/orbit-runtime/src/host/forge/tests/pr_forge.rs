@@ -279,3 +279,221 @@ fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
         assert_eq!(answer.green, green, "{nodes}");
     }
 }
+
+/// Regression test [ORB-39378]: `forge::refresh` git children (both local
+/// `inspect_base_merge` and network `update_pull_request_branch`) never
+/// inherit ambient host secrets or `GIT_*` overrides (whether live in the
+/// process environment or inside the captured `Env` snapshot), and always
+/// receive `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`.
+#[cfg(unix)]
+#[test]
+fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides() {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHILD_DIR_VAR: &str = "ORBIT_TEST_REFRESH_GIT_ENV_DIR";
+    const TEST_NAME: &str =
+        "refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides";
+
+    if let Some(dir) = std::env::var_os(CHILD_DIR_VAR) {
+        let scratch = std::path::Path::new(&dir);
+        let head = "a".repeat(40);
+        let base = "b".repeat(40);
+        let captured = orbit_common::Env::capture();
+        let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = captured
+            .vars()
+            .filter(|(k, _)| *k != "PATH" && *k != "GIT_CONFIG_NOSYSTEM")
+            .map(|(k, v)| (k.to_os_string(), v.to_os_string()))
+            .collect();
+        vars.push((
+            std::ffi::OsString::from("PATH"),
+            std::ffi::OsString::from(format!("{}:/usr/bin:/bin", scratch.display())),
+        ));
+        vars.push((
+            std::ffi::OsString::from("GIT_CONFIG_NOSYSTEM"),
+            std::ffi::OsString::from("1"),
+        ));
+        let env = orbit_common::Env::from_vars(vars);
+
+        let inspected =
+            crate::host::forge::inspect_base_merge(&env, scratch, &head, &base).unwrap();
+        assert_eq!(
+            inspected,
+            crate::host::forge::BaseMergeInspection::Clean {
+                merged_tree: "c".repeat(40),
+            }
+        );
+
+        let outcome = GhTaskPrForge::new(&env)
+            .update_pull_request_branch(scratch, 7, "feat", "agent-main", &head)
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::host::forge::PullRequestRefreshOutcome::Refused { .. }
+        ));
+
+        let direct = orbit_common::fs::git::run_git_within(
+            &env,
+            scratch,
+            &["rev-parse", "--verify", "HEAD"],
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(direct.success, "direct rev-parse failed: {}", direct.stderr);
+
+        let calls = std::fs::read_to_string(scratch.join("calls.log")).unwrap();
+        let call_lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            call_lines.len(),
+            5,
+            "expected is-ancestor, merge-base, merge-tree, ls-remote, rev-parse: {call_lines:?}"
+        );
+        assert!(call_lines[0].starts_with("merge-base --is-ancestor"));
+        assert!(call_lines[1].starts_with("merge-base --end-of-options"));
+        assert!(call_lines[2].starts_with("merge-tree --write-tree"));
+        assert!(call_lines[3].starts_with("ls-remote --heads origin refs/heads/feat"));
+        assert!(call_lines[4].starts_with("rev-parse --verify HEAD"));
+
+        let git_overrides = [
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+            "GIT_CONFIG",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "LANGUAGE",
+        ];
+        let secret_vars = [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "ORBIT_OPERATOR",
+            "ORBIT_WORKSPACE_CLAIM_TOKEN",
+            "ORBIT_TASK_ID",
+            CHILD_DIR_VAR,
+        ];
+        for (idx, line) in call_lines.iter().enumerate() {
+            let env_text =
+                std::fs::read_to_string(scratch.join(format!("call-{}.env", idx + 1))).unwrap();
+            let child_env: BTreeMap<&str, &str> = env_text
+                .lines()
+                .filter_map(|entry| entry.split_once('='))
+                .collect();
+            for key in git_overrides {
+                assert!(
+                    !child_env.contains_key(key),
+                    "call {idx} ({line}) leaked {key}"
+                );
+            }
+            if idx < 4 {
+                for key in secret_vars {
+                    assert!(
+                        !child_env.contains_key(key),
+                        "call {idx} ({line}) leaked {key}"
+                    );
+                }
+            }
+            assert_eq!(
+                child_env.get("GIT_TERMINAL_PROMPT").copied(),
+                Some("0"),
+                "call {idx} ({line})"
+            );
+            assert_eq!(
+                child_env.get("LC_ALL").copied(),
+                Some("C"),
+                "call {idx} ({line})"
+            );
+            assert_eq!(
+                child_env.get("GIT_CONFIG_NOSYSTEM").copied(),
+                Some("1"),
+                "call {idx} ({line})"
+            );
+            if idx < 3 {
+                assert!(
+                    !child_env.contains_key("GH_TOKEN"),
+                    "local call {idx} ({line}) leaked GH_TOKEN"
+                );
+                assert!(
+                    !child_env.contains_key("SSH_AUTH_SOCK"),
+                    "local call {idx} ({line}) leaked SSH_AUTH_SOCK"
+                );
+            } else if idx == 3 {
+                assert_eq!(
+                    child_env.get("GH_TOKEN").copied(),
+                    Some("operator-token"),
+                    "network call {idx} ({line}) missing GH_TOKEN"
+                );
+                assert_eq!(
+                    child_env.get("SSH_AUTH_SOCK").copied(),
+                    Some("/fixture/ssh.sock"),
+                    "network call {idx} ({line}) missing SSH_AUTH_SOCK"
+                );
+            }
+        }
+        return;
+    }
+
+    let scratch = TempDir::new().unwrap();
+    let fake_git = scratch.path().join("git");
+    let script = format!(
+        "#!/bin/sh\n\
+         count_file='{dir}/count'\n\
+         n=0\n\
+         if [ -f \"$count_file\" ]; then n=$(cat \"$count_file\"); fi\n\
+         n=$((n + 1))\n\
+         printf '%s' \"$n\" > \"$count_file\"\n\
+         printf '%s\\n' \"$*\" >> '{dir}/calls.log'\n\
+         env > '{dir}/call-'\"$n\"'.env'\n\
+         case \"$1 $2\" in\n\
+           'merge-base --is-ancestor') exit 1 ;;\n\
+           'merge-base --end-of-options') printf '%s\\n' '{base}' ;;\n\
+           'merge-tree --write-tree') printf '%s\\0' '{tree}' ;;\n\
+           'ls-remote --heads') printf '%s\\trefs/heads/feat\\n' '{other}' ;;\n\
+           'rev-parse --verify') printf '%s\\n' '{base}' ;;\n\
+           *) exit 99 ;;\n\
+         esac\n",
+        dir = scratch.path().display(),
+        base = "b".repeat(40),
+        tree = "c".repeat(40),
+        other = "d".repeat(40),
+    );
+    std::fs::write(&fake_git, script).unwrap();
+    std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output_dir = TempDir::new().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            &format!("host::forge::tests::pr_forge::{TEST_NAME}"),
+            "--nocapture",
+        ])
+        .env(CHILD_DIR_VAR, scratch.path())
+        .env("ANTHROPIC_API_KEY", "ambient-anthropic-secret")
+        .env("OPENAI_API_KEY", "ambient-openai-secret")
+        .env("ORBIT_OPERATOR", "ambient-operator")
+        .env("ORBIT_WORKSPACE_CLAIM_TOKEN", "ambient-claim-token")
+        .env("ORBIT_TASK_ID", "ORB-999")
+        .env("GH_TOKEN", "operator-token")
+        .env("SSH_AUTH_SOCK", "/fixture/ssh.sock")
+        .env("GIT_DIR", "/ambient/git-dir")
+        .env("GIT_COMMON_DIR", "/ambient/git-common-dir")
+        .env("GIT_WORK_TREE", "/ambient/git-work-tree")
+        .env("GIT_CONFIG", "/ambient/git-config")
+        .env("GIT_CONFIG_GLOBAL", "/ambient/git-config-global")
+        .env("GIT_CONFIG_SYSTEM", "/ambient/git-config-system")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=true'")
+        .env("GIT_CONFIG_NOSYSTEM", "0")
+        .env("LANGUAGE", "fr")
+        .env("LC_ALL", "fr_FR.UTF-8")
+        .env("GIT_TERMINAL_PROMPT", "1");
+    let output = orbit_common::test_env::run_child_test(&mut command, TEST_NAME, output_dir.path());
+    orbit_common::test_env::assert_child_test_passed(
+        TEST_NAME,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}

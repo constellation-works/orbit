@@ -681,6 +681,7 @@
         "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",
         "host/forge/tests/pr_forge.rs::merge_permission_refusal_stays_refused",
         "host/forge/tests/pr_forge.rs::merge_rate_limits_are_unknown_outcomes_not_refusals",
+        "host/forge/tests/pr_forge.rs::refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides",
         "host/forge/tests/pr_forge_blocker.rs::skipped_and_neutral_required_checks_pass_branch_protection_without_an_explicit_success",
         "host/forge/tests/pr_forge_rerun.rs::rerun_refuses_after_bounded_wait_and_names_running_workflow",
         "host/forge/tests/pr_forge_rerun.rs::rerun_still_refuses_without_failed_or_running_workflows_on_head",
