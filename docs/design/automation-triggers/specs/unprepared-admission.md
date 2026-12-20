@@ -181,11 +181,13 @@ Where it appears:
    tasks with selectors keep their file locks — and one bounded line per unprepared
    backlog task whose readiness the waiver covers — task id and its waived gaps —
    then `and N more; use --limit N` when the limit cuts the list. The Drain card reads
-   only `state` and `unprepared.total`: it shows `Task pilot off: the pilot-off waiver
-   applies to N unprepared backlog tasks. Tasks with no context files run beside
-   other work without file locks; tasks with selectors keep their file locks.`, or a
-   generic sentence about tasks
-   with no context files when the count is zero, and never lists task ids or gaps. On a
+   only `state` and `unprepared.total`: it shows the compact status
+   `Task pilot off: N unprepared.` when the count is positive and `Task pilot off.`
+   when it is zero, with the waiver sentence (`The pilot-off waiver applies to N
+   tasks.`) and the lock policy (`Tasks with no context files run beside other work
+   without file locks; tasks with selectors keep their file locks.`) behind its
+   **Details** disclosure — at zero the disclosure carries only the lock policy —
+   and never lists task ids or gaps. On a
    replica checkout the readiness payload omits the `task_pilot` block — its owner
    orders and prepares its work — so neither the CLI readiness output nor the Drain
    card shows a pilot-off note there. A local drain with more than one slot prints one
