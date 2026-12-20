@@ -35,6 +35,7 @@ crate::scenario_table!(
     an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
     an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared,
     a_base_that_moves_after_its_blockers_read_refuses_the_merge,
+    fresh_check_blockers_on_final_reread_refuse_the_merge,
     landing_refuses_unreported_inconclusive_or_unreadable_checks
 );
 
@@ -840,6 +841,107 @@ fn a_base_that_moves_after_its_blockers_read_refuses_the_merge() {
                     && detail.contains(names)
                     && detail.contains("no merge was sent"),
                 "{case} (direct {direct}): {detail}"
+            );
+        }
+    }
+}
+
+fn fresh_check_blockers_on_final_reread_refuse_the_merge() {
+    // Same head, base and policy, initially green, then an applicable pending
+    // or failed required check appears in the final `confirm_forge_merge_base`
+    // reread: neither direct landing nor the owner sweep may merge or record
+    // required-check success for that attempt.
+    for direct in [false, true] {
+        let reads = reads_of_one_landing(direct);
+        for case in ["pending", "failed"] {
+            let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+            let mut per_read: Vec<&[&str]> = vec![&[]; reads as usize - 1];
+            per_read.push(&["Lint"]);
+            if case == "pending" {
+                forge.script_pending_checks(&per_read, &["Lint"]);
+            } else {
+                forge.script_failed_checks(&per_read, &["Lint"]);
+            }
+            delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            if direct {
+                let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err("fresh check blocker on final reread must refuse direct landing")
+                    .to_string();
+                assert!(
+                    error.contains("task_landing_refused") && error.contains("Lint"),
+                    "{case} (direct): {error}"
+                );
+            } else {
+                tick(&fx, false, false);
+                let recorded = follow_ups(&fx, &task);
+                if case == "pending" {
+                    assert!(
+                        recorded.is_empty(),
+                        "pending on final reread records no follow-up: {recorded:?}"
+                    );
+                } else {
+                    assert_eq!(recorded.len(), 1, "{case}: {recorded:?}");
+                    assert_eq!(recorded[0].code, "required_checks_failed");
+                    assert!(
+                        recorded[0].detail.contains("Lint"),
+                        "follow-up names the failed check: {}",
+                        recorded[0].detail
+                    );
+                }
+            }
+            assert!(
+                forge.merges().is_empty(),
+                "{case} (direct {direct}): no merge is sent"
+            );
+            assert_eq!(
+                forge.reads(),
+                reads,
+                "{case} (direct {direct}): the reread is the last read"
+            );
+            fx.assert_status(&task, TaskStatus::Review, case);
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+            assert!(
+                !history
+                    .iter()
+                    .any(|entry| entry.event == "pre_merge_evidence_recorded"),
+                "{case} (direct {direct}): no required-check success recorded: {history:?}"
+            );
+
+            // Clearing the blocker lets the normal exact-head merge proceed and
+            // records evidence from the fresh green snapshot rather than the
+            // earlier read.
+            forge.script_pending_checks(&[], &[]);
+            forge.script_failed_checks(&[], &[]);
+            let mut passed: Vec<&[&str]> = vec![&["Test"]; reads as usize - 1];
+            passed.push(&["FreshGate"]);
+            forge.script_passed_checks(&passed);
+            if direct {
+                task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect("stable green retry lands");
+            } else {
+                tick(&fx, false, false);
+            }
+            assert_eq!(
+                forge.merges(),
+                vec![(LAND_PR, LAND_HEAD.to_string())],
+                "{case} (direct {direct}): green retry merges at exact head"
+            );
+            fx.assert_done(&task, "stable green retry settles to done");
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+            let evidence: Vec<_> = history
+                .iter()
+                .filter(|entry| entry.event == "pre_merge_evidence_recorded")
+                .filter_map(|entry| entry.note.as_deref())
+                .collect();
+            assert_eq!(
+                evidence.len(),
+                1,
+                "{case} (direct {direct}): one evidence record: {evidence:?}"
+            );
+            assert!(
+                evidence[0].contains("FreshGate") && !evidence[0].contains("Test"),
+                "{case} (direct {direct}): evidence comes from the fresh reread: {}",
+                evidence[0]
             );
         }
     }

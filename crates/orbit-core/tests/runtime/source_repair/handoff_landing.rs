@@ -510,6 +510,74 @@ fn a_base_that_moves_before_the_decision_merge_refuses_it() {
     }
 }
 
+/// Same head, base and policy, initially green, then an applicable pending or
+/// failed required check appears in the final `confirm_forge_merge_base` reread:
+/// Approve-and-land leaves the merge unissued, keeps the task blocked and the
+/// decision open, and records no settlement or required-check success.
+fn fresh_check_blockers_on_final_reread_refuse_decision_merge() {
+    for case in ["pending", "failed"] {
+        let (f, forge, request) = green_landing();
+        let state = forge.0.clone();
+        let hook: Box<dyn FnOnce()> = Box::new(move || {
+            let mut state = state.lock().unwrap();
+            let blockers = &mut state.pull.as_mut().unwrap().blockers;
+            if case == "pending" {
+                blockers.pending_required_checks.push("Lint".into());
+            } else {
+                blockers.failed_required_checks.push("Lint".into());
+            }
+        });
+        let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
+            land(&f, &request)
+        })
+        .expect_err("fresh check blocker on final reread must refuse Approve-and-land")
+        .to_string();
+        assert!(
+            error.contains(case) && error.contains("Lint") && error.contains("nothing was applied"),
+            "{case}: {error}"
+        );
+        assert_eq!(forge.merges(), 0, "{case}: no merge is sent");
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Blocked,
+            "{case}"
+        );
+        assert_eq!(
+            task::get_decision_request(&f.runtime, &request.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            DecisionRequestState::Open,
+            "{case}"
+        );
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            !history.iter().any(|entry| matches!(
+                entry.event.as_str(),
+                "external_merge_settled" | "pre_merge_evidence_recorded"
+            )),
+            "{case}: nothing settled or recorded: {history:?}"
+        );
+
+        // Once the check is green again on the same head, base and policy,
+        // Approve-and-land merges normally.
+        {
+            let mut state = forge.0.lock().unwrap();
+            let blockers = &mut state.pull.as_mut().unwrap().blockers;
+            blockers.pending_required_checks.clear();
+            blockers.failed_required_checks.clear();
+        }
+        let answered = land(&f, &request).expect("stable green retry lands");
+        assert_eq!(answered.state, DecisionRequestState::Answered, "{case}");
+        assert_eq!(forge.merges(), 1, "{case}: merged once");
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done,
+            "{case}"
+        );
+    }
+}
+
 /// [ORB-39484] Operator Approve-and-land refuses to merge while any required
 /// check (rulesets + classic protection, including `enforce_admins: false`) is
 /// unreported, inconclusive or unreadable.
@@ -2228,6 +2296,7 @@ crate::scenario_table!(
     owner_lands_green_handoff_and_refusals_change_nothing,
     a_competing_decision_before_the_merge_refuses_the_landing,
     a_base_that_moves_before_the_decision_merge_refuses_it,
+    fresh_check_blockers_on_final_reread_refuse_decision_merge,
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,

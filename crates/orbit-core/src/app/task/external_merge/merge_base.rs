@@ -13,16 +13,17 @@ use std::path::Path;
 
 use crate::runtime::task_pr_forge::{PullRequestBlockers, TaskPrForge};
 
-/// Reread pull request `number`'s base and confirm that its branch, tip and
-/// required-check policy are those `judged` recorded. Any change, a failed
-/// reread, or a verdict without that evidence refuses with the reason; no
-/// merge may be sent then.
+/// Reread pull request `number`'s blockers, confirm that its base branch, tip
+/// and required-check policy are those `judged` recorded, and return the fresh
+/// blockers so the caller rechecks current checks and head and records
+/// evidence from them. Any change, a failed reread, or a verdict without that
+/// evidence refuses with the reason; no merge may be sent then.
 pub(crate) fn confirm_forge_merge_base(
     forge: &dyn TaskPrForge,
     repo_root: &Path,
     number: u64,
     judged: &PullRequestBlockers,
-) -> Result<(), String> {
+) -> Result<PullRequestBlockers, String> {
     let code = DeliveryRefusal::EvidenceStale.error_code();
     let stale = |why: String| format!("{code}: pull request #{number} {why}; no merge was sent");
     let Some(before) = judged.merge_base.as_ref() else {
@@ -63,5 +64,5 @@ pub(crate) fn confirm_forge_merge_base(
             before.base_branch
         )));
     }
-    Ok(())
+    Ok(now)
 }

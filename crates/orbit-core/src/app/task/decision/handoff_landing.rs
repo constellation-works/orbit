@@ -21,7 +21,7 @@ use crate::app::task::{
 };
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::Run;
-use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
+use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome};
 
 /// The audit step an operator's handoff landing decision names; its row's run
 /// is the run that published the handoff.
@@ -87,28 +87,7 @@ impl AdmittedHandoffLanding<'_> {
                 "pull request #{number} is a draft"
             )));
         }
-        let blockers = &pull.blockers;
-        if blockers.head_sha != head_sha || blockers.pull.head_branch != branch {
-            return Err(handoff_answer_refused(
-                "the pull request head differs from the handoff candidate",
-            ));
-        }
-        if blockers.conflicting {
-            return Err(handoff_answer_refused(
-                "the pull request conflicts with its base",
-            ));
-        }
-        if !blockers.failed_required_checks.is_empty()
-            || !blockers.pending_required_checks.is_empty()
-        {
-            return Err(handoff_answer_refused(format!(
-                "required checks failed {:?} or are pending {:?}",
-                blockers.failed_required_checks, blockers.pending_required_checks,
-            )));
-        }
-        if let Some(detail) = task::incomplete_required_checks_reason(blockers) {
-            return Err(handoff_answer_refused(detail));
-        }
+        check_handoff_landing_blockers(&pull.blockers, &head_sha, &branch)?;
         task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
         // Reuse the publication authenticator without persisting a requeue:
         // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
@@ -184,11 +163,13 @@ impl AdmittedHandoffLanding<'_> {
                 }
                 Ok(())
             })?;
-        // Immediately before the merge, the base this answer was judged on
-        // is reread. GitHub conditions the merge only on the head: a change
-        // in the seconds between this read and the request is not detected.
-        confirm_forge_merge_base(forge, repo, number, &pull.blockers)
+        // Immediately before the merge, the blockers and base this answer was
+        // judged on are reread. GitHub conditions the merge only on the head:
+        // a change in the seconds between this read and the request is not
+        // detected.
+        let fresh = confirm_forge_merge_base(forge, repo, number, &pull.blockers)
             .map_err(handoff_answer_refused)?;
+        check_handoff_landing_blockers(&fresh, &head_sha, &branch)?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,
@@ -530,6 +511,33 @@ fn landing_answers<'a>(
         })
         .ok_or_else(|| handoff_answer_refused("no approval requeue option is offered"))?;
     Ok((answer, approval))
+}
+
+fn check_handoff_landing_blockers(
+    blockers: &PullRequestBlockers,
+    head_sha: &str,
+    branch: &str,
+) -> Result<(), OrbitError> {
+    if blockers.head_sha != head_sha || blockers.pull.head_branch != branch {
+        return Err(handoff_answer_refused(
+            "the pull request head differs from the handoff candidate",
+        ));
+    }
+    if blockers.conflicting {
+        return Err(handoff_answer_refused(
+            "the pull request conflicts with its base",
+        ));
+    }
+    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
+        return Err(handoff_answer_refused(format!(
+            "required checks failed {:?} or are pending {:?}",
+            blockers.failed_required_checks, blockers.pending_required_checks,
+        )));
+    }
+    if let Some(detail) = task::incomplete_required_checks_reason(blockers) {
+        return Err(handoff_answer_refused(detail));
+    }
+    Ok(())
 }
 
 pub(super) fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
