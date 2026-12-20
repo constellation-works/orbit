@@ -197,8 +197,14 @@ Where it appears:
    complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`
    toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 5. **The record.** When a drain admits a task under this rule, the task history gains one
-   `admitted_unprepared` entry with the drain run id and the gaps that were waived. After a
-   landing conflict, this entry shows that the task ran without a lock.
+   `admitted_unprepared` entry with the drain run id and the gaps that were waived. The
+   entry records which readiness gaps the local drain waived; it is admission history, not
+   evidence of a lock or reservation. A complexity-only entry (`waived:
+   ["unassessed_complexity"]`) therefore does not show that the task ran without a lock:
+   a task that declares `context_files` keeps its effective locks while only its complexity
+   gate is waived, and an overlapping task is deferred behind it. Only an entry whose
+   waived gaps include `missing_context_files` concerns a task that held no file lock for
+   want of selectors.
 
 ## 4. Implementation slices
 
@@ -238,8 +244,8 @@ Two slices. The second depends on the first.
 - **Each checkout reads its own definitions.** Routine definitions are per checkout and not
   synced, so two checkouts of one workspace can disagree about whether the pilot is off.
 - **The cost is not measured.** No host here runs with the pilot off. Slice 1 lands the
-  `admitted_unprepared` entry so the first workspace that does can count unlocked
-  admissions against landing conflicts.
+  `admitted_unprepared` entry so the first workspace that does can count admissions by
+  waived gap against landing conflicts.
 
 ## Task References
 
