@@ -294,7 +294,7 @@ EngineHost implements
   activity::shell::Port                → activity/shell.rs
   activity::script::Port               → activity/script.rs
   activity::tool::Port                 → activity/tool.rs
-  automation::vcs::git::{Reader, Writer} → automation/version_control/git/
+  automation::vcs::git::{Reader, IndexWriter, Rewriter, Writer} → automation/version_control/git/
   automation::vcs::pr::{Reader, Publisher, Merger} → automation/version_control/forge/
   automation::vcs::validation::CommandPort  → automation/version_control/command.rs
   automation::vcs::validation::EvidencePort → automation/version_control/evidence.rs

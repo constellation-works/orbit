@@ -210,6 +210,21 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         Ok(None)
     }
 
+    /// Existing custom hosts can retain their local Git implementation.
+    fn git_index_writer(
+        &self,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::IndexWriter>, OrbitError> {
+        Ok(None)
+    }
+
+    fn git_rewriter(
+        &self,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
+        Ok(None)
+    }
+
     /// Bind the reader used by completion. Existing hosts can continue to
     /// answer status reads through their private operation transport.
     fn pr_reader(&self) -> Option<&dyn pr_observation::Reader> {

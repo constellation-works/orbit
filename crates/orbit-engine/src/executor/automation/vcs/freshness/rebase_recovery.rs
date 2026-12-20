@@ -14,7 +14,7 @@ use crate::executor::automation::vcs::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
 };
 use crate::executor::automation::vcs::git::{
-    git_output_raw, git_path, git_success, git_timeout_error, timeout_recovery_error,
+    self, git_output_raw, git_path, git_timeout_error, timeout_recovery_error,
 };
 use crate::executor::automation::vcs::handoff::{HandoffContext, rebase_in_progress};
 
@@ -163,6 +163,7 @@ fn dirty_worktree_paths(
 }
 
 pub(super) fn refuse_or_recover_existing_rebase(
+    writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
@@ -213,7 +214,7 @@ pub(super) fn refuse_or_recover_existing_rebase(
         )?);
     }
     if rebase_belongs_to_attempt(process_env, workspace_path, head, head_sha_before, base_sha)? {
-        abort_owned_rebase(process_env, workspace_path)?;
+        abort_owned_rebase(writer, process_env, workspace_path)?;
         return Err(OrbitError::Execution(
             "git_rebase: interrupted rebase started by this attempt was aborted after a Git timeout. Retry can start clean. This is timeout recovery, not a merge conflict and not failure-handoff recovery.".to_string(),
         ));
@@ -225,12 +226,13 @@ pub(super) fn refuse_or_recover_existing_rebase(
 }
 
 pub(super) fn recover_started_rebase_timeout<T>(
+    writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     head_sha_before: &str,
     base_sha: &str,
-    outcome: &crate::executor::automation::vcs::git::GitOutcome,
+    outcome: &git::GitOutcome,
 ) -> Result<T, OrbitError> {
     let timeout = git_timeout_error(
         workspace_path,
@@ -259,7 +261,7 @@ pub(super) fn recover_started_rebase_timeout<T>(
             ),
         )?);
     }
-    abort_owned_rebase(process_env, workspace_path)?;
+    abort_owned_rebase(writer, process_env, workspace_path)?;
     Err(timeout_recovery_error(
         outcome.timeout_ms,
         format!(
@@ -269,14 +271,18 @@ pub(super) fn recover_started_rebase_timeout<T>(
 }
 
 pub(in crate::executor::automation::vcs) fn abort_owned_rebase(
+    writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
-    git_success(process_env, workspace_path, &["rebase", "--abort"]).map_err(|error| {
-        OrbitError::Execution(format!(
-            "git_rebase: failed to abort an interrupted rebase started by this attempt: {error}"
-        ))
-    })
+    git::rewrite(writer, process_env, workspace_path, git::Rewrite::Abort)
+        .and_then(|outcome| outcome.checked(workspace_path, &["rebase", "--abort"]))
+        .map(|_| ())
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "git_rebase: failed to abort an interrupted rebase started by this attempt: {error}"
+            ))
+        })
 }
 
 pub(in crate::executor::automation::vcs) fn rebase_belongs_to_attempt(

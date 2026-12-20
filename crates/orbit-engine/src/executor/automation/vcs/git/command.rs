@@ -125,6 +125,12 @@ pub(crate) fn git_run_count() -> usize {
     GIT_RUNS.with(std::cell::Cell::get)
 }
 
+pub(super) fn record_git_run() {
+    tracing::trace!(target: "orbit.engine.git", "run Git command");
+    #[cfg(test)]
+    GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
+}
+
 /// Run Git under the current budget. Callers that recover from timeout must
 /// inspect [`GitOutcome::timed_out`] instead of treating it as a Git exit.
 /// That flag is the supervisor's deadline verdict, not a match against
@@ -135,9 +141,7 @@ pub(crate) fn git_run(
     args: &[&str],
 ) -> Result<GitOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    tracing::trace!(target: "orbit.engine.git", "run Git command");
-    #[cfg(test)]
-    GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
+    record_git_run();
     Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).run(&[])
 }
 

@@ -204,6 +204,19 @@ impl HostEnvironment for EngineHost<'_> {
         Ok(Some(self))
     }
 
+    fn git_index_writer(
+        &self,
+        run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::IndexWriter>, OrbitError> {
+        self.authorize_git_write("git_commit", run_id)?;
+        Ok(Some(self))
+    }
+
+    fn git_rewriter(&self, run_id: Option<&str>) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
+        self.authorize_git_write("git_rebase", run_id)?;
+        Ok(Some(self))
+    }
+
     fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
         Some(self)
     }

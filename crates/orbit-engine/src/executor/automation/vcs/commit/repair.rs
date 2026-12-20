@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::author::{orbit_committers_accepted, reviewer_author, reviewer_authors_accepted};
 use super::git_ops::{
-    ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, staged_changed_files,
+    Index, ensure_named_branch, ensure_no_unmerged_changes, staged_changed_files,
 };
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::git_success;
@@ -35,11 +35,10 @@ pub(in crate::executor::automation::vcs) fn commit_reviewer_repairs_in(
     reviewer_model: &str,
     message: &str,
 ) -> Result<(), OrbitError> {
-    git_commit_as(
-        process_env,
-        workspace_path,
+    Index::new(None, process_env, workspace_path).commit_as(
         message,
         &reviewer_author(reviewer_model),
+        None,
     )
 }
 

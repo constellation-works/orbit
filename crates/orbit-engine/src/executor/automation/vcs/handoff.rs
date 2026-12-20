@@ -210,6 +210,24 @@ pub(super) fn ensure_executing_run_not_terminal<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
+/// The dispatcher normally injects the executing run into `run_id`. When
+/// that field already names a worktree token, it supplies `job_run_id`
+/// instead. An existing run must never be mistaken for a token.
+pub(super) fn executing_git_run<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+) -> Result<Option<String>, OrbitError> {
+    let requested = input_string_field(input, "run_id");
+    if let Some(id) = requested.as_deref()
+        && let Some(job) = input_string_field(input, "job_run_id")
+        && job != id
+        && host.job_run_state(id)?.is_none()
+    {
+        return Ok(Some(job));
+    }
+    Ok(requested)
+}
+
 pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,

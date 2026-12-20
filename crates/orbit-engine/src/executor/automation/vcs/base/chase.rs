@@ -21,7 +21,7 @@ use crate::executor::automation::vcs::freshness::{
     original_base_sha, perform_rebase_onto_base, recovery_run_id, unmerged_paths,
 };
 use crate::executor::automation::vcs::git::{
-    commit_sha, git_failure_error, git_run, git_timeout_error, timeout_recovery_error,
+    self, commit_sha, git_failure_error, git_timeout_error, timeout_recovery_error,
 };
 use crate::executor::automation::vcs::handoff::{HandoffContext, rebase_in_progress};
 
@@ -48,6 +48,7 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
     H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
+    writer: Option<&dyn git::Rewriter>,
     input: &Value,
     context: &HandoffContext,
     checkpoint: &Value,
@@ -103,10 +104,11 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
         head_sha_before,
         what,
     )?;
-    let chased = git_run(
+    let chased = git::rewrite(
+        writer,
         &host.run_settings().execution.delivery,
         workspace,
-        &["rebase", base_sha],
+        git::Rewrite::Onto(base_sha),
     )?;
     if chased.success {
         let after = branch_freshness_against_ref(
@@ -144,7 +146,7 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
         unmerged_paths(&host.run_settings().execution.delivery, workspace)?
     };
     if rebase_in_progress(&host.run_settings().execution.delivery, workspace)? {
-        abort_owned_rebase(&host.run_settings().execution.delivery, workspace)?;
+        abort_owned_rebase(writer, &host.run_settings().execution.delivery, workspace)?;
     }
     if commit_sha(&host.run_settings().execution.delivery, workspace, head)? != recovered {
         return Err(OrbitError::Execution(format!(
@@ -180,12 +182,14 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
     // base. Recovery is only admitted on a rebase of the prepared HEAD, so
     // redo it from there; the earlier resolution stays reachable by its SHA.
     discard_rewrite(
+        writer,
         &host.run_settings().execution.delivery,
         workspace,
         head_sha_before,
         what,
     )?;
     let (decision, rewritten, head_sha) = perform_rebase_onto_base(
+        writer,
         &host.run_settings().execution.delivery,
         workspace,
         head,
