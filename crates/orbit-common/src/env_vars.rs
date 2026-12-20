@@ -4,9 +4,14 @@
 //! process environment. Test-hook accessors exist in two tiers: those marked
 //! `#[test_support]` only in tests and `test-support` builds, and those marked
 //! `#[debug_hook]` in debug builds (`debug_assertions`) as well as in tests
-//! and `test-support` builds. [`Env::var`] still reports every `ORBIT_TEST_*`
-//! name as unset outside tests and `test-support` builds, so a debug-hook
-//! value is readable only through its typed accessor.
+//! and `test-support` builds. Those build conditions gate only the typed
+//! accessors and the named lookup in [`Env::var`], which reports every
+//! `ORBIT_TEST_*` name as unset outside tests and `test-support` builds —
+//! including in debug builds, where a `#[debug_hook]` accessor still reads
+//! its value. They do not gate captured-value enumeration: [`Env::vars`]
+//! and [`Env::utf8_vars`] iterate every pair retained by capture, and
+//! [`Env::from_vars`] keeps `ORBIT_TEST_*` pairs unconditionally, so a
+//! captured test-hook value appears there in every build.
 //!
 //! Callers retain their own Unicode, parsing, precedence and fallback rules.
 //! The CLI golden suite renders the reference from this same list.
