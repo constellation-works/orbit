@@ -10,6 +10,7 @@ use super::model::{
     CheckIdentity, CheckState, PullRequestStatus, RequiredChecks, RequiredChecksQuota, StatusCheck,
 };
 use crate::context::HostEnvironment;
+use crate::context::pr_observation::{StatusAnswer, StatusQuery};
 use crate::executor::automation::vcs::operations;
 
 /// Read pull request `pr_number`'s merge-relevant state.
@@ -87,15 +88,32 @@ fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
     deadline_ms: Option<u64>,
     final_pass: bool,
 ) -> Result<PullRequestStatus, OrbitError> {
-    let mut input = json!({"pr":pr_number,"workspace_path":workspace_path.to_string_lossy()});
-    if let Some(deadline) = deadline_ms {
+    let answer = read_pr_status_response(
+        host,
+        StatusQuery {
+            workspace: workspace_path,
+            number: pr_number,
+            deadline_ms,
+            final_pass,
+        },
+    )?;
+    Ok(PullRequestStatus::from_status_response(&answer.0))
+}
+
+/// All full status reads share one wire representation, including omitted keys.
+pub(in crate::executor::automation::vcs) fn read_pr_status_response<H: HostEnvironment + ?Sized>(
+    host: &H,
+    query: StatusQuery<'_>,
+) -> Result<StatusAnswer, OrbitError> {
+    let mut input = json!({"pr":query.number,"workspace_path":query.workspace.to_string_lossy()});
+    if let Some(deadline) = query.deadline_ms {
         input["deadline_ms"] = json!(deadline);
     }
-    if final_pass {
+    if query.final_pass {
         input[operations::FINAL_PASS_FIELD] = json!(true);
     }
-    let response = host.run_private_vcs_operation(operations::PR_STATUS, input)?;
-    Ok(PullRequestStatus::from_status_response(&response))
+    host.run_private_vcs_operation(operations::PR_STATUS, input)
+        .map(StatusAnswer::from_response)
 }
 
 /// Read which checks branch protection requires on pull request

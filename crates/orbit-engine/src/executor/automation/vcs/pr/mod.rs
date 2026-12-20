@@ -23,8 +23,10 @@ mod recovery;
 mod review_retry;
 mod screenshots;
 pub(in crate::executor::automation::vcs) mod source_identity;
+mod status;
 mod workflow_failure;
 
+pub use crate::context::pr_observation::{Reader, StatusAnswer, StatusQuery};
 pub(in crate::executor::automation) use attribution::ship_done_attribution;
 pub(crate) use auto_fix::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
@@ -46,3 +48,4 @@ pub(in crate::executor::automation::vcs) use open::{
 pub(in crate::executor::automation) use promote::pr_promote;
 pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(in crate::executor::automation::vcs) use review_retry::{ReviewCiRetryStep, recover_review_ci};
+pub use status::{HostReader, ReadView};

@@ -317,7 +317,7 @@ Only composition sees the complete host. At construction, lend a trait object fo
 | VCS review | Immutable identity, evidence, status and requirements | All effect ports, including reads and clocks |
 | Authorized PR landing | Reviewed identity, decision and the PR merge operation | Raw forge client or alternate dispatch path |
 
-Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. Core still checks authority at use. Preserve the [bound-run check and merge routing](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs#L16-L24) and [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs#L111-L181), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.
+Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. Core still checks authority at use. Preserve the [bound-run check and merge routing](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs#L23-L31) and [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs#L111-L181), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.
 
 ## Composition and dependency direction
 
@@ -379,7 +379,7 @@ Keep these values local to the call. The executor borrows the activity dispatche
 
 ### From a checkpoint to a PR observation
 
-In the [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738), B reuses steps 0–7 for PR 85. Step 8 runs against `ddd3`. Follow the runtime calls across the worker handoff.
+In the [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738), B reuses steps 0–7 for PR 85. The fixture verifies that B is ready to run step 8 against `ddd3`. Its substitute worker stops before polling. The following diagram shows the proposed path when a real worker continues.
 
 ```text
 run::exec → command chokepoint → run application
@@ -397,7 +397,9 @@ worker for B
                               └─ pr::Reader.observe → EngineHost(B)
 ```
 
-The adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
+The first slice implements the last two calls. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/pr/complete/drive.rs) borrows the reader from the existing run-bound host. The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) decodes the opaque answer with the existing PR parser. [Resumed delivery](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix/refreshed_head.rs) exercises the head check separately from the step 8 fixture.
+
+In the target design, the adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
 
 The host callback may reach the named recovery operation, never the enclosing dispatch loop. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md). The command runtime, execution scope and job executor have separate responsibilities.
 

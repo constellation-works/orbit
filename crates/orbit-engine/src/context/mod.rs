@@ -15,6 +15,7 @@ mod env;
 mod execution_environment;
 mod hosts;
 mod outcome;
+pub(crate) mod pr_observation;
 mod run_config;
 
 pub(crate) use env::{ProvenanceEnv, default_python_cache_prefix, provenance_env};

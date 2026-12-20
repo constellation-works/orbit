@@ -16,6 +16,7 @@ use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
+use crate::executor::automation::vcs::pr::{HostReader, ReadView};
 use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
@@ -190,7 +191,12 @@ where
         }
     }
 
+    // Borrow the executing run's reader once. Older hosts supply only the
+    // private operation transport, including existing in-memory fixtures.
+    let fallback = HostReader::new(host);
+    let pull_requests = ReadView::new(host.pr_reader().unwrap_or(&fallback));
     PollDriver {
+        pull_requests,
         scope: DriveScope {
             host,
             input,

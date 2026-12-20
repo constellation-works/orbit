@@ -198,6 +198,12 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError>;
 
+    /// Bind the reader used by completion. Existing hosts can continue to
+    /// answer status reads through their private operation transport.
+    fn pr_reader(&self) -> Option<&dyn crate::context::pr_observation::Reader> {
+        None
+    }
+
     /// Execute an engine-private VCS/PR operation for deterministic shipment.
     ///
     /// Unlike `run_tool_with_context`, this boundary never consults

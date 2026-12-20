@@ -45,6 +45,8 @@ Activity-job helpers declare the host capabilities they use. Script steps use `D
 - `executor/automation/vcs/pr/delivery/` separates delivery identity from check state; `executor/automation/vcs/git/` separates command execution, fetch and timeout budgets.
 - Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally receives delivery inputs through `RuntimeHostRunSettings`.
 
+PR completion borrows a single `pr::Reader` from the executing run's `EngineHost` when building the poll driver. The query, opaque answer and reader contract live in `context::pr_observation`, below the executor. The status view receives only that reader. It returns typed facts to the existing pin and recovery checks. Hosts that supply only the private VCS operation use the same status decoder through `pr::HostReader`. Identity-only waits and landing keep their existing call paths.
+
 ## RuntimeHost capability triples
 
 Each `RuntimeHost` capability trait has one definition file, one production `EngineHost` implementation file, and one test-support default macro file. Adding or changing a required method (no default body) touches all three files with the same `<trait>` name; a trait method with a default body, or a body-only adapter edit that keeps the trait surface unchanged, touches only the file it edits.
