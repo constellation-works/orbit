@@ -506,7 +506,7 @@ from the fleet read.
 In All workspaces mode Drain shows the same
 Auto-drain body with the **Auto-draining** title at the left, then the phase dot/pill,
 and a right-aligned drain-target select.
-While no task-pilot routine is enabled, the readiness read carries `task_pilot: {state: "off", unprepared: {total, tasks}}` (absent otherwise) and the Auto-drain card adds one amber note under its holds: `Task pilot off: N unprepared backlog tasks run beside other work without file locks.`, or the same sentence about tasks with no context files when none are unprepared. It adds no control. `orbit run readiness` prints the same state with the unprepared task ids.
+While no task-pilot routine is enabled, the readiness read carries `task_pilot: {state: "off", unprepared: {total, tasks}}` (absent otherwise, and absent on a replica checkout, whose owner orders and prepares its work) and the Auto-drain card adds one amber note under its holds: `Task pilot off: N unprepared backlog tasks run beside other work without file locks.`, or the same sentence about tasks with no context files when none are unprepared. It adds no control. `orbit run readiness` prints the same state with the unprepared task ids.
 The target select holds one option per workspace-host pair, `workspace · host (role)`,
 grouped by workspace. The groups are the selected host's owned workspaces — replicas are never listed —
 in alphabetical order; the default is the owner of the first of those with a live
