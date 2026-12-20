@@ -434,3 +434,52 @@ fn no_input_run_admits_global_runnable_shadowed_by_workspace_delivery_workflow()
         },
     );
 }
+
+// The act council needs the task holding its request in `task_ids`; an
+// empty submission could only fail in its `seat` step, so the no-input
+// route refuses it by name even as an otherwise runnable workflow.
+#[test]
+fn no_input_run_refuses_act_council_pipeline() {
+    isolated(
+        "job_failure_streaks::no_input_run_refuses_act_council_pipeline",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "act_council_pipeline",
+                RUNNABLE_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "act_council_pipeline");
+            assert_refused(status, &body, "requires task input or a delivery window");
+            assert!(body.get("run_id").is_none(), "{body}");
+            let jobs = json_ok(server.get("/api/jobs?workspace=ws_http_fixture"));
+            let council = jobs
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|job| job["job_id"] == "act_council_pipeline")
+                .unwrap();
+            assert_eq!(council["manual_runnable"], false);
+            assert_eq!(council["supports_no_input_submission"], false);
+        },
+    );
+}
+
+#[test]
+fn no_input_run_admits_task_pilot_pipeline() {
+    isolated(
+        "job_failure_streaks::no_input_run_admits_task_pilot_pipeline",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "task_pilot_pipeline",
+                RUNNABLE_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "task_pilot_pipeline");
+            assert_admitted(status, &body, "task_pilot_pipeline");
+        },
+    );
+}
