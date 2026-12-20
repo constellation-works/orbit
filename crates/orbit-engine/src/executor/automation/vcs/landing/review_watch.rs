@@ -44,11 +44,13 @@ use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
 use crate::executor::automation::vcs::completion_deadline::now_ms;
+use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
+use crate::executor::automation::vcs::delivery::recover_review_ci;
 use crate::executor::automation::vcs::freshness::resolve_pr_base;
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, read_pr_status_before, read_pr_wait_identity,
 };
-use crate::executor::automation::vcs::pr_answers::{
+use crate::executor::automation::vcs::pr::{
     PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     read_commit_check_runs,
 };
@@ -414,7 +416,7 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
                     let hold = if now_expired {
                         None
                     } else {
-                        match crate::executor::automation::vcs::pr::recover_review_ci(
+                        match recover_review_ci(
                             host,
                             &retry_input,
                             task_id,
@@ -422,7 +424,7 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
                             &status,
                             deadline_ms,
                         )? {
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::PollAgain => {
+                            ReviewCiRetryStep::PollAgain => {
                                 match await_next_poll(
                                     host,
                                     &mut self.cadence,
@@ -446,12 +448,8 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
                                     }
                                 }
                             }
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Hold(
-                                reason,
-                            ) => Some(reason),
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Observe => {
-                                None
-                            }
+                            ReviewCiRetryStep::Hold(reason) => Some(reason),
+                            ReviewCiRetryStep::Observe => None,
                         }
                     };
                     let observed = failed_observation(

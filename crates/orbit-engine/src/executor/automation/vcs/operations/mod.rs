@@ -48,6 +48,7 @@ pub(super) use process::{
 pub(super) use push_retry::publish_branch_with;
 pub(crate) use push_retry::valid_candidate_ref;
 pub(super) use quota_scope::delivery_caller;
+pub use quota_scope::is_delivery_mutation as spends_delivery_reserve;
 
 /// The namespace a carried candidate ref lives under on `origin`.
 pub(crate) const CANDIDATE_REF_PREFIX: &str = "refs/orbit/candidates/";

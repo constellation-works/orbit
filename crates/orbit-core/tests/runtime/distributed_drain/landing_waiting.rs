@@ -142,11 +142,14 @@ impl WaitingOwner {
     /// Run the public landing action against the current forge phase. It must
     /// refuse, leaving the stopped attempt production recorded.
     fn land_refused(&self, context: &str) {
+        let run_id = self.attempt().job_run_id.expect("dispatched landing run");
+        self.owner.own_landing_worker(&run_id);
         let result = orbit_engine::test_support::with_vcs_retry_wait(
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner),
+                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner)
+                        .with_run_id(&run_id),
                     "handoff_land",
                     &json!({}),
                     &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),

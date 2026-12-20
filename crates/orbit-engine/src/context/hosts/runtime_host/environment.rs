@@ -231,6 +231,18 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         None
     }
 
+    fn pr_publisher(&self) -> pr_observation::Binding<'_, dyn pr_observation::Publisher + '_> {
+        pr_observation::Binding::Private
+    }
+
+    fn pr_merger(&self) -> pr_observation::Binding<'_, dyn pr_observation::Merger + '_> {
+        // A publisher grant never implicitly confers the private merge route.
+        match self.pr_publisher() {
+            pr_observation::Binding::Private => pr_observation::Binding::Private,
+            _ => pr_observation::Binding::Unavailable,
+        }
+    }
+
     /// Execute an engine-private VCS/PR operation for deterministic shipment.
     ///
     /// Unlike `run_tool_with_context`, this boundary never consults

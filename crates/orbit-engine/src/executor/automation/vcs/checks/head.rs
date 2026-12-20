@@ -15,7 +15,7 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::log_signature::error_signature;
 use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::pr_answers::RequiredChecks;
+use crate::executor::automation::vcs::pr::RequiredChecks;
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
 /// watcher, read with the same job and log answers the landing uses.

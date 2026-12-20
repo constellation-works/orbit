@@ -619,7 +619,7 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     )
     .unwrap();
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&run.run_id),
         "pr_open",
         &json!({}),
         &json!({"job_run_id":run.run_id,"completed_task_ids":[f.task],

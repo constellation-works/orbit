@@ -21,7 +21,7 @@ use crate::executor::automation::vcs::checks::rerun::{
 };
 use crate::executor::automation::vcs::checks::suspect::green_base_proof;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
 const REQUEUE_OUTCOME: &str = "the automatic repair is already spent, so the owner ends the claim \

@@ -12,18 +12,18 @@ use crate::context::{
 use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::delivery::{
+    confirm_merge_base, draft_recovery, resolve_permitted_merge,
+};
 use crate::executor::automation::vcs::landing::intent::reconcile_intent;
 use crate::executor::automation::vcs::landing::observe::observe_candidate;
 use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
 use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr::{
-    confirm_merge_base, draft_recovery, resolve_permitted_merge,
-};
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
-use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, merger};
 use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
 };
@@ -353,6 +353,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(coverage) = &bubblewrap {
             intent_evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!([coverage]);
         }
+        let send_merge = merger(host)?;
         record(
             host,
             context,
@@ -399,7 +400,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 &pr_number,
             )?);
         }
-        let response = match host.run_private_vcs_operation(operations::PR_MERGE, request) {
+        let response = match send_merge(request) {
             Ok(response) => response,
             // The host's quota guard refused the merge before starting the
             // process, so it never reached GitHub: discharge the intent as

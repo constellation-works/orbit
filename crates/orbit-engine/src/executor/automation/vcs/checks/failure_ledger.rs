@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use super::failure::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::operations::CiCommitJobEvidence;
-use crate::executor::automation::vcs::pr_answers::{CheckState, PullRequestStatus};
+use crate::executor::automation::vcs::pr::{CheckState, PullRequestStatus};
 
 /// The recorded failures of one landing's task, read once per attempt and
 /// kept current with what this attempt records.

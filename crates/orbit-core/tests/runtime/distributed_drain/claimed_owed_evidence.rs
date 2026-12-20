@@ -901,8 +901,14 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
 /// dispatches it.
 #[cfg(unix)]
 pub(super) fn owner_action(owner: &Run, name: &str, input: &Value) -> Value {
+    let host = orbit_core::test_support::EngineHost::new(owner);
+    let host = if name == "pr_open" {
+        host.with_run_id(input["job_run_id"].as_str().expect("owner repair run"))
+    } else {
+        host
+    };
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &host,
         name,
         &json!({}),
         input,

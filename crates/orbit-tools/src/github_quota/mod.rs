@@ -29,6 +29,7 @@
 mod account;
 mod admission;
 mod consumer;
+mod deadline;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;
 mod guard;
@@ -47,6 +48,7 @@ pub use admission::{
     observe_gh_failure_by_deadline, observe_gh_result_by_deadline, remaining_deadline_ms,
     run_bound_retry, run_bound_retry_by_deadline, run_gh_request, tighten_deadline,
 };
+pub use deadline::run_gh_request_within;
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::FixtureGh;
 #[cfg(any(test, feature = "test-support"))]

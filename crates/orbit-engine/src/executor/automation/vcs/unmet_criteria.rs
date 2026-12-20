@@ -26,8 +26,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::pr_answers::DeliveryEvidence;
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::DeliveryEvidence;
+use crate::executor::automation::vcs::pr::answer::{
     RequiredChecksQuota, read_required_checks_with_policy,
 };
 

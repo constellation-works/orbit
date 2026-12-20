@@ -13,6 +13,7 @@ pub(crate) mod completion_hold;
 mod conventions;
 mod deferral_probe;
 mod deferred_sandbox;
+mod delivery;
 mod delivery_marker;
 mod failure;
 mod flaky;
@@ -27,7 +28,6 @@ mod light_delivery;
 mod operations;
 mod owed_criteria;
 pub mod pr;
-mod pr_answers;
 mod push;
 mod remote_probe;
 mod required;
@@ -62,6 +62,13 @@ pub use commit::{
 };
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};
+pub(crate) use delivery::forge_observation_hold_message;
+pub(crate) use delivery::{
+    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
+    provider_authenticated_published_head, recovery_published_head,
+};
+pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
+pub(super) use delivery::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(super) use failure::pr_failure_handoff;
 pub(crate) use freshness::refreshed_input;
@@ -78,14 +85,7 @@ pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
 pub(crate) use owed_criteria::accept_implementer_owed_criteria;
-pub(crate) use pr::forge_observation_hold_message;
-pub(crate) use pr::{
-    AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
-    provider_authenticated_published_head, recovery_published_head,
-};
-pub(crate) use pr::{CompletionRecoveryChecks, completion_recovery_checks};
-pub(super) use pr::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
-pub use pr_answers::{
+pub use pr::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
 pub use push::push_batch_changes;
@@ -121,7 +121,7 @@ pub const PRIVATE_VCS_PR_MERGE: &str = operations::PR_MERGE;
 /// outside the public tool registry. A host answers
 /// [`crate::HostEnvironment::run_private_vcs_operation`] with it.
 pub fn run_private_operation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn crate::VcsEnvironment,
     operation: &str,
     input: &serde_json::Value,
 ) -> Result<serde_json::Value, orbit_common::OrbitError> {

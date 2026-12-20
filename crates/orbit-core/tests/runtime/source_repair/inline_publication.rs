@@ -37,7 +37,7 @@ fn incident() -> (Fixture, JobRun) {
     f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
     let expired = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&retry.run_id),
         "pr_complete",
         &json!({}),
         &json!({"job_run_id":f.source.run_id,"run_id":retry.run_id,

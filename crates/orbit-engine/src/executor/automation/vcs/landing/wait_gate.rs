@@ -6,19 +6,19 @@ use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::executor::automation::vcs::delivery::{
+    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
+    resolve_permitted_merge,
+};
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
 use crate::executor::automation::vcs::operations::process;
 use crate::executor::automation::vcs::operations::{
     self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
 };
-use crate::executor::automation::vcs::pr::{
-    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
-    resolve_permitted_merge,
-};
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::answer::{
     ReviewDecision, read_pr_status, read_required_checks_observed,
 };
-use crate::executor::automation::vcs::pr_answers::{
+use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
 

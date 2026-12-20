@@ -6,7 +6,10 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::DeliveryPin;
+use crate::executor::automation::vcs::pr::PrMergeState;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
+use crate::executor::automation::vcs::pr::classify_pr_state;
 
 /// A pull request the forge reports merged, and the head its stopped
 /// delivery published.
@@ -200,7 +203,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     else {
         return Err(refuse("published delivery required".into()));
     };
-    crate::executor::automation::vcs::pr_answers::DeliveryPin::pinned(
+    DeliveryPin::pinned(
         &candidate.source_branch,
         &candidate.base_branch,
         &candidate.candidate.commit,
@@ -278,10 +281,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
             ));
         }
     }
-    if matches!(
-        crate::executor::automation::vcs::pr_answers::classify_pr_state(status),
-        crate::executor::automation::vcs::pr_answers::PrMergeState::Merged
-    ) {
+    if matches!(classify_pr_state(status), PrMergeState::Merged) {
         let merge = status
             .merge_commit
             .as_deref()

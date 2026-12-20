@@ -12,6 +12,9 @@ use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
+use crate::executor::automation::vcs::delivery::{
+    OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
+};
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::landing::intent::LandingView;
 use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_for};
@@ -24,15 +27,12 @@ use crate::executor::automation::vcs::landing::record::{
 use crate::executor::automation::vcs::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
 };
-use crate::executor::automation::vcs::pr::{
-    OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
-};
-use crate::executor::automation::vcs::pr_answers::answer::{
+use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
 };
-use crate::executor::automation::vcs::pr_answers::check_run::CommitCheckRuns;
-use crate::executor::automation::vcs::pr_answers::{
+use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;
+use crate::executor::automation::vcs::pr::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
 };

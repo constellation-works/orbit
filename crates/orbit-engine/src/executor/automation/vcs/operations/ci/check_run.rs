@@ -4,7 +4,7 @@
 //! Uses `GET repos/{owner}/{repo}/commits/{commit}/check-runs?filter=latest&per_page=100`
 //! instead of `actions/runs` + `/jobs` listings, paginating only when
 //! `total_count` exceeds the returned page. Every check run keeps its provider
-//! `head_sha` so `pr_answers::check_run` rejects stale or mismatched answers.
+//! `head_sha` so `pr::check_run` rejects stale or mismatched answers.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};

@@ -17,7 +17,9 @@ use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::pr_answers::read_pr_status;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
+use crate::executor::automation::vcs::pr::identity;
+use crate::executor::automation::vcs::pr::read_pr_status;
 
 /// The admitted repair run and the retained edits its admission binds.
 struct RetainedTarget<'a> {
@@ -524,11 +526,10 @@ pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?
 
 pub(in crate::executor::automation::vcs) fn exact_open_pr(
     binding: &orbit_types::workflow::SourceRepairBinding,
-    pr: &crate::executor::automation::vcs::pr_answers::PullRequestStatus,
+    pr: &PullRequestStatus,
     expected_head: &str,
 ) -> bool {
-    crate::executor::automation::vcs::pr_answers::identity::mismatches(binding, pr, expected_head)
-        .is_empty()
+    identity::mismatches(binding, pr, expected_head).is_empty()
 }
 
 /// Worktree base tips recorded by stopped `blocked_adoption_conflict` runs
