@@ -14,6 +14,7 @@ mod drain_window;
 mod host_resources;
 #[cfg(unix)]
 mod job_exit_status;
+mod pilot_heading;
 mod provider_limits;
 mod queued_drains;
 mod repair_skips;
