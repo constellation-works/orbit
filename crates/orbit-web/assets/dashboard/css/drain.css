@@ -262,10 +262,13 @@
 }
 /* The pilot-off status is one line beside its lock-policy disclosure
    (STD-07 R13/R14); the detail opens full-width under the line. The status
-   ellipsizes only past the rail's narrowest width, keeping the state and
-   count visible (the .drain-slots guard). */
+   basis is 0, not auto: line collection runs on hypothetical sizes, so an
+   auto basis would move Details to a second row (growing the note on a
+   refresh, R5) before the status could shrink. Basis 0 keeps Details on
+   the line and lets the status ellipsize in place; the count sits ahead
+   of " unprepared.", so it stays visible (the .drain-slots guard). */
 .drain-pilot-off-note { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-8); }
-.drain-pilot-off-status { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drain-pilot-off-status { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drain-pilot-off-detail { flex: 0 0 auto; min-width: 0; }
 .drain-pilot-off-detail[open] { flex: 1 1 100%; }
 .drain-pilot-off-summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: inherit; }
