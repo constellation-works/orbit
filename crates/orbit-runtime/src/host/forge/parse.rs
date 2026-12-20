@@ -2,6 +2,16 @@ use orbit_types::workflow::RequiredGate;
 
 use super::*;
 
+/// Where one required gate stands on the head, from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GateStanding {
+    Passed,
+    Inconclusive,
+    Unreported,
+    Pending,
+    Failed,
+}
+
 pub(super) fn has_state(entry: &Value, state: &str) -> bool {
     entry
         .get("state")
@@ -395,16 +405,6 @@ fn merge_base(
         base_sha: base_sha.to_string(),
         required_gates: gates,
     })
-}
-
-/// Where one required gate stands on the head, from best to worst.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum GateStanding {
-    Passed,
-    Inconclusive,
-    Unreported,
-    Pending,
-    Failed,
 }
 
 /// Whether `context` can prove `gate`. A gate pinned to an app is proved only

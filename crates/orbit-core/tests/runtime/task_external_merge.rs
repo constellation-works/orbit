@@ -6,6 +6,7 @@
 mod auto_landing;
 mod landing_stop;
 mod owed_evidence;
+#[cfg(unix)]
 mod pinned_source;
 mod pr_supersession;
 mod settlement_refusal;
