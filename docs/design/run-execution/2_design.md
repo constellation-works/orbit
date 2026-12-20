@@ -379,7 +379,9 @@ Keep these values local to the call. The executor borrows the activity dispatche
 
 ### From a checkpoint to a PR observation
 
-In the [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738), B reuses steps 0–7 for PR 85. The fixture verifies that B is ready to run step 8 against `ddd3`. Its substitute worker stops before polling. The following diagram shows the proposed path when a real worker continues.
+The [test that republishes twice](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix.rs#L728-L738) checks the state a resumed run starts from. It records steps 4–7 of A as successful checkpoints, including two synthetic republications (`ddd2`, then `ddd3`). It then asserts that B reuses steps 0–7 for PR 85, that step 8 has no state and is the next cursor, and that the `re_push_2` output pins `ddd3` as the published head. Its substitute worker only waits until the fixture ends, so step 8 and its PR observation never run in that test.
+
+The trace below is proposed execution, not something the fixture runs. It shows how B's worker should run step 8 and observe the pull request after the seeded handoff. The separate refreshed-head test calls `pr_complete` directly and does not make the PR 85 test an end-to-end check of this path.
 
 ```text
 run::exec → command chokepoint → run application
@@ -397,9 +399,9 @@ worker for B
                               └─ pr::Reader.observe → EngineHost(B)
 ```
 
-The first slice implements the last two calls. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/pr/complete/drive.rs) borrows the reader from the existing run-bound host. The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) decodes the opaque answer with the existing PR parser. [Resumed delivery](../../../crates/orbit-core/tests/runtime/orphan_adoption/out_of_run_auto_fix/refreshed_head.rs) exercises the head check separately from the step 8 fixture.
+The first slice implements the last two calls. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/pr/complete/drive.rs) borrows the reader from the existing run-bound host. The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) decodes the opaque answer with the existing PR parser.
 
-In the target design, the adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
+In the proposed path, the adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
 
 The host callback may reach the named recovery operation, never the enclosing dispatch loop. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md). The command runtime, execution scope and job executor have separate responsibilities.
 
