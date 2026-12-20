@@ -37,6 +37,15 @@ fn enabled_plugin_named_reserved_command_is_refused_without_breaking_cli() {
         "INSERT INTO plugins(name, version, source, install_path, manifest_digest, enabled) VALUES (?1, '0.1.0', ?2, ?2, ?3, 1)",
         rusqlite::params![name, root.to_str().expect("path"), digest],
     ).expect("legacy enabled record");
+        // An enabled row is authorized only by its record, as `plugin enable`
+        // writes it. Record that enablement so the reserved name is what is tested.
+        orbit_core::runtime::plugin::grants::record_authorized_grants(
+            &fixture.home.join(".orbit"),
+            name,
+            true,
+            &[],
+        )
+        .expect("record the legacy enablement");
 
         let distinct = fixture.source("distinct");
         write_status_plugin(&distinct, "distinct", "");
