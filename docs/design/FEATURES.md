@@ -12,7 +12,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (16)
+### Building (18)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -29,16 +29,11 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
+| [Run execution boundaries](./run-execution/1_overview.md) | Migrate execution capabilities after the run-bound composition entry in ORB-39838. | codex |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
-
-### Designing (2)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Run execution boundaries](./run-execution/1_overview.md) | Review resume routes, write ownership, host capabilities and direct dependencies. | codex |
-| [VCS domains](./vcs-domain/1_overview.md) | Review the domain boundaries, composition and proposed Rust rules before authorizing implementation. | codex |
+| [VCS domains](./vcs-domain/1_overview.md) | Split Git and forge capabilities after the PR observation slice in ORB-39838. | codex |
 
 ### Shipped (43)
 

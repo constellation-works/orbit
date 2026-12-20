@@ -5,8 +5,8 @@ owner: codex
 created_date: 2026-12-20
 updated_date: 2026-12-20
 status: Draft
-stage: designing
-next: "Review resume routes, write ownership, host capabilities and direct dependencies."
+stage: building
+next: "Migrate execution capabilities after the run-bound composition entry in ORB-39838."
 feature: run-execution
 doc_role: overview
 summary: "Find the owners of run admission, job execution and host effects."

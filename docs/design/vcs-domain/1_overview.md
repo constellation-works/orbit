@@ -5,8 +5,8 @@ owner: codex
 created_date: 2026-12-19
 updated_date: 2026-12-20
 status: Draft
-stage: designing
-next: "Review the domain boundaries, composition and proposed Rust rules before authorizing implementation."
+stage: building
+next: "Split Git and forge capabilities after the PR observation slice in ORB-39838."
 feature: vcs-domain
 doc_role: overview
 summary: "Find the owner of a VCS change across eight domains, from repository access to delivery."

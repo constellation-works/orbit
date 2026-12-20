@@ -67,7 +67,9 @@ automation/
 
 This tree uses the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces). The current source still sits under `executor/automation`. The directories group responsibilities. Keep a cohesive implementation together until a split gives it a distinct owner. For example, move the current `required` command logic under validation, the provider decoding in `pr_answers` under the host forge adapter and the check and merge decisions into `pr`. Split `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review. Move workflow polling out of `pr/complete` into delivery.
 
-The current [operations module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) mixes identifiers with dispatch, subprocess and quota handling. Only its shared values qualify for the proposed `operations` contract. Move dispatch to its action owner and keep transport, provider decoding and quota observations behind the host ports. Preserve audit attribution and private operation identifiers.
+The [identifier](../../../crates/orbit-engine/src/executor/automation/vcs/operations/identifier.rs) and [attribution](../../../crates/orbit-engine/src/executor/automation/vcs/operations/attribution.rs) values now stand alone. The private [dispatch adapter](../../../crates/orbit-engine/src/executor/automation/vcs/operations/dispatch.rs) parses the wire label once per dispatch and routes a recognized operation inside the existing quota scope. A final-pass read can spend the delivery reserve while remaining a read.
+
+During migration the [parent module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) keeps the old imports available. Git, PR and CI callers still use the wire labels. Candidate and evidence publication also use the ref namespace, validation and retry limits. Completion and landing still consume CI answers, refusal codes, deadlines, quota holds and transient failure classification. Move each of those with the port that owns it. Only the two value modules form the shared contract.
 
 ## Allowed dependencies
 
