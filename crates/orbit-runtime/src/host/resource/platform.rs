@@ -15,8 +15,8 @@ pub(super) struct NativeProbe {
     cache: Mutex<Option<NativeCache>>,
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
     proc_root: PathBuf,
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    cpu_ticks: Mutex<HostCpuTickHistory>,
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
+    pub(super) cpu_ticks: Mutex<HostCpuTickHistory>,
 }
 
 impl NativeProbe {
@@ -25,7 +25,7 @@ impl NativeProbe {
             cache: Mutex::new(None),
             now,
             proc_root: PathBuf::from("/proc"),
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", test))]
             cpu_ticks: Mutex::new(HostCpuTickHistory::default()),
         }
     }
@@ -41,6 +41,40 @@ impl NativeProbe {
             proc_root: root,
             ..Self::with_clock(now)
         }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl NativeProbe {
+    pub(super) fn prepare_cpu_ticks(
+        &self,
+        history_hint: &dyn Fn() -> HostCpuTickHistory,
+        measure: impl FnOnce(&mut HostCpuTickHistory),
+        now: impl Fn() -> chrono::DateTime<chrono::Utc>,
+    ) {
+        if self.cached_sample_at(&[]).is_some() {
+            return;
+        }
+        let mut history = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        // Read the cutoff after observing the shared hint so a valid hint
+        // published during the read is not rejected as future-dated.
+        let hint = history_hint();
+        history.adopt_newer_at(hint, now());
+        measure(&mut history);
+        // A concurrent preparation or sample may already have advanced the
+        // local history. Acquire the publication lock before reading the cutoff
+        // so a valid newer incumbent is never misclassified as future-dated and
+        // overwritten, while genuinely future-dated history still cannot block
+        // a freshly measured window.
+        let mut local = self
+            .cpu_ticks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        local.adopt_newer_at(history, now());
     }
 }
 
@@ -151,27 +185,15 @@ impl Default for NativeProbe {
 impl HostResourceProbe for NativeProbe {
     #[cfg(target_os = "macos")]
     fn prepare(&self, history_hint: &dyn Fn() -> HostCpuTickHistory) {
-        if self.cached_sample_at(&[]).is_some() {
-            return;
-        }
-        let mut history = self
-            .cpu_ticks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let now = chrono::Utc::now();
-        history.adopt_newer_at(history_hint(), now);
-        with_mach_host(|host| {
-            history.measure(|| read_mach_ticks(host), std::thread::sleep);
-        });
-        // A concurrent preparation or sample may already have advanced the
-        // local history. Never publish an older window over a newer one, and
-        // never let a future-dated clock reading block a freshly measured one.
-        let now = chrono::Utc::now();
-        self.cpu_ticks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .adopt_newer_at(history, now);
+        self.prepare_cpu_ticks(
+            history_hint,
+            |history| {
+                with_mach_host(|host| {
+                    history.measure(|| read_mach_ticks(host), std::thread::sleep);
+                });
+            },
+            chrono::Utc::now,
+        );
     }
 
     fn cached_sample_at(&self, _paths: &[PathBuf]) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -331,7 +353,6 @@ impl HostCpuTickHistory {
     /// Adopt `candidate` when its latest reading is not in the future relative
     /// to `now` and either `self` has no reading, `self`'s reading is in the
     /// future, or `candidate` is strictly newer.
-    #[cfg(target_os = "macos")]
     fn adopt_newer_at(&mut self, candidate: Self, now: chrono::DateTime<chrono::Utc>) {
         if candidate.latest.as_ref().is_some_and(|new| {
             new.sampled_at <= now
