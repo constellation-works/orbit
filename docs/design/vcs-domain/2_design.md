@@ -71,6 +71,8 @@ The [identifier](../../../crates/orbit-engine/src/executor/automation/vcs/operat
 
 During migration the [parent module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) keeps the old imports available. Git, PR and CI callers still use the wire labels. Candidate and evidence publication also use the ref namespace, validation and retry limits. Completion and landing still consume CI answers, refusal codes, deadlines, quota holds and transient failure classification. Move each of those with the port that owns it. Only the two value modules form the shared contract.
 
+The [core Git adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/vcs/git/mod.rs) now resolves commit IDs and reads raw status through `git::Reader`. Its branch writer checks the bound run before publication and immediately before each attempt. For example, if a run is cancelled while the engine checks a refused push, the next attempt stops before spawning Git. The [retry policy](../../../crates/orbit-engine/src/executor/automation/vcs/operations/push_retry.rs) still owns lease checks and confirmation. Both the adapter and the remaining engine callers use the same [supervised Git commands](../../../crates/orbit-exec/src/git.rs). Candidate and evidence refs still use the private operation route.
+
 ## Allowed dependencies
 
 This table is the complete allowlist of direct production dependencies **within VCS**. Each row reads from consumer to supplier. The six layers give a construction order. A lower rank alone grants no access. Same-rank domains are independent.

@@ -317,7 +317,7 @@ Only composition sees the complete host. At construction, lend a trait object fo
 | VCS review | Immutable identity, evidence, status and requirements | All effect ports, including reads and clocks |
 | Authorized PR landing | Reviewed identity, decision and the PR merge operation | Raw forge client or alternate dispatch path |
 
-Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. Core still checks authority at use. Preserve the [bound-run check and merge routing](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs#L23-L31) and [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs#L111-L181), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.
+Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. Core still checks authority at use. Preserve the [bound-run check and merge routing](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs) and [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs#L111-L181), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.
 
 ## Composition and dependency direction
 

@@ -282,12 +282,21 @@ fn build_vcs_request(
         let root = current_dir.ok_or_else(|| {
             OrbitError::InvalidInput("Git operation requires a working directory".to_string())
         })?;
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        crate::executor::automation::vcs::git::git_request(process_env, root, &args, timeout_ms)
+        git_request(process_env, root, &args, timeout_ms)
     } else {
         let request = build_unbound_gh_request(program, args, current_dir, timeout_ms);
         orbit_tools::github_auth::bind_gh_environment(process_env.command_inputs(), &request)
     }
+}
+
+pub(super) fn git_request(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    args: &[String],
+    timeout_ms: u64,
+) -> Result<ExecRequest, OrbitError> {
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    orbit_exec::git::Command::new(process_env.command_inputs(), root, &args, timeout_ms).request()
 }
 
 fn timed_out_during_auth(started: std::time::Instant) -> orbit_exec::ExecutionResult {

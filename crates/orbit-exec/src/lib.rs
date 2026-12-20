@@ -23,6 +23,7 @@
 //! - [`spawn_supervised_cancellable`] — the same, with signals intercepted
 //!   before the spawn
 //! - [`ExecRequest`] — builder-style description of the process to run
+//! - [`git::Command`] — supervised Git operations with text or raw byte output
 //! - [`ExecutionResult`] — captured stdout/stderr, exit code, and duration
 //! - [`Sandbox`] / [`NoSandbox`] — sandbox strategy trait and strategy that
 //!   adds no additional Orbit sandbox
@@ -59,6 +60,7 @@
 pub mod browser_kit;
 mod build_sandbox;
 mod credential_paths;
+pub mod git;
 mod linux_landlock;
 mod linux_sandbox;
 mod macos_sandbox;

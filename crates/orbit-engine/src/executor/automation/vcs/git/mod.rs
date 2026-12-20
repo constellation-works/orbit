@@ -14,9 +14,8 @@ pub(crate) use command::{
     BINARY_PATCH_DIFF_ARGS, GitBytesOutcome, GitOutcome, commit_sha, direct_remote_target,
     git_command_success, git_failure_error, git_output, git_output_bytes,
     git_output_bytes_with_env, git_output_bytes_with_env_and_stdin, git_output_exact_paths,
-    git_output_paths, git_output_raw, git_output_raw_with_env, git_output_with_env, git_request,
-    git_run, git_run_bytes, git_success, git_worktrees, is_ancestor, slug,
-    verify_direct_remote_target,
+    git_output_paths, git_output_raw, git_output_raw_with_env, git_output_with_env, git_run,
+    git_run_bytes, git_success, git_worktrees, is_ancestor, slug, verify_direct_remote_target,
 };
 pub use fetch::fetch_remote_base;
 #[cfg(test)]
@@ -26,11 +25,12 @@ pub(in crate::executor::automation) use fetch::{
 };
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
-pub use port::{HostWriter, LocalReader, ReadView};
+pub use port::{HostWriter, LocalReader, ReadView, publish_with};
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };
+pub use timeout::command_timeout;
 pub(crate) use timeout::{
     GitDeadlineGuard, GitTimeoutBudget, GitTimeoutBudgetGuard, git_timeout_error,
     timeout_recovery_error,

@@ -45,6 +45,7 @@ pub(super) use pr::PR_LIST_OPEN_LIMIT;
 pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };
+pub(super) use push_retry::publish_branch_with;
 pub(crate) use push_retry::valid_candidate_ref;
 pub(super) use quota_scope::delivery_caller;
 

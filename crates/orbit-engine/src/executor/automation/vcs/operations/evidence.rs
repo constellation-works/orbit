@@ -7,7 +7,9 @@ use std::path::Path;
 
 use super::input::{required_string, valid_expected_remote_sha};
 use super::process::{execute, execute_with_transient_retry};
-use super::push_retry::{PushBackoff, PushFailure, execute_push_with_transient_retry};
+use super::push_retry::{
+    PushBackoff, PushFailure, PushTarget, execute_push_with_transient_retry, local_sender,
+};
 use super::{DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
 use crate::context::VcsEnvironment;
 
@@ -115,11 +117,14 @@ pub(super) fn push_evidence_ref(
             "origin".to_string(),
             format!("{commit_sha}:{target_ref}"),
         ],
-        repo_root,
-        target_ref,
-        &commit_sha,
-        "evidence ref push",
+        PushTarget {
+            repo_root,
+            target_ref,
+            head_sha: &commit_sha,
+            operation: "evidence ref push",
+        },
         backoff,
+        &local_sender(process_env),
     )
     .map_err(PushFailure::into_error)?;
     Ok(json!({

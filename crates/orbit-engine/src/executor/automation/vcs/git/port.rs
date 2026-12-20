@@ -1,7 +1,8 @@
 //! Git capabilities used by deterministic actions during host migration.
 
 use orbit_common::OrbitError;
-use serde_json::json;
+use orbit_exec::{ExecRequest, ExecutionResult};
+use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{Lease, Push, PushResult, Reader, Writer, commit_sha, git_status_porcelain_z};
@@ -65,26 +66,45 @@ impl<'a, H: HostEnvironment + ?Sized> HostWriter<'a, H> {
 
 impl<H: HostEnvironment + ?Sized> Writer for HostWriter<'_, H> {
     fn push(&self, request: Push<'_>) -> Result<PushResult, OrbitError> {
-        let mut input = json!({
-            "repo_root": request.workspace.to_string_lossy(),
-            "branch": request.branch,
-            "force_with_lease": matches!(request.lease, Lease::Expect(_)),
-        });
-        if let Some(expected) = request.expected_local_sha {
-            input["expected_local_sha"] = json!(expected);
-        }
-        if let Lease::Expect(expected) = request.lease {
-            input["expected_remote_sha"] = json!(expected);
-        }
-        if let Some(retry) = request.forge_retry {
-            input["forge_retry"] = retry.clone();
-        }
         let answer = self
             .host
-            .run_private_vcs_operation(operations::PUSH, input)?;
-        Ok(PushResult {
-            attempts: answer.get("attempts").cloned().unwrap_or(json!(1)),
-            waited_ms: answer.get("waited_ms").cloned().unwrap_or(json!(0)),
-        })
+            .run_private_vcs_operation(operations::PUSH, push_input(request))?;
+        Ok(push_result(answer))
+    }
+}
+
+/// Publish a validated branch through the bound host. Only a push attempt
+/// reaches `send`, so the host can check its authority again on each retry.
+pub fn publish_with(
+    process_env: &dyn VcsEnvironment,
+    request: Push<'_>,
+    send: impl Fn(&ExecRequest) -> Result<ExecutionResult, OrbitError>,
+) -> Result<PushResult, OrbitError> {
+    let answer = operations::publish_branch_with(process_env, &push_input(request), &send)?;
+    Ok(push_result(answer))
+}
+
+fn push_input(request: Push<'_>) -> Value {
+    let mut input = json!({
+        "repo_root": request.workspace.to_string_lossy(),
+        "branch": request.branch,
+        "force_with_lease": matches!(request.lease, Lease::Expect(_)),
+    });
+    if let Some(expected) = request.expected_local_sha {
+        input["expected_local_sha"] = json!(expected);
+    }
+    if let Lease::Expect(expected) = request.lease {
+        input["expected_remote_sha"] = json!(expected);
+    }
+    if let Some(retry) = request.forge_retry {
+        input["forge_retry"] = retry.clone();
+    }
+    input
+}
+
+fn push_result(answer: Value) -> PushResult {
+    PushResult {
+        attempts: answer.get("attempts").cloned().unwrap_or(json!(1)),
+        waited_ms: answer.get("waited_ms").cloned().unwrap_or(json!(0)),
     }
 }
