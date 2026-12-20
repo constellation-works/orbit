@@ -4,13 +4,14 @@
 //! `update-branch` request.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{GitAncestry, git_ancestry};
-use orbit_exec::{
-    EnvironmentMode, ExecRequest, ExecutionResult, NoSandbox, StdinMode, run_process,
-};
+use orbit_common::env_vars;
+use orbit_common::fs::git::{GitAncestry, GitCommandOutput, git_ancestry};
+use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
+use orbit_tools::github_auth::GH_ALLOWLIST;
 use orbit_types::plugin::is_full_commit_id;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::Duration;
 
@@ -19,6 +20,16 @@ use super::{
 };
 
 const GIT_TIMEOUT_MS: u64 = 30_000;
+
+/// Additional environment variables admitted only for network Git operations
+/// (`ls-remote`, `fetch`).
+const GIT_NETWORK_TRANSPORT_VARS: &[&str] = &[
+    env_vars::SSH_AUTH_SOCK,
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_ASKPASS",
+];
 
 const REFRESH_HEAD_POLL_BACKOFF_SECS: [u64; 5] = [1, 2, 3, 4, 5];
 
@@ -56,7 +67,8 @@ pub fn inspect_base_merge(
             "inspecting a base merge requires full commit SHAs".to_string(),
         ));
     }
-    match git_ancestry(env, repo_root, base_sha, head_sha)? {
+    let local_env = refresh_git_env(env, false);
+    match git_ancestry(&local_env, repo_root, base_sha, head_sha)? {
         GitAncestry::Ancestor => {
             return Ok(BaseMergeInspection::AlreadyUpToDate);
         }
@@ -74,7 +86,7 @@ pub fn inspect_base_merge(
         &["merge-base", "--end-of-options", head_sha, base_sha],
     )?;
     if !common.success {
-        if common.exit_code == Some(1) {
+        if common.code == Some(1) {
             return Ok(BaseMergeInspection::UnrelatedHistory);
         }
         return Err(OrbitError::Execution(format!(
@@ -110,7 +122,7 @@ pub fn inspect_base_merge(
             merged_tree: tree.to_string(),
         });
     }
-    if merged.exit_code == Some(1) {
+    if merged.code == Some(1) {
         let conflicting_paths = parse_merge_tree_conflicting_paths(&merged.stdout);
         return Ok(BaseMergeInspection::Conflicting { conflicting_paths });
     }
@@ -295,20 +307,43 @@ pub(super) fn update_pull_request_branch_with_gh(
     )))
 }
 
+fn refresh_git_env(env: &orbit_common::Env, network: bool) -> orbit_common::Env {
+    let mut vars: Vec<(OsString, OsString)> = Vec::new();
+    let mut push_var = |name: &str| {
+        if let Some(value) = env.var(name) {
+            vars.push((OsString::from(name), value.to_os_string()));
+        }
+    };
+    for &name in AGENT_SUBPROCESS_BASELINE_VARS {
+        push_var(name);
+    }
+    if network {
+        for &name in GH_ALLOWLIST {
+            push_var(name);
+        }
+        for &name in GIT_NETWORK_TRANSPORT_VARS {
+            push_var(name);
+        }
+    }
+    if let Some(value) = env.var("GIT_CONFIG_NOSYSTEM")
+        && value == OsStr::new("1")
+    {
+        vars.push((OsString::from("GIT_CONFIG_NOSYSTEM"), value.to_os_string()));
+    }
+    orbit_common::Env::from_vars(vars).inherit_github(env)
+}
+
 fn run_git(
     env: &orbit_common::Env,
     repo_root: &Path,
     args: &[&str],
-) -> Result<ExecutionResult, OrbitError> {
-    orbit_common::fs::git::require_network_auth(env, args)?;
-    let request = ExecRequest {
-        program: "git".to_string(),
-        args: args.iter().map(|arg| (*arg).to_string()).collect(),
-        current_dir: Some(repo_root.to_string_lossy().into_owned()),
-        timeout_ms: Some(GIT_TIMEOUT_MS),
-        stdin_mode: StdinMode::Null,
-        environment_mode: EnvironmentMode::Inherit,
-        debug: false,
-    };
-    run_process(env, &request, &NoSandbox)
+) -> Result<GitCommandOutput, OrbitError> {
+    let network = matches!(args.first().copied(), Some("ls-remote" | "fetch"));
+    let child_env = refresh_git_env(env, network);
+    orbit_common::fs::git::run_git_within(
+        &child_env,
+        repo_root,
+        args,
+        Duration::from_millis(GIT_TIMEOUT_MS),
+    )
 }

@@ -346,6 +346,8 @@ fn git_child_inherits(name: &std::ffi::OsStr, value: &std::ffi::OsStr) -> bool {
         return true;
     }
     name != env_vars::GIT_DIR
+        && name != env_vars::GIT_COMMON_DIR
+        && name != env_vars::GIT_WORK_TREE
         && name != "GIT_CONFIG"
         && !name.to_string_lossy().starts_with("GIT_CONFIG_")
         && name != "LANGUAGE"
@@ -574,8 +576,9 @@ pub fn require_network_auth(env: &crate::Env, args: &[&str]) -> Result<(), Orbit
 ///
 /// The child runs under the C locale without `LANGUAGE`, so stderr
 /// classification is stable, never prompts (`GIT_TERMINAL_PROMPT=0`), and has
-/// inherited `GIT_DIR` and `GIT_CONFIG*` overrides removed (except
-/// `GIT_CONFIG_NOSYSTEM=1`, which opts out of host system config).
+/// inherited `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_CONFIG*`
+/// overrides removed (except `GIT_CONFIG_NOSYSTEM=1`, which opts out of host
+/// system config).
 pub fn git_command(
     env: &crate::Env,
     workspace_path: &Path,
@@ -608,8 +611,9 @@ pub fn git_command(
 /// the workspace: a timeout is never an exit status, so a caller cannot read
 /// it as Git's answer.
 /// Children use the C locale without `LANGUAGE` so stderr classification is
-/// stable, and discard inherited `GIT_DIR` and `GIT_CONFIG*` overrides
-/// (except `GIT_CONFIG_NOSYSTEM=1`, which opts out of host system config).
+/// stable, and discard inherited `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`
+/// and `GIT_CONFIG*` overrides (except `GIT_CONFIG_NOSYSTEM=1`, which opts out
+/// of host system config).
 /// Callers select repositories and admitted configuration explicitly through
 /// argv.
 pub fn run_git_within(
