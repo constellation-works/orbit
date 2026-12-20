@@ -48,6 +48,12 @@ const SENDER_TARGET: &str = "ORBIT_TEST_SENDER_TARGET";
 #[cfg(target_os = "linux")]
 const SENDER_EVIDENCE: &str = "ORBIT_TEST_SENDER_EVIDENCE";
 
+/// Most bytes of a sender's cgroup path a worker records. Mirrors
+/// `SENDER_CGROUP_MAX_BYTES` in `app/run/record/worker_exit/record.rs`, which
+/// code outside the crate cannot name.
+#[cfg(target_os = "linux")]
+const SENDER_CGROUP_MAX_BYTES: usize = 512;
+
 struct Fixture {
     root: TempDir,
     runtime: Run,
@@ -456,6 +462,37 @@ fn signalled_worker() {
         orbit_core::app::run::execute_pipeline_run_worker(&runtime_at(Path::new(&root)), &run_id);
 }
 
+/// The sender cgroup a worker records for the calling process: its unified
+/// (`0::`) path with each byte outside printable non-space ASCII replaced by
+/// `_`, at most [`SENDER_CGROUP_MAX_BYTES`] bytes. `None` when the host's
+/// `/proc/self/cgroup` has no unified entry (a cgroup v1 host): the worker then
+/// records an empty `sender_cgroup=`, and the run says `cgroup not recorded`.
+#[cfg(target_os = "linux")]
+fn recorded_sender_cgroup() -> Option<String> {
+    let proc_cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    let path = proc_cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?;
+    (!path.is_empty()).then(|| {
+        path.bytes()
+            .take(SENDER_CGROUP_MAX_BYTES)
+            .map(|byte| match byte {
+                0x21..=0x7e => char::from(byte),
+                _ => '_',
+            })
+            .collect()
+    })
+}
+
+/// How a run or an exit row names the sender's cgroup.
+#[cfg(target_os = "linux")]
+fn cgroup_clause(cgroup: Option<&str>) -> String {
+    cgroup.map_or_else(
+        || "cgroup not recorded".to_string(),
+        |cgroup| format!("cgroup '{cgroup}'"),
+    )
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_terminated_run_names_who_sent_the_signal() {
@@ -496,14 +533,11 @@ fn a_terminated_run_names_who_sent_the_signal() {
     let uid = unsafe { libc::getuid() };
     let command = std::fs::read_to_string("/proc/self/comm").unwrap();
     let command = command.trim();
-    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("0::"))
-        .expect("test process has a unified cgroup entry")
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
-    let expected_cgroup_field = format!("sender_cgroup={cgroup} sender_comm={command}");
+    let cgroup = recorded_sender_cgroup();
+    let expected_cgroup_field = format!(
+        "sender_cgroup={} sender_comm={command}",
+        cgroup.as_deref().unwrap_or_default()
+    );
     let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let step = run
@@ -520,8 +554,9 @@ fn a_terminated_run_names_who_sent_the_signal() {
     assert!(
         diagnostic.contains(&format!(
             "exited with status signal: {} (SIGTERM) (sent by pid {sender} (uid {uid}, command \
-             '{command}'), cgroup '{cgroup}')",
-            libc::SIGTERM
+             '{command}'), {})",
+            libc::SIGTERM,
+            cgroup_clause(cgroup.as_deref())
         )),
         "the run names the SIGTERM's sender and cgroup: {diagnostic}"
     );
@@ -568,7 +603,11 @@ fn a_terminated_run_names_who_sent_the_signal() {
     assert_eq!(exit["signal_sender"]["pid"], sender, "{exit}");
     assert_eq!(exit["signal_sender"]["uid"], uid, "{exit}");
     assert_eq!(exit["signal_sender"]["command"], command, "{exit}");
-    assert_eq!(exit["signal_sender"]["cgroup"], cgroup, "{exit}");
+    // The exit row keeps the cgroup as `null` when the host records none.
+    let expected_cgroup = cgroup
+        .as_deref()
+        .map_or(serde_json::Value::Null, |cgroup| json!(cgroup));
+    assert_eq!(exit["signal_sender"]["cgroup"], expected_cgroup, "{exit}");
 }
 
 /// The submitting process need not survive a detached worker. Reconcile a
@@ -630,25 +669,22 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
         diagnostic.contains(&format!("parent pid {}", std::process::id())),
         "{diagnostic}"
     );
-    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("0::"))
-        .expect("test process has a unified cgroup entry")
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
+    let cgroup = recorded_sender_cgroup();
     assert!(
         diagnostic.contains(&format!(
             "signal=15 worker_pid={pid} sender_pid={}",
             std::process::id()
-        )) && diagnostic.contains(&format!("sender_cgroup={cgroup} sender_comm=")),
+        )) && diagnostic.contains(&format!(
+            "sender_cgroup={} sender_comm=",
+            cgroup.as_deref().unwrap_or_default()
+        )),
         "captured signal provenance and cgroup must reach the run failure: {diagnostic}"
     );
     assert!(
         diagnostic.contains(&format!(
             "stop disposition unknown: signal 15 was sent by pid {}",
             std::process::id()
-        )) && diagnostic.contains(&format!("cgroup '{cgroup}'"))
+        )) && diagnostic.contains(&cgroup_clause(cgroup.as_deref()))
             && diagnostic.contains("not the host manager"),
         "a generic SIGTERM is no host-manager stop: {diagnostic}"
     );
@@ -764,11 +800,16 @@ fn reconciliation_holds_a_host_stopped_worker_whose_exit_audit_was_lost() {
         run.steps.iter().find_map(|step| step.error_code.as_deref()),
         Some("operator_stopped")
     );
+    // The sender is a child of this process, so it shares this process's
+    // cgroup and uid.
+    let cgroup = recorded_sender_cgroup();
+    // SAFETY: `getuid` only reads this process's credentials.
+    let uid = unsafe { libc::getuid() };
     assert!(
         diagnostic.contains("no supervisor observed or recorded its exit status")
             && diagnostic.contains("stop evidence: host manager sent signal 15")
-            && diagnostic.contains("command 'systemd'")
-            && diagnostic.contains("cgroup '"),
+            && diagnostic.contains(&format!("(uid {uid}, command 'systemd')"))
+            && diagnostic.contains(&cgroup_clause(cgroup.as_deref())),
         "{diagnostic}"
     );
     assert!(
