@@ -269,6 +269,72 @@ fn a_fixture_that_keeps_advancing_outlives_its_stall_deadline() {
     progress.finish();
 }
 
+/// ORB-39585: the plugin broker canonicalizes its global root before
+/// checking the socket length, so a short `TMPDIR` alias to a long directory
+/// must not pass the fixture's socket budget on its spelled length alone.
+/// The directly long spelling (ORB-39575) must keep falling back too.
+#[cfg(unix)]
+#[test]
+fn short_socket_temp_dir_budgets_the_resolved_tmpdir() {
+    const CHILD: &str = "short_socket_temp_dir_child";
+    let work = tempfile::tempdir().unwrap();
+    let mut long_target = work.path().to_path_buf();
+    while long_target.as_os_str().len() < 120 {
+        long_target.push("orb39585-long-tmpdir-component");
+    }
+    std::fs::create_dir_all(&long_target).unwrap();
+    std::os::unix::fs::symlink(&long_target, work.path().join("a")).unwrap();
+
+    for (mode, tmpdir) in [
+        ("alias", "a".to_string()),
+        ("direct", long_target.to_string_lossy().into_owned()),
+    ] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", CHILD, "--ignored", "--nocapture"])
+            .env("ORBIT_SHORT_SOCKET_MODE", mode)
+            .env("ORBIT_SHORT_SOCKET_WORK", work.path())
+            .env("TMPDIR", &tmpdir);
+        let output = run_child_test(&mut command, CHILD, work.path());
+        assert_child_test_passed(CHILD, output.status, &output.stdout, &output.stderr);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "re-executed by the short socket TMPDIR regression"]
+fn short_socket_temp_dir_child() {
+    const SUFFIX: &str = "global/state/plugin-broker/0123456789abcdef/broker.sock";
+    let mode = std::env::var("ORBIT_SHORT_SOCKET_MODE").unwrap();
+    let work = std::env::var_os("ORBIT_SHORT_SOCKET_WORK").unwrap();
+    std::env::set_current_dir(&work).unwrap();
+    let ambient = std::env::temp_dir();
+    let resolved_ambient = std::fs::canonicalize(&ambient).unwrap();
+    let ambient_budget = resolved_ambient.as_os_str().len() + 12 + SUFFIX.len();
+    assert!(
+        ambient_budget > 96,
+        "precondition: the resolved TMPDIR socket budget {ambient_budget} \
+         must exceed the helper bound 96 (ambient `{}`)",
+        ambient.display()
+    );
+    let selected = orbit_common::test_env::short_socket_temp_dir(SUFFIX);
+    let resolved_selected = std::fs::canonicalize(&selected)
+        .unwrap_or_else(|_| panic!("selected parent `{}` must resolve", selected.display()));
+    let selected_budget = resolved_selected.as_os_str().len() + 12 + SUFFIX.len();
+    assert!(
+        selected_budget <= 96,
+        "mode={mode}: selected parent `{}` resolves to `{}` budgeting \
+         {selected_budget} bytes, over the 96-byte helper bound",
+        selected.display(),
+        resolved_selected.display()
+    );
+    assert_ne!(
+        std::fs::canonicalize(&selected).unwrap(),
+        resolved_ambient,
+        "mode={mode}: the over-budget resolved TMPDIR must not be selected"
+    );
+}
+
 fn panic_message(error: Box<dyn std::any::Any + Send>) -> String {
     match error.downcast::<String>() {
         Ok(message) => *message,
