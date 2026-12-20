@@ -1327,13 +1327,12 @@ removed. A typed task field would do the same job as the tag but change the pers
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
   full description is in `--help` and `orbit plugin show`.
 - The tree is built at startup from the enabled `plugins` rows (SQLite opened read-only; no
-  enabled row, no manifest read). Manifests are cached per process and shared by CLI, runtime
-  and host-global MCP discovery; a changed `plugin.yaml` stamp re-checks the digest before the
-  symlink walk and schema resolution are repeated. Definition patterns are re-expanded
-  on each load; changed membership reloads the plugin even with an unchanged manifest.
+  enabled row, no manifest read). Each load revalidates the plugin tree and resolves its
+  schemas and definition patterns, including when `plugin.yaml` is unchanged. Parsed
+  definitions are reused only while their file stamps and contents match.
 - A running MCP server also caches the host plugin tool surface. It retains global config
-  and a read-only store handle, compares plugin rows and file stamps for config, manifests
-  and admission witnesses, plus resolved definition paths and readable content digests.
+  and a read-only store handle, compares plugin rows, freshly loaded plugin data and file
+  stamps for config, manifests and admission witnesses, plus definition paths and digests.
   Definition edits, read failures, wildcard additions/removals and literal-path repairs
   refresh admission on the next request, including plugins previously refused for invalid
   definitions. The server rebuilds only when those inputs change. Audit writes alone
