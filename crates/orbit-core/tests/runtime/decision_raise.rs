@@ -33,6 +33,11 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
+/// The broker socket path under a fixture global root, relative to the
+/// fixture root. The token stands for a 16-hex run directory, so its
+/// length is the length every run directory has.
+const BROKER_SOCKET_SUFFIX: &str = "global/state/plugin-broker/0123456789abcdef/broker.sock";
+
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
@@ -43,7 +48,12 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         crate::scenarios::require_isolated_mutable_fixture("decision_raise::Fixture::new");
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        // Council and allow-act rows start a plugin broker under the global
+        // root; a long ambient TMPDIR would push its socket past sun_path.
+        let root = TempDir::new_in(orbit_common::test_env::short_socket_temp_dir(
+            BROKER_SOCKET_SUFFIX,
+        ))
+        .unwrap();
         Self::with_root(root, true)
     }
 
@@ -52,7 +62,10 @@ impl Fixture {
         crate::scenarios::require_isolated_mutable_fixture(
             "decision_raise::Fixture::new_outside_git",
         );
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let root = TempDir::new_in(orbit_common::test_env::short_socket_temp_dir(
+            BROKER_SOCKET_SUFFIX,
+        ))
+        .unwrap();
         Self::with_root(root, false)
     }
 
