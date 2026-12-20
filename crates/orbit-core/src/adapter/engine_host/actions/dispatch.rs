@@ -15,7 +15,7 @@ use crate::app::gc;
 use crate::app::resident;
 use crate::app::review::fulfil_review_evidence;
 use crate::app::review::gate::{review_gate_admit, review_gate_settle};
-use crate::app::review::reconciliation::{prepare, settle, validate};
+use crate::app::review::reconciliation;
 use crate::app::run::CompletionPolicy::Review;
 use crate::app::run::ShipMode::Pr;
 use crate::app::run::attach_script_files;
@@ -341,15 +341,15 @@ pub(crate) fn run_deterministic(
         // read-only reviewer's report into one recorded outcome.
         CoreDeterministicAction::ReviewReconciliationPrepare => reconciliation_step(
             action,
-            prepare(runtime, input, recovery_run_id(&tool_context)),
+            reconciliation::prepare(runtime, input, recovery_run_id(&tool_context)),
         ),
         CoreDeterministicAction::ReviewReconciliationValidate => reconciliation_step(
             action,
-            validate(runtime, input, recovery_run_id(&tool_context)),
+            reconciliation::validate(runtime, input, recovery_run_id(&tool_context)),
         ),
         CoreDeterministicAction::ReviewReconciliationSettle => reconciliation_step(
             action,
-            settle(runtime, input, recovery_run_id(&tool_context)),
+            reconciliation::settle(runtime, input, recovery_run_id(&tool_context)),
         ),
         // Guard the auto-dispatch bundle output before fan_out.
         // Rejects duplicated task_ids, unknown ids, and oversize

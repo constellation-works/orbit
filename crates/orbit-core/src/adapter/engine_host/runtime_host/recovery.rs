@@ -15,7 +15,7 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::runtime::recovery_decision::{allocate, read};
+use crate::runtime::recovery_decision;
 use crate::unit::admission;
 
 pub(super) fn source_repair_admission(
@@ -169,14 +169,14 @@ pub(super) fn allocate_step_recovery_decision(
     _runtime: &Base,
     request: &orbit_engine::StepRecoveryDecisionRequest,
 ) -> Result<Option<orbit_engine::StepRecoveryDecisionSlot>, OrbitError> {
-    allocate(request).map(Some)
+    recovery_decision::allocate(request).map(Some)
 }
 
 pub(super) fn read_step_recovery_decision(
     _runtime: &Base,
     slot: &orbit_engine::StepRecoveryDecisionSlot,
 ) -> Result<orbit_engine::StepRecoveryDecisionRead, OrbitError> {
-    read(slot)
+    recovery_decision::read(slot)
 }
 
 pub(super) fn owner_published_candidate(
