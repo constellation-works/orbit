@@ -40,7 +40,7 @@ pub(super) fn source_repair_linked_run(
             if e.by != "system" {
                 return Err(refuse("unauthenticated repair link"));
             }
-            serde_json::from_str::<RepairLink>(e.note.as_deref().unwrap_or_default())
+            SourceRepairLink::from_history_entry(e)
                 .map_err(|e| refuse(format!("unreadable repair link: {e}")))
         })
         .collect::<Result<Vec<_>, _>>()?;

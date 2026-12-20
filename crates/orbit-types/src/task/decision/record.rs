@@ -17,7 +17,7 @@ use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
     PostDeployOwed, PostDeployResult, PreservedPublication, SourceRepairAdmission,
-    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
+    SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -394,6 +394,12 @@ pub enum TaskDecision {
     /// [`source_repair_authorizations`](crate::workflow::source_repair_authorizations),
     /// which decodes legacy notes only when no decision is recorded.
     SourceRepairReconciled(Box<SourceRepairReconciliation>),
+    /// Durable link between a source-repair reservation and its one admitted
+    /// repair run, recorded on
+    /// [`SOURCE_REPAIR_LINKED`](crate::workflow::SOURCE_REPAIR_LINKED).
+    /// Read it through [`SourceRepairLink::from_history_entry`], which decodes
+    /// legacy notes only when no decision is recorded.
+    SourceRepairLinked(SourceRepairLink),
 }
 }
 

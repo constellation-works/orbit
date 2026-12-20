@@ -1,15 +1,6 @@
 use super::*;
 use crate::app::run::resume::source_repair::inline_publication;
 
-pub(in crate::app::run::resume::source_repair) fn source_repair_event(
-    rt: &Run,
-    task: &str,
-    event: &str,
-    value: Value,
-) -> Result<(), OrbitError> {
-    append_source_repair_history_entry(rt, task, event, value.to_string(), None)
-}
-
 pub(super) fn source_repair_decision_event(
     rt: &Run,
     task: &str,
@@ -17,23 +8,13 @@ pub(super) fn source_repair_decision_event(
     note: String,
     decision: orbit_types::task::TaskDecision,
 ) -> Result<(), OrbitError> {
-    append_source_repair_history_entry(rt, task, event, note, Some(decision))
-}
-
-fn append_source_repair_history_entry(
-    rt: &Run,
-    task: &str,
-    event: &str,
-    note: String,
-    decision: Option<orbit_types::task::TaskDecision>,
-) -> Result<(), OrbitError> {
     rt.engine_host().apply_task_automation_update(
         task,
         TaskAutomationUpdate {
             append_history: vec![
                 TaskHistoryEntry::new(Utc::now(), "system", event)
                     .with_note(Some(note))
-                    .with_decision(decision),
+                    .with_decision(Some(decision)),
             ],
             ..Default::default()
         },
