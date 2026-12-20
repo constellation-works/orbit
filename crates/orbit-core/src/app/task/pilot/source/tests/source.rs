@@ -453,6 +453,43 @@ fn assert_no_private_source_refs(repo: &Path) {
     );
 }
 
+fn is_empty_dir(path: &Path) -> bool {
+    path.is_dir() && fs::read_dir(path).expect("read dir").next().is_none()
+}
+
+fn assert_ref_db_valid(repo: &Path) {
+    let fsck = run_git(repo, &["fsck"]).expect("git fsck");
+    assert!(
+        fsck.success,
+        "git fsck failed:\nstdout: {}\nstderr: {}",
+        fsck.stdout, fsck.stderr
+    );
+    assert!(
+        !fsck.stderr.contains("badRefName") && !fsck.stderr.contains("badRefContent"),
+        "git fsck reported ref errors:\n{}",
+        fsck.stderr
+    );
+
+    let verify = run_git(repo, &["refs", "verify"]).expect("git refs verify");
+    if !verify.success
+        && (verify.stderr.contains("is not a git command")
+            || verify.stderr.contains("unknown subcommand")
+            || verify.stderr.contains("unknown option"))
+    {
+        return;
+    }
+    assert!(
+        verify.success,
+        "git refs verify failed:\nstdout: {}\nstderr: {}",
+        verify.stdout, verify.stderr
+    );
+    assert!(
+        !verify.stderr.contains("badRefName") && !verify.stderr.contains("badRefContent"),
+        "git refs verify reported ref errors:\n{}",
+        verify.stderr
+    );
+}
+
 fn fetch_local_origin(repo: &Path) -> Result<String, DispatchError> {
     fetch_origin_branch(
         "task_pilot.prepare",
@@ -508,8 +545,12 @@ fn concurrent_private_source_fetches_keep_the_namespace() {
     });
 
     let keep = namespace.join(".orbit-keep");
-    assert!(keep.is_file(), "the namespace pin survives the fetches");
+    assert!(
+        is_empty_dir(&keep),
+        "the empty namespace keep subdirectory survives the fetches"
+    );
     assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
 
     assert_git(
         &fixture.repo,
@@ -524,10 +565,41 @@ fn concurrent_private_source_fetches_keep_the_namespace() {
         &["update-ref", "-d", "refs/orbit/pilot-source/probe"],
     );
     assert!(
-        namespace.is_dir() && keep.is_file(),
+        namespace.is_dir() && is_empty_dir(&keep),
         "deleting another ref must not remove the pinned namespace"
     );
     assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
+}
+
+#[test]
+fn legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks() {
+    const LEGACY_NOTE: &str = "\
+Orbit keeps this directory so deleting a pilot source ref cannot remove it
+while another fetch is creating one.
+";
+    let fixture = LocalBareOrigin::new();
+    let namespace = pilot_source_dir(&fixture.repo);
+    fs::create_dir_all(&namespace).expect("create namespace");
+    let keep = namespace.join(".orbit-keep");
+    fs::write(&keep, LEGACY_NOTE).expect("write legacy keep file");
+
+    let before = run_git(&fixture.repo, &["fsck"]).expect("git fsck before");
+    assert!(
+        !before.success && before.stderr.contains("badRefName"),
+        "expected legacy dotfile to fail git fsck: stdout={} stderr={}",
+        before.stdout,
+        before.stderr
+    );
+
+    let fetched = fetch_local_origin(&fixture.repo).expect("fetch replaces legacy keep file");
+    assert_eq!(fetched, fixture.origin_commit);
+    assert!(
+        is_empty_dir(&keep),
+        "legacy keep file must be replaced with an empty subdirectory"
+    );
+    assert_no_private_source_refs(&fixture.repo);
+    assert_ref_db_valid(&fixture.repo);
 }
 
 #[test]
@@ -548,10 +620,10 @@ fn missing_directory_ref_lock_is_retried_then_fetches() {
             assert_eq!(fetch_count(stub_dir), 2);
             assert_no_private_source_refs(&fixture.repo);
             assert!(
-                pilot_source_dir(&fixture.repo)
-                    .join(".orbit-keep")
-                    .is_file()
+                is_empty_dir(&pilot_source_dir(&fixture.repo).join(".orbit-keep")),
+                "the empty namespace keep subdirectory is in place"
             );
+            assert_ref_db_valid(&fixture.repo);
         },
     );
 }

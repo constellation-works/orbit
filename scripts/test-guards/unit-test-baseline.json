@@ -395,6 +395,7 @@
         "app/task/pilot/source/tests/source.rs::authentication_and_network_fetch_failures_do_not_retry",
         "app/task/pilot/source/tests/source.rs::concurrent_private_source_fetches_keep_the_namespace",
         "app/task/pilot/source/tests/source.rs::hung_origin_fetch_is_killed_at_its_deadline",
+        "app/task/pilot/source/tests/source.rs::legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks",
         "app/task/pilot/source/tests/source.rs::missing_directory_ref_lock_is_retried_then_fetches",
         "app/task/pilot/source/tests/source.rs::non_timeout_origin_fetch_failure_does_not_retry",
         "app/task/pilot/source/tests/source.rs::ref_lock_contention_stops_at_three_fetches",
