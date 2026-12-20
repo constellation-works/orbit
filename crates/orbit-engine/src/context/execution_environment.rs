@@ -62,6 +62,19 @@ pub trait VcsEnvironment: Send + Sync {
     /// Inputs to the allowlisted Git and GitHub launch policies.
     fn command_inputs(&self) -> &Env;
 
+    /// The host supplies transport only while executing a bound forge operation.
+    fn forge_transport(&self) -> Option<&dyn super::pr_observation::Transport> {
+        None
+    }
+
+    /// Standalone callers retain the original JSON codec.
+    fn decode_forge_response(&self, stdout: &str) -> serde_json::Result<serde_json::Value> {
+        match self.forge_transport() {
+            Some(transport) => transport.decode(stdout),
+            None => serde_json::from_str(stdout),
+        }
+    }
+
     /// Find the shared Git directory under the native repository command policy.
     fn git_common_dir(
         &self,

@@ -65,11 +65,13 @@ automation/
         └── completion/{completion,deadline,hold,polling,refresh,conflict,reconciliation}.rs
 ```
 
-This tree uses the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces). The current source still sits under `executor/automation`. The directories group responsibilities. Keep a cohesive implementation together until a split gives it a distinct owner. For example, move the current `required` command logic under validation, the provider decoding in `pr_answers` under the host forge adapter and the check and merge decisions into `pr`. Split `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review. Move workflow polling out of `pr/complete` into delivery.
+This tree shows the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces). The current source lives under `executor/automation/vcs`. The [Core forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects a quota class for each operation, sends GitHub requests and decodes JSON. The [PR domain](../../../crates/orbit-engine/src/executor/automation/vcs/pr/mod.rs) interprets those values, checks identity and selects a permitted merge strategy. [Delivery](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/mod.rs) owns polling, gates, repair and settlement.
+
+Further migration will move the `required` command logic under validation and separate `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review.
 
 The [identifier](../../../crates/orbit-engine/src/executor/automation/vcs/operations/identifier.rs) and [attribution](../../../crates/orbit-engine/src/executor/automation/vcs/operations/attribution.rs) values now stand alone. The private [dispatch adapter](../../../crates/orbit-engine/src/executor/automation/vcs/operations/dispatch.rs) parses the wire label once per dispatch and routes a recognized operation inside the existing quota scope. A final-pass read can spend the delivery reserve while remaining a read.
 
-During migration the [parent module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) keeps the old imports available. Git, PR and CI callers still use the wire labels. Candidate and evidence publication also use the ref namespace, validation and retry limits. Completion and landing still consume CI answers, refusal codes, deadlines, quota holds and transient failure classification. Move each of those with the port that owns it. Only the two value modules form the shared contract.
+During migration the [parent module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) keeps the old imports available. The Core forge adapter and private dispatch share the [PR wire protocol](../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/mod.rs). Git, PR and CI callers still use the wire labels. Candidate and evidence publication also use the ref namespace, validation and retry limits. Completion and landing still consume CI answers, refusal codes, deadlines, quota holds and transient failure classification. Move each of those with the port that owns it. The target shared contract retains only the two value modules.
 
 The [core Git adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) now resolves commit IDs and reads raw status through `git::Reader`. Its branch writer checks the bound run before publication and immediately before each attempt. For example, if a run is cancelled while the engine checks a refused push, the next attempt stops before spawning Git. The [retry policy](../../../crates/orbit-engine/src/executor/automation/vcs/operations/push_retry.rs) still owns lease checks and confirmation. Both the adapter and the remaining engine callers use the same [supervised Git commands](../../../crates/orbit-exec/src/git.rs). Candidate and evidence refs still use the private operation route.
 
@@ -214,7 +216,7 @@ Keep the graph on the stack for the operation. Use owned handles for independent
 
 ### Assembling a resumed completion
 
-Follow the [resumed observation of PR 85](../run-execution/2_design.md#from-a-checkpoint-to-a-pr-observation). Core supplies two borrowed readers. The automation dispatcher calls `vcs::CompletionAction::new` at construction. This constructor consumes the input and stores the two typed references separately. The dispatcher retains the handler. The handler has no access to the concrete host.
+Follow the [resumed observation of PR 85](../run-execution/2_design.md#from-a-checkpoint-to-a-pr-observation). In the proposed constructor graph, Core supplies two borrowed readers. The automation dispatcher calls `vcs::CompletionAction::new` at construction. This constructor consumes the input and stores the two typed references separately. The dispatcher retains the handler. The handler has no access to the concrete host.
 
 ```rust
 // Proposed automation/vcs/assembly.rs, observation path
@@ -291,7 +293,7 @@ Today [command execution](../../../crates/orbit-engine/src/executor/automation/v
 
 ### Merge and completion
 
-[GitMerge](../../../crates/orbit-engine/src/executor/automation/vcs/pr/merge.rs) selects a local fast-forward or a PR merge. That routing decision belongs to delivery.
+[GitMerge](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/merge.rs) selects a local fast-forward or a PR merge. Delivery owns that routing decision. The [PR domain](../../../crates/orbit-engine/src/executor/automation/vcs/pr/merge.rs) checks batch evidence and selects a permitted strategy. The [Core forge adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) rechecks the executing run and owner role before submitting a merge through the audit path. Workers and replicas cannot obtain the merger.
 
 1. Candidate supplies the pinned identity. Review evaluates the requirements for that identity. A worker may publish and hand off. Only an authorized owner may land.
 2. Delivery checks the applicable hold and selects the route. Local integration uses the worktree. On the PR route, the provider supplies repository settings and branch rules. The PR domain validates the response and selects a permitted strategy. Keep flags private to `Capabilities`. A missing required flag remains an error.

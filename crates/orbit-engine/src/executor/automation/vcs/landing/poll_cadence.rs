@@ -8,8 +8,8 @@
 //! check wait, sleeps the base interval again. A sleep is never longer than
 //! the time remaining until the caller's deadline.
 
-use crate::executor::automation::vcs::pr_answers::answer::{PullRequestStatus, ReviewDecision};
-use crate::executor::automation::vcs::pr_answers::check_run::CommitCheckRuns;
+use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, ReviewDecision};
+use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;
 
 /// Cap for an unchanged pending-check wait, in seconds.
 const PENDING_POLL_BACKOFF_CAP_SECONDS: u64 = 120;

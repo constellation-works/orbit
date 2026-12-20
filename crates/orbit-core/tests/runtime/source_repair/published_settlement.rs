@@ -89,7 +89,7 @@ fn requeued_publisher() -> Fixture {
     state.completion_deadlines.insert("17".into(), 1);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let failure = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&f.source.run_id),
         "pr_complete",
         &json!({}),
         &json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],

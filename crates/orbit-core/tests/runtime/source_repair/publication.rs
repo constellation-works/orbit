@@ -134,7 +134,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         drop(stderr);
         std::fs::write(&f.answer, &response).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "pr_open",
             &json!({}),
             &input,
@@ -250,7 +250,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         }
         orbit_core::app::run::write_run_state(f.runtime.stored(), id, &changed).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "pr_open",
             &json!({}),
             &input,
@@ -392,7 +392,7 @@ impl Publication {
 
     fn open(&self) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.f.runtime),
+            &orbit_core::test_support::EngineHost::new(&self.f.runtime).with_run_id(&self.id),
             "pr_open",
             &json!({}),
             &self.input,

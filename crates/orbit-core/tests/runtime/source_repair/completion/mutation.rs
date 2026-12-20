@@ -135,7 +135,7 @@ pub(crate) fn expired_completion_budget_never_merges() {
         "head":f.branch,"published_head_sha":f.head,"base":"main","max_wait_seconds":60});
     for _ in 0..2 {
         let failure = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&f.source.run_id),
             "pr_complete",
             &json!({}),
             &input,

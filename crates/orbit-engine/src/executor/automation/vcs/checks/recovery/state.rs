@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::executor::automation::vcs::pr_answers::{CheckState, PullRequestStatus};
+use crate::executor::automation::vcs::pr::{CheckState, PullRequestStatus};
 
 /// What this landing attempt has already done about failed checks.
 #[derive(Default)]

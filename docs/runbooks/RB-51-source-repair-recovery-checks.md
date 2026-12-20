@@ -5,7 +5,7 @@ summary: Explain what the host checks before it adopts a published source-repair
 reader: "an operator whose source-repair inspection or submission was refused, or who needs to know which published head a recovery keeps"
 question: "why did the host refuse this source-repair recovery, and what does it check before it adopts a published head?"
 tags: [operations, jobs, runs, recovery]
-paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-engine/src/executor/automation/vcs/candidate_resume/**", "crates/orbit-engine/src/executor/automation/vcs/pr/source_identity.rs", "crates/orbit-engine/src/executor/automation/vcs/pr_answers/identity.rs"]
+paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-engine/src/executor/automation/vcs/candidate_resume/**", "crates/orbit-engine/src/executor/automation/vcs/delivery/source_identity.rs", "crates/orbit-engine/src/executor/automation/vcs/pr/identity.rs"]
 related_features: [activity-job]
 created_date: 2026-12-10
 ---

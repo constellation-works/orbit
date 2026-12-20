@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::log::DeferredLogRead;
 use crate::context::{ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 const MAX_OBSERVATIONS: usize = 16;
 

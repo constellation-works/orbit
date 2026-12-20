@@ -32,6 +32,10 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
 use crate::executor::automation::vcs::commit::commit_failure_candidate;
+use crate::executor::automation::vcs::delivery::{
+    UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
+    open_or_reuse_unchecked, section_gaps,
+};
 use crate::executor::automation::vcs::freshness::{original_base_sha, unmerged_paths};
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
@@ -43,10 +47,6 @@ use crate::executor::automation::vcs::handoff::{
     rebase_in_progress, review_repair_comment_key,
 };
 use crate::executor::automation::vcs::interrupted_review::review_in_flight;
-use crate::executor::automation::vcs::pr::{
-    UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
-    open_or_reuse_unchecked, section_gaps,
-};
 use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// Block on a merged pull request whose review repair was preserved.

@@ -1841,7 +1841,7 @@ class RelativeImportTests(unittest.TestCase):
         ])
         self.check_rows([
             (f"{consumer}/probe.rs", source + "\n")
-            for consumer in ("pr", "base", "claim")
+            for consumer in ("delivery", "base", "claim")
             for source in (
                 "use super::super::landing::checks::Probe;",
                 "fn probe() { super::super::landing::checks::read(); }",
@@ -1855,76 +1855,93 @@ class RelativeImportTests(unittest.TestCase):
             )
         ], rejected=True, base=vcs)
         self.check_rows([
-            ("checks/probe.rs", "use super::super::pr_answers::Probe;\n"
+            ("checks/probe.rs", "use super::super::pr::Probe;\n"
              "// landing::checks is the retired path.\n"
              'const EVIDENCE: &str = "the landing waits";\n'),
             *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("pr", "base", "claim")],
+              for consumer in ("delivery", "base", "claim")],
         ], rejected=False, base=vcs)
         self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
                          rejected=False, base=vcs)
 
-    def test_vcs_pr_answers_dependency_direction(self):
-        # The read model sits below checks, pr, landing, base, push and claim.
-        # A path segment is an edge; a bare identifier or a string is not.
+    def test_vcs_pr_dependency_direction(self):
+        # Only operations is below the PR model. Keep the path-segment bans
+        # on workflows and discover both directory and single-file siblings.
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         above = (
-            "use super::pr::Probe;",
+            "use super::delivery::Probe;",
             "use super::checks::Probe;",
             "use super::landing::Probe;",
             "use super::base::Probe;",
             "use super::push::Probe;",
             "use super::claim::Probe;",
-            "use super::{pr::Probe};",
-            "use super::pr as renamed;\nfn probe() { renamed::Probe; }",
-            "fn probe() { operations::pr::read(); }",
-            "pub(in crate::executor::automation::vcs::pr) fn previous() {}",
+            "use super::candidate_resume::Probe;",
+            "use super::{delivery::Probe};",
+            "use super::delivery as renamed;\nfn probe() { renamed::Probe; }",
+            "fn probe() { operations::delivery::read(); }",
+            "pub(in crate::executor::automation::vcs::delivery) fn previous() {}",
+            "use super::super::git::Probe;",
+            "use super::super::{operations::Key, worktree::Probe};",
+            "use crate::executor::automation::vcs::handoff::Probe;",
+            "use crate::executor::automation::{vcs::{commit as changed}};",
+            "use crate::executor::automation::vcs as repo;\nuse repo::git::Probe;",
+            "mod inner { use super::super::super::r#git::Probe; }",
+            "use super::super::*;",
+            "use super::super::new_leaf::Probe;",
+            "fn probe() { crate::executor::automation::vcs::new_subject::read(); }",
         )
-        named_pr = (
-            "use super::pr::Probe;",
-            "use super::super::pr::Probe;",
-            "use super::{pr::Probe};",
-            "fn probe() { crate::executor::automation::vcs::pr::Probe; }",
-            "use super::pr as renamed;\nfn probe() { renamed::read(); }",
+        named_delivery = (
+            "use super::delivery::Probe;",
+            "use super::super::delivery::Probe;",
+            "use super::{delivery::Probe};",
+            "fn probe() { crate::executor::automation::vcs::delivery::Probe; }",
+            "use super::delivery as renamed;\nfn probe() { renamed::read(); }",
         )
         self.check_rows(
-            [("pr_answers/probe.rs", source + "\n") for source in above]
+            [("pr/probe.rs", source + "\n") for source in above]
             + [(consumer, source + "\n")
                for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
-               for source in named_pr],
-            rejected=True, base=vcs)
+               for source in named_delivery]
+            + [("claim/probe.rs", "use super::super::delivery::Probe;\n")],
+            rejected=True, base=vcs, shared={
+                "new_leaf.rs": "pub struct Probe;\n",
+                "new_subject/mod.rs": "pub fn read() {}\n",
+            })
         self.check_rejected_exact_rows(vcs, [
             (relative, source + "\n", 1)
             for relative in ("push.rs", "claim/published.rs")
-            for source in named_pr
+            for source in named_delivery
         ])
         self.check_rows([
-            ("pr_answers/probe.rs",
-             "use super::operations;\n"
-             "use super::answers::PullRequestStatus;\n"
+            ("pr/probe.rs",
+             "use super::super::operations;\n"
+             "use super::answer::PullRequestStatus;\n"
+             "use crate::executor::automation::vcs::{pr::Reader, operations::Key};\n"
+             "use orbit_types::workflow::handoff::LandingRefusalReason;\n"
              "fn keep(base: &str) {\n"
              "    let pr = 1;\n"
              "    let checks = Vec::new();\n"
              "    let _ = (pr, checks, base);\n"
              "}\n"
-             'const NOTE: &str = "pr::checks landing base push claim";\n'
-             "// landing::pr\n"
-             "pub(in crate::executor::automation::vcs) fn previous_candidate_sha() {}\n"),
+             'const NOTE: &str = "delivery::checks landing base push claim";\n'
+             "// crate::executor::automation::vcs::git::read\n"
+             "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
             ("checks/probe.rs",
-             "use super::super::pr_answers::PullRequestStatus;\n"
+             "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
             ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
+            ("claim/probe.rs", "use super::delivery::repository;\n"),
             ("candidate_resume/probe.rs",
-             "use super::super::pr_answers::identity::mismatches;\n"
-             "use super::super::pr_answers::PullRequestStatus;\n"
+             "use super::super::pr::identity::mismatches;\n"
+             "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = (pr, mismatches, PullRequestStatus); }\n"
              'const KEY: &str = "pr";\n'),
         ], rejected=False, base=vcs)
         self.check_files({
-            "push.rs": "fn keep(pr: u64) { let _ = pr; }\n",
-            "claim/published.rs": 'fn keep() { let pr = "pr"; let _ = pr; }\n',
+            "push.rs": "use super::pr::Reader;\n",
+            "claim/published.rs": "use super::super::pr::PullRequestStatus;\n",
         }, rejected=False, base=vcs)
 
     def test_missing_config_scan_paths_fail_closed(self):

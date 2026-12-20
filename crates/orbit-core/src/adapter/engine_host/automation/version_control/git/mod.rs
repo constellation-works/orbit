@@ -47,7 +47,7 @@ impl git::Writer for EngineHost<'_> {
 
 impl git::IndexWriter for EngineHost<'_> {
     fn write_index(&self, request: git::IndexWrite<'_>) -> Result<(), OrbitError> {
-        self.authorize_git_write("git_commit", None)?;
+        self.authorize_vcs_write("git_commit", None)?;
         request.execute(self.run_settings().execution.delivery_environment())
     }
 }
@@ -57,7 +57,7 @@ impl git::Rewriter for EngineHost<'_> {
         &self,
         request: git::RewriteRequest<'_>,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
-        self.authorize_git_write("git_rebase", None)?;
+        self.authorize_vcs_write("git_rebase", None)?;
         request.execute(self.run_settings().execution.delivery_environment())
     }
 }

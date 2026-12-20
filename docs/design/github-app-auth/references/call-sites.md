@@ -17,6 +17,10 @@ to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` 
 
 The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
 
+For current L1 PR calls, the [core forge adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) binds separate `pr::Reader`, `pr::Publisher` and `pr::Merger` capabilities. Reads and publication use the private VCS driver. Owner merges enter that driver through [the merge audit](../../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs). The [provider commands](../../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/) still use the delivery lane's authentication and quota handling.
+
+The G1 call sites recorded below under `vcs/pr/` now live in [`vcs/delivery/`](../../../../crates/orbit-engine/src/executor/automation/vcs/delivery/). Batch branch cleanup is in `merge.rs`. The remote head checks are in `source_identity.rs`, `infrastructure.rs` and `head_lag.rs`.
+
 ## Lanes and routes
 
 | Lane | Built by at baseline | Environment at baseline | Route under the design |

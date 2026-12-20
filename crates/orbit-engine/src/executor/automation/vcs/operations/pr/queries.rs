@@ -104,11 +104,14 @@ fn list_pull_requests(
         DEFAULT_TIMEOUT_MS,
         "PR list",
     )?;
-    let pull_requests: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR list returned invalid JSON: {error}"
-        ))
-    })?;
+    let pull_requests: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR list returned invalid JSON: {error}"
+                ))
+            })?;
     if !pull_requests.is_array() {
         return Err(OrbitError::Execution(
             "private automation VCS PR list did not return an array".to_string(),
@@ -138,11 +141,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
         DEFAULT_TIMEOUT_MS,
         "PR view",
     )?;
-    let pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR view returned invalid JSON: {error}"
-        ))
-    })?;
+    let pull_request: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR view returned invalid JSON: {error}"
+                ))
+            })?;
     Ok(json!({ "pull_request": pull_request }))
 }
 
@@ -169,11 +175,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
         DEFAULT_TIMEOUT_MS,
         "repository identity",
     )?;
-    let repository: Value = serde_json::from_str(&repository.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS repository identity returned invalid JSON: {error}"
-        ))
-    })?;
+    let repository: Value = process_env
+        .decode_forge_response(&repository.stdout)
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "private automation VCS repository identity returned invalid JSON: {error}"
+            ))
+        })?;
     let name_with_owner = repository
         .get("nameWithOwner")
         .and_then(Value::as_str)
@@ -209,11 +217,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
         DEFAULT_TIMEOUT_MS,
         "merge capabilities",
     )?;
-    let response: Value = serde_json::from_str(&response.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS merge capabilities returned invalid JSON: {error}"
-        ))
-    })?;
+    let response: Value = process_env
+        .decode_forge_response(&response.stdout)
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "private automation VCS merge capabilities returned invalid JSON: {error}"
+            ))
+        })?;
     normalize_merge_capabilities(
         &response,
         name_with_owner,
@@ -286,7 +296,8 @@ fn normalize_merge_capabilities(
             .and_then(Value::as_bool)
             .ok_or_else(|| {
                 OrbitError::Execution(
-                    "private automation VCS merge capabilities omitted boolean requiresLinearHistory"
+                    "private automation VCS merge capabilities omitted boolean \
+                     requiresLinearHistory"
                         .to_string(),
                 )
             })?
@@ -362,11 +373,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             label,
         )?
     };
-    let mut pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
-        OrbitError::Execution(format!(
-            "private automation VCS PR status returned invalid JSON: {error}"
-        ))
-    })?;
+    let mut pull_request: Value =
+        process_env
+            .decode_forge_response(&result.stdout)
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "private automation VCS PR status returned invalid JSON: {error}"
+                ))
+            })?;
     if !identity_only {
         super::status_rollup::attach_status_check_rollup(
             process_env,
@@ -391,7 +405,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// (`classic_protection`, `{"absent": true}` on GitHub's 404) and active
 /// repository or organization branch rulesets so callers can verify the head
 /// rollup covers every configured check. The answer carries the head commit it describes;
-/// the reader in `pr_answers/answer/` refuses one that is truncated or
+/// the reader in `pr/answer/` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
@@ -557,7 +571,7 @@ fn classic_protection(
     if !result.success {
         return Ok(json!({"absent": true}));
     }
-    match serde_json::from_str::<Value>(&result.stdout) {
+    match process_env.decode_forge_response(&result.stdout) {
         Ok(body) if body.is_object() => Ok(body),
         Ok(_) => Err(OrbitError::Execution(
             "classic branch protection was not an object".to_string(),
@@ -617,7 +631,7 @@ fn execute_gh_json(
             ),
         };
         let failure = match executed {
-            Ok(result) => match serde_json::from_str::<Value>(&result.stdout) {
+            Ok(result) => match process_env.decode_forge_response(&result.stdout) {
                 Ok(answer) => return Ok(answer),
                 Err(error) => OrbitError::Execution(format!(
                     "private automation VCS {operation} returned invalid JSON: {error}"
@@ -657,7 +671,8 @@ fn pr_selector(input: &Value) -> Result<(&str, &str), OrbitError> {
     let selector = input["pr"].as_str().unwrap_or_default();
     let number = pr_number_from_selector(selector).ok_or_else(|| {
         OrbitError::InvalidInput(format!(
-            "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
+            "invalid private automation VCS PR selector '{selector}'; \
+             expected a number or GitHub PR URL"
         ))
     })?;
     Ok((selector, number))

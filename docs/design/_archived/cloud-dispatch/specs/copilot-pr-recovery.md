@@ -86,11 +86,11 @@ Relevant current anchors are:
 
 - `crates/orbit-core/src/app/run/pr_repair/task_auto_fix.rs`: operator
   readiness/start, live-run refusal, and completion authority.
-- `crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/admission.rs`:
+- `crates/orbit-engine/src/executor/automation/vcs/delivery/auto_fix/admission.rs`:
   admitted, duplicate and exhausted repair decisions.
-- `crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/checks.rs`:
+- `crates/orbit-engine/src/executor/automation/vcs/delivery/auto_fix/checks.rs`:
   checked failure evidence and the inherited/transient repair split.
-- `crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/published_head.rs`:
+- `crates/orbit-engine/src/executor/automation/vcs/delivery/auto_fix/published_head.rs`:
   only a contiguous host-recorded publication chain advances a pinned head.
 - [Distributed-drain repair and landing](../../../distributed-drain/2_design.md#31-attempt-ownership-and-recovery)
   and [activity/job delivery](../../../activity-job/2_design.md): retained

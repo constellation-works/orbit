@@ -125,7 +125,7 @@ fn publish_generation(
         answer["number"] = json!(18);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "pr_open",
             &json!({}),
             &input,

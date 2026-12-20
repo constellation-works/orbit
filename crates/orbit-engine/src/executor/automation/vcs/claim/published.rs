@@ -6,7 +6,7 @@ use std::path::Path;
 use super::input::refused;
 use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::git::{git_output, git_success, slug};
-use crate::executor::automation::vcs::pr_answers::{
+use crate::executor::automation::vcs::pr::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
 use crate::executor::automation::vcs::review_gate::revision;

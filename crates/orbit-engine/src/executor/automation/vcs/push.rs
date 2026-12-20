@@ -18,7 +18,7 @@ use super::handoff::{
     completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
     forge_hold_operation_id, load_handoff_context, record_failed_handoff,
 };
-use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
+use super::pr::{PrMergeState, classify_pr_state, read_pr_status};
 use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,

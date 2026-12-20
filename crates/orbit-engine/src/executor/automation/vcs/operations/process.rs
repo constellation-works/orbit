@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::context::VcsEnvironment;
+use crate::context::pr_observation::Budget;
 
 /// Bounded attempts for private automation PR lookup and reconciled creation,
 /// including the first try. `pr_open` must survive a single GitHub API blip
@@ -299,18 +300,6 @@ pub(super) fn git_request(
     orbit_exec::git::Command::new(process_env.command_inputs(), root, &args, timeout_ms).request()
 }
 
-fn timed_out_during_auth(started: std::time::Instant) -> orbit_exec::ExecutionResult {
-    orbit_exec::ExecutionResult {
-        success: false,
-        timed_out: true,
-        stdout: String::new(),
-        stderr: "process timed out during GitHub App authentication".to_string(),
-        exit_code: None,
-        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        output: None,
-    }
-}
-
 /// Bind a held completion to the credential used by the guarded request.
 pub fn bind_completion_core_hold(
     env: &dyn VcsEnvironment,
@@ -363,6 +352,9 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process(
         return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
     let request = build_unbound_gh_request(program, args, current_dir, timeout_ms);
+    if let Some(transport) = process_env.forge_transport() {
+        return transport.send(&request, None);
+    }
     orbit_tools::github_quota::run_gh_request(
         process_env.command_inputs(),
         super::quota_scope::delivery_caller(),
@@ -389,66 +381,22 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
         return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
     let unbound = build_unbound_gh_request(program, args, current_dir, timeout_ms);
-    let admission = orbit_tools::github_quota::admit_gh_request_for_deadline(
+    if let Some(transport) = process_env.forge_transport() {
+        let budget = Budget {
+            started: admit_started,
+            timeout_ms,
+            remaining: Box::new(remaining_after_admission),
+        };
+        return transport.send(&unbound, Some(budget));
+    }
+    orbit_tools::github_quota::run_gh_request_within(
         process_env.command_inputs(),
         super::quota_scope::delivery_caller(),
         &unbound,
-    );
-    let admit_elapsed_ms = u64::try_from(admit_started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    // A refusal the guard counted is returned as decided, so the outcome
-    // matches the host record. Binding or admission that ended on the spent
-    // budget was not counted: it is the caller's expiry, whatever whole
-    // milliseconds the caller's own clock measured.
-    let (mut request, deadline, remaining_ms) = match admission {
-        Ok((bound, deadline)) => (
-            bound,
-            deadline,
-            remaining_after_admission(admit_elapsed_ms)?,
-        ),
-        Err(timed_out @ OrbitError::ProcessTimeout { .. }) => {
-            remaining_after_admission(admit_elapsed_ms.max(timeout_ms))?;
-            return Err(timed_out);
-        }
-        Err(refusal) => return Err(refusal),
-    };
-    let effective_deadline = orbit_tools::github_quota::tighten_deadline(deadline, remaining_ms);
-    request.timeout_ms = Some(remaining_ms);
-    let result = run_process(process_env.command_inputs(), &request, &NoSandbox)?;
-    orbit_tools::github_quota::observe_gh_result_by_deadline(
-        process_env.command_inputs(),
-        &request,
-        &result,
-        effective_deadline,
-    );
-    let retry = match orbit_tools::github_auth::retry_rejected_by_deadline(
-        process_env.command_inputs(),
-        &request,
-        &result,
-        effective_deadline,
-    ) {
-        Ok(retry) => retry,
-        Err(OrbitError::ProcessTimeout { .. }) => {
-            return Ok(timed_out_during_auth(admit_started));
-        }
-        Err(error) => return Err(error),
-    };
-    if let Some(mut retry) = retry {
-        let retry_ms = effective_deadline
-            .map(orbit_tools::github_quota::remaining_deadline_ms)
-            .unwrap_or(remaining_ms);
-        if effective_deadline.is_some() && retry_ms == 0 {
-            return Ok(timed_out_during_auth(admit_started));
-        }
-        retry.timeout_ms = Some(retry_ms);
-        return orbit_tools::github_quota::run_bound_retry_by_deadline(
-            process_env.command_inputs(),
-            super::quota_scope::delivery_caller(),
-            &retry,
-            admit_started,
-            effective_deadline,
-        );
-    }
-    Ok(result)
+        admit_started,
+        timeout_ms,
+        remaining_after_admission,
+    )
 }
 
 /// The latest exhausted reset of `resources` through the host's shared quota

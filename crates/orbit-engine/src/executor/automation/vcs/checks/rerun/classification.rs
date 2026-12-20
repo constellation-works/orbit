@@ -16,7 +16,7 @@ use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
-use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
 /// tasks, the pull status, the accepted base and its branch, and the

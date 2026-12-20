@@ -113,6 +113,7 @@ pub(crate) fn audited_forge_merge(
 /// [`orbit_engine::PR_MERGE_ATTRIBUTION_FIELD`].
 pub(crate) fn audited_private_vcs_merge(
     runtime: &Stored,
+    transport: &dyn orbit_engine::VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let named = |field: &str| {
@@ -149,7 +150,7 @@ pub(crate) fn audited_private_vcs_merge(
         request.clone(),
     )?;
     let outcome = orbit_engine::run_private_vcs_operation(
-        runtime.base().env(),
+        transport,
         orbit_engine::PRIVATE_VCS_PR_MERGE,
         input,
     );

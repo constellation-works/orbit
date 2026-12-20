@@ -2,6 +2,7 @@
 //! helper grouped by concern, or adapts a type on the way through.
 
 use orbit_common::OrbitError;
+use orbit_engine::pr;
 use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings, git};
 use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
@@ -208,17 +209,29 @@ impl HostEnvironment for EngineHost<'_> {
         &self,
         run_id: Option<&str>,
     ) -> Result<Option<&dyn git::IndexWriter>, OrbitError> {
-        self.authorize_git_write("git_commit", run_id)?;
+        self.authorize_vcs_write("git_commit", run_id)?;
         Ok(Some(self))
     }
 
     fn git_rewriter(&self, run_id: Option<&str>) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
-        self.authorize_git_write("git_rebase", run_id)?;
+        self.authorize_vcs_write("git_rebase", run_id)?;
         Ok(Some(self))
     }
 
     fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
         Some(self)
+    }
+
+    fn pr_publisher(&self) -> pr::Binding<'_, dyn pr::Publisher + '_> {
+        pr::Binding::Bound(self)
+    }
+
+    fn pr_merger(&self) -> pr::Binding<'_, dyn pr::Merger + '_> {
+        if self.can_merge_pull_requests() {
+            pr::Binding::Bound(self)
+        } else {
+            pr::Binding::Unavailable
+        }
     }
 
     fn run_private_vcs_operation(

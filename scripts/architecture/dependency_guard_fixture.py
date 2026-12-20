@@ -102,13 +102,17 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",
-    # The vcs module directories the pr_answers and checks guards scan [ORB-25311].
+    # VCS scan roots and representative siblings of the PR model.
     f"{VCS}/checks",
     f"{VCS}/pr",
     f"{VCS}/base",
     f"{VCS}/claim",
-    f"{VCS}/pr_answers",
-    # candidate_resume must not path-name pr [ORB-25493].
+    f"{VCS}/delivery",
+    f"{VCS}/landing",
+    f"{VCS}/operations",
+    f"{VCS}/git",
+    f"{VCS}/worktree",
+    # candidate_resume must not path-name delivery [ORB-25493].
     f"{VCS}/candidate_resume",
     # The engine dispatch-contract leaf directory [ORB-25491].
     "crates/orbit-engine/src/context",

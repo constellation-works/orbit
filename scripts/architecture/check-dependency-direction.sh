@@ -2408,61 +2408,85 @@ if dependency_matches -n '\.review\(\)|ReviewRepository' \
 fi
 
 # [ORB-24097] `vcs::conventions` is the lower owner of the shared task
-# projections; it must not name `pr` again, and the named commit/handoff
+# projections; it must not name `pr` or `delivery`, and the named commit/handoff
 # consumers must read the projections from conventions, not PR rendering.
 # Unrelated PR operations in those consumers stay legal.
 vcs_src="$repo_root/crates/orbit-engine/src/executor/automation/vcs"
-if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs"; then
-  echo "orbit-engine vcs conventions must not reference pr; it owns the shared task projections"
+if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs" ||
+  ! super_chains_into "$vcs_src" conventions.rs 'delivery' named-path; then
+  echo "orbit-engine vcs conventions must not reference pr or delivery; it owns the shared task projections"
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
 for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/resolved.rs; do
-  if dependency_matches -n "\b(pr|body)::(${projection_names})\b|\bpr::\*|\bpr::body::\b" "$vcs_src/$consumer" ||
-    dependency_matches -n -U "\bpr::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
-    dependency_matches -n -U "\bpr::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then
-    echo "orbit-engine vcs ${consumer} must read task projections from conventions, not pr"
+  if dependency_matches -n "\b(pr|delivery|body)::(${projection_names})\b|\b(pr|delivery)::\*|\b(pr|delivery)::body::\b" "$vcs_src/$consumer" ||
+    dependency_matches -n -U "\b(pr|delivery)::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
+    dependency_matches -n -U "\b(pr|delivery)::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then
+    echo "orbit-engine vcs ${consumer} must read task projections from conventions, not pr or delivery"
     fail=1
   fi
 done
 
 # Shared hosted-check handling sits below landing. Scan Rust identifiers and
 # use trees so the word landing in unchanged evidence and docs is not an edge.
-# PR, base and claim must consume checks directly, never through landing.
+# Delivery, base and claim must consume checks directly, never through landing.
 if ! super_chains_into "$vcs_src" checks landing named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
-for consumer in pr base claim; do
+for consumer in delivery base claim; do
   if ! super_chains_into "$vcs_src" "$consumer" 'landing::checks' named-path; then
     echo "orbit-engine vcs ${consumer} must consume checks directly, not landing::checks"
     fail=1
   fi
 done
 
-# [ORB-25311] `vcs::pr_answers` owns the PR read model and sits below checks,
-# pr, landing, base, push and claim. A Rust path segment naming one of those
-# modules is an edge; a bare identifier or a string (a pull-request number,
-# the `checks` field, a `base` pin) is not. checks, base, push, claim
-# publication and candidate_resume read the model from pr_answers and must not
-# path-name `pr` [ORB-25493]. The order is `pr_answers < candidate_resume < pr`.
-# Print every such path as `<file>:<line>:<text>` and exit nonzero when one
+# Print every forbidden Rust path segment as `<file>:<line>:<text>` and exit nonzero when one
 # is found. A missing scan root fails closed. An optional fourth argument
 # forbids a type name even in an unqualified use.
 module_paths_into() {
   worker_call module_paths_into "$1" "$2" "$3" "${4:-}"
 }
 
-if ! module_paths_into "$vcs_src" pr_answers 'pr|checks|landing|base|push|claim'; then
-  echo "orbit-engine vcs pr_answers must not name pr, checks, landing, base, push or claim"
+# [ORB-25311] Keep the existing path-segment bans on higher workflows, even
+# through re-exports. Discover other VCS siblings from files and directories
+# so a new subject cannot silently become a PR dependency. Resolve those
+# paths from the VCS root: orbit_types::workflow::handoff is not vcs::handoff.
+if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate_resume'; then
+  echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
+vcs_path='crate::executor::automation::vcs'
+pr_forbidden="$vcs_path::*|vcs::*"
+for sibling in "$vcs_src"/*; do
+  name="${sibling##*/}"
+  if [[ -f "$sibling" && "$name" == *.rs ]]; then
+    name="${name%.rs}"
+  elif [[ ! -d "$sibling" ]]; then
+    continue
+  fi
+  case "$name" in
+    mod|tests|pr|operations) continue ;;
+  esac
+  pr_forbidden+="|$vcs_path::$name|vcs::$name"
+done
+if ! super_chains_into "$vcs_src" pr "$pr_forbidden" named-path; then
+  echo "orbit-engine vcs pr may depend only on operations among VCS siblings"
+  fail=1
+fi
+
+# [ORB-25493] The PR model sits below candidate resume and delivery. Claim
+# also has its own local delivery module, so resolve its other paths by root.
 for consumer in checks base push.rs claim/published.rs candidate_resume; do
-  if ! module_paths_into "$vcs_src" "$consumer" pr; then
-    echo "orbit-engine vcs ${consumer} must not name pr; read the PR model from pr_answers"
+  if ! module_paths_into "$vcs_src" "$consumer" delivery; then
+    echo "orbit-engine vcs ${consumer} must not name delivery; read the PR model from pr"
     fail=1
   fi
 done
+if ! super_chains_into "$vcs_src" claim "$vcs_path::delivery|vcs::delivery" named-path; then
+  echo "orbit-engine vcs claim must not depend on vcs::delivery"
+  fail=1
+fi
 
 # Keep the shared check dependencies directed toward lower modules. The
 # matching order is documented in docs/architecture/orbit-engine.md.

@@ -455,7 +455,7 @@ fn escalated_handoff(
         )
         .unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&run.run_id),
             "pr_open",
             &json!({}),
             &open,

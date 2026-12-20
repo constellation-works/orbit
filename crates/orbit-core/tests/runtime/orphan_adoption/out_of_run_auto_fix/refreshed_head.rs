@@ -214,7 +214,7 @@ esac
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let complete = || {
         orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &orbit_core::test_support::EngineHost::new(&fx.runtime).with_run_id(&resumed.run_id),
             "pr_complete",
             &json!({}),
             &input,

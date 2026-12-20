@@ -334,7 +334,7 @@ impl OwnerLocal {
         let job_run_id = job_run_id.expect("acceptance submitted the landing job");
         self.own_landing_worker(&job_run_id);
         orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_core::test_support::EngineHost::new(owner).with_run_id(&job_run_id),
             "handoff_land",
             &json!({}),
             &json!({"handoff_id": handoff_id, "task_id": task, "run_id": job_run_id}),

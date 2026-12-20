@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::resolve_shared_worktree_path;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
+use crate::executor::automation::vcs::delivery::tagged_candidate_requires_pr_review;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
     git_command_success, git_failure_error, git_output, git_output_paths, git_output_raw, git_run,
@@ -213,9 +214,7 @@ fn merge_with_rebase_retry(
                 after.trim(),
                 before.trim(),
             )? {
-                return Err(
-                    crate::executor::automation::vcs::pr::tagged_candidate_requires_pr_review(),
-                );
+                return Err(tagged_candidate_requires_pr_review());
             }
             return Ok(FastForwardLanding {
                 before: before.trim().to_string(),
