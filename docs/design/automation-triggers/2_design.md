@@ -799,10 +799,10 @@ block `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}
 Plain `orbit run readiness` text instead prints a heading carrying the total — tasks
 with no context files run beside other work without file locks, and tasks with
 selectors keep their file locks — and one bounded line per unprepared backlog task
-the drain admits under it — task id and its waived gaps — ending with
+whose readiness the waiver covers — task id and its waived gaps — ending with
 `and N more; use --limit N` when the limit cuts the list. The dashboard Drain card
 reads only the state and `unprepared.total` and shows a count note (`Task pilot
-off: N unprepared backlog tasks admitted without pilot preparation. Tasks with no
+off: the pilot-off waiver applies to N unprepared backlog tasks. Tasks with no
 context files run beside other work without file locks; tasks with selectors keep
 their file locks.`, or a generic sentence about tasks with no context files when
 the count is zero), never task ids or gaps. On a replica checkout the readiness payload omits the

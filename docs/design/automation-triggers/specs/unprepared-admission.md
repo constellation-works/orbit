@@ -179,10 +179,10 @@ Where it appears:
    limit. Plain `orbit run readiness` text instead prints a heading carrying the
    total — tasks with no context files run beside other work without file locks, and
    tasks with selectors keep their file locks — and one bounded line per unprepared
-   backlog task it would admit — task id and its waived gaps — then
-   `and N more; use --limit N` when the limit cuts the list. The Drain card reads
-   only `state` and `unprepared.total`: it shows `Task pilot off: N unprepared backlog
-   tasks admitted without pilot preparation. Tasks with no context files run beside
+   backlog task whose readiness the waiver covers — task id and its waived gaps —
+   then `and N more; use --limit N` when the limit cuts the list. The Drain card reads
+   only `state` and `unprepared.total`: it shows `Task pilot off: the pilot-off waiver
+   applies to N unprepared backlog tasks. Tasks with no context files run beside
    other work without file locks; tasks with selectors keep their file locks.`, or a
    generic sentence about tasks
    with no context files when the count is zero, and never lists task ids or gaps. On a

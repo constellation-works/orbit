@@ -203,16 +203,18 @@ export function drainPilotNote(payload) {
 }
 
 // The Drain card's pilot-off state: no enabled preparation routine, so the
-// drain admits unprepared backlog tasks without an assessment. The count
-// includes tasks with selectors, which keep their file locks, so the note
-// scopes the no-lock claim to tasks with no context files. The server sends
-// the block only while the pilot is off; null otherwise.
+// pilot-off waiver covers unprepared backlog tasks' readiness without an
+// assessment. The count is that current backlog readiness, not admissions
+// that happened. It includes tasks with selectors, which keep their file
+// locks, so the note scopes the no-lock claim to tasks with no context
+// files. The server sends the block only while the pilot is off; null
+// otherwise.
 export function drainTaskPilotOffNote(payload) {
   const block = payload?.task_pilot;
   if (!block || block.state !== "off") return null;
   const total = Number(block.unprepared?.total) || 0;
   const text = total > 0
-    ? `Task pilot off: ${total} unprepared backlog ${total === 1 ? "task" : "tasks"} admitted without pilot preparation. Tasks with no context files run beside other work without file locks; tasks with selectors keep their file locks.`
+    ? `Task pilot off: the pilot-off waiver applies to ${total} unprepared backlog ${total === 1 ? "task" : "tasks"}. Tasks with no context files run beside other work without file locks; tasks with selectors keep their file locks.`
     : "Task pilot off: backlog tasks with no context files run beside other work without file locks.";
   const note = el("p", { class: "operation-control-note drain-pilot-off-note", text });
   note.setAttribute("role", "status");

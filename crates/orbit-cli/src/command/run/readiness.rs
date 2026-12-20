@@ -76,10 +76,12 @@ fn validate_task_ids(task_ids: &[String]) -> Result<(), OrbitError> {
     Ok(())
 }
 
-/// `pilot: off` and the unprepared backlog tasks a drain admits without an
-/// assessment. The count includes tasks with selectors, which keep their
-/// file locks, so the heading scopes the no-lock claim to tasks with no
-/// context files; nothing while a task pilot is enabled.
+/// `pilot: off` and the unprepared backlog tasks whose readiness the
+/// pilot-off waiver covers without an assessment. The count is current
+/// backlog readiness the waiver covers, not admissions that happened; it
+/// includes tasks with selectors, which keep their file locks, so the
+/// heading scopes the no-lock claim to tasks with no context files;
+/// nothing while a task pilot is enabled.
 fn task_pilot_lines(block: &Value) -> Vec<String> {
     if block["state"].as_str() != Some("off") {
         return Vec::new();
@@ -87,7 +89,7 @@ fn task_pilot_lines(block: &Value) -> Vec<String> {
     let unprepared = &block["unprepared"];
     let total = unprepared["total"].as_u64().unwrap_or(0);
     let mut lines = vec![format!(
-        "Task pilot: off. A drain admits unprepared backlog tasks ({total} now): tasks with no context files run beside other work without file locks, and tasks with selectors keep their file locks."
+        "Task pilot: off. The pilot-off waiver applies to {total} unprepared backlog tasks now: tasks with no context files run beside other work without file locks, and tasks with selectors keep their file locks."
     )];
     for task in unprepared["tasks"].as_array().into_iter().flatten() {
         let gaps = task["gaps"]
