@@ -172,7 +172,7 @@ Use distinct types for a new seed, ordinary progress and a recovery transition. 
 
 The application reads the optional source through its repository before a target host exists. It [seeds the target](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L46-L99) before worker handoff. Preserve target controls already recorded, including stop, cancellation, limits and window changes. [Re-key the copy](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L620-L652) while retaining the original batch owner and any admitted final recovery key. Clear run-local parking, steering and interrupted-review markers. Reconcile ownership under the existing admission rules. A failure after insertion follows the [startup failure path](../../../crates/orbit-core/src/app/run/pipeline/admission.rs#L483-L508) without dispatching a worker.
 
-Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A [replacement worker](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L193-L209) continues from the target's own progress. It never reapplies the source plan.
+Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A replacement worker hands the initialized target to the shared entry ([worker handoff](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L206-L217)), which [reloads the started target's checkpoint](../../../crates/orbit-core/src/app/run/exec/entry.rs#L329-L334) before dispatch, so execution continues from the target's own progress. It never reapplies the source plan.
 
 ### Activities and automation
 
@@ -342,12 +342,14 @@ The first five rows prepare an invocation. The last runs only if the job reaches
 
 For a repair of run A, the app inspects A and seeds run B before invoking the engine. A foreground caller and a detached worker enter the same port. The worker reconstructs its invocation from B's admitted record and [B's latest checkpoint](../../../crates/orbit-core/src/app/run/exec/entry.rs). The inspected source never supplies the executing host's identity.
 
-This Rust sketch follows the observation path through `ExecutionPort::invoke` in `orbit-core/src/composition/execution.rs`. It omits unrelated action bindings and error conversions. Core supplies [additional effects](../vcs-domain/2_design.md#binding-additional-effects) separately when authorized.
+The live binding through `ExecutionPort::invoke` is in [core composition](../../../crates/orbit-core/src/composition/execution.rs#L10-L20): the admitted invocation is consumed with `invocation.into_request()`, and the host is bound with the one-argument constructor plus `with_run_id(request.target)`. Core supplies [additional effects](../vcs-domain/2_design.md#binding-additional-effects) separately when authorized. The constructor graph after those two lines is proposed future work; it omits unrelated action bindings and error conversions.
 
 ```rust
-let AdmittedInvocation { target, request, snapshot } = invocation;
-let host = EngineHost::new(self, &target);  // self is &Run, target is B's RunId
+// Current composition binding (composition/execution.rs):
+let request = invocation.into_request();
+let host = EngineHost::new(self).with_run_id(request.target);
 
+// Proposed constructor graph (future work):
 let completion = vcs::CompletionPorts {
     git: &host,                         // &dyn git::Reader
     forge: &host,                       // &dyn pr::Reader
@@ -367,13 +369,13 @@ let executor = job::Executor::new(
     &activities,
 );
 
-match snapshot {
+match request.snapshot {
     Some(state) => executor.resume(request, state),
     None => executor.execute(request),
 }
 ```
 
-The application verifies the target, request and any reusable snapshot agree before dispatch. Each field or parameter type coerces the same `&host` to a different trait object. For example, the checkpoint reference exposes `load` and `commit` only. The job constructor passes the recovery reference to `Recovery::new`. The pipeline receives the activity dispatcher and cannot obtain a recovery port from it.
+The application verifies the target, request and any reusable snapshot agree before dispatch. In the proposed graph, each field or parameter type coerces the same `&host` to a different trait object. For example, the checkpoint reference exposes `load` and `commit` only. The job constructor passes the recovery reference to `Recovery::new`. The pipeline receives the activity dispatcher and cannot obtain a recovery port from it.
 
 Keep these values local to the call. The executor borrows the activity dispatcher, which borrows the automation dispatcher. All their port references expire before the host drops. Return an owned result or typed error. A worker restart rebuilds the graph from durable state. Never serialize a trait object, store a global host or return a graph borrowing these locals.
 
