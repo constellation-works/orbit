@@ -794,8 +794,17 @@ counts it as editing work in its wave. Declared selectors still lock. Task
 readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
-`orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
-report the pilot-off state and the unprepared backlog tasks the drain admits under it ([ORB-30083]). A
+`GET /api/workflows/auto/readiness` and `orbit run readiness --json` carry the pilot-off
+block `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` ([ORB-30083]).
+Plain `orbit run readiness` text instead prints the total and one bounded line per
+unprepared backlog task the drain admits under it — task id and its waived gaps —
+ending with `and N more; use --limit N` when the limit cuts the list. The dashboard
+Drain card reads only the state and `unprepared.total` and shows a count note
+(`Task pilot off: N unprepared backlog tasks run beside other work without file
+locks.`, or a generic sentence about tasks with no context files when the count is
+zero), never task ids or gaps. On a replica checkout the readiness payload omits the
+`task_pilot` block — its owner orders and prepares its work — so neither the CLI
+readiness output nor the Drain card reports the pilot as off there. A
 multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
