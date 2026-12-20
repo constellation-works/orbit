@@ -33,6 +33,12 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
+### Designing (1)
+
+| Feature | Next | Lead |
+| --- | --- | --- |
+| [VCS domains](./vcs-domain/1_overview.md) | Review the domain boundaries, composition and proposed Rust rules before authorizing implementation. | codex |
+
 ### Shipped (43)
 
 | Feature | Next | Lead |

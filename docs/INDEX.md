@@ -96,7 +96,10 @@ Code map of the current tree: end-to-end data flow, store and federation, surfac
 | --- | --- |
 | [Reusable design patterns](./design-patterns/README.md) | Reusable implementation patterns, listed by the problem they help solve. |
 | [Command Pattern](./design-patterns/command.md) | Command Pattern |
+| [Composition root](./design-patterns/composition_root.md) | Choose implementations and lifetimes where the application assembles an operation. |
+| [Dependency injection](./design-patterns/dependency_injection.md) | Give an operation the capabilities it uses and pass request data separately. |
 | [Crate-Boundary Error Translation](./design-patterns/error_translation.md) | Crate-Boundary Error Translation |
+| [Module hierarchy and public interfaces](./design-patterns/module_hierarchy.md) | Keep public paths predictable by exposing each subject through its owning parent. |
 | [Newtype Wrapper](./design-patterns/newtype.md) | Newtype Wrapper |
 | [RAII Guard Pattern](./design-patterns/raii_guard.md) | RAII Guard Pattern |
 | [Task/Reservation Commit Boundary](./design-patterns/task_commit_boundary.md) | Task/Reservation Commit Boundary |

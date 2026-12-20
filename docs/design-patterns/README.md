@@ -5,6 +5,7 @@ reader: "a contributor choosing a pattern for an implementation"
 question: "which established implementation pattern fits this problem?"
 tags: [docs, design-patterns]
 created_date: 2026-12-10
+updated_date: 2026-12-19
 ---
 
 # Reusable design patterns
@@ -13,6 +14,9 @@ Choose a pattern by the boundary or invariant your implementation needs to prese
 
 | Subject | What you find there |
 |---|---|
+| [Module hierarchy](module_hierarchy.md) | Decide which parent exposes a capability and which siblings may use it. |
+| [Dependency injection](dependency_injection.md) | Give an operation the collaborators it needs and keep request data separate. |
+| [Composition root](composition_root.md) | Select implementations and lifetimes when assembling an operation. |
 | [Command Pattern](command.md) | Model an operation as a tool with validated input and a narrow execution boundary. |
 | [Crate-Boundary Error Translation](error_translation.md) | Keep crate errors typed internally and translate them to `OrbitError` at the public boundary. |
 | [Newtype Wrapper](newtype.md) | Carry a validated invariant in a type so downstream callers do not repeat checks. |
