@@ -549,9 +549,10 @@ Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
   admission, and it is alive until its last run's `finished_at`.
   Per-delivery minute arrays (`cpu`, `memory`), `ProfileDelivery.minutes`,
   and the profile's `series` are capped at `horizon_cap_minutes + 1` points
-  (`0..=horizon_cap_minutes`): sample minutes at or beyond the cap are
-  discarded and `ran` is clamped to the cap, so `alive` remains accurate
-  through the capped horizon. A delivery
+  (`0..=horizon_cap_minutes`): only sample minutes beyond the cap (offset
+  greater than `horizon_cap_minutes`) are discarded, and `ran` is clamped
+  to `horizon_cap_minutes + 1` minutes, so `alive` remains accurate through
+  the capped horizon. A delivery
   with a resumed run, a live run, or a run whose `job_runs` row is gone is
   left out.
 - **Spread.** Each minute also keeps the standard deviation of CPU and memory
