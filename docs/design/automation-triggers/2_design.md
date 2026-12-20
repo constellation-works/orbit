@@ -801,11 +801,13 @@ with no context files run beside other work without file locks, and tasks with
 selectors keep their file locks — and one bounded line per unprepared backlog task
 whose readiness the waiver covers — task id and its waived gaps — ending with
 `and N more; use --limit N` when the limit cuts the list. The dashboard Drain card
-reads only the state and `unprepared.total` and shows a count note (`Task pilot
-off: the pilot-off waiver applies to N unprepared backlog tasks. Tasks with no
-context files run beside other work without file locks; tasks with selectors keep
-their file locks.`, or a generic sentence about tasks with no context files when
-the count is zero), never task ids or gaps. On a replica checkout the readiness payload omits the
+reads only the state and `unprepared.total` and shows the compact status
+`Task pilot off: N unprepared.` when the count is positive and `Task pilot off.`
+when it is zero, with the waiver sentence (`The pilot-off waiver applies to N
+unprepared backlog tasks.`) and the lock policy (`Tasks with no context files run
+beside other work without file locks; tasks with selectors keep their file locks.`)
+behind its **Details** disclosure — at zero the disclosure carries only the lock
+policy — never task ids or gaps. On a replica checkout the readiness payload omits the
 `task_pilot` block — its owner orders and prepares its work — so neither the CLI
 readiness output nor the Drain card reports the pilot as off there. A
 local multi-slot drain prints one line at start while the pilot is off; a pull
