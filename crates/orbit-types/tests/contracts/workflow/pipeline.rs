@@ -491,6 +491,7 @@ fn failure_handoff_decision_predicates_partition_kept_and_blocked_pr_outcomes() 
         FailureHandoffDecision::NoCandidate,
         FailureHandoffDecision::BlockedConflictPr,
         FailureHandoffDecision::BlockedFailurePr,
+        FailureHandoffDecision::BlockedPrRefused,
         FailureHandoffDecision::BlockedAdoptionConflict,
     ];
     for decision in all {

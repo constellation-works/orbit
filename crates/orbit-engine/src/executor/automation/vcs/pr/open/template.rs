@@ -136,7 +136,10 @@ pub(super) fn filled_sections<H: RunLifecycle + ?Sized>(
 /// sections lack content in [`PR_SECTIONS_ARTIFACT`], the screenshot section
 /// lacks image artifacts under [`SCREENSHOT_ARTIFACT_PREFIX`], and required
 /// fields lack non-placeholder `Key: value` lines in the rendered body.
-pub(super) fn section_gaps(missing_sections: &[String], missing_fields: &[String]) -> String {
+pub(in crate::executor::automation::vcs) fn section_gaps(
+    missing_sections: &[String],
+    missing_fields: &[String],
+) -> String {
     let (screenshots, agent): (Vec<String>, Vec<String>) = missing_sections
         .iter()
         .cloned()
@@ -181,18 +184,29 @@ pub(super) fn record_section_gap<H: RunLifecycle + ?Sized>(
     context: &HandoffContext,
     gap: &PrSectionGap,
 ) -> Result<(), OrbitError> {
+    record_section_gap_for_tasks(host, &context.tasks, "pr_open", gap)
+}
+
+pub(in crate::executor::automation::vcs) fn record_section_gap_for_tasks<
+    H: RunLifecycle + ?Sized,
+>(
+    host: &H,
+    tasks: &[Task],
+    source: &str,
+    gap: &PrSectionGap,
+) -> Result<(), OrbitError> {
     let action = match gap.action {
         MissingSectionPolicy::Draft => "opens the pull request as a draft",
         MissingSectionPolicy::Refuse => "refuses to open the pull request",
     };
     let gaps = section_gaps(&gap.missing_sections, &gap.missing_fields);
     let note = format!(
-        "{}{}; pr_open {action} (pr.missing_required_section = \"{}\").",
+        "{}{}; {source} {action} (pr.missing_required_section = \"{}\").",
         gaps[..1].to_ascii_uppercase(),
         &gaps[1..],
         gap.action.as_str()
     );
-    for task in &context.tasks {
+    for task in tasks {
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {

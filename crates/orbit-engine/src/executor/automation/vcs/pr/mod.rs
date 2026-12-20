@@ -43,7 +43,8 @@ pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
 pub(in crate::executor::automation::vcs) use merge::tagged_candidate_requires_pr_review;
 pub(in crate::executor::automation) use open::pr_open;
 pub(in crate::executor::automation::vcs) use open::{
-    close_earlier_task_pull_requests, open_or_reuse_unchecked,
+    UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
+    open_or_reuse_unchecked, section_gaps,
 };
 pub(in crate::executor::automation) use promote::pr_promote;
 pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};

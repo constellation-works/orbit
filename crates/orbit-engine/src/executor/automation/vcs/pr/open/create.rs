@@ -27,6 +27,37 @@ use crate::executor::automation::vcs::pr::body::{
 use crate::executor::automation::vcs::pr::{draft_recovery, labels, screenshots, source_identity};
 use crate::executor::automation::vcs::remote_probe;
 
+/// Inputs for [`open_or_reuse_unchecked`].
+pub(in crate::executor::automation::vcs) struct UncheckedPrRequest<'a> {
+    pub(in crate::executor::automation::vcs) task: &'a orbit_types::task::Task,
+    pub(in crate::executor::automation::vcs) run_id: &'a str,
+    pub(in crate::executor::automation::vcs) workspace_path: &'a Path,
+    pub(in crate::executor::automation::vcs) head: &'a str,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) title: &'a str,
+    pub(in crate::executor::automation::vcs) body: &'a str,
+}
+
+/// Outcome of [`open_or_reuse_unchecked`].
+pub(in crate::executor::automation::vcs) enum UncheckedPrOutcome {
+    /// An existing open pull request matching head and base was reused untouched.
+    Reused {
+        pr_number: String,
+        pr_url: Option<String>,
+    },
+    /// A new pull request was created for the candidate.
+    Created {
+        pr_number: String,
+        pr_url: Option<String>,
+        draft: bool,
+        missing_fields: Vec<String>,
+    },
+    /// No matching pull request existed and `pr.missing_required_section = "refuse"`
+    /// withheld creation because configured required fields were missing or
+    /// placeholder-only after final body projection.
+    Refused { missing_fields: Vec<String> },
+}
+
 pub(in crate::executor::automation) fn pr_open<
     H: RunLifecycle + ReviewGate + HostEnvironment + Sync + ?Sized,
 >(
@@ -460,24 +491,77 @@ fn view_created_pr<H: HostEnvironment + ?Sized>(
 }
 
 /// Create or reuse a PR for an already-pushed recovery branch without the
-/// normal freshness/success gate. The caller owns candidate validation and
-/// must block, never promote, the associated task.
-pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: HostEnvironment + ?Sized>(
+/// normal freshness/success gate. Honors configured `draft`, `required_fields`
+/// and `missing_required_section` when creating a new PR, while reusing any
+/// matching open PR untouched. The caller owns candidate validation and must
+/// block, never promote, the associated task.
+pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
-    workspace_path: &std::path::Path,
-    head: &str,
-    base: &str,
-    title: &str,
-    body: &str,
-) -> Result<(String, Option<String>, bool), OrbitError> {
+    request: UncheckedPrRequest<'_>,
+) -> Result<UncheckedPrOutcome, OrbitError> {
+    let UncheckedPrRequest {
+        task,
+        run_id,
+        workspace_path,
+        head,
+        base,
+        title,
+        body,
+    } = request;
     let title = forge_text::neutralize_mentions(title);
     let body = bound_pr_body(body.to_string(), &[]);
     if let Some((number, url, _)) = lookup::find_pr_by_head(host, workspace_path, head, base)? {
-        return Ok((number, url, false));
+        return Ok(UncheckedPrOutcome::Reused {
+            pr_number: number,
+            pr_url: url,
+        });
+    }
+    let conventions = &host.run_settings().pr_config.conventions;
+    let missing_fields = conventions.missing_required_fields(&body);
+    let has_gap = !missing_fields.is_empty();
+    let section_gap = has_gap.then(|| PrSectionGap {
+        missing_sections: Vec::new(),
+        missing_fields: missing_fields.clone(),
+        action: conventions.missing_section,
+        run_id: run_id.to_string(),
+        head_branch: head.to_string(),
+        publication: None,
+    });
+    if has_gap && conventions.missing_section == MissingSectionPolicy::Refuse {
+        if let Some(gap) = &section_gap {
+            template::record_section_gap_for_tasks(
+                host,
+                std::slice::from_ref(task),
+                "pr_failure_handoff",
+                gap,
+            )?;
+        }
+        return Ok(UncheckedPrOutcome::Refused { missing_fields });
+    }
+    let draft = conventions.draft
+        || (has_gap && conventions.missing_section == MissingSectionPolicy::Draft);
+    // Recorded before the single-shot create so a create that took effect
+    // despite an error is still bound to its exact gap publication.
+    if let Some(gap) = &section_gap {
+        template::record_section_gap_for_tasks(
+            host,
+            std::slice::from_ref(task),
+            "pr_failure_handoff",
+            &PrSectionGap {
+                publication: Some(PrSectionGapPublication {
+                    head_branch: head.to_string(),
+                    body_sha256: sha256_hex(body.as_bytes()),
+                }),
+                ..gap.clone()
+            },
+        )?;
     }
     tracing::info!(
         constructed_body_bytes = body.len(),
         allowed_body_bytes = GITHUB_PR_BODY_BYTE_LIMIT,
+        draft,
         "creating unchecked pull request with bounded body projection"
     );
     let created = host.run_private_vcs_operation(
@@ -488,10 +572,16 @@ pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: HostEnvir
             "base": base,
             "head": head,
             "workspace_path": workspace_path,
+            "draft": draft,
         }),
     )?;
     let (number, url) = view_created_pr(host, workspace_path, &created).map_err(|error| error.1)?;
-    Ok((number, url, true))
+    Ok(UncheckedPrOutcome::Created {
+        pr_number: number,
+        pr_url: url,
+        draft,
+        missing_fields,
+    })
 }
 
 fn invalid_prepare(error: OrbitError) -> Box<(FailedHandoffPhase, OrbitError)> {
