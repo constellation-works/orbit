@@ -2,7 +2,7 @@
 title: Auto-concurrency — Decisions
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-11-14
+updated_date: 2026-12-20
 last_validated: 2026-10-13
 status: Draft
 feature: auto-concurrency
@@ -23,10 +23,14 @@ These entries preserve the reasoning recorded during design; current
 implementation details are in [2_design.md](./2_design.md) and the linked
 source. Where a consequence below is superseded, it is labeled so the
 original decision remains legible without describing current behavior
-incorrectly. The feature is `stage: shipped`: rollout has moved beyond
-shadow — dk-server-2 runs in `enforce` mode ([2_design.md](./2_design.md)
-evaluation record) — while current forecast-accuracy evidence remains too
-sparse to establish enforcement readiness everywhere.
+incorrectly. The feature is `stage: shipped` ([1_overview.md](./1_overview.md)
+frontmatter): rollout has moved beyond shadow. The evaluation record in
+[2_design.md](./2_design.md) is dated: the complete forecast rows observed
+on dk-server-2 through 2026-10-25T01:39:03Z were in `enforce` mode. That
+historical cohort does not establish dk-server-2's current host setting:
+`machine.auto_concurrency.mode` is configurable, defaults to `off`, and
+configured drains reload it on admission passes. Current forecast-accuracy
+evidence remains too sparse to establish enforcement readiness everywhere.
 Per-task measurement, the host-wide forecast with serialized reservations,
 local gap-fit admission under `shadow` and `enforce`, pull-drain admission,
 and the starvation signal are implemented.
