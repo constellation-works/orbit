@@ -336,6 +336,133 @@ fn short_socket_temp_dir_child() {
     );
 }
 
+/// A relative `TMPDIR` alias to a short directory is stored by tempfile as
+/// `current_dir().join(alias)`. From a deep working directory that absolute
+/// spelling overflows `sun_path` even though the canonical target is short.
+/// The selected parent must still create a `TempDir` and bind the fixture socket.
+#[cfg(unix)]
+#[test]
+fn short_socket_temp_dir_binds_through_a_relative_alias_in_a_deep_directory() {
+    const CHILD: &str = "short_socket_temp_dir_relative_alias_child";
+    const SOCKET: &str = "holder.sock";
+    // `sockaddr_un.sun_path` is 108 bytes on Linux and 104 on macOS, including
+    // the trailing NUL. A path of this many bytes is rejected on both.
+    const SUN_PATH_REJECTS_AT: usize = 108;
+    let scratch = short_physical_scratch();
+    let work = tempfile::tempdir().unwrap();
+    // Deepen the canonical path. tempfile and the child both read `getcwd`,
+    // which drops symlinks in the ambient temp directory.
+    let mut deep = std::fs::canonicalize(work.path()).unwrap();
+    let mut added = 0usize;
+    while deep
+        .join("a")
+        .join(".tmpXXXXXX")
+        .join(SOCKET)
+        .as_os_str()
+        .len()
+        < SUN_PATH_REJECTS_AT
+    {
+        deep.push("deep-relative-tmpdir-component");
+        added += 1;
+        assert!(
+            added < 64,
+            "could not deepen {} past {SUN_PATH_REJECTS_AT} bytes",
+            work.path().display()
+        );
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    std::os::unix::fs::symlink(&scratch, deep.join("a")).unwrap();
+
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", CHILD, "--ignored", "--nocapture"])
+        .env("ORBIT_SHORT_SOCKET_WORK", &deep)
+        .env("TMPDIR", "a");
+    let output = run_child_test(&mut command, CHILD, work.path());
+    assert_child_test_passed(CHILD, output.status, &output.stdout, &output.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "re-executed by the relative TMPDIR socket regression"]
+fn short_socket_temp_dir_relative_alias_child() {
+    const SOCKET: &str = "holder.sock";
+    // Same bound as `short_socket_temp_dir`.
+    const HELPER_BOUND: usize = 96;
+    const SUN_PATH_REJECTS_AT: usize = 108;
+
+    let work = std::env::var_os("ORBIT_SHORT_SOCKET_WORK").unwrap();
+    std::env::set_current_dir(&work).unwrap();
+
+    let ambient = std::env::temp_dir();
+    assert!(
+        !ambient.is_absolute(),
+        "precondition: TMPDIR `{}` stays relative",
+        ambient.display()
+    );
+    let spelled = std::env::current_dir().unwrap().join(&ambient);
+    let overflow = spelled.join(".tmpXXXXXX").join(SOCKET);
+    assert!(
+        overflow.as_os_str().len() >= SUN_PATH_REJECTS_AT,
+        "precondition: tempfile's absolute spelling `{}` is {} bytes, under the sun_path reject point {SUN_PATH_REJECTS_AT}",
+        overflow.display(),
+        overflow.as_os_str().len()
+    );
+    let resolved = std::fs::canonicalize(&ambient).unwrap_or_else(|error| {
+        panic!(
+            "relative TMPDIR `{}` must resolve: {error}",
+            ambient.display()
+        )
+    });
+    let resolved_budget = resolved.as_os_str().len() + 12 + SOCKET.len();
+    assert!(
+        resolved_budget <= HELPER_BOUND,
+        "precondition: canonical target `{}` budgets {resolved_budget}, over {HELPER_BOUND}",
+        resolved.display()
+    );
+
+    let selected = orbit_common::test_env::short_socket_temp_dir(SOCKET);
+    let temp = tempfile::tempdir_in(&selected)
+        .unwrap_or_else(|error| panic!("TempDir in `{}`: {error}", selected.display()));
+    let socket = temp.path().join(SOCKET);
+    assert!(
+        socket.as_os_str().len() < SUN_PATH_REJECTS_AT,
+        "stored socket `{}` is {} bytes",
+        socket.display(),
+        socket.as_os_str().len()
+    );
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap_or_else(|error| {
+        panic!(
+            "bind `{}` ({} bytes): {error}",
+            socket.display(),
+            socket.as_os_str().len()
+        )
+    });
+}
+
+/// A writable `/tmp` or `/var/tmp` whose canonical path can hold `holder.sock`.
+#[cfg(unix)]
+fn short_physical_scratch() -> PathBuf {
+    const SOCKET: &str = "holder.sock";
+    for candidate in ["/tmp", "/var/tmp"] {
+        let dir = Path::new(candidate);
+        let probe = dir.join(format!(".orbit-short-socket-probe-{}", std::process::id()));
+        if std::fs::create_dir(&probe).is_err() {
+            continue;
+        }
+        assert!(
+            std::fs::remove_dir(&probe).is_ok(),
+            "remove probe {}",
+            probe.display()
+        );
+        let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if resolved.as_os_str().len() + 12 + SOCKET.len() <= 96 {
+            return dir.to_path_buf();
+        }
+    }
+    panic!("no short writable scratch directory for a relative TMPDIR alias");
+}
+
 fn panic_message(error: Box<dyn std::any::Any + Send>) -> String {
     match error.downcast::<String>() {
         Ok(message) => *message,
