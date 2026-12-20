@@ -444,6 +444,7 @@ fn project_pr_body(body: String, tasks: &[Task], limit: usize) -> String {
 fn closing_delimiters(text: &str) -> String {
     let mut open_fence: Option<(forge_text::Fence, char, usize)> = None;
     let mut in_comment = false;
+    let mut visible_line = String::new();
     let mut rest = text;
     while !rest.is_empty() {
         if in_comment {
@@ -454,34 +455,36 @@ fn closing_delimiters(text: &str) -> String {
             }
             break;
         }
-        let line_end = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
-        let line = &rest[..line_end];
-        if let Some((fence, _, _)) = open_fence {
-            if forge_text::closes_fence(line, fence) {
-                open_fence = None;
-            }
-            rest = &rest[line_end..];
-            continue;
-        }
-        if let Some(opener) = fence_opener(line) {
-            open_fence = Some(opener);
-            rest = &rest[line_end..];
-            continue;
-        }
-        if let Some(comment_start) = line.find("<!--") {
+
+        let comment_start = rest.find("<!--");
+        let line_end = rest.find('\n');
+        if let Some(comment_start) = comment_start
+            .filter(|comment_start| line_end.is_none_or(|line_end| *comment_start < line_end))
+        {
+            visible_line.push_str(&rest[..comment_start]);
             in_comment = true;
-            rest = &rest[comment_start + 4..];
+            rest = &rest[comment_start + "<!--".len()..];
             continue;
         }
-        rest = &rest[line_end..];
+
+        if let Some(line_end) = line_end {
+            visible_line.push_str(&rest[..line_end]);
+            scan_fence_line(&visible_line, &mut open_fence);
+            visible_line.clear();
+            rest = &rest[line_end + 1..];
+        } else {
+            visible_line.push_str(rest);
+            rest = "";
+        }
     }
+    scan_fence_line(&visible_line, &mut open_fence);
+
     // `missing_required_pr_fields` strips `<!-- ... -->` before tracking
-    // fences, so an unclosed `<!--` inside an open fence also needs `-->`
-    // before the closing fence to keep trailing lines visible.
-    let needs_comment_close =
-        in_comment || (open_fence.is_some() && has_unclosed_html_comment(text));
+    // fences, so preserve the same visible line context when deciding whether
+    // text after a comment can open a fence. Close comments before fences so
+    // the appended audit note remains visible to that field checker.
     let mut closer = String::new();
-    if needs_comment_close {
+    if in_comment {
         if !text.is_empty() && !text.ends_with('\n') {
             closer.push('\n');
         }
@@ -496,22 +499,22 @@ fn closing_delimiters(text: &str) -> String {
     closer
 }
 
+fn scan_fence_line(line: &str, open_fence: &mut Option<(forge_text::Fence, char, usize)>) {
+    if let Some((fence, _, _)) = open_fence {
+        if forge_text::closes_fence(line, *fence) {
+            *open_fence = None;
+        }
+    } else if let Some(opener) = fence_opener(line) {
+        *open_fence = Some(opener);
+    }
+}
+
 fn fence_opener(line: &str) -> Option<(forge_text::Fence, char, usize)> {
     let fence = forge_text::opens_fence(line)?;
     let trimmed = line.trim_start_matches(' ');
     let marker = trimmed.chars().next()?;
     let len = trimmed.chars().take_while(|c| *c == marker).count();
     Some((fence, marker, len))
-}
-
-fn has_unclosed_html_comment(mut text: &str) -> bool {
-    while let Some((_, comment)) = text.split_once("<!--") {
-        let Some((_, rest)) = comment.split_once("-->") else {
-            return true;
-        };
-        text = rest;
-    }
-    false
 }
 
 fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
