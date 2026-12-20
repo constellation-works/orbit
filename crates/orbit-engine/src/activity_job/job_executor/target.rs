@@ -265,6 +265,13 @@ pub(super) fn run_target(
             }
         }
     }
+    if success
+        && t.activity_name.as_deref() == Some(AGENT_IMPLEMENT_ACTIVITY)
+        && let ActivityV2Spec::AgentLoop(spec) = dispatched_spec
+        && let Some(task_id) = dispatched_input["task_id"].as_str()
+    {
+        pr_evidence::remember(ctx, task_id, spec, dispatch.implementer_session);
+    }
     record_pipeline(ctx, &step.id, dispatch.output.clone());
     Ok(StepOutcome {
         success,
@@ -292,6 +299,7 @@ fn dispatch_once(
     }
     // Events keep the step id; policy and broker identity use the catalog
     // activity the step targets (a step `review` runs `agent_review_repair`).
+    let followup = |request| pr_evidence::ask_implementer(ctx, request);
     let dispatch = dispatch_v2_target_activity(
         V2DispatchInput {
             activity_name: &step.id,
@@ -306,6 +314,7 @@ fn dispatch_once(
         reviewer
             .as_ref()
             .and_then(|reviewer| reviewer.wall_clock_timeout_seconds()),
+        (t.activity_name.as_deref() == Some("pr_open")).then_some(&followup),
     );
     if let Err(DispatchError::LocalShellFailed { output, .. }) = &dispatch {
         record_pipeline(ctx, &step.id, output.as_ref().clone());

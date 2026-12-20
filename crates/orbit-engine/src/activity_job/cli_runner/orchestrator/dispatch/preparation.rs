@@ -10,7 +10,8 @@ use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_i
 use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::cli_runner::inspection::{admit_inspection, prepare_inspection_tools};
 use crate::activity_job::cli_runner::orchestrator::policy::{
-    ActivityToolGrant, apply_experiment_tool_overlays, resolve_activity_tool_grant,
+    ActivityToolGrant, NO_CALLABLE_TOOLS_ENTRY, apply_experiment_tool_overlays,
+    resolve_activity_tool_grant,
 };
 use crate::activity_job::cli_runner::orchestrator::prepare::{
     SourceCheckout, activity_tool_context, invocation_timeout_seconds, prepare_source_checkout,
@@ -218,6 +219,16 @@ pub(crate) fn dispatch_cli_invocation(
         claimed,
         &task_ids,
     )?;
+    // A PR evidence turn consumes only the supplied text. Neither task
+    // requirements nor experiment overlays may expand its tool authority.
+    let evidence_only = activity_name == orbit_types::workflow::PR_EVIDENCE_ACTIVITY;
+    if evidence_only {
+        grant.activity_tools = ResolvedActivityTools::default();
+        grant
+            .activity_tools
+            .effective_tools
+            .push(NO_CALLABLE_TOOLS_ENTRY.into());
+    }
     let ActivityToolGrant {
         tool_policy,
         tool_disallow_list,
@@ -238,7 +249,13 @@ pub(crate) fn dispatch_cli_invocation(
         omitted_requirement_notes: activity_tools.omitted_requirement_notes.clone(),
     });
 
-    let mut task_ctx = host.task_context_for_agent_input(run_id, step_id, input)?;
+    // Rendering a normal task snapshot advances the steering watermark.
+    // An evidence-only turn cannot act on pending implementation steering.
+    let mut task_ctx = if evidence_only {
+        None
+    } else {
+        host.task_context_for_agent_input(run_id, step_id, input)?
+    };
     let FleetNoticeInstructions {
         notice_instruction,
         notice_posting_instruction,

@@ -74,7 +74,7 @@ impl FsAuditLogger for V2FsAuditLogger {
 /// Dispatch a v2 activity by type. Emits §7 activity.started/finished
 /// events around the per-type runner and nests the runner's events beneath.
 pub fn dispatch_v2_activity(input: V2DispatchInput<'_>) -> Result<DispatchOutcome, DispatchError> {
-    dispatch_v2_activity_inner(input, None, true, None)
+    dispatch_v2_activity_inner(input, None, true, None, None)
 }
 
 /// Dispatch a pipeline step whose id may differ from the catalog activity it
@@ -91,14 +91,15 @@ pub(crate) fn dispatch_v2_target_activity(
     input: V2DispatchInput<'_>,
     target_activity: Option<&str>,
     wall_clock_bound: Option<u64>,
+    followup: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<DispatchOutcome, DispatchError> {
-    dispatch_v2_activity_inner(input, target_activity, true, wall_clock_bound)
+    dispatch_v2_activity_inner(input, target_activity, true, wall_clock_bound, followup)
 }
 
 pub(crate) fn dispatch_v2_activity_without_run_id_injection(
     input: V2DispatchInput<'_>,
 ) -> Result<DispatchOutcome, DispatchError> {
-    dispatch_v2_activity_inner(input, None, false, None)
+    dispatch_v2_activity_inner(input, None, false, None, None)
 }
 
 fn dispatch_v2_activity_inner(
@@ -106,6 +107,7 @@ fn dispatch_v2_activity_inner(
     target_activity: Option<&str>,
     inject_run_id_into_input: bool,
     wall_clock_bound: Option<u64>,
+    followup: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<DispatchOutcome, DispatchError> {
     let activity_input = if inject_run_id_into_input {
         inject_run_id(&input.input, input.run_id)
@@ -147,15 +149,7 @@ fn dispatch_v2_activity_inner(
             None => Err(DispatchError::HostRequired("agent_loop")),
         },
         ActivityV2Spec::Deterministic(spec) => match input.host {
-            Some(host) => run_deterministic(
-                host,
-                input.run_id,
-                input.activity_name,
-                spec,
-                input.fs_profile,
-                input.audit.clone(),
-                &activity_input,
-            ),
+            Some(host) => run_deterministic(host, &input, spec, &activity_input, followup),
             None => Err(DispatchError::HostRequired("deterministic")),
         },
     };
@@ -230,17 +224,15 @@ fn inject_step_id(input: &Value, step_id: &str) -> Value {
 
 fn run_deterministic(
     host: &dyn RuntimeHost,
-    run_id: &str,
-    activity_name: &str,
+    dispatch: &V2DispatchInput<'_>,
     spec: &DeterministicSpec,
-    fs_profile: Option<&str>,
-    audit: Arc<V2AuditWriter>,
     input: &Value,
+    followup: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<DispatchOutcome, DispatchError> {
     let mut tool_context = host.tool_context_for_activity(
-        Some(run_id),
-        fs_profile,
-        Some(v2_fs_audit_logger(audit.clone())),
+        Some(dispatch.run_id),
+        dispatch.fs_profile,
+        Some(v2_fs_audit_logger(dispatch.audit.clone())),
         None,
     );
     tool_context
@@ -267,7 +259,7 @@ fn run_deterministic(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned),
-        fs_profile: fs_profile.map(ToOwned::to_owned),
+        fs_profile: dispatch.fs_profile.map(ToOwned::to_owned),
         ..crate::executor::automation::StateExecutionContext::default()
     };
     let output = match DeterministicAction::parse(&spec.action) {
@@ -286,6 +278,7 @@ fn run_deterministic(
                 &spec.config,
                 input,
                 Some(&state_context),
+                followup,
             )
             .map_err(|error| {
                 if action == orbit_types::workflow::EngineDeterministicAction::PrOpen
@@ -398,11 +391,12 @@ fn run_deterministic(
         Some(DeterministicAction::Core(_)) | None => host.run_deterministic(
             &spec.action,
             &spec.config,
-            &inject_step_id(input, activity_name),
+            &inject_step_id(input, dispatch.activity_name),
             tool_context,
         )?,
     };
     Ok(DispatchOutcome {
+        implementer_session: None,
         success: true,
         output,
         message: None,

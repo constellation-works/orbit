@@ -60,6 +60,9 @@ pub(super) struct ExecCtx<'a, H: ?Sized = dyn RuntimeHost + 'a> {
     pub(super) host: &'a H,
     pub(super) input: Value,
     pub(super) pipeline: Arc<Mutex<PipelineSteps>>,
+    /// The implementing crew and provider session, shared with the PR step
+    /// across the implement loop. Neither is restored from agent output.
+    pub(super) implementer: Arc<Mutex<Option<pr_evidence::Implementer>>>,
     /// Latest allowlisted conflict diagnostics, keyed by step id. Kept outside
     /// the usable pipeline so they cannot satisfy templates or skip a step.
     /// Nested contexts share this map. A newer conflict replaces both keys,

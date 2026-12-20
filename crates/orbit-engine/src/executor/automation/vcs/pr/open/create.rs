@@ -7,7 +7,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::{evidence, lookup, superseded, template};
+use super::{evidence, followup, lookup, superseded, template};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
@@ -32,9 +32,18 @@ pub(in crate::executor::automation) fn pr_open<
 >(
     host: &H,
     input: &Value,
+    ask: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<Value, OrbitError> {
-    let context = load_handoff_context(host, input, "pr_open")?;
-    match open_or_reuse_pr(host, input, &context) {
+    let mut context = load_handoff_context(host, input, "pr_open")?;
+    // A claimed attempt's summary reaches the owner only at handoff.
+    // Never use a previous attempt's fields to satisfy this run's PR.
+    if let [task] = context.tasks.as_mut_slice()
+        && let Some(summary) =
+            crate::executor::automation::vcs::handoff::claimed_attempt_summary(host, input, task)
+    {
+        task.execution_summary = summary.unwrap_or_default();
+    }
+    match open_or_reuse_pr(host, input, &context, ask) {
         Ok(mut output) => {
             labels::apply_task_labels(host, &context, &mut output);
             output["superseded_pull_request"] = superseded::supersede_prior_pull_request(
@@ -71,6 +80,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
+    ask: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<Value, Box<(FailedHandoffPhase, OrbitError)>> {
     let head = required_input_string(input, "head").map_err(invalid_prepare)?;
     let base = required_input_string(input, "base").map_err(invalid_prepare)?;
@@ -161,44 +171,33 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         .unwrap_or_else(|| pr_title(&context.tasks, &pr_config));
     let title = forge_text::neutralize_mentions(&title);
     let pr_opener_model = run_settings.actor_model_identity.clone();
-    let (body, missing_required) =
-        match input_string_field(input, "body").filter(|value| !value.trim().is_empty()) {
-            Some(body) => (body, Vec::new()),
-            None => {
-                let template = template::body_template_text(
-                    &host.run_settings().execution.delivery,
-                    &context.workspace_path,
-                    &context.tasks,
-                    &pr_config,
-                    base_sha,
-                )
-                .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error)))?;
-                // The evidence commit is pushed before the body is built, so
-                // every image link can pin its sha.
-                let screenshots = screenshots::publish_screenshots(
-                    host,
-                    &context.workspace_path,
-                    &context.tasks,
-                    &pr_config,
-                )
-                .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error)))?;
-                let inputs = BodyInputs {
-                    template: template.as_deref(),
-                    filled: template::filled_sections(host, &context.tasks, &pr_config),
-                    screenshots,
-                };
-                let rendered = build_batch_pr_body(
-                    &context.tasks,
-                    &freshness,
-                    &changed_files,
-                    &pr_config,
-                    pr_opener_model.as_deref(),
-                    &inputs,
-                )
-                .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error)))?;
-                (rendered.body, rendered.missing_required)
-            }
-        };
+    let supplied = input_string_field(input, "body").filter(|value| !value.trim().is_empty());
+    let body_error = |error| Box::new((FailedHandoffPhase::PrBody, error));
+    let template;
+    let mut inputs = if supplied.is_some() {
+        BodyInputs::default()
+    } else {
+        template = template::body_template_text(
+            &run_settings.execution.delivery,
+            &context.workspace_path,
+            &context.tasks,
+            &pr_config,
+            base_sha,
+        )
+        .map_err(body_error)?;
+        // Publish screenshots only once, even if the evidence turn fills a gap.
+        BodyInputs {
+            template: template.as_deref(),
+            filled: template::filled_sections(host, &context.tasks, &pr_config),
+            screenshots: screenshots::publish_screenshots(
+                host,
+                &context.workspace_path,
+                &context.tasks,
+                &pr_config,
+            )
+            .map_err(body_error)?,
+        }
+    };
     let known_red = evidence::collect_validation_records(
         host,
         context,
@@ -214,7 +213,6 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             valid: true,
         },
     );
-    let body = evidence::append_section(body, render_known_red_section(&known_red));
     let flaky = evidence::collect_validation_records(
         host,
         context,
@@ -230,9 +228,37 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             valid: record.valid(),
         },
     );
-    let body = evidence::append_section(body, render_flaky_section(&flaky));
-    let body = bound_pr_body(evidence::with_review_fixes(body, input), &context.tasks);
-    let missing_fields = pr_config.conventions.missing_required_fields(&body);
+    let render = |inputs: &BodyInputs<'_>, fields: &str| {
+        let (body, missing_sections) = if let Some(body) = &supplied {
+            (body.clone(), Vec::new())
+        } else {
+            let rendered = build_batch_pr_body(
+                &context.tasks,
+                &freshness,
+                &changed_files,
+                &pr_config,
+                pr_opener_model.as_deref(),
+                inputs,
+            )?;
+            (rendered.body, rendered.missing_required)
+        };
+        let body = evidence::append_section(body, render_known_red_section(&known_red));
+        let body = evidence::append_section(body, render_flaky_section(&flaky));
+        let body = evidence::with_review_fixes(body, input);
+        let body = evidence::append_section(body, (!fields.is_empty()).then(|| fields.to_string()));
+        let body = bound_pr_body(body, &context.tasks);
+        let missing_fields = pr_config.conventions.missing_required_fields(&body);
+        Ok(followup::CheckedBody {
+            body,
+            missing_sections,
+            missing_fields,
+        })
+    };
+    let followup::CheckedBody {
+        body,
+        missing_sections: missing_required,
+        missing_fields,
+    } = followup::check_evidence(host, context, &mut inputs, render, ask).map_err(body_error)?;
     let has_gap = !missing_required.is_empty() || !missing_fields.is_empty();
     let draft = pr_config.conventions.draft
         || (has_gap && pr_config.conventions.missing_section == MissingSectionPolicy::Draft);

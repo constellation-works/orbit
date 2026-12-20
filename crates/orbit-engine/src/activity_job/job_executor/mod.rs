@@ -25,6 +25,7 @@ mod final_recovery;
 mod loop_block;
 pub(crate) mod loop_clock;
 mod parallel;
+mod pr_evidence;
 mod recovery;
 mod reviewer;
 mod script;
