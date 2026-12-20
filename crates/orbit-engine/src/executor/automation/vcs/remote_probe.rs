@@ -12,6 +12,7 @@ use super::git::{
 use crate::context::VcsEnvironment;
 
 pub(crate) use crate::context::retry_wait::fixed_wait;
+
 #[cfg(feature = "test-support")]
 pub use crate::context::retry_wait::with_vcs_retry_wait;
 
