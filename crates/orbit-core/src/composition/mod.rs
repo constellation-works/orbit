@@ -26,7 +26,6 @@ pub use self::store::store_opener;
 pub(crate) use self::store::{open_store, open_store_read_only};
 pub use crate::bootstrap::workspace_authority::{
     AuthorityAdoptionEvidence, WorkspaceAuthorityAdoption, adopt_workspace_layout_authority,
-    layout_migration_fenced_authorities,
 };
 pub use orbit_store::migrate::compiled_compatibility;
 

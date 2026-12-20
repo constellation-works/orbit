@@ -58,6 +58,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
+use crate::unit::authority_ledger::{
+    AUTHORITY_LEDGER, GENERATION_LOCK, authorities_to_fence, read_authority_ledger,
+};
 use crate::unit::store_opener::StoreOpener;
 
 /// Record of the authority protecting a workspace, relative to its `.orbit`.
@@ -66,14 +69,6 @@ const AUTHORITY_RECORD: &str = "state/generation-authority.json";
 /// Lock serializing record and ledger writes with the layout upgrades they
 /// authorize, relative to the workspace `.orbit`.
 const AUTHORITY_FENCE: &str = "state/generation-authority.lock";
-
-/// Every authority known to have opened the workspace, relative to its
-/// `.orbit`.
-const AUTHORITY_LEDGER: &str = "state/generation-authorities.json";
-
-/// The lock every generation participant holds, relative to an authority
-/// root. Its presence shows a root has served as an authority.
-const GENERATION_LOCK: &str = ".generation.lock";
 
 const RECORDED_REMEDY: &str = "Run the command under the generation authority its clients use \
      (the same home directory, `--root` or ORBIT_ROOT), where admission waits for them to \
@@ -117,11 +112,6 @@ struct RecordProvenance {
     executable: Option<PathBuf>,
     /// The workspace layout version when the record was written.
     layout_version: u32,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct AuthorityLedger {
-    authorities: BTreeSet<PathBuf>,
 }
 
 /// Why `orbit migrate --adopt-authority` accepted an authority's claim to a
@@ -523,68 +513,6 @@ fn fence_authorities(
     Ok((admissions, authorities))
 }
 
-/// The authorities [`fence_authorities`] holds admission on, canonical.
-fn authorities_to_fence(
-    shared_root: &Path,
-    process: &Path,
-    including_process: bool,
-    unfenced: &impl Fn(&Path, OrbitError) -> OrbitError,
-) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    let ledger = read_authority_ledger(shared_root).map_err(|detail| {
-        unfenced(
-            shared_root,
-            OrbitError::Execution(format!(
-                "{detail}, so it cannot show which authorities use the workspace"
-            )),
-        )
-    })?;
-    let mut candidates = ledger.authorities;
-    candidates.insert(shared_root.to_path_buf());
-    if including_process {
-        candidates.insert(process.to_path_buf());
-    }
-    // One spelling per authority: flock refuses a second lock on the same
-    // file, even from this process.
-    let mut authorities = BTreeSet::new();
-    for candidate in candidates {
-        let served = candidate.join(GENERATION_LOCK).is_file();
-        if !served && !(including_process && candidate == process) {
-            continue;
-        }
-        let authority = authority_root(&candidate).map_err(|error| unfenced(&candidate, error))?;
-        if including_process || authority != process {
-            authorities.insert(authority);
-        }
-    }
-    Ok(authorities)
-}
-
-/// The generation authorities, other than `global_root`'s own, that an open
-/// under `global_root` holds admission on exclusively while it migrates the
-/// layout of `shared_root` to `target_layout`: empty when the workspace is
-/// already at or past it.
-///
-/// `orbit update` pins the candidate generation in every authority it
-/// admitted against, and keeps those pins until convergence ends. Its
-/// `migrate --confirm` child cannot fence an authority the updater still
-/// pins, and an unregistered shared hold is indistinguishable from a foreign
-/// client. The updater therefore takes exactly these fences itself, under
-/// exclusive admission, and lends them to the child, which adopts each only
-/// once the kernel proves it holds both locks (see
-/// [`GenerationUpdate::acquire_fence`]); the updater pins the candidate again
-/// before it releases them.
-pub fn layout_migration_fenced_authorities(
-    global_root: &Path,
-    shared_root: &Path,
-    target_layout: u32,
-) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    if current_layout_version(shared_root)? >= target_layout {
-        return Ok(BTreeSet::new());
-    }
-    let process = authority_root(global_root)?;
-    authorities_to_fence(shared_root, &process, false, &|_, error| error)
-}
-
 /// Whether every authority the ledger lists now, and `shared_root` itself
 /// when it has served as an authority, other than `process`, is among `fenced`
 /// or has never served as an authority. An unusable ledger is not.
@@ -640,35 +568,6 @@ fn list_authority(shared_root: &Path, process: &Path) {
             error = %error,
             "skipped workspace generation authority ledger"
         );
-    }
-}
-
-/// The authorities that have opened the workspace, and an error detail when
-/// the ledger exists but cannot be used.
-fn read_authority_ledger(shared_root: &Path) -> Result<AuthorityLedger, String> {
-    let path = shared_root.join(AUTHORITY_LEDGER);
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(AuthorityLedger::default());
-        }
-        Err(error) => {
-            return Err(format!(
-                "its generation authority ledger '{}' is unreadable: {error}",
-                path.display()
-            ));
-        }
-    };
-    match serde_json::from_str::<AuthorityLedger>(raw.trim()) {
-        Ok(ledger) if ledger.authorities.iter().all(|path| path.is_absolute()) => Ok(ledger),
-        Ok(_) => Err(format!(
-            "its generation authority ledger '{}' names a relative path",
-            path.display()
-        )),
-        Err(error) => Err(format!(
-            "its generation authority ledger '{}' is malformed: {error}",
-            path.display()
-        )),
     }
 }
 

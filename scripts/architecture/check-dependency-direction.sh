@@ -1807,7 +1807,7 @@ fi
 
 # These apps and units reach adapters or the joiners only through ports they
 # own.
-for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do
+for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run app/update "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
     echo "orbit-core ${moved_subject//\//::} must reach adapters, bootstrap and composition through ports it owns"
     fail=1

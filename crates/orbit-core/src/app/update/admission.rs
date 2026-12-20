@@ -104,7 +104,7 @@ impl CandidatePins {
         }
         // Unknowable here means the migration's own fence refuses on the same
         // fault; keeping every pin is the side that cannot weaken it.
-        let fenced = match crate::composition::layout_migration_fenced_authorities(
+        let fenced = match crate::unit::authority_ledger::layout_migration_fenced_authorities(
             child_root,
             shared_root,
             layout_target,
