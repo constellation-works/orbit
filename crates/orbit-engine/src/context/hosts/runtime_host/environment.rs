@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
+use crate::context::pr_observation;
 
 /// Host configuration and environment: the held run settings (through
 /// [`super::RuntimeHostRunSettings`]), owed criteria,
@@ -197,6 +198,12 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError>;
+
+    /// Bind the reader used by completion. Existing hosts can continue to
+    /// answer status reads through their private operation transport.
+    fn pr_reader(&self) -> Option<&dyn pr_observation::Reader> {
+        None
+    }
 
     /// Execute an engine-private VCS/PR operation for deterministic shipment.
     ///

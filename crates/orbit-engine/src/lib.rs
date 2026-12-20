@@ -93,6 +93,7 @@ pub use executor::automation::vcs::completion_hold::{
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::landing_wait_gate_cleared;
+pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
 pub use executor::automation::vcs::run_private_operation as run_private_vcs_operation;
 pub use executor::automation::vcs::{

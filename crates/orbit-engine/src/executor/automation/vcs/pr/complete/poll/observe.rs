@@ -23,10 +23,9 @@ use crate::executor::automation::vcs::pr::complete::reviewed::{
 use crate::executor::automation::vcs::pr::delivery::{
     BlockedCheckWait, checked_pr_state, hold_for_owed_hosted_checks,
 };
-use crate::executor::automation::vcs::pr::workflow_failure;
+use crate::executor::automation::vcs::pr::{StatusQuery, workflow_failure};
 use crate::executor::automation::vcs::pr_answers::answer::{
-    PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
-    read_pr_status_final_before, read_pr_wait_identity,
+    PullRequestStatus, read_pr_wait_identity,
 };
 use crate::executor::automation::vcs::pr_answers::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
@@ -232,7 +231,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// and read the pull request.
     fn read_poll_status(&mut self) -> Result<PullRequestStatus, OrbitError>
     where
-        H: RunLifecycle + HostEnvironment,
+        H: RunLifecycle,
     {
         self.budget.catch_up()?;
         // Every flag is set immediately before a repoll or at the end of
@@ -240,33 +239,19 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         // Durable write-ahead provenance covers mutations inside it.
         self.mutated = self.merge.requested() || self.refresh.attempted();
         let scope = &self.scope;
-        if self.merge.merge_requested && self.budget.max_wait_seconds == 0 {
-            // A merge request was accepted: this read confirms it landed and
-            // is the final pass, even with no wait budget. `gh pr view` uses
-            // GraphQL, which has no delivery reserve to spend; the final-pass
-            // class applies only to any Core-resource reads in the operation.
-            read_pr_status_final(scope.host, scope.workspace(), scope.pr_number)
-        } else if self.budget.max_wait_seconds == 0 {
-            read_pr_status(scope.host, scope.workspace(), scope.pr_number)
-        } else if self.merge.merge_requested || self.merge.operator_merge_pending {
-            // As above, within the wait budget. `gh pr view` uses GraphQL,
-            // which has no delivery reserve to spend; the final-pass class
-            // applies only to any Core-resource reads in the operation.
-            read_pr_status_final_before(
-                scope.host,
-                scope.workspace(),
-                scope.pr_number,
-                self.budget.deadline_ms,
-            )
-        } else {
-            read_pr_status_before(
-                scope.host,
-                scope.workspace(),
-                scope.pr_number,
-                self.budget.deadline_ms,
-            )
-        }
-        .map_err(|error| self.context().observation_error(error))
+        let deadline_ms = self.budget.observation_budget();
+        // An accepted merge always gets its confirming read. An operator
+        // request uses the final pass only within a nonzero wait budget.
+        let final_pass = self.merge.merge_requested
+            || (deadline_ms.is_some() && self.merge.operator_merge_pending);
+        self.pull_requests
+            .status(StatusQuery {
+                workspace: scope.workspace(),
+                number: scope.pr_number,
+                deadline_ms,
+                final_pass,
+            })
+            .map_err(|error| self.context().observation_error(error))
     }
 
     /// Drop a CI rerun diagnostic the head moved past, and record the head

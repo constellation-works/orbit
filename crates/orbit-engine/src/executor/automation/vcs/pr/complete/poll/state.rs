@@ -15,6 +15,7 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::auto_fix::{AutoFix, AutoFixPull};
 use crate::executor::automation::vcs::pr::complete::absent_check_runs::AbsentCheckRuns;
 use crate::executor::automation::vcs::pr::complete::ci_rerun_hold::CiRerunHold;
@@ -29,6 +30,7 @@ use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Poll state shared by the phases, owned by one driver.
 pub(in crate::executor::automation::vcs::pr::complete) struct PollDriver<'a, H: ?Sized> {
+    pub(in crate::executor::automation::vcs::pr::complete) pull_requests: ReadView<'a>,
     pub(in crate::executor::automation::vcs::pr::complete) scope: DriveScope<'a, H>,
     pub(in crate::executor::automation::vcs::pr::complete) diagnostic:
         &'a mut Option<CiRerunDiagnostic>,

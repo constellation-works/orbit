@@ -195,6 +195,10 @@ impl HostEnvironment for EngineHost<'_> {
         run_tool_with_context(self.runtime, name, input, tool_context)
     }
 
+    fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+        Some(self)
+    }
+
     fn run_private_vcs_operation(
         &self,
         operation: &str,
