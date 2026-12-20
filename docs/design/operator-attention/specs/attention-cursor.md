@@ -34,11 +34,12 @@ sorted keys and no insignificant whitespace.
 
 | Kind | `state` (changes ⇒ the item is "changed") |
 |---|---|
-| `pilot_warning` | operation id of the latest pilot receipt, and the sorted finding kinds and texts |
+| `pilot_warning` | operation id of the latest pilot receipt, sorted finding kinds and texts, and whether the task is operator-held (`held`: auto-approval opt-out tag or a `hold` record) |
 | `pilot_hold` | hold classification, the hold's history operation id, the folded decision request id |
 | `blocked` | `blocked_at`, `basis`, the escalation comment's time, the folded decision request id |
 | `decision_open` | request id (a re-raised request is a new item) |
 | `act_open` | request id, as `request_id` and `decision_id`, plus `act` when the request carries one |
+| `act_failed` | request id, as `request_id` and `decision_id`, plus `act` when the request carries one |
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `merge_settlement_refused` | refusal code, PR number, merged head SHA and refusal reason |
@@ -46,9 +47,18 @@ sorted keys and no insignificant whitespace.
 | `run_stuck` | run id, whether the cause is a dead owner or the wall-clock bound, owner liveness, and the current step id, status and source |
 | `claim_stale` | claim id, phase and the set of diagnostics that hold |
 | `delivery_stale_base` | the detail object: base, ahead/behind counts, owner and origin commit ids, owner-only commits, and tracked changes |
-| `ci_red` | the failing run's id, per workflow |
+| `ci_red` | per workflow: `workflow`, failing run's `run_id`, `conclusion`, and optional `os_stranded_repair` task id |
 | `friction_untriaged` | friction id |
 | `host_unhealthy` | the sorted failing check ids and reachability state |
+| `notice_open` | `revision`, effective `status`, and `severity` |
+| `resident_stalled` | stalled mandate: `stall`, `last_checkpoint_at`, `cycle_routine_disabled`, and `cycle_routine_name`; unfilled seat (`detail.kind` `seat_unfilled`): `seat` and `stall` |
+| `routine_tripped` | `tripped_at` and `trips` |
+| `drain_paused` | the pause's `since` |
+| `drain_breaker_open` | the newest failure's `since` |
+| `held_ready` | `hold_recorded`, `set_at`, and `hold_digest` (digest of `[reason, until]`) |
+| `provider_limit_wait` | `crew`, `resets_at`, and `host` |
+| `final_recovery_wait` | `after`, `reason`, and `expires_at` |
+| `parked_lock` | holder `status`, `parked_as`, and `blocked` task ids |
 
 The fingerprint never covers `since`, `age_seconds`, `generated_at`, the `expires_at`
 countdown, the wording or truncation of `reason`, or list position. Two consequences follow:

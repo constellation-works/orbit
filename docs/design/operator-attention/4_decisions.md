@@ -2,7 +2,7 @@
 title: Operator Attention — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
+updated_date: 2026-12-20
 last_validated: 2026-11-28
 status: Draft
 feature: operator-attention
@@ -61,7 +61,7 @@ Rejected:
 ## The delta cursor is stateless and carries what the caller has seen
 
 **Recorded:** 2026-11 · [ORB-21164]
-**Code anchors:** `crates/orbit-core/src/application/attention/cursor.rs` (proposed)
+**Code anchors:** `crates/orbit-common/src/governance/attention/cursor.rs::encode_attention_cursor`, `crates/orbit-common/src/governance/attention/cursor.rs::decode_attention_cursor`
 
 ### Context
 
@@ -96,7 +96,7 @@ Rejected:
 ## The fingerprint covers state and severity, never wording or time
 
 **Recorded:** 2026-11 · [ORB-21164]
-**Code anchors:** `crates/orbit-core/src/application/attention/fingerprint.rs` (proposed)
+**Code anchors:** `crates/orbit-common/src/governance/attention/cursor.rs::attention_fingerprint`
 
 ### Context
 
@@ -181,7 +181,7 @@ Rejected:
 ## Fan-out is a named exception in the federated mux
 
 **Recorded:** 2026-11 · [ORB-21164]
-**Code anchors:** `crates/orbit-mcp/src/federated/` (proposed)
+**Code anchors:** `crates/orbit-mcp/src/federated/attention_aggregate.rs`
 
 ### Context
 
@@ -251,7 +251,7 @@ Rejected:
 ## Open decision requests fold into the item they decide
 
 **Recorded:** 2026-11 · [ORB-21164]
-**Code anchors:** `crates/orbit-core/src/application/attention/derive.rs` (proposed fold step)
+**Code anchors:** `crates/orbit-core/src/app/attention/source/read.rs::derive_task_attention_items`
 
 ### Context
 
@@ -282,7 +282,7 @@ Rejected:
 ## A shell waits on attention only through a grant its own session mints
 
 **Recorded:** 2026-11 · [ORB-25277]
-**Code anchors:** `crates/orbit-core/src/app/attention/wait.rs::wait_for_attention_delta`, `crates/orbit-core/src/app/attention/wait_grant.rs::AttentionWaitScope`, `crates/orbit-core/src/app/attention/wait_grant.rs::with_wait_grant`, `crates/orbit-core/src/adapter/attention_wait.rs::attention_wait`, `crates/orbit-cli/src/command/attention.rs`
+**Code anchors:** `crates/orbit-core/src/app/attention/wait.rs::wait_for_attention_delta`, `crates/orbit-core/src/app/attention/wait_grant.rs::AttentionWaitScope`, `crates/orbit-core/src/app/attention/wait_grant.rs::with_wait_grant`, `crates/orbit-core/src/app/attention/wait.rs::wait_with_grant`, `crates/orbit-core/src/app/attention/mod.rs::exec`, `crates/orbit-cli/src/command/attention.rs`
 
 ### Context
 
@@ -365,8 +365,8 @@ words, the writer and the time ([task-hold](./specs/task-hold.md)). ORB-29656 sh
 optional `hold` input; tag-only writes that add or retain `no-drain` without a hold remain
 accepted for legacy compatibility. The tag stays the switch that admission reads; the record
 only explains it. Tasks without a record remain held with no reason recorded. The planned
-refusal of `no-drain` without a hold (ORB-29662) was dropped after Daniel rejected it: “I don't
-think we need this feature”.
+refusal of `no-drain` without a hold (ORB-29662) was dropped after the owner rejected it on
+2026-11-28 as unnecessary.
 
 Rejected:
 
