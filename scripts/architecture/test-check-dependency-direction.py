@@ -2032,6 +2032,12 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rows([
             ("../app/update/admission.rs",
              "let fenced = crate::composition::layout_migration_fenced_authorities(a, b, c);\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = super::super::super::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::bootstrap::foo::bar();\n"),
         ], rejected=True)
         self.check_rows([
             ("../app/update/admission.rs",
