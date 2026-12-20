@@ -786,7 +786,7 @@
     "parameters": [
       {
         "name": "definition",
-        "description": "Routine, auto-task, or `job:<name>`.",
+        "description": "`routine:<name>`, `auto-task:<name>`, a bare routine or auto-task name, or `job:<name>`. List auto-tasks with `orbit.auto_task` (`action: \"list\"`).",
         "param_type": "string",
         "required": true
       },

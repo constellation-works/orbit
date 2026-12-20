@@ -1124,6 +1124,38 @@ fn automation_explain_task_id_suggests_subject() {
         .assert()
         .success();
 
+    // Without `definition`, the refusal stays `invalid_input` but names the
+    // accepted forms and how to discover auto-tasks [ORB-39660].
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.automation.explain",
+            "--input",
+            &json!({"subject": "AEH-1"}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    for token in [
+        "routine:<name>",
+        "auto-task:<name>",
+        "job:<name>",
+        "orbit.auto_task",
+        "\"list\"",
+    ] {
+        assert!(
+            message.contains(token),
+            "missing-definition hint must name {token}: {message}"
+        );
+    }
+
     // One task subject and one task-scope condition to explain.
     let created = tool_stdout_json(
         &work,
