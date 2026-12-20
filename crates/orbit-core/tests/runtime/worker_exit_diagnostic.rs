@@ -322,6 +322,7 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
         WrongRun,
         Shared,
         Symlink,
+        Oversized,
     }
     let header = |run: &JobRun, run_id: &str| {
         format!(
@@ -345,6 +346,7 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
         ("wrong run", Evidence::WrongRun),
         ("group-readable", Evidence::Shared),
         ("symlink", Evidence::Symlink),
+        ("oversized", Evidence::Oversized),
     ] {
         let fixture = Fixture::new();
         let run_id = fixture
@@ -384,6 +386,11 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
                 private(&target, &header(&running, &run_id));
                 std::os::unix::fs::symlink(&target, &path).unwrap();
             }
+            Evidence::Oversized => {
+                let mut text = header(&running, &run_id);
+                text.push_str(&"x".repeat(5000));
+                private(&path, &text);
+            }
         }
 
         let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
@@ -405,8 +412,9 @@ fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
                 diagnostic.contains("marked held because the host manager stopped its worker")
                     && diagnostic.contains(
                         "stop evidence: host manager sent signal 15, sent by pid 1 (uid 0, \
-                         command 'systemd')"
-                    ),
+                         command 'systemd'), cgroup not recorded"
+                    )
+                    && !diagnostic.contains("cgroup '/"),
                 "{label}: {diagnostic}"
             );
             continue;
@@ -488,6 +496,14 @@ fn a_terminated_run_names_who_sent_the_signal() {
     let uid = unsafe { libc::getuid() };
     let command = std::fs::read_to_string("/proc/self/comm").unwrap();
     let command = command.trim();
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .expect("test process has a unified cgroup entry")
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    let expected_cgroup_field = format!("sender_cgroup={cgroup} sender_comm={command}");
     let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let step = run
@@ -504,10 +520,29 @@ fn a_terminated_run_names_who_sent_the_signal() {
     assert!(
         diagnostic.contains(&format!(
             "exited with status signal: {} (SIGTERM) (sent by pid {sender} (uid {uid}, command \
-             '{command}'))",
+             '{command}'), cgroup '{cgroup}')",
             libc::SIGTERM
         )),
-        "the run names the SIGTERM's sender: {diagnostic}"
+        "the run names the SIGTERM's sender and cgroup: {diagnostic}"
+    );
+
+    let worker_log = std::fs::read_to_string(
+        fixture
+            .runtime
+            .base()
+            .paths()
+            .logs_dir
+            .join(format!("{run_id}.worker.log")),
+    )
+    .unwrap();
+    assert!(
+        worker_log.contains(&expected_cgroup_field),
+        "worker log records sender cgroup before comm: {worker_log}"
+    );
+    let stop_evidence = std::fs::read_to_string(fixture.stop_evidence(&run_id)).unwrap();
+    assert!(
+        stop_evidence.contains(&expected_cgroup_field),
+        "stop evidence records sender cgroup before comm: {stop_evidence}"
     );
 
     let exit = orbit_core::app::audit::list_audit_events(
@@ -533,6 +568,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
     assert_eq!(exit["signal_sender"]["pid"], sender, "{exit}");
     assert_eq!(exit["signal_sender"]["uid"], uid, "{exit}");
     assert_eq!(exit["signal_sender"]["command"], command, "{exit}");
+    assert_eq!(exit["signal_sender"]["cgroup"], cgroup, "{exit}");
 }
 
 /// The submitting process need not survive a detached worker. Reconcile a
@@ -594,18 +630,26 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
         diagnostic.contains(&format!("parent pid {}", std::process::id())),
         "{diagnostic}"
     );
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .expect("test process has a unified cgroup entry")
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
     assert!(
         diagnostic.contains(&format!(
             "signal=15 worker_pid={pid} sender_pid={}",
             std::process::id()
-        )),
-        "captured signal provenance must reach the run failure: {diagnostic}"
+        )) && diagnostic.contains(&format!("sender_cgroup={cgroup} sender_comm=")),
+        "captured signal provenance and cgroup must reach the run failure: {diagnostic}"
     );
     assert!(
         diagnostic.contains(&format!(
             "stop disposition unknown: signal 15 was sent by pid {}",
             std::process::id()
-        )) && diagnostic.contains("not the host manager"),
+        )) && diagnostic.contains(&format!("cgroup '{cgroup}'"))
+            && diagnostic.contains("not the host manager"),
         "a generic SIGTERM is no host-manager stop: {diagnostic}"
     );
     assert_eq!(
@@ -723,7 +767,8 @@ fn reconciliation_holds_a_host_stopped_worker_whose_exit_audit_was_lost() {
     assert!(
         diagnostic.contains("no supervisor observed or recorded its exit status")
             && diagnostic.contains("stop evidence: host manager sent signal 15")
-            && diagnostic.contains("command 'systemd'"),
+            && diagnostic.contains("command 'systemd'")
+            && diagnostic.contains("cgroup '"),
         "{diagnostic}"
     );
     assert!(

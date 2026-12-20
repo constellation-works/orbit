@@ -279,6 +279,8 @@ pub(crate) use record::{
     show_job_run_without_drain_leaf_settlement, stat_value, terminal_run_error,
     trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
 pub(crate) use workflow_rule::{
     AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
