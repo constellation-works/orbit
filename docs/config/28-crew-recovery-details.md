@@ -768,8 +768,12 @@ These stop the watcher with the reason:
 - approvals, permissions and admin rules;
 - unknown status;
 - unreadable evidence outside the retries above;
-- other infrastructure failures;
+- other infrastructure failures, except a runner or network failure in a
+  failed job's log, which holds as `delivery_runner_or_network` without
+  launching a repair agent;
 - optional checks failing alone.
+
+Other non-repairable stops leave the leaf stopped with the reason.
 
 Closed or merged PRs, and heads superseded by a newer push, get no repair.
 
