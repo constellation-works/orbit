@@ -477,6 +477,34 @@ pub(super) fn unknown_before_crew_write_back_refuses_task_meaning() {
     );
 }
 
+/// An unreadable system `source_repair_linked` entry beside the valid link
+/// leaves no admission window, so this run's write-back is not reconciled.
+pub(super) fn unreadable_system_link_refuses_task_meaning() {
+    let f = Fixture::new();
+    let admitted = admit(&f);
+    write_back(&f, &admitted, Tie::ThisRun);
+    let unreadable = TaskHistoryEntry::new(Utc::now(), "system", SOURCE_REPAIR_LINKED)
+        .with_note(Some("{corrupt legacy note".into()));
+    assert!(
+        SourceRepairLink::from_history_entry(&unreadable).is_err(),
+        "the appended entry must be unreadable"
+    );
+    f.runtime
+        .stored()
+        .stores()
+        .task_history()
+        .update_task_history(
+            &f.task,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![unreadable],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_refused(&f, &admitted.id);
+}
+
 /// Lost-spawn replay writes `source_repair_linked` with a typed
 /// `TaskDecision::SourceRepairLinked` beside its JSON note and does not
 /// duplicate it on a subsequent replay.

@@ -323,7 +323,7 @@ fn admission_write_back_window<'a>(
             continue;
         }
         let Ok(link) = SourceRepairLink::from_history_entry(entry) else {
-            continue;
+            return None;
         };
         if link.run_id != run_id {
             continue;
