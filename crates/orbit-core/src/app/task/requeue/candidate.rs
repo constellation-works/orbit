@@ -4,13 +4,13 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{CandidateFreshReason, JobRunQuery, KeptClaimCandidate};
-use orbit_types::task::Task;
-use orbit_types::workflow::{FailureHandoffDecision, HeldCandidate};
+use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, Task, TaskHistoryEntry};
+use orbit_types::workflow::{FailureHandoffDecision, HeldCandidate, PipelineState};
 use serde_json::Value;
 
 use super::authentication::authenticate_published_backlog_return_with;
 use super::operator::unsettled_run_with;
-use super::{HandoffReceipt, operator_discard_hint};
+use super::{HandoffReceipt, RefusedPrCandidate, operator_discard_hint};
 use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
@@ -113,6 +113,115 @@ pub(crate) fn handoff_receipt(rt: &Run, task: &Task) -> Result<Option<HandoffRec
         head_sha,
         task_spec_digest,
     }))
+}
+
+/// The `pr_failure_handoff` output when creating a `[BLOCKED]` pull request
+/// for `task_id` was refused (`decision: "blocked_pr_refused"`).
+fn refused_pr_handoff_output<'a>(state: &'a PipelineState, task_id: &str) -> Option<&'a Value> {
+    let checkpoint = state.failure_activity_checkpoint.as_ref()?;
+    let output = &checkpoint.output;
+    if checkpoint.activity_name != "pr_failure_handoff"
+        || FailureHandoffDecision::from_output(output)
+            != Some(FailureHandoffDecision::BlockedPrRefused)
+        || output.get("task_id").and_then(Value::as_str) != Some(task_id)
+    {
+        return None;
+    }
+    Some(output)
+}
+
+/// The non-discarded `blocked_pr_refused` candidate recorded by `task`'s
+/// current local run, without checking whether the task specification still
+/// matches. Matches `candidate_resume`'s checkpoint and discard rules.
+fn refused_pr_candidate_with(
+    rt: &Run,
+    task: &Task,
+    history: Option<&[TaskHistoryEntry]>,
+) -> Result<Option<RefusedPrCandidate>, OrbitError> {
+    if !rt.stored().task_run_is_local(task) {
+        return Ok(None);
+    }
+    let Some(run_id) = task.job_run_id.as_deref() else {
+        return Ok(None);
+    };
+    let Some(state) = TaskJob(rt).stored_run_state(run_id)? else {
+        return Ok(None);
+    };
+    let Some(output) = refused_pr_handoff_output(&state, &task.id) else {
+        return Ok(None);
+    };
+    let non_empty = |key: &str| {
+        output
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let (Some(branch), Some(head_sha)) = (non_empty("branch"), non_empty("head_sha")) else {
+        return Ok(None);
+    };
+    let loaded;
+    let history = match history {
+        Some(history) => history,
+        None => {
+            loaded = task::get_task_history(rt.stored(), &task.id)?;
+            &loaded
+        }
+    };
+    let run_created_at = TaskJob(rt)
+        .stored_job_run(run_id)?
+        .map(|run| run.created_at);
+    if history.iter().any(|entry| {
+        entry.event == CANDIDATE_DISCARDED_EVENT
+            && run_created_at.is_none_or(|started| entry.at >= started)
+    }) {
+        return Ok(None);
+    }
+    Ok(Some(RefusedPrCandidate {
+        run_id: run_id.to_string(),
+        branch,
+        head_sha,
+        task_spec_digest: non_empty("task_spec_digest"),
+    }))
+}
+
+/// The `blocked_pr_refused` candidate the next run resumes, or an error when
+/// the task specification changed or was not recorded (matching
+/// `candidate_resume`'s `refuse_stale` check).
+pub(crate) fn refused_pr_candidate_requeue(
+    rt: &Run,
+    task: &Task,
+) -> Result<Option<RefusedPrCandidate>, OrbitError> {
+    refused_pr_candidate_requeue_with(rt, task, None)
+}
+
+pub(crate) fn refused_pr_candidate_requeue_with(
+    rt: &Run,
+    task: &Task,
+    history: Option<&[TaskHistoryEntry]>,
+) -> Result<Option<RefusedPrCandidate>, OrbitError> {
+    let Some(candidate) = refused_pr_candidate_with(rt, task, history)? else {
+        return Ok(None);
+    };
+    match candidate.task_spec_digest.as_deref() {
+        Some(digest) if task.spec_digest_matches(digest) => Ok(Some(candidate)),
+        Some(_) => Err(OrbitError::InvalidInput(format!(
+            "the task specification changed after its run preserved candidate {} on {} \
+             (blocked pull request creation was refused), so that candidate no longer \
+             implements this task and cannot be resumed. Nothing was changed. To {}.",
+            candidate.head_sha,
+            candidate.branch,
+            operator_discard_hint(&task.id, task.status)
+        ))),
+        None => Err(OrbitError::InvalidInput(format!(
+            "candidate {} on {} (blocked pull request creation was refused) predates \
+             spec provenance and cannot be resumed. Nothing was changed. To {}.",
+            candidate.head_sha,
+            candidate.branch,
+            operator_discard_hint(&task.id, task.status)
+        ))),
+    }
 }
 
 /// Whether the task's local run pushed or opened a pull request through
@@ -284,7 +393,8 @@ pub fn task_has_discardable_candidate(rt: &Run, task: &Task) -> Result<bool, Orb
                     checkpoint.activity_name == "pr_failure_handoff"
                         && FailureHandoffDecision::from_output(&checkpoint.output)
                             .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
-                });
+                })
+                || refused_pr_handoff_output(&state, &task.id).is_some();
             if published || handoff {
                 return Ok(true);
             }
@@ -381,6 +491,9 @@ pub(crate) fn preserved_candidate_bound_with(
         return Ok(true);
     }
     if pipeline_publication_kept(rt, task)? {
+        return Ok(true);
+    }
+    if refused_pr_candidate_with(rt, task, history)?.is_some() {
         return Ok(true);
     }
     // Admission offers a held candidate instead of the kept claim, and a

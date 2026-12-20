@@ -6,14 +6,23 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
+use orbit_types::workflow::{
+    CANDIDATE_HELD_EVENT, FailureHandoffDecision, HeldCandidate, JobRunState, PipelineState,
+    TASK_PR_PIPELINE_JOB,
+};
+use serde_json::json;
 
-use crate::app::run::finalize_job_run_with_reservation_cleanup;
+use crate::app::run::{finalize_job_run_with_reservation_cleanup, write_run_state};
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
+use crate::app::task::requeue::BacklogReturnOverride;
+use crate::app::task::requeue::authentication::backlog_return_refused_locally;
+use crate::app::task::requeue::candidate::{
+    preserved_candidate_bound_with, rewrite_strands_candidate, task_has_discardable_candidate,
+};
 use crate::app::task::requeue::operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 
@@ -128,4 +137,245 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
             .status,
         TaskStatus::Backlog
     );
+}
+
+fn setup_blocked_pr_refused(
+    runtime: &crate::runtime::Run,
+    missing_worktree: &std::path::Path,
+) -> (orbit_types::task::Task, String, String, String) {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Refused blocked PR candidate".into(),
+            description: "Original task description.".into(),
+            acceptance_criteria: vec!["Original criterion.".into()],
+            ..Default::default()
+        },
+    )
+    .expect("add task");
+    let run = runtime
+        .stored()
+        .stores()
+        .jobs()
+        .insert_job_run(
+            TASK_PR_PIPELINE_JOB,
+            1,
+            Utc::now(),
+            Some(json!({ "task_ids": [task.id] })),
+            None,
+        )
+        .expect("insert run");
+    let branch = "orbit/refused-pr-candidate".to_string();
+    let head_sha = "b".repeat(40);
+    let mut state = PipelineState::new(
+        run.run_id.clone(),
+        TASK_PR_PIPELINE_JOB.into(),
+        json!({ "task_ids": [task.id] }),
+    );
+    state.pipeline = json!({
+        "worktree": {
+            "workspace_path": missing_worktree,
+        }
+    });
+    state.record_failure_activity(
+        "pr_failure_handoff".into(),
+        "validate".into(),
+        json!({
+            "phase": "failure_handoff",
+            "decision": FailureHandoffDecision::BlockedPrRefused.as_str(),
+            "task_id": task.id,
+            "handoff_run_id": run.run_id,
+            "failed_step_id": "validate",
+            "branch": branch,
+            "head_sha": head_sha,
+            "pr_created": false,
+            "pr_refused_reason": "pr_required_section_missing",
+            "candidate_preserved": true,
+            "task_status": "blocked",
+            "task_spec_digest": task.spec_digest(),
+        }),
+    );
+    write_run_state(runtime.stored(), &run.run_id, &state).expect("write run state");
+    finalize_job_run_with_reservation_cleanup(
+        runtime,
+        &run.run_id,
+        JobRunState::Interrupted,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("stop the run");
+    RunLifecycle::apply_task_automation_update(
+        &runtime.engine_host(),
+        &task.id,
+        TaskAutomationUpdate {
+            status: Some(TaskStatus::Blocked),
+            job_run_id: Some(run.run_id.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("block the task on the stopped run");
+    let task = task::get_task(runtime.stored(), &task.id).expect("reload task");
+    (task, run.run_id, branch, head_sha)
+}
+
+#[test]
+fn requeue_resumes_blocked_pr_refused_with_missing_worktree() {
+    if !enter_isolated_child(
+        module_path!(),
+        "requeue_resumes_blocked_pr_refused_with_missing_worktree",
+    ) {
+        return;
+    }
+    let (root, runtime) = test_runtime();
+    let missing_worktree = root.path().join("gc-removed-worktree");
+    assert!(!missing_worktree.exists());
+    let (task, run_id, branch, head_sha) = setup_blocked_pr_refused(&runtime, &missing_worktree);
+
+    let requeued = requeue_task_as_operator(
+        &runtime,
+        &task.id,
+        "resume refused blocked PR candidate",
+        OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("requeue blocked_pr_refused task without worktree");
+    assert_eq!(requeued["source_run_id"], run_id, "{requeued:#}");
+    assert_eq!(
+        requeued["resumes"]["source"], "failure_handoff",
+        "{requeued:#}"
+    );
+    assert!(
+        requeued["resumes"]["pull_request"].is_null(),
+        "{requeued:#}"
+    );
+    assert_eq!(requeued["resumes"]["branch"], branch, "{requeued:#}");
+    assert_eq!(requeued["resumes"]["head_sha"], head_sha, "{requeued:#}");
+    let next_step = requeued["next_step"].as_str().expect("next step");
+    assert!(
+        next_step.contains(&branch) && next_step.contains(&head_sha),
+        "{requeued:#}"
+    );
+    assert!(
+        !next_step.contains("no published or kept candidate was recorded"),
+        "{requeued:#}"
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+}
+
+#[test]
+fn blocked_pr_refused_backlog_discard_admission_and_post_discard_state() {
+    if !enter_isolated_child(
+        module_path!(),
+        "blocked_pr_refused_backlog_discard_admission_and_post_discard_state",
+    ) {
+        return;
+    }
+    let (root, runtime) = test_runtime();
+    let missing_worktree = root.path().join("gc-removed-worktree");
+    let (task, _run_id, _branch, _head_sha) = setup_blocked_pr_refused(&runtime, &missing_worktree);
+
+    requeue_task_as_operator(
+        &runtime,
+        &task.id,
+        "return to backlog before discarding",
+        OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("return blocked_pr_refused task to backlog");
+    let task = task::get_task(runtime.stored(), &task.id).expect("backlog task");
+    assert_eq!(task.status, TaskStatus::Backlog);
+    assert!(task_has_discardable_candidate(&runtime, &task).expect("discardable check"));
+
+    let discarded = requeue_task_as_operator(
+        &runtime,
+        &task.id,
+        "discard refused blocked PR candidate",
+        OperatorRequeueDisposition::DiscardCandidate,
+        None,
+    )
+    .expect("discard blocked_pr_refused candidate from backlog");
+    assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
+
+    let task = task::get_task(runtime.stored(), &task.id).expect("post-discard task");
+    assert!(!task_has_discardable_candidate(&runtime, &task).expect("post-discard check"));
+    assert!(
+        !preserved_candidate_bound_with(&runtime, &task, None, false)
+            .expect("post-discard bound check")
+    );
+    assert!(
+        !rewrite_strands_candidate(&runtime, &task, Some("New description."), None)
+            .expect("post-discard rewrite check")
+    );
+}
+
+#[test]
+fn blocked_pr_refused_spec_rewrite_strands_and_refuses_stale_resume() {
+    if !enter_isolated_child(
+        module_path!(),
+        "blocked_pr_refused_spec_rewrite_strands_and_refuses_stale_resume",
+    ) {
+        return;
+    }
+    let (root, runtime) = test_runtime();
+    let missing_worktree = root.path().join("gc-removed-worktree");
+    let (task, _run_id, _branch, _head_sha) = setup_blocked_pr_refused(&runtime, &missing_worktree);
+
+    assert!(preserved_candidate_bound_with(&runtime, &task, None, false).expect("bound check"));
+    assert!(
+        !rewrite_strands_candidate(&runtime, &task, None, None).expect("unchanged rewrite check")
+    );
+    assert!(
+        rewrite_strands_candidate(&runtime, &task, Some("Updated description."), None)
+            .expect("description rewrite check")
+    );
+    assert!(
+        rewrite_strands_candidate(&runtime, &task, None, Some(&["Updated criterion.".into()]))
+            .expect("criteria rewrite check")
+    );
+
+    let updated = runtime
+        .stored()
+        .stores()
+        .task_records()
+        .update(
+            &task.id,
+            TaskRecordUpdateParams {
+                actor: "human:test".into(),
+                description: Some("Updated description.".into()),
+                ..Default::default()
+            },
+        )
+        .expect("update description");
+    assert_eq!(
+        backlog_return_refused_locally(&runtime, &updated),
+        Some(BacklogReturnOverride::DiscardCandidate)
+    );
+    let err = requeue_task_as_operator(
+        &runtime,
+        &updated.id,
+        "attempt stale resume",
+        OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect_err("stale resume must be refused");
+    let message = err.to_string();
+    assert!(
+        message.contains("specification changed") && message.contains("--discard-candidate"),
+        "{message}"
+    );
+    let discarded = requeue_task_as_operator(
+        &runtime,
+        &updated.id,
+        "discard stale candidate",
+        OperatorRequeueDisposition::DiscardCandidate,
+        None,
+    )
+    .expect("discard stale blocked_pr_refused candidate");
+    assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
 }

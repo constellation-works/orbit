@@ -82,8 +82,8 @@ pub(crate) use authentication::{
 pub use candidate::task_has_discardable_candidate;
 pub(crate) use candidate::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
-    preserved_candidate_bound_with, rewrite_strands_candidate, rewrite_strands_candidate_with,
-    run_published_through_pipeline,
+    preserved_candidate_bound_with, refused_pr_candidate_requeue, rewrite_strands_candidate,
+    rewrite_strands_candidate_with, run_published_through_pipeline,
 };
 pub use operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 pub(crate) use operator::{
@@ -112,6 +112,19 @@ pub(crate) struct HandoffReceipt {
     pub(crate) branch: String,
     pub(crate) head_sha: String,
     pub(crate) task_spec_digest: String,
+}
+
+/// The candidate a failure handoff committed and pushed when creating a
+/// `[BLOCKED]` pull request was refused (`decision: "blocked_pr_refused"`).
+/// Unlike [`HandoffReceipt`], no pull request exists on the forge; the next
+/// run resumes the pushed branch directly while the spec matches and no
+/// discard followed the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefusedPrCandidate {
+    pub(crate) run_id: String,
+    pub(crate) branch: String,
+    pub(crate) head_sha: String,
+    pub(crate) task_spec_digest: Option<String>,
 }
 
 /// What a requeue of a blocked task writes beside its status change.

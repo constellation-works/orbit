@@ -7,7 +7,8 @@ use orbit_types::workflow::SourceRepairBinding;
 
 use super::candidate::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
-    kept_claim_requeue_with, run_published_through_pipeline,
+    kept_claim_requeue_with, refused_pr_candidate_requeue, refused_pr_candidate_requeue_with,
+    run_published_through_pipeline,
 };
 use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
@@ -72,6 +73,12 @@ pub(crate) fn authenticate_published_backlog_return_with(
         authenticate_operator_requeue_with(rt, task, receipt.as_ref(), history, observational)?
     {
         return Ok(preserved);
+    }
+    // A refused blocked-PR handoff preserved the pushed branch without a PR
+    // receipt; refuse a changed specification and skip the uncommitted-worktree
+    // guard while it stands.
+    if refused_pr_candidate_requeue_with(rt, task, history)?.is_some() {
+        return Ok(None);
     }
     // A kept claim candidate the specification has outgrown is refused
     // the same way, as a requeue refuses it.
@@ -139,6 +146,9 @@ pub(crate) fn backlog_return_refused_locally(
             return Some(BacklogReturnOverride::DiscardCandidate);
         }
         return None;
+    }
+    if refused_pr_candidate_requeue(rt, task).is_err() {
+        return Some(BacklogReturnOverride::DiscardCandidate);
     }
     if TaskJob(rt).unbound_publication(task).ok() == Some(true)
         || kept_claim_requeue(rt.stored(), task).is_err()
