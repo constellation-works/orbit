@@ -6,10 +6,11 @@ mod publication;
 
 pub use catalog::{
     ResolvedLogicalWorkspace, WorkspaceListRow, WorkspaceListSelection,
-    WorkspaceRegistryMachineContext, WorkspaceRename, WorkspaceShipModeRebind,
-    WorkspaceSourceRemoteRebind, assign_checkout_role, find_checkout_by_id, find_checkout_by_path,
-    find_workspace, find_workspace_by_id, find_workspace_by_path, find_workspace_for_selector,
-    find_workspace_with_forward, local_workspaces, parse_workspace_registry,
+    WorkspaceRegistryMachineContext, WorkspaceRename, WorkspaceSelectorMatch,
+    WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind, assign_checkout_role,
+    find_checkout_by_id, find_checkout_by_path, find_workspace, find_workspace_by_id,
+    find_workspace_by_path, find_workspace_for_selector, find_workspace_with_forward,
+    local_workspaces, match_workspace_selector, parse_workspace_registry,
     rebind_workspace_ship_mode, rebind_workspace_source_remote, reconcile_workspace_source_remote,
     register_checkout, register_workspace, remove_workspace, rename_workspace,
     resolve_logical_workspace, resolve_logical_workspace_with_forward, sync_replica_workspace_name,

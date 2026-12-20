@@ -29,12 +29,36 @@ pub enum TaskIdRoute {
 }
 
 /// What `--host <host>` with a workspace value resolved to.
+///
+/// `forward_warning` is the standard retired-name forwarding warning when the
+/// workspace value matched a retired name, for the surface to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostWorkspaceRoute {
     /// This host: the workspace's own `ws_*` id, resolved locally.
-    Local { workspace_id: String },
+    Local {
+        workspace_id: String,
+        forward_warning: Option<String>,
+    },
     /// A registered host: the selector it lists, and the entry.
-    Remote { selector: String, holder: HostEntry },
+    Remote {
+        selector: String,
+        holder: HostEntry,
+        forward_warning: Option<String>,
+    },
+}
+
+impl HostWorkspaceRoute {
+    /// The retired-name forwarding warning, when the value forwarded.
+    pub fn forward_warning(&self) -> Option<&str> {
+        match self {
+            Self::Local {
+                forward_warning, ..
+            }
+            | Self::Remote {
+                forward_warning, ..
+            } => forward_warning.as_deref(),
+        }
+    }
 }
 
 /// Route `task_id` by its prefix, or refuse a prefix no host claims.
@@ -240,7 +264,8 @@ pub fn local_mirror_workspace(global_root: &Path, task_id: &str) -> Option<Strin
 ///
 /// The host resolves like `orbit host show`. A remote host's live list is
 /// read and the matching descriptor's `selector` copied; it is never built by
-/// concatenation.
+/// concatenation. Both hosts match with the catalog's selector grammar, and a
+/// retired name forwards with its warning on the route.
 pub fn resolve_host_workspace(
     env: &orbit_common::Env,
     global_root: &Path,
@@ -257,10 +282,11 @@ pub fn resolve_host_workspace(
     };
     // Discovery only: the probe that reads the list asks for no authority.
     let client = routed_client(env, global_root, &local.id, McpSessionAuthority::Agent)?;
-    let selector = client.host_workspace_selector(&entry.machine_id, workspace)?;
+    let resolved = client.host_workspace_selector(&entry.machine_id, workspace)?;
     Ok(HostWorkspaceRoute::Remote {
-        selector,
+        selector: resolved.selector,
         holder: entry,
+        forward_warning: resolved.forward_warning,
     })
 }
 
@@ -289,7 +315,16 @@ pub fn pull_selector(
         return Ok(pull.trim().to_string());
     };
     match resolve_host_workspace(env, global_root, host, pull)? {
-        HostWorkspaceRoute::Remote { selector, .. } => Ok(selector),
+        HostWorkspaceRoute::Remote {
+            selector,
+            forward_warning,
+            ..
+        } => {
+            if let Some(warning) = forward_warning {
+                tracing::warn!("{warning}");
+            }
+            Ok(selector)
+        }
         HostWorkspaceRoute::Local { .. } => Err(OrbitError::CapabilityRefused(format!(
             "`--pull` pulls from another host's workspace, and '{host}' is this machine; run \
              plain `orbit run auto` to drain a local backlog"
@@ -306,23 +341,15 @@ fn local_workspace(
     let registry = load_registry_from_read_only(&registry_path_for(global_root))?.registry;
     let wanted = workspace.trim();
     match orbit_registry::workspace_registry::find_workspace_with_forward(&registry, wanted) {
-        Ok(Some(resolved)) => {
-            if let Some(retired) = resolved.forwarded_from {
-                tracing::warn!(
-                    retired_name = retired,
-                    workspace_id = %resolved.workspace.id,
-                    workspace_name = %resolved.workspace.name,
-                    "{}",
-                    orbit_registry::workspace_registry::workspace_forward_warning(
-                        retired,
-                        resolved.workspace
-                    )
-                );
-            }
-            Ok(HostWorkspaceRoute::Local {
-                workspace_id: resolved.workspace.id.clone(),
-            })
-        }
+        Ok(Some(resolved)) => Ok(HostWorkspaceRoute::Local {
+            workspace_id: resolved.workspace.id.clone(),
+            forward_warning: resolved.forwarded_from.map(|retired| {
+                orbit_registry::workspace_registry::workspace_forward_warning(
+                    retired,
+                    resolved.workspace,
+                )
+            }),
+        }),
         Ok(None) => {
             let listed = registry
                 .workspaces

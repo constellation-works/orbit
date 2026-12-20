@@ -1210,6 +1210,74 @@ fn host_flag_resolves_to_the_selector_that_host_lists() {
     routed.refused_as(&show, "unreachable_destination");
 }
 
+fn host_flag_forwards_retired_workspace_names_with_a_warning() {
+    let routed = Routed::new();
+    let rename = ["workspace", "rename", "bravo-ws", "bravo-renamed", "--json"];
+    let renamed = routed
+        .fleet
+        .orbit_in(&routed.bravo.home, &routed.bravo.repo(), &rename)
+        .envs(OPERATOR.iter().copied())
+        .output()
+        .expect("rename on bravo");
+    expect_ok(renamed, &rename);
+    routed.ok_with(
+        &["workspace", "rename", "local-ws", "local-renamed", "--json"],
+        OPERATOR,
+    );
+
+    // A remote host forwards its retired name with the warning naming it.
+    let remote = routed.remote_task.as_str();
+    let forwarded = routed.ok_with(
+        &cmd!("task show {remote} --host bravo --workspace bravo-ws --json"),
+        &[],
+    );
+    let shown = parse(&forwarded.stdout, &"remote --host forward");
+    assert_eq!(shown["id"], remote);
+    assert_eq!(shown["workspace"]["name"], "bravo-renamed");
+    has(
+        &err(&forwarded),
+        "warning: host 'bravo': workspace 'bravo-ws' was renamed to 'bravo-renamed'",
+        "remote `--host` forward warns on stderr",
+    );
+    let live = routed.ok_with(
+        &cmd!("task show {remote} --host bravo --workspace bravo-renamed --json"),
+        &[],
+    );
+    assert!(
+        !err(&live).contains("was renamed to"),
+        "a live name does not warn: {}",
+        err(&live)
+    );
+
+    // This machine named by `--host` forwards and warns like `--workspace`.
+    let local = routed.local_task.as_str();
+    let forwarded = routed.ok_with(
+        &cmd!("task show {local} --host local-box --workspace local-ws --json"),
+        &[],
+    );
+    let shown = parse(&forwarded.stdout, &"local --host forward");
+    assert_eq!(shown["id"], local);
+    has(
+        &err(&forwarded),
+        "warning: workspace 'local-ws' was renamed to 'local-renamed'",
+        "local `--host` forward warns on stderr",
+    );
+    assert!(
+        !err(&forwarded).contains("host 'local-box':"),
+        "the local warning is the plain workspace warning: {}",
+        err(&forwarded)
+    );
+    let live = routed.ok_with(
+        &cmd!("task show {local} --host local-box --workspace local-renamed --json"),
+        &[],
+    );
+    assert!(
+        !err(&live).contains("was renamed to"),
+        "a live name does not warn: {}",
+        err(&live)
+    );
+}
+
 /// Parse a command string using POSIX shell word splitting and quote removal.
 fn posix_shell_split(command: &str) -> Vec<String> {
     let output = std::process::Command::new("sh")
@@ -1532,6 +1600,7 @@ fn host_routing_contracts_2() {
         host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv,
         routed_artifact_export_writes_the_same_bytes_as_the_holders_export,
         routed_tool_run_carries_the_declared_model_to_the_owner,
+        host_flag_forwards_retired_workspace_names_with_a_warning,
     );
 }
 
