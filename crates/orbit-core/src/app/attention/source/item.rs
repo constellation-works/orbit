@@ -102,7 +102,10 @@ pub(in crate::app::attention) fn finalize_attention_item(
         state["decision_id"] = json!(request.id);
         if item.kind == AttentionKind::ActFailed {
             // Answered: nothing expires and nothing is left to answer.
-            item.next = decision_show_next(subject, request, "Read what the pre-approved line ran");
+            let mut next =
+                decision_show_next(subject, request, "Read what the pre-approved line ran");
+            next.also.push(subject.show_next());
+            item.next = next;
             item.fingerprint = cursor::attention_fingerprint(&item, state);
             return item;
         }
@@ -151,7 +154,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
     item
 }
 
-/// The step that shows `request`: `orbit decision show`, then the task.
+/// The step that shows `request`: `orbit decision show`. Its `also` starts
+/// empty; each caller sets it (an act failure adds the task, an open request
+/// adds its answers).
 fn decision_show_next(
     subject: &Subject<'_>,
     request: &DecisionRequest,
