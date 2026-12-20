@@ -261,6 +261,11 @@ impl ConfigStore {
         {
             return Err(OrbitError::InvalidInput(ignored.error_message.clone()));
         }
+        if let Some(invalid) = resolved.invalid_crew_models.iter().find(|entry| {
+            entry.config_key() == key || format!("crews.{}.provider", entry.crew) == key
+        }) {
+            return Err(OrbitError::InvalidInput(invalid.error_message.clone()));
+        }
         // A `[plugins.<ns>]` value is the plugin's contract, so it is checked
         // against that plugin's own JSON Schema before the write lands. The
         // check is available only once a runtime has published the installed
