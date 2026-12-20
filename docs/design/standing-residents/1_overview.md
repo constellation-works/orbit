@@ -2,7 +2,7 @@
 title: Standing Residents — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-13
+updated_date: 2026-12-20
 status: Accepted
 stage: shipped
 next: "—"
@@ -11,7 +11,7 @@ doc_role: overview
 type: design
 summary: "A seat per workspace filled by a daily resident mandate that a keeper opens, and a wake rule that starts a cycle when attention the resident can act on appears, with a short floor and a long sweep"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
-related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
+related_features: [resident-orchestrator, standing-drain, operator-attention, routines]
 related_artifacts: [ORB-32037, ORB-32065, ORB-32066, ORB-32067, ORB-32068, ORB-32069, ORB-32070, ORB-32071]
 ---
 
@@ -72,11 +72,11 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 | 1 | Where the wake trigger lives | a. Orbit's due check reads attention items. b. An external watch process calls `orbit resident control wake`. c. Condition-triggered routines | a |
 | 2 | How a shift opens and ends | a. A keeper opens it, with default rights, and the handoff goes to the next shift and the digest. b. Default rights only; the operator opens and reviews each shift. c. As today | a |
 | 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep | Adopted 2026-12-13 (delegated on [ORB-32066]) after 128 `ws_orbit` `resident.wake.would` records across eight shifts (Dec 6–13): 10-minute floor, 10-minute hold (`since + hold`), 60-minute heartbeat, 360-minute sweep |
-| 4 | Order | a. This feature before [resident consensus](../_archived/resident-consensus/1_overview.md). b. After. c. Side by side | a |
+| 4 | Order | a. This feature before [resident consensus](../_archived/resident-consensus/1_overview.md) (since removed at 1.0.0 in [ORB-38938]). b. After. c. Side by side | a |
 
 ## Task References
 
-- [ORB-32037] — wrote this design and the resident-consensus design, and settled the decisions in §4
+- [ORB-32037] — wrote this design and the former resident-consensus design, and settled the decisions in §4
 - [ORB-32065] — builds the would-wake log
 - [ORB-32066] — built condition wakes, the 10-minute hold and the 50-item severity-ordered brief projection
 - [ORB-32067] — builds the sweep
@@ -87,5 +87,6 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-31616] — the resident mandate of 2026-12-04 whose cycles are counted above
 - [ORB-29871] — a resident mandate of 2026-11-28 whose cycles are counted above
 - [ORB-29874] — a resident mandate of 2026-11-28 whose cycles are counted above
+- [ORB-38938] — removed resident consensus in favour of the act route
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

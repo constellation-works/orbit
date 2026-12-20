@@ -2,7 +2,7 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-10
+updated_date: 2026-12-20
 last_validated: 2026-12-10
 status: Accepted
 feature: operations-as-data
@@ -351,8 +351,8 @@ In order, it:
 3. refuses retired fields with their hint;
 4. collects unknown fields — anything that is not a parameter, an alias, a
    retired field, a transport wrapper key from `TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`
-   in [tool_input.rs](../../../crates/orbit-common/src/protocol/tool_input.rs)
-   (including `consensus`), or the unadvertised `model` attribution key.
+   in [tool_input.rs](../../../crates/orbit-common/src/protocol/tool_input.rs),
+   or the unadvertised `model` attribution key.
    This transport envelope is distinct from advertised parameters and accepted
    operational fields;
 5. checks each present value against its `ParamType` (`StringList` keeps

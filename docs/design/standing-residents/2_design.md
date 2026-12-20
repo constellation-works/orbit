@@ -2,20 +2,20 @@
 title: Standing Residents — Design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-13
+updated_date: 2026-12-20
 status: Accepted
 feature: standing-residents
 doc_role: design
 type: design
 summary: "Seats, the shift keeper, default rights, the handoff between shifts, condition wakes read from attention items, the hold, the heartbeat and sweep split, and the would-wake log"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
-related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
+related_features: [resident-orchestrator, standing-drain, operator-attention, routines]
 related_artifacts: [ORB-32037, ORB-32065, ORB-32066, ORB-32067, ORB-32068, ORB-32069]
 ---
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Every slice is built: the would-wake log (§8), condition wakes and the 10-minute hold (§6), sweep cadence (§7), default rights (§4), seats and the shift keeper (§1, §2, §10), shift handoff (§3), and the seats dashboard (§10). Who may approve a resident's acts is a separate feature, [resident consensus](../_archived/resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Every slice is built: the would-wake log (§8), condition wakes and the 10-minute hold (§6), sweep cadence (§7), default rights (§4), seats and the shift keeper (§1, §2, §10), shift handoff (§3), and the seats dashboard (§10). The former peer-review feature ([resident consensus](../_archived/resident-consensus/1_overview.md)) was removed at 1.0.0 ([ORB-38938]); residents act within their granted rights, and config set, auto-task add/update and store GC go through act requests ([operator act](../operator-act/1_overview.md)).
 
 ## 1. Seats
 
@@ -238,5 +238,6 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 - [ORB-32069] — built `resident.seats`, `resident.shift_start` (default `"07:00"`), `resident.keeper.enabled`, `ResidentMandate.seat` with one-live-mandate-per-seat enforcement, the owner-clock shift keeper recording `resident.keeper.open`, seat `pause`/`resume` and human-stop persistence, `orbit resident list`/`show` seat reporting (including empty-seat reasons), and `resident_stalled` attention for unfilled seats
 - [ORB-32070] — built shift handoff
 - [ORB-32071] — built the Residents view with seats as the top level: workspace, live shift status and next wake or the empty-seat reason, the current shift's existing controls, recent handoff checkpoints, and unseated mandates listed as before
+- [ORB-38938] — removed resident consensus in favour of the act route
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -2,12 +2,12 @@
 title: Resident Consensus — Decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Deprecated
 feature: resident-consensus
 doc_role: decisions
 type: design
-summary: "Decisions: none recorded yet; entries land with the code, and the design's standing rules are listed"
+summary: "Retirement decision for resident consensus at Orbit 1.0.0 and the standing rules the former design held"
 tags: [resident-consensus, resident-orchestrator]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel]
 related_artifacts: [ORB-32037]
@@ -27,8 +27,36 @@ No entry is recorded yet: an entry lands in the change that builds what it descr
 
 The build also amends three existing records, listed in [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes).
 
+## Retire resident consensus at 1.0.0
+
+**Recorded:** 2026-12-20 · [ORB-38942] (enacting the admiral's order of 2026-12-19 and settled route `req-g-22-439a583a`, option D; code removal in [ORB-38936], [ORB-38937], [ORB-38938], [ORB-38939], [ORB-38940])
+**Principles:** CP-7 over CP-4: shed an unused, complex peer-review subsystem at the 1.0.0 boundary rather than maintaining dormant machinery or building a replacement.
+
+### Context
+
+The admiral ordered the removal of resident consensus at the Orbit 1.0.0 boundary on 2026-12-19 (decision recorded on `req-g-22-439a583a`, option D). Polity's planned external replacement epic ([ORB-35544]) was archived as not planned on 2026-12-19, so no peer-review subsystem replaces resident consensus.
+
+The alternatives were keeping resident consensus (leaders, leases, quorum panels, blind seats, disputes and elections) as a dormant or maintained feature in 1.0.0, or finishing an external replacement such as Polity before removing Orbit's built-in consensus.
+
+### Decision
+
+Retire resident consensus completely and archive this design under `docs/design/_archived/resident-consensus/` with `status: Deprecated` (STD-06 §R14). Leave nothing replacing peer review: residents act within their granted rights, irreversible and spend decisions go to the operator, and residents reach `config set`, `auto-task add`/`update` and store GC by raising act requests to the act council or the operator ([operator act](../../operator-act/1_overview.md)). Keep historical `consensus_call` and `consensus_decision` records readable read-only, keep append-only migration history and retained checkpoint floors intact, and drop the ephemeral `consensus_lease` table at store schema v116 ([ORB-38940]).
+
+### Consequences
+
+- Removes the `orbit consensus` CLI/app ([ORB-38937]), held resident calls/leases/quorum/disputes/elections ([ORB-38938]), the `[consensus]` config table ([ORB-38939]), and the `consensus_lease` table ([ORB-38940]), while preserving the act council ballot rules ([ORB-38936]).
+- Leaves `resident-consensus` archived for history; future readers consult [operator act](../../operator-act/1_overview.md) for how residents request privileged operations.
+- Cost: residents lose peer-to-peer review, leader leases, disputes and elections; privileged requests outside direct rights now wait for the operator or an enabled act council, and historical records remain read-only residue across code and docs.
+
 ## Task References
 
 - [ORB-32037] — wrote this design
+- [ORB-35544] — Polity replacement epic, archived as not planned on 2026-12-19
+- [ORB-38936] — moved act council ballot rules off the resident consensus module
+- [ORB-38937] — removed the `orbit consensus` command and its app
+- [ORB-38938] — removed resident consensus runtime, routed privileged calls through acts, and archived this folder
+- [ORB-38939] — retired the `[consensus]` configuration table
+- [ORB-38940] — dropped the `consensus_lease` table at store schema v116 and kept old records readable
+- [ORB-38942] — recorded this retirement decision and swept remaining design references
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
