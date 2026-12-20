@@ -286,11 +286,10 @@ fn a_dashboard_press_approves_only_with_the_operator_session() {
     let request_id = raised["id"].as_str().unwrap();
 
     let error = press(&fx, request_id, false).unwrap_err();
-    let OrbitError::DecisionRefused { code, message } = &error else {
+    let OrbitError::AuthorizationDenied(denial) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(*code, DecisionRefusalCode::CallerNotAllowed, "{message}");
-    assert!(message.contains("operator session"), "{message}");
+    assert_eq!(denial.operation.id, "decision.act_approve");
     assert_eq!(status(&fx, &target), TaskStatus::Backlog);
     let request = holder_request(&fx, &holder);
     assert_eq!(request.state, DecisionRequestState::Open);
