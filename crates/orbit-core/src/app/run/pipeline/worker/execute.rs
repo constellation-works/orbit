@@ -1,6 +1,7 @@
 //! The child process's own work: execute the run it was handed.
 
 use super::*;
+use crate::app::port::JobAutomation;
 use crate::app::run::execution::ExecutionTarget;
 use crate::app::run::{JobAutomationPort, JobPullSettlementPort, exec};
 use crate::runtime::Run;
@@ -191,7 +192,7 @@ pub(super) fn execute_started_pipeline_run(
             super::usage::tree::session_tree_reader(std::process::id()),
         )?;
         target.resolve_claimed_crew(rt)?;
-        let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(run, target.input());
+        let bundle = JobAutomation(rt).run_bundle_crews(run, target.input());
         crew_pool::record_run_crew_for_job(rt, &run.run_id, target.input(), yaml_path, bundle)?;
 
         if announce_start {
