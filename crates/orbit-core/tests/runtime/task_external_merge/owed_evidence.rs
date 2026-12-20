@@ -891,40 +891,31 @@ fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
 }
 
 fn inconclusive_required_checks_do_not_prove_a_native_merge() {
-    for retry in [false, true] {
-        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
-        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
-        fx.report_unmet_criteria(
-            &task,
-            &json!({"run_id": "jrun-impl", "criteria": [
-                {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": "merged"},
-                {"criterion": 2, "status": "partial", "reason": "owed",
-                 "owed_to": "required_checks"},
-            ]})
-            .to_string(),
-        );
-        // A skipped or neutral latest run passes branch protection, but does
-        // not prove a successful run, regardless of earlier check history.
-        forge
-            .0
-            .lock()
-            .unwrap()
-            .inconclusive_checks
-            .push("Test".into());
-        if retry {
-            forge.fail_merged_reads(1);
-        }
-        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
-            .expect("the branch-protection-passing merge succeeds");
-        assert_eq!(landed.status, TaskStatus::Review);
-        assert!(landed.settlement_pending.is_some());
-        if retry {
-            assert!(met_entries(&fx, &task).is_empty());
-            let error = fx.settle_err(&task, "checks remain unproven after retry");
-            assert!(error.contains("criterion 2 partial"), "{error}");
-        }
-        assert_met_criterion_one(&fx, &task, "pull request", "inconclusive checks");
-        fx.assert_status(&task, TaskStatus::Review, "checks remain unproven");
-        assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
-    }
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+    fx.report_unmet_criteria(
+        &task,
+        &json!({"run_id": "jrun-impl", "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": "merged"},
+            {"criterion": 2, "status": "partial", "reason": "owed",
+             "owed_to": "required_checks"},
+        ]})
+        .to_string(),
+    );
+    // [ORB-39484] A skipped or neutral required check is inconclusive, so
+    // native landing refuses before merging rather than merging without proof.
+    forge
+        .0
+        .lock()
+        .unwrap()
+        .inconclusive_checks
+        .push("Test".into());
+    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("inconclusive required checks must refuse native landing")
+        .to_string();
+    assert!(error.contains("task_landing_refused"), "{error}");
+    assert!(error.contains("inconclusive"), "{error}");
+    assert!(met_entries(&fx, &task).is_empty());
+    fx.assert_status(&task, TaskStatus::Review, "checks remain inconclusive");
+    assert!(forge.merges().is_empty(), "no merge was sent");
 }

@@ -510,6 +510,126 @@ fn a_base_that_moves_before_the_decision_merge_refuses_it() {
     }
 }
 
+/// [ORB-39484] Operator Approve-and-land refuses to merge while any required
+/// check (rulesets + classic protection, including `enforce_admins: false`) is
+/// unreported, inconclusive or unreadable.
+fn handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks() {
+    for case in ["unreported", "inconclusive", "unreadable"] {
+        let (f, forge, request) = green_landing();
+        {
+            let mut state = forge.0.lock().unwrap();
+            let blockers = &mut state.pull.as_mut().unwrap().blockers;
+            match case {
+                "unreported" => blockers
+                    .unreported_required_checks
+                    .push("classic-ci".into()),
+                "inconclusive" => blockers.inconclusive_required_checks.push("Check".into()),
+                "unreadable" => blockers.requires_status_checks = None,
+                _ => unreachable!(),
+            }
+        }
+        let error = land(&f, &request)
+            .expect_err("incomplete required checks must refuse Approve-and-land")
+            .to_string();
+        assert!(error.contains("nothing was applied"), "{case}: {error}");
+        assert_eq!(forge.merges(), 0, "{case}: must not merge");
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(current.status, TaskStatus::Blocked, "{case}");
+    }
+
+    // Real GhTaskPrForge with classic protection `enforce_admins: false`:
+    // one classic check passed (`isRequired: false`), a second is unreported.
+    use orbit_core::runtime::task_pr_forge::GhTaskPrForge;
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+    let scratch = tempfile::TempDir::new().unwrap();
+    let merge_log = scratch.path().join("merges.log");
+    let graphql = scratch.path().join("graphql.json");
+    std::fs::write(
+        &graphql,
+        json!({"data":{"repository":{"pullRequest":{
+            "state":"OPEN","isDraft":false,"baseRefName":"main","mergeable":"MERGEABLE",
+            "headRefName":f.branch,"headRefOid":f.head,"body":format!("Delivers {}.", f.task),
+            "author":{"login":"orbit-bot"},
+            "baseRef":{"branchProtectionRule":null,"target":{"oid":"base-tip"}},
+            "commits":{"nodes":[{"commit":{"oid":f.head,"statusCheckRollup":{"contexts":{
+                "pageInfo":{"hasNextPage":false},
+                "nodes":[{"__typename":"CheckRun","name":"ci-ubuntu","status":"COMPLETED",
+                    "conclusion":"SUCCESS","isRequired":false,
+                    "checkSuite":{"app":{"databaseId":15368}}}]
+            }}}}]}
+        }}}})
+        .to_string(),
+    )
+    .unwrap();
+    let protection = scratch.path().join("protection.json");
+    std::fs::write(
+        &protection,
+        json!({
+            "enforce_admins": {"enabled": false},
+            "required_status_checks": {
+                "strict": false,
+                "contexts": ["ci-ubuntu", "ci-macos"],
+                "checks": [
+                    {"context": "ci-ubuntu", "app_id": null},
+                    {"context": "ci-macos", "app_id": null}
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let gh = scratch.path().join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n\
+             *graphql*) cat '{}' ;;\n\
+             *'api user'*) echo 'orbit-bot' ;;\n\
+             *'repo view'*) echo '{{\"squashMergeAllowed\":true}}' ;;\n\
+             *'/protection'*) cat '{}' ;;\n\
+             *'/rules/branches/'*) echo '[]' ;;\n\
+             *'/merge'*) echo \"$*\" >> '{}'; echo '{{\"merged\":true,\"sha\":\"{MERGE}\"}}' ;;\n\
+             *) exit 99 ;;\nesac\n",
+            graphql.display(),
+            protection.display(),
+            merge_log.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.path().display()),
+        ),
+        ("HOME".to_string(), scratch.path().display().to_string()),
+    ]);
+    f.runtime = orbit_core::runtime::with_actor(
+        orbit_core::runtime::with_task_pr_forge(
+            f.runtime.clone(),
+            Arc::new(GhTaskPrForge::new(&env)),
+        ),
+        ActorIdentity::human("human:owner"),
+    );
+    let request = raise_block_triage(&f);
+    let error = land(&f, &request)
+        .expect_err(
+            "unreported classic check under enforce_admins=false must refuse Approve-and-land",
+        )
+        .to_string();
+    assert!(error.contains("nothing was applied"), "gh: {error}");
+    assert!(
+        !merge_log.exists(),
+        "gh: Approve-and-land must not send merge while classic check ci-macos is unreported"
+    );
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+}
+
 fn a_competing_decision_before_the_merge_refuses_the_landing() {
     for competitor in ["requeue", "edit"] {
         let (f, forge, request) = green_landing();
@@ -2108,6 +2228,7 @@ crate::scenario_table!(
     owner_lands_green_handoff_and_refusals_change_nothing,
     a_competing_decision_before_the_merge_refuses_the_landing,
     a_base_that_moves_before_the_decision_merge_refuses_it,
+    handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,

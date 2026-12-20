@@ -176,7 +176,6 @@ pub(super) struct DeliveryMergePin<'a> {
     pub(super) head_branch: Option<&'a str>,
     pub(super) url: Option<&'a str>,
     pub(super) base: &'a str,
-    pub(super) complete_checks: bool,
     pub(super) publication: Option<&'a task::NativePublicationIdentity>,
 }
 
@@ -298,7 +297,6 @@ pub fn land_task_pull_request(
             head_branch: None,
             url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
-            complete_checks: candidate.interrupted_completion || replacement,
             publication: publication.as_ref(),
         },
         replacement,
@@ -516,24 +514,21 @@ pub(super) fn merge_delivery_pull_request(
     let refreshed_head =
         head_is_refreshed_past_reviewed_commit(rt.stored(), &task, &blockers.head_sha)?;
     let require_passed_check = require_passed_check || refreshed_head;
-    if pin.complete_checks
-        && (blockers.requires_status_checks.is_none()
-            || (blockers.requires_status_checks == Some(true)
-                && blockers.passed_required_checks.is_empty())
-            || !blockers.unreported_required_checks.is_empty()
-            || !blockers.inconclusive_required_checks.is_empty())
-    {
+    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: blockers.failed_required_checks,
+            pending: blockers.pending_required_checks,
+        });
+    }
+    if let Some(detail) = incomplete_required_checks_reason(&blockers) {
         return Ok(DeliveryMergeOutcome::CriteriaNotReady {
             reason: format!(
-                "complete required-check proof is unavailable for pull request #{number} head {}",
+                "complete required-check proof is unavailable for pull request #{number} head {}: {detail}",
                 blockers.head_sha
             ),
         });
     }
-    if !blockers.failed_required_checks.is_empty()
-        || !blockers.pending_required_checks.is_empty()
-        || (require_passed_check && blockers.passed_required_checks.is_empty())
-    {
+    if require_passed_check && blockers.passed_required_checks.is_empty() {
         return Ok(DeliveryMergeOutcome::ChecksNotReady {
             failed: blockers.failed_required_checks,
             pending: blockers.pending_required_checks,
@@ -687,6 +682,35 @@ pub(super) fn bubblewrap_landing_evidence(
     });
     let [bubblewrap, ..] = observed;
     Ok(Some(bubblewrap))
+}
+
+/// Why `blockers` does not prove every required check from the base's rulesets
+/// and classic branch protection passed explicitly on the head. Returns `None`
+/// when the policy is readable and every required check passed explicitly
+/// (including an empty policy with zero checks on the head).
+pub(crate) fn incomplete_required_checks_reason(blockers: &PullRequestBlockers) -> Option<String> {
+    if blockers.requires_status_checks.is_none() {
+        return Some(match &blockers.policy_read_failure {
+            Some(why) => format!("required-check policy could not be read ({why})"),
+            None => "required-check policy is unreadable".to_string(),
+        });
+    }
+    if !blockers.unreported_required_checks.is_empty() {
+        return Some(format!(
+            "required checks have not reported yet: {:?}",
+            blockers.unreported_required_checks
+        ));
+    }
+    if !blockers.inconclusive_required_checks.is_empty() {
+        return Some(format!(
+            "required checks are inconclusive (skipped or neutral): {:?}",
+            blockers.inconclusive_required_checks
+        ));
+    }
+    if blockers.requires_status_checks == Some(true) && blockers.passed_required_checks.is_empty() {
+        return Some("no required check has passed on the head".to_string());
+    }
+    None
 }
 
 /// The checks in `owed` that have no explicit success among the required

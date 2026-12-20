@@ -426,7 +426,6 @@ pub(super) fn land_waiting_delivery(
                 head_branch: Some(&offer.head_branch),
                 url: Some(&offer.url),
                 base: &offer.base_branch,
-                complete_checks: true,
                 publication: None,
             },
             false,

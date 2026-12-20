@@ -17,9 +17,9 @@
 //! remains a failure.
 //!
 //! Branch protection is respected by construction. The merge request is an
-//! ordinary provider merge (ungated runs may use `--auto`); no administrative
-//! bypass is reachable. A `BLOCKED` PR with checks still running and no
-//! outstanding review is polled within the wait budget; failed checks,
+//! ordinary synchronous provider merge (never deferred `--auto`); no
+//! administrative bypass is reachable. A `BLOCKED` PR with checks still running
+//! and no outstanding review is polled within the wait budget; failed checks,
 //! required reviews, and unreadable check results refuse completion.
 //!
 //! A `DIRTY` PR is narrower than those policy refusals. With the pipeline's
@@ -59,11 +59,11 @@
 //! previous one. The DIRTY rule above applies to it unchanged.
 //!
 //! [ORB-13444] Ungated completion is held to that same candidate. The
-//! published head is checked before any merge or auto-merge request, and that
-//! SHA is what the synchronous provider mutation requires. Pending work that
-//! carries a published head waits for the mutation instead of enabling
-//! auto-merge, which cannot keep the condition. A run with no published SHA
-//! still uses the ungated merge.
+//! published head is checked before any merge request, and that SHA is what
+//! the synchronous provider mutation requires. Pending work always waits for
+//! the synchronous guarded merge instead of enabling auto-merge, which cannot
+//! keep the head condition, consult REST classic branch protection, or confirm
+//! the merge base [ORB-39484].
 //!
 //! [ORB-14205] GitHub refuses that synchronous mutation with "Base branch was
 //! modified" (HTTP 405) when another merge lands on the base between its

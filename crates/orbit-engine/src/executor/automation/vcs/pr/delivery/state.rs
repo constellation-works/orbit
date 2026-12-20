@@ -281,8 +281,11 @@ impl UnreportedChecks {
     /// The existing branch-policy refinement, if it ran. This retains only
     /// what this wait already parsed; it is not a policy payload or emission proof.
     pub(in crate::executor::automation::vcs) fn diagnostic(&self) -> Value {
-        json!({"awaiting_policy_checks":self.awaiting_policy_checks(),
-            "policy_read":self.policy_observation})
+        json!({
+            "awaiting_policy_checks": self.awaiting_policy_checks(),
+            "forge_holds_pending": self.forge_holds_pending(),
+            "policy_read": self.policy_observation,
+        })
     }
 
     /// What a wait that ends here was still waiting for, for its stop reason.
@@ -516,6 +519,9 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
         BlockedCheckWait::Owner(owed) => owed,
         BlockedCheckWait::Completion | BlockedCheckWait::AutoFix => &[],
     };
+    let owed_pending = checks.iter().any(|check| {
+        check.state == Some(CheckState::Pending) && owed.iter().any(|name| check.matches_name(name))
+    });
     if matches!(
         wait,
         BlockedCheckWait::Owner(_) | BlockedCheckWait::Completion
@@ -557,7 +563,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             let mut observation = unreported.cached_required_observation.clone();
             observation["reused"] = json!(true);
             unreported.required_observation = observation;
-            unreported.forge_holds_pending = true;
+            unreported.forge_holds_pending = !owed_pending;
             return Ok(PrMergeState::Pending);
         }
     }
@@ -636,9 +642,6 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             }
         }
     }
-    let owed_pending = checks.iter().any(|check| {
-        check.state == Some(CheckState::Pending) && owed.iter().any(|name| check.matches_name(name))
-    });
     if pending || owed_pending {
         // Only a BLOCKED head waiting on its required checks is held by the
         // forge; an owed check is a local requirement it never enforces.

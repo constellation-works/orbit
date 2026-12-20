@@ -106,6 +106,9 @@ impl AdmittedHandoffLanding<'_> {
                 blockers.failed_required_checks, blockers.pending_required_checks,
             )));
         }
+        if let Some(detail) = task::incomplete_required_checks_reason(blockers) {
+            return Err(handoff_answer_refused(detail));
+        }
         task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
         // Reuse the publication authenticator without persisting a requeue:
         // immutable owner/task/checkpoint chain, exact PR, remote and candidate.

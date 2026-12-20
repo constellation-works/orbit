@@ -516,15 +516,16 @@ fn exhausted_core_blocks_the_final_pass_policy_read() {
 }
 
 #[test]
-fn local_quota_refusal_of_auto_merge_names_graphql() {
+fn local_quota_refusal_of_unpinned_merge_names_graphql() {
     isolated(
-        "merge_quota::local_quota_refusal_of_auto_merge_names_graphql",
+        "merge_quota::local_quota_refusal_of_unpinned_merge_names_graphql",
         |sandbox| {
             let (fx, host) = fx_host(sandbox);
             open_for_completion(&fx, &host);
-            // A BLOCKED head waiting on its required check: the forge holds
-            // it, so completion may hand the merge to auto-merge.
-            fx.script_lines("checks", &["pending"]);
+            // [ORB-39484] An unpinned, ungated run no longer arms auto-merge on
+            // a BLOCKED head; once checks pass and it reaches the synchronous
+            // `gh pr merge` call, a local quota refusal still names GraphQL.
+            fx.script_lines("checks", &["success"]);
             let mut input = fx.complete_ungated_input();
             input.as_object_mut().unwrap().remove("published_head_sha");
             let now = u64::try_from(Utc::now().timestamp()).unwrap();

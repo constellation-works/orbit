@@ -2320,6 +2320,56 @@ fn check_pending_refusal(
     (stopped.evidence.clone(), ev)
 }
 
+/// [ORB-39484] The cached-Pending fast path in `checked_pr_state` applies
+/// `!owed_pending` just like the fresh path: when a reused BLOCKED poll still
+/// has an owed hosted check pending, `forge_holds_pending` stays false.
+fn cached_pending_reused_poll_applies_not_owed_pending() {
+    for owed_pending in [true, false] {
+        let pend = json!({
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [
+                {"__typename": "StatusContext", "context": "ci", "state": "PENDING"},
+                {"__typename": "StatusContext", "context": "owed-check", "state": "PENDING"}
+            ]
+        });
+        let (_sb, mut forge, _) = pending_forge(vec![pend.clone(), pend], |h| {
+            let nodes = json!([
+                {"__typename": "StatusContext", "context": "ci",
+                 "state": "PENDING", "isRequired": true},
+                {"__typename": "StatusContext", "context": "owed-check",
+                 "state": "PENDING", "isRequired": false}
+            ]);
+            vec![
+                json!({"pull_request": {"headRefOid": h, "commits": {"nodes": [{
+                    "commit": {"oid": h, "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false}, "nodes": nodes
+                    }}}
+                }]}}}),
+            ]
+        });
+        if owed_pending {
+            forge.context.owed_hosted_checks = vec!["owed-check".into()];
+        }
+        let (result, _waits) = land_poll(&forge, 10, 5);
+        assert!(
+            result.is_err(),
+            "owed_pending={owed_pending}: hits deadline"
+        );
+        forge.assert_sent("pr.required_checks", 1, "second poll reuses cache");
+        let ev = evidence_of(&forge);
+        assert_eq!(
+            ev["observation"]["required_checks"]["reused"],
+            json!(true),
+            "owed_pending={owed_pending}: {ev}"
+        );
+        assert_eq!(
+            ev["observation"]["unreported_wait"]["forge_holds_pending"],
+            json!(!owed_pending),
+            "owed_pending={owed_pending}: cached-Pending must apply !owed_pending: {ev}"
+        );
+    }
+}
+
 /// Controls share the public accepted-candidate setup, without real sleeps.
 #[allow(clippy::print_stderr)] // Identify each control in isolated child failure output.
 fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
@@ -3782,6 +3832,7 @@ scenario_family! {
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
+        cached_pending_reused_poll_applies_not_owed_pending,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
 }
 

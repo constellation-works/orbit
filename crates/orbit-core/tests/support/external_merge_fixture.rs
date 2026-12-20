@@ -183,6 +183,7 @@ impl FakeForge {
             author: BOT.into(),
         });
         state.land_base = base.into();
+        state.requires_status_checks = Some(true);
         state.base_answers.clear();
         state.answers = VecDeque::from(answers.to_vec());
         state.repeat = Some(repeat);
@@ -283,6 +284,7 @@ impl FakeForge {
             head_sha: LAND_HEAD.into(),
             conflicting,
             passed_required_checks: vec!["Test".into()],
+            requires_status_checks: Some(true),
             merge_base: Some(judged_merge_base()),
             ..PullRequestBlockers::default()
         }
