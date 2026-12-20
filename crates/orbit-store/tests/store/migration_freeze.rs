@@ -2,7 +2,6 @@
 //  This separate integration area guards legacy schema repair and actor data
 //  backfills; the schema golden covers the empty-database prefixes.
 
-
 fn migration_freeze_isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_MIGRATION_FREEZE_CHILD";
     if std::env::var(MARKER).as_deref() == Ok(test) {
@@ -225,7 +224,12 @@ fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
     let since = "2026-10-16T00:00:00Z".parse().unwrap();
     for _ in 0..2 {
         let store = Store::open(&path).unwrap();
-        let records = store.read().unwrap().resource_usage().forecasts(since).unwrap();
+        let records = store
+            .read()
+            .unwrap()
+            .resource_usage()
+            .forecasts(since)
+            .unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].points[0].cpu_cores, 2.0);
         assert_eq!(records[0].baseline_cpu_cores, None);
@@ -241,9 +245,7 @@ fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
 }
 
 /// `(reservation id, kind, files, released at)` of every reservation row.
-fn path_lease_era_reservations(
-    conn: &Connection,
-) -> Vec<(String, String, String, Option<String>)> {
+fn path_lease_era_reservations(conn: &Connection) -> Vec<(String, String, String, Option<String>)> {
     let mut stmt = conn
         .prepare(
             "SELECT reservation_id, kind, files_json, released_at
@@ -271,7 +273,7 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
     drop(Store::open(&path).unwrap());
     let conn = Connection::open(&path).unwrap();
     conn.execute(
-        "DELETE FROM schema_meta WHERE key = 'migration.v0115'",
+        "DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0115'",
         [],
     )
     .unwrap();
@@ -330,6 +332,86 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
     drop(conn);
     // The step is recorded: reopening applies nothing further.
     drop(Store::open(&path).unwrap());
+}
+
+/// A v114 store holding a stale `consensus_lease` row migrates through v115
+/// and v116, drops the `consensus_lease` table, records schema v116, and
+/// reopens idempotently.
+#[test]
+fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
+    if !migration_freeze_isolated("consensus_lease_removal_migrates_from_v114_and_drops_lease_row")
+    {
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    let path = root.join("consensus-v114.sqlite");
+    drop(Store::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0115'",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "CREATE TABLE lease_notices (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             workspace_id TEXT,
+             workspace_orbit_dir TEXT NOT NULL,
+             lease_id TEXT NOT NULL REFERENCES task_reservations(reservation_id),
+             kind TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             event_key TEXT NOT NULL,
+             UNIQUE(lease_id, event_key)
+         );
+         CREATE INDEX lease_notices_workspace_seq ON lease_notices(workspace_id, seq);
+         CREATE INDEX lease_notices_dir_seq ON lease_notices(workspace_orbit_dir, seq);
+         CREATE TABLE consensus_lease (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             seat TEXT NOT NULL,
+             mandate TEXT NOT NULL,
+             term INTEGER NOT NULL CHECK (term > 0),
+             expires_at_ms INTEGER NOT NULL,
+             elected_term INTEGER
+         );
+         INSERT INTO consensus_lease (id, seat, mandate, term, expires_at_ms, elected_term)
+         VALUES (1, 'orbit', 'ORB-1', 3, 1797638400000, 3);",
+    )
+    .unwrap();
+    let seeded_rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM consensus_lease", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(seeded_rows, 1);
+    drop(conn);
+
+    let pending = read_schema_ledger_status(&path).unwrap();
+    assert_eq!(pending.current_version, 114);
+    assert_eq!(
+        pending
+            .pending
+            .iter()
+            .map(|entry| (entry.version, entry.name))
+            .collect::<Vec<_>>(),
+        [(115, "remove_path_leases"), (116, "remove_consensus_lease"),]
+    );
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), SUPPORTED_SCHEMA_VERSION);
+    drop(store);
+
+    let conn = Connection::open(&path).unwrap();
+    let leftovers: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'consensus_lease%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0, "the consensus_lease table must be dropped");
+    drop(conn);
+
+    // The step is recorded: reopening applies nothing further.
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.schema_version().unwrap(), SUPPORTED_SCHEMA_VERSION);
 }
 
 /// A reservation row written before v61 added the lease columns reads back as

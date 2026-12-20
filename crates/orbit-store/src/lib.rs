@@ -274,7 +274,6 @@ pub use repository::automation::AutomationRepository;
 pub use repository::backlog_forecast::BacklogForecastRepository;
 pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 pub use repository::condition::ConditionRepository;
-pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};

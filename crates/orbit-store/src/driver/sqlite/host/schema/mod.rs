@@ -1040,6 +1040,15 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Breaking,
         apply: lease_notices::apply_remove_path_leases,
     },
+    // Resident consensus was removed: its leader lease table goes with it.
+    // Breaking: an older binary queries `consensus_lease` for leader terms
+    // and would fail on a migrated store.
+    Migration {
+        version: 116,
+        name: "remove_consensus_lease",
+        compat: MigrationCompatibility::Breaking,
+        apply: consensus_lease::apply_remove_consensus_lease,
+    },
 ];
 
 #[cfg(test)]

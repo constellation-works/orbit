@@ -22,3 +22,10 @@ pub(super) fn apply_elected_term(conn: &Connection) -> Result<(), OrbitError> {
     conn.execute_batch("ALTER TABLE consensus_lease ADD COLUMN elected_term INTEGER;")
         .map_err(sqlite_store_error)
 }
+
+/// v116: drop the resident consensus leader lease table with the removed
+/// resident consensus feature.
+pub(super) fn apply_remove_consensus_lease(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch("DROP TABLE IF EXISTS consensus_lease")
+        .map_err(sqlite_store_error)
+}

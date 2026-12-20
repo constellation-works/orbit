@@ -98,7 +98,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         .into_iter()
         .find_map(|field| value[field]["route"].get("panel"))
     {
-        let needed = text(&panel["required"]);
+        let needed = panel["required"]
+            .as_u64()
+            .map_or_else(|| text(&panel["required"]), |count| count.to_string());
         let seats = panel["seats"].as_array().map_or(0, Vec::len);
         let _ = write!(out, "\nquorum: {needed} of {seats}");
         if let Some(tally) = panel["tally"].as_object() {
@@ -117,6 +119,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         );
         if let Some(actor) = crate::output::common::record_actor::read_actor(&resolution["actor"]) {
             let _ = write!(out, "\nanswerer: {actor}");
+        }
+        if let Some(source) = consensus_source_label(value, resolution) {
+            let _ = write!(out, "\nsource: {source}");
         }
         if let Some(note) = resolution["note"].as_str() {
             let _ = write!(out, "\nnote: {note}");
@@ -259,4 +264,32 @@ fn consensus_call_section(out: &mut String, call: &Value) {
     if let Some(lapse) = call["lapse_reason"].as_str() {
         let _ = write!(out, "\nlapsed: {lapse}");
     }
+}
+
+/// Label for a retired consensus resolution source, preferring the typed
+/// `consensus_source` field and falling back to `provenance` on historical
+/// consensus gates.
+fn consensus_source_label(request: &Value, resolution: &Value) -> Option<String> {
+    if let Some(source) = resolution
+        .get("consensus_source")
+        .filter(|value| value.is_object())
+    {
+        return match source["kind"].as_str() {
+            Some("seat") => source["seat"]
+                .as_str()
+                .filter(|seat| !seat.trim().is_empty())
+                .map(|seat| format!("seat {seat}")),
+            Some("quorum_panel") => Some("quorum panel".to_string()),
+            Some("election_incumbent_kept") => Some("election: incumbent kept".to_string()),
+            _ => None,
+        };
+    }
+    let gate = request["gate"].as_str();
+    if matches!(gate, Some("consensus_call" | "consensus_decision")) {
+        return resolution["provenance"]
+            .as_str()
+            .filter(|provenance| !provenance.trim().is_empty())
+            .map(ToOwned::to_owned);
+    }
+    None
 }

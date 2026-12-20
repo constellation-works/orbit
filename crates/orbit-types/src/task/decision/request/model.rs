@@ -217,7 +217,8 @@ pub struct ModelAnswerConfirmation {
     pub confirmed_by: String,
 }
 
-/// How a consensus settlement on a [`DecisionResolution`] was produced.
+/// Retired: how a historical consensus settlement on a [`DecisionResolution`]
+/// was produced. Nothing writes it; kept read-only so stored history decodes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConsensusResolutionSource {
