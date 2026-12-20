@@ -492,17 +492,17 @@ fn assert_observed_tier(
     models: u64,
     exp: Value,
 ) {
-    assert_fields(
+    assert_eq!(
         &card["observed_tier"],
-        case,
-        &[
-            ("basis", json!("cost_relative_to_model_median")),
-            ("min_model_tasks", json!(2)),
-            ("placed_tasks", json!(placed)),
-            ("unplaced_no_model_or_distribution", json!(unplaced)),
-            ("models_with_distribution", json!(models)),
-            ("cost_ranking_model_explained", exp),
-        ],
+        &json!({
+            "basis": "cost_relative_to_model_median",
+            "min_model_tasks": 2,
+            "placed_tasks": placed,
+            "unplaced_no_model_or_distribution": unplaced,
+            "models_with_distribution": models,
+            "cost_ranking_model_explained": exp,
+        }),
+        "{case}: observed_tier in {card}"
     );
 }
 
