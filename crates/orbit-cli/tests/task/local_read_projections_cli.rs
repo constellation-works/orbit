@@ -14,7 +14,9 @@ use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
 use orbit_types::task::{
     ExecutionLocation, ExternalRef, TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::{JobRun, JobRunState};
+use orbit_types::workflow::{
+    FailureHandoffDecision, JobRun, JobRunState, PipelineState, TASK_PR_PIPELINE_JOB,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -1527,6 +1529,303 @@ fn task_list_and_compact_write_response_order_external_refs_like_show() {
         expected,
         "compact write response agrees with show: {written}"
     );
+}
+
+fn seed_stale_kept_claim(runtime: &Run, task_id: &str, task_spec_digest: String) {
+    let now = Utc::now().to_rfc3339();
+    let claim_id = format!("claim-stale-{task_id}");
+    let claim = json!({
+        "claim_id": claim_id,
+        "task_id": task_id,
+        "request_id": format!("req-stale-{task_id}"),
+        "executed_on": {"machine_id": "hm_other", "machine_name": null},
+        "run_context": {
+            "run_id": "parent-stale",
+            "job_name": "workspace_auto_pipeline",
+            "machine_name": null,
+        },
+        "footprint": [],
+        "reservation_id": format!("res-stale-{task_id}"),
+        "reservation_expires_at": now,
+        "phase": "failed",
+    });
+    let inspection = json!({
+        "claim": claim,
+        "bound_run": {"machine_id": "hm_other", "run_id": "jrun-stale"},
+        "created_at": now,
+        "updated_at": now,
+        "last_event": "claim_failed",
+        "age_seconds": 1,
+        "unresolved_merge_intent": null,
+        "landing_invalidated": false,
+        "preserved_candidate": {
+            "candidate": {
+                "branch": "orbit/stale-kept-claim",
+                "head_sha": "c".repeat(40),
+                "source_run_id": "jrun-stale",
+                "failed_step_id": "validate",
+                "published": false,
+                "durable_ref": format!("refs/orbit/candidates/{task_id}/jrun-stale"),
+                "source_claim_id": claim_id,
+                "source_machine_id": "hm_other",
+            },
+            "task_spec_digest": task_spec_digest,
+            "recorded_at": now,
+        },
+    });
+    let conn = rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
+    let ws_id = runtime.base().workspace_id().unwrap();
+    for (kind, payload) in [
+        ("distributed-execution-claim-v1", claim.to_string()),
+        ("distributed-claim-lifecycle-v1", inspection.to_string()),
+    ] {
+        conn.execute(
+            "INSERT INTO task_coordination_rows \
+             (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
+             VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)",
+            rusqlite::params![ws_id, kind, claim_id, payload, now],
+        )
+        .unwrap();
+    }
+}
+
+fn seed_blocked_refused_pr_task(fixture: &Fixture, runtime: &Run, run_id: &str) -> String {
+    let added = fixture.json(&[
+        "task",
+        "add",
+        "--title",
+        &format!("Refused blocked PR ({run_id})"),
+        "--description",
+        "Spec v1 description.",
+        "--acceptance-criteria",
+        "Spec v1 criterion.",
+        "--complexity",
+        "low",
+        "--json",
+    ]);
+    let id = added["id"].as_str().unwrap().to_string();
+    let spec_v1 = task::get_task(runtime.stored(), &id).unwrap().spec_digest();
+    seed_stale_kept_claim(runtime, &id, spec_v1);
+
+    fixture.json(&[
+        "task",
+        "update",
+        &id,
+        "--description",
+        "Spec v2 description.",
+        "--json",
+    ]);
+    let spec_v2 = task::get_task(runtime.stored(), &id).unwrap().spec_digest();
+
+    let now = Utc::now();
+    let input = json!({ "task_ids": [id] });
+    let run = JobRun {
+        build: None,
+        run_id: run_id.into(),
+        job_id: TASK_PR_PIPELINE_JOB.into(),
+        attempt: 1,
+        state: JobRunState::Interrupted,
+        scheduled_at: now,
+        created_at: now,
+        started_at: Some(now),
+        finished_at: Some(now),
+        duration_ms: Some(1000),
+        pid: None,
+        pid_start_time: None,
+        input: Some(input.clone()),
+        retry_source_run_id: None,
+        knowledge_metrics: None,
+        resolved_crew: None,
+        crew_model: None,
+        steps: Vec::new(),
+        executed_on: None,
+    };
+    runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            tx.job_run()
+                .put(&runtime.base().workspace_id().unwrap(), &run, None)
+        })
+        .unwrap();
+
+    let missing_worktree = fixture.root.join(format!("gc-removed-worktree-{run_id}"));
+    let mut state = PipelineState::new(run_id.into(), TASK_PR_PIPELINE_JOB.into(), input);
+    state.pipeline = json!({
+        "worktree": {
+            "workspace_path": missing_worktree,
+        }
+    });
+    state.record_failure_activity(
+        "pr_failure_handoff".into(),
+        "validate".into(),
+        json!({
+            "phase": "failure_handoff",
+            "decision": FailureHandoffDecision::BlockedPrRefused.as_str(),
+            "task_id": id,
+            "handoff_run_id": run_id,
+            "failed_step_id": "validate",
+            "branch": "orbit/refused-pr-v2",
+            "head_sha": "d".repeat(40),
+            "pr_created": false,
+            "pr_refused_reason": "pr_required_section_missing",
+            "candidate_preserved": true,
+            "task_status": "blocked",
+            "task_spec_digest": spec_v2,
+        }),
+    );
+    orbit_core::app::run::write_run_state(runtime.stored(), run_id, &state).unwrap();
+
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                job_run_id: Some(run_id.into()),
+                ..blocked_workflow_failure_update(
+                    TASK_PR_PIPELINE_JOB,
+                    run_id,
+                    Some("STEP_FAILED"),
+                    Some("blocked PR creation was refused"),
+                )
+            },
+        )
+        .unwrap();
+    id
+}
+
+/// A stopped local run with a current-spec `blocked_pr_refused` candidate
+/// overrides an earlier stale kept claim in the public `task show` readout,
+/// while an unbound PR or a stale current candidate still requires discard.
+#[test]
+fn task_show_refused_pr_guidance_with_prior_stale_kept_claim() {
+    if crate::isolated_test::run_in_child(
+        "local_read_projections_cli::task_show_refused_pr_guidance_with_prior_stale_kept_claim",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("refused-pr-guidance-fixture"),
+    );
+
+    let assert_show_guidance = |id: &str, run_id: &str, discard: bool| {
+        let cli = fixture.json(&["task", "show", id, "--json"]);
+        let input = json!({"id": id}).to_string();
+        let tool = fixture.json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--full",
+            "--input",
+            &input,
+        ]);
+        assert_eq!(
+            cli["next_step"], tool["next_step"],
+            "CLI and tool show agree on next_step for {id}"
+        );
+        let expected = if discard {
+            json!({
+                "run_id": run_id,
+                "resume_command": format!("orbit job resume {run_id}"),
+                "resume": {
+                    "tool": "orbit.run",
+                    "input": {"action": "resume", "id": run_id},
+                },
+                "requeue_command": format!(
+                    "orbit task update {id} --status backlog --discard-candidate"
+                ),
+                "requeue": {
+                    "tool": "orbit.task.recover",
+                    "input": {
+                        "action": "requeue",
+                        "id": id,
+                        "discard_candidate": true,
+                    },
+                    "needs": ["reason"],
+                },
+            })
+        } else {
+            json!({
+                "run_id": run_id,
+                "resume_command": format!("orbit job resume {run_id}"),
+                "resume": {
+                    "tool": "orbit.run",
+                    "input": {"action": "resume", "id": run_id},
+                },
+                "requeue_command": format!("orbit task update {id} --status backlog"),
+                "requeue": {
+                    "tool": "orbit.task.update",
+                    "input": {"id": id, "status": "backlog"},
+                },
+            })
+        };
+        assert_eq!(cli["next_step"], expected, "next_step for {id}");
+
+        let human = fixture
+            .command(&["task", "show", id])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let human = String::from_utf8(human).unwrap();
+        let next_line = human
+            .lines()
+            .find(|line| line.starts_with("Next: "))
+            .unwrap_or_else(|| panic!("missing Next: line:\n{human}"));
+        if discard {
+            assert!(
+                next_line.contains(&format!(
+                    "orbit task update {id} --status backlog --discard-candidate"
+                )),
+                "discard Next line:\n{next_line}"
+            );
+        } else {
+            assert!(
+                next_line.contains(&format!("orbit task update {id} --status backlog"))
+                    && !next_line.contains("--discard-candidate"),
+                "plain backlog Next line:\n{next_line}"
+            );
+        }
+    };
+
+    // Valid current-spec blocked_pr_refused overrides the prior stale kept claim.
+    let id_valid = seed_blocked_refused_pr_task(&fixture, &runtime, "jrun-refused-pr-valid");
+    assert_show_guidance(&id_valid, "jrun-refused-pr-valid", false);
+
+    // Unbound PR publication still forces candidate discard alongside a valid refused-PR candidate.
+    let id_unbound = seed_blocked_refused_pr_task(&fixture, &runtime, "jrun-refused-pr-unbound");
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &id_unbound,
+            TaskAutomationUpdate {
+                external_refs: vec![ExternalRef::github_pr("42").unwrap()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_show_guidance(&id_unbound, "jrun-refused-pr-unbound", true);
+
+    // Spec drift on the current refused-PR candidate still forces candidate discard.
+    fixture.json(&[
+        "task",
+        "update",
+        &id_valid,
+        "--description",
+        "Spec v3 description.",
+        "--json",
+    ]);
+    assert_show_guidance(&id_valid, "jrun-refused-pr-valid", true);
 }
 
 /// The CLI's short UTC time forms: `HH:MM`, `MM-DD HH:MM` or

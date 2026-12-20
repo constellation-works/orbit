@@ -426,7 +426,6 @@
         "app/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding",
         "app/task/requeue/tests/requeue.rs::blocked_pr_refused_backlog_discard_admission_and_post_discard_state",
         "app/task/requeue/tests/requeue.rs::blocked_pr_refused_spec_rewrite_strands_and_refuses_stale_resume",
-        "app/task/requeue/tests/requeue.rs::blocked_pr_refused_with_prior_stale_kept_claim_allows_local_backlog_return",
         "app/task/requeue/tests/requeue.rs::requeue_reports_the_candidate_its_stopped_run_held",
         "app/task/requeue/tests/requeue.rs::requeue_resumes_blocked_pr_refused_with_missing_worktree",
         "app/task/tests/add.rs::canonical_complexity_names_are_case_insensitive",
