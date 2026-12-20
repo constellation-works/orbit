@@ -194,6 +194,9 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "blocked_reason" => format!(
             "{message}. `blocked_reason` is not a task projection field; select `history` to read the status-transition note that records why the task was blocked."
         ),
+        "block" => format!(
+            "{message}. `block` is not a task projection field; select `hold` for an active hold or `history` to read the status-transition note that records why the task was blocked."
+        ),
         "related_to" => format!(
             "{message}. `related_to` is a relation type; select `relations` to read task relations."
         ),

@@ -151,6 +151,23 @@ fn mixed_github_pr_refs_keep_latest_first_and_recorded_url() {
 }
 
 #[test]
+fn block_selector_names_hold_and_history_as_its_source() {
+    assert_eq!(
+        unknown_task_show_field_message("block"),
+        format!(
+            "unknown field selector `block`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `block` is not a task projection field; select `hold` for an active hold or `history` to read the status-transition note that records why the task was blocked."
+        )
+    );
+    assert!(!TASK_SHOW_PROJECTION_FIELDS.contains(&"block"));
+    assert_eq!(
+        unknown_task_show_field_message("blocked_by"),
+        format!(
+            "unknown field selector `blocked_by`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. Use `dependencies`, `resolved_dependencies` or `relations` instead."
+        )
+    );
+}
+
+#[test]
 fn blocked_reason_selector_names_history_as_its_source() {
     assert_eq!(
         unknown_task_show_field_message("blocked_reason"),
