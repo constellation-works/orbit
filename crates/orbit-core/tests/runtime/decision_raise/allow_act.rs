@@ -611,6 +611,10 @@ fn a_failed_run_of_a_settled_line_is_an_attention_item() {
             .contains(&format!("decision show {request_id}")),
         "{item}"
     );
+    let also = item["next"]["also"].as_array().unwrap();
+    assert_eq!(also.len(), 1, "{item}");
+    assert_eq!(also[0]["tool"], "orbit.task.show", "{item}");
+    assert_eq!(also[0]["input"]["id"], holder.as_str(), "{item}");
     // An open act request is not a failure, and a settled one is not open.
     let open = attention(&fx, "act_open");
     assert!(open["items"].as_array().unwrap().is_empty(), "{open}");
