@@ -31,6 +31,8 @@ crate::scenario_table!(
     second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
     an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered,
     a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
+    a_refused_merge_audit_stores_the_refusal_reason,
+    a_refused_private_vcs_merge_audit_stores_the_refusal_reason,
     an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
     an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
     an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared,
@@ -353,6 +355,227 @@ fn a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty() {
     assert!(
         !arguments.contains(&pattern_token),
         "pattern credential survived in arguments: {arguments}"
+    );
+}
+
+fn a_refused_merge_audit_stores_the_refusal_reason() {
+    // A forge refusal is an answer, not a failure: the refused row is
+    // `denied`, and its error carries the refusal reason, redacted like
+    // every other audit text, instead of an empty error.
+    const TOKEN: &str = "fixture-refusal-token-76f3d2";
+    let pattern_token = format!("ghp_{}", "B".repeat(36));
+    let _token = orbit_common::test_env::scoped([("GITHUB_TOKEN", Some(TOKEN))]);
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.refuse_merge(Some(&format!(
+        "forge refused merge with token {TOKEN} and credential {pattern_token}"
+    )));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+
+    tick(&fx, false, false);
+
+    assert!(forge.merges().is_empty(), "a refused merge stays unmerged");
+    fx.assert_status(&task, TaskStatus::Review, "refused merge remains in review");
+    let rows = orbit_core::app::audit::list_audit_events_with_kind(
+        fx.runtime.stored(),
+        None,
+        None,
+        Some("pull_request".into()),
+        None,
+        None,
+        50,
+    )
+    .unwrap();
+    let refused = rows
+        .iter()
+        .find(|row| row.command == "pr_merge" && row.subcommand.as_deref() == Some("refused"))
+        .expect("refused merge audit row");
+    assert_eq!(
+        refused.status,
+        orbit_types::telemetry::AuditEventStatus::Denied
+    );
+    let message = refused
+        .error_message
+        .as_deref()
+        .expect("refused merge row stores its refusal reason");
+    assert!(message.contains("forge refused merge with token [REDACTED_ENV]"));
+    assert!(!message.contains(TOKEN), "credential survived: {message}");
+    assert!(
+        message.contains("credential [REDACTED_SECRET]"),
+        "pattern credential was not redacted: {message}"
+    );
+    assert!(
+        !message.contains(&pattern_token),
+        "pattern credential survived: {message}"
+    );
+    let arguments = refused
+        .arguments_json
+        .as_deref()
+        .expect("refused merge row stores its arguments");
+    assert!(
+        arguments.contains("forge refused merge with token [REDACTED_ENV]"),
+        "arguments keep the redacted refusal reason: {arguments}"
+    );
+    assert!(
+        !arguments.contains(TOKEN),
+        "credential survived in arguments: {arguments}"
+    );
+}
+
+fn a_refused_private_vcs_merge_audit_stores_the_refusal_reason() {
+    #[cfg(unix)]
+    refused_private_vcs_merge_audit_stores_the_refusal_reason();
+}
+
+#[cfg(unix)]
+fn refused_private_vcs_merge_audit_stores_the_refusal_reason() {
+    use orbit_engine::HostEnvironment;
+    use std::os::unix::fs::PermissionsExt;
+
+    // The engine's private `pr.merge` path writes the same audit rows: a
+    // synchronous refusal (`merged: false` with its refusal reason) is a
+    // `denied` row carrying that reason, while an unsent merge and an
+    // ambiguous merge keep their own diagnostics.
+    let root = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let gh = root.path().join("gh");
+    let answer = root.path().join("answer");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n 'api '*) . '{}';;\n *) exit 99;;\nesac\n",
+            answer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(root.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let _path_env = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
+    let fx = Fixture::new();
+    let host = orbit_core::test_support::EngineHost::new(&fx.runtime);
+    let merge = |pr: &str, report_field: &str, script: &str| {
+        std::fs::write(&answer, script).unwrap();
+        let mut input = json!({
+            "pr": pr,
+            "workspace_path": root.path().to_str().unwrap(),
+            "strategy": "squash",
+            "commit_title": "test merge",
+            "commit_message": "test body",
+            "reviewed_head_sha": LAND_HEAD,
+        });
+        input[report_field] = json!(true);
+        input["attribution"] = json!({
+            "run_id": "jrun-private-merge-test",
+            "step_id": "private_merge_test",
+        });
+        host.run_private_vcs_operation("pr.merge", input).unwrap()
+    };
+
+    let refused = merge(
+        "8801",
+        "report_base_modified",
+        concat!(
+            "echo 'gh: Base branch was modified. ",
+            "Review and try the merge again. (HTTP 405)' >&2; exit 1"
+        ),
+    );
+    assert_eq!(refused["refusal"], "base_modified", "{refused}");
+    let unsent = merge(
+        "8802",
+        "report_merge_not_sent",
+        concat!(
+            "echo 'Put \"https://api.github.com/repos/owner/repo/pulls/8802/merge\": ",
+            "net/http: TLS handshake timeout' >&2; exit 1"
+        ),
+    );
+    assert!(
+        unsent["merge_not_sent"]
+            .as_str()
+            .is_some_and(|diagnostic| diagnostic.contains("TLS handshake timeout")),
+        "{unsent}"
+    );
+    let ambiguous = merge(
+        "8803",
+        "report_ambiguous",
+        "echo 'gh: Server Error (HTTP 502)' >&2; exit 1",
+    );
+    assert!(
+        ambiguous["ambiguous_merge"]
+            .as_str()
+            .is_some_and(|diagnostic| !diagnostic.is_empty()),
+        "{ambiguous}"
+    );
+
+    let rows = orbit_core::app::audit::list_audit_events_with_kind(
+        fx.runtime.stored(),
+        None,
+        None,
+        Some("pull_request".into()),
+        None,
+        None,
+        50,
+    )
+    .unwrap();
+    let row = |pr: &str, phase: &str| {
+        rows.iter()
+            .find(|row| {
+                row.command == "pr_merge"
+                    && row.target_id.as_deref() == Some(pr)
+                    && row.subcommand.as_deref() == Some(phase)
+            })
+            .unwrap_or_else(|| panic!("{phase} merge audit row for PR {pr}"))
+    };
+
+    let refused_row = row("8801", "refused");
+    assert_eq!(
+        refused_row.status,
+        orbit_types::telemetry::AuditEventStatus::Denied
+    );
+    assert_eq!(
+        refused_row.error_message.as_deref(),
+        Some("base_modified"),
+        "refused row carries the refusal reason"
+    );
+    let arguments = refused_row
+        .arguments_json
+        .as_deref()
+        .expect("refused merge row stores its arguments");
+    assert!(
+        arguments.contains("\"refusal\":\"base_modified\""),
+        "arguments keep the refusal reason: {arguments}"
+    );
+    assert_eq!(
+        row("8801", "requested").error_message,
+        None,
+        "requested rows have no error"
+    );
+
+    let unsent_row = row("8802", "failed");
+    assert_eq!(
+        unsent_row.status,
+        orbit_types::telemetry::AuditEventStatus::Failure
+    );
+    let unsent_message = unsent_row
+        .error_message
+        .as_deref()
+        .expect("unsent merge row stores its diagnostic");
+    assert!(
+        unsent_message.contains("TLS handshake timeout"),
+        "unsent row keeps its diagnostic: {unsent_message}"
+    );
+
+    let ambiguous_row = row("8803", "ambiguous");
+    assert_eq!(
+        ambiguous_row.status,
+        orbit_types::telemetry::AuditEventStatus::Failure
+    );
+    assert!(
+        ambiguous_row
+            .error_message
+            .as_deref()
+            .is_some_and(|diagnostic| !diagnostic.is_empty()),
+        "ambiguous row keeps its diagnostic"
     );
 }
 
