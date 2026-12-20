@@ -55,6 +55,9 @@ pub const WORKTREE_SETUP_STEP_ID: &str = "worktree_setup";
 /// Shipped `agent_implement` activity. Run records persist this string.
 pub const AGENT_IMPLEMENT_ACTIVITY: &str = "agent_implement";
 
+/// Internal read-only turn to fill missing PR evidence.
+pub const PR_EVIDENCE_ACTIVITY: &str = "pr_evidence_followup";
+
 /// Shipped `agent_review_repair` activity. Run records persist this string.
 pub const AGENT_REVIEW_REPAIR_ACTIVITY: &str = "agent_review_repair";
 

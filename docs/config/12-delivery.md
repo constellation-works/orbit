@@ -171,7 +171,9 @@ With Orbit's layout, filled sections are appended as `## <heading>`. An unfilled
 
 ### When a required section stays empty
 
-Orbit never publishes an unfilled required section as an empty heading. The section's body becomes a "Missing required section" note. Then `pr.missing_required_section` decides: `draft` opens the PR as a draft, and `refuse` opens no PR and fails `pr_open`. A required section the template has no heading for is not checked.
+When the rendered body lacks a required field or section, the single-task PR pipeline asks the implementer once for the missing evidence before publication. The read-only turn uses the same session when available and has a three-minute limit or the shorter implementation timeout. Orbit checks the rendered body again, including any new section content and plain field lines. Task history records the request and outcome under `pr_evidence_followup`. Retries reuse the recorded additions. A complete body proceeds without a gap.
+
+If evidence is still missing or the implementer cannot reply, the configured policy applies. Orbit never publishes an unfilled required section as an empty heading. The section's body becomes a "Missing required section" note. Then `pr.missing_required_section` decides: `draft` opens the PR as a draft, and `refuse` opens no PR and fails `pr_open`. A required section the template has no heading for is not checked.
 
 Either way the task's history gets a `pr_section_gap` event that names the sections. Its typed decision records the sections, the policy and the run. When `pr_open` created the PR, it also records the head branch and the SHA-256 of the exact body the PR was created with. A retried `pr_open` records any remaining gap.
 
@@ -205,7 +207,7 @@ When `pr.required_fields` is non-empty:
 
 - `agent_implement` lists every configured key in its prompt and asks for one concrete `Key: <value>` line per key (never combined on one line and never fabricated).
 - `pr_open` validates the final bounded PR body after all sections, review notes and evidence blocks are rendered. It ignores HTML comments (`<!-- ... -->`) and fenced code blocks, matches only the first plain `Key: value` per line (no list bullets or Markdown around the key), and rejects empty values and placeholders (`TBD`, `TODO`, `N/A`, `none`, `Not reported`, `-`, `...`, `<...>`, `[...]`, `{{...}}`).
-- Missing or placeholder fields follow `pr.missing_required_section` (`draft` or `refuse`), record `missing_fields` in the typed `pr_section_gap` event and its history note, and reuse the exact-body `pr_draft_recovery` path: a resumed `pr_open` refreshes and marks ready only a matching gap draft once every field is complete, and preserves any human edit to the draft body.
+- Fields still missing or placeholder-only after the follow-up follow `pr.missing_required_section` (`draft` or `refuse`), record `missing_fields` in the typed `pr_section_gap` event and its history note, and reuse the exact-body `pr_draft_recovery` path: a resumed `pr_open` refreshes and marks ready only a matching gap draft once every field is complete, and preserves any human edit to the draft body.
 - Optional forge checks (such as an optional test-evidence workflow) never trigger or consume automatic source-repair budget; only failing required checks route to `auto_fix`.
 
 Example opt-in workspace configuration (such as a workspace enforcing Scribe's test-evidence fields; keep separate from live workspace settings until the workspace owner enables it):

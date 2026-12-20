@@ -122,6 +122,9 @@ pub struct SandboxMask {
 /// Outcome of a v2 dispatch attempt.
 #[derive(Debug, Clone)]
 pub struct DispatchOutcome {
+    /// Provider-issued session for this implementer. Kept outside agent output
+    /// so a result cannot select a session for a later dispatch.
+    pub(crate) implementer_session: Option<String>,
     pub success: bool,
     pub output: Value,
     pub message: Option<String>,

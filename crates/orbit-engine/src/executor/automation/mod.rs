@@ -56,7 +56,7 @@ pub fn execute_action<H: RuntimeHost + ?Sized>(
             "unsupported automation action '{action}'"
         )));
     };
-    execute_engine_action(host, action, config, input, state_context)
+    execute_engine_action(host, action, config, input, state_context, None)
 }
 
 pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
@@ -65,6 +65,7 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
     config: &Value,
     input: &Value,
     state_context: Option<&StateExecutionContext>,
+    followup: Option<&dyn Fn(Value) -> Option<Value>>,
 ) -> Result<Value, OrbitError> {
     match action {
         // ---- retained internal actions ----
@@ -187,7 +188,7 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
             }
             Ok(output)
         }
-        EngineDeterministicAction::PrOpen => vcs::pr_open(host, input),
+        EngineDeterministicAction::PrOpen => vcs::pr_open(host, input, followup),
         EngineDeterministicAction::PrPrepare => vcs::prepare_pr_handoff(host, input),
         EngineDeterministicAction::PrPromote => vcs::pr_promote(host, input),
         EngineDeterministicAction::HandoffLand => vcs::handoff_land(host, input),

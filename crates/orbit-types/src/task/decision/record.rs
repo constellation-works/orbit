@@ -155,6 +155,8 @@ pub enum TaskDecision {
     /// The required pull request sections a delivery had no content for,
     /// recorded on `pr_section_gap`.
     PrSectionGap(crate::workflow::PrSectionGap),
+    /// A reserved implementer follow-up or its checked evidence.
+    PrEvidenceFollowup(crate::workflow::PrEvidenceFollowup),
     /// The reason a reused PR stayed draft or became ready for review.
     PrDraftRecovery(crate::workflow::PrDraftRecovery),
     /// One bounded wait for a throttled pull-request log read, recorded on

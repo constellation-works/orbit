@@ -519,7 +519,34 @@ fn decide_update(
         .as_deref()
         .map(orbit_common::security::redaction::redact_all);
     decision.handoff_effects.worker_update = Some(value.clone());
-    if let Some(resume) = &value.candidate_resume {
+    if let Some(record) = value.pr_history.as_deref() {
+        use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+        use orbit_types::workflow::{PR_EVIDENCE_FOLLOWUP_EVENT, PR_SECTION_GAP_EVENT};
+
+        let (event, run_id) = match record {
+            TaskDecision::PrEvidenceFollowup(turn) => (PR_EVIDENCE_FOLLOWUP_EVENT, &turn.run_id),
+            TaskDecision::PrSectionGap(gap) => (PR_SECTION_GAP_EVENT, &gap.run_id),
+            _ => return Err(invalid("unsupported PR history decision")),
+        };
+        if decision.claim.phase != ExecutionClaimPhase::Running
+            || decision
+                .state
+                .bound_run
+                .as_ref()
+                .is_none_or(|bound| &bound.run_id != run_id)
+            || value.status.is_some()
+            || value.candidate_resume.is_some()
+        {
+            return Err(stale_claim());
+        }
+        decision.params.append_history.push(
+            TaskHistoryEntry::new(Utc::now(), "system", event)
+                .with_note(decision.params.status_note.take())
+                .with_decision(Some(record.clone())),
+        );
+        decision.history_event = false;
+        decision.state.last_event = event.into();
+    } else if let Some(resume) = &value.candidate_resume {
         if value.status.is_some() {
             return Err(invalid("candidate_resume update cannot change task status"));
         }

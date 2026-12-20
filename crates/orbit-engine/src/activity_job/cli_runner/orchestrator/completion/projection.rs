@@ -626,6 +626,7 @@ where
     }
 
     Ok(DispatchOutcome {
+        implementer_session: None,
         success,
         // Results become downstream step input and durable pipeline state.
         // Scrub the parsed fields as well as the bounded stdout preview.

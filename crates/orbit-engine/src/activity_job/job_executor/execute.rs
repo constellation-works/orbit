@@ -115,6 +115,7 @@ pub fn execute_job_with_resume(
         host,
         input: base_input.clone(),
         pipeline: Arc::new(Mutex::new(pipeline_steps_from_raw(pipeline, output_sets))),
+        implementer: Default::default(),
         resumed_diagnostics: Arc::new(Mutex::new(seed_diagnostics_from_resume(job, resume))),
         recovery_activity,
         failure_activity,
