@@ -11,8 +11,10 @@ use crate::executor::automation::vcs::operations::process::{
     execute_with_transient_retry, execute_with_transient_retry_accepting,
 };
 
-/// Upper bound on pull requests one listing of every open pull request reads.
-const PR_LIST_OPEN_LIMIT: &str = "500";
+/// Maximum number of open pull requests one `pr.list_open` call requests.
+/// When the provider returns this many entries, additional open pull requests
+/// may exist beyond the cap and earlier task delivery PRs can be omitted.
+pub(in crate::executor::automation::vcs) const PR_LIST_OPEN_LIMIT: usize = 500;
 
 /// Identity and merge-state fields `gh pr view` can answer without the rollup.
 ///
@@ -51,24 +53,36 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list(
     )
 }
 
-/// Every open pull request with its body, which is how a run finds its
-/// tasks' earlier delivery pull requests. Bounded by [`PR_LIST_OPEN_LIMIT`].
+/// Up to [`PR_LIST_OPEN_LIMIT`] open pull requests with their bodies, for
+/// best-effort discovery of a run's tasks' earlier delivery pull requests.
+///
+/// Returns `limit` and `limit_reached` alongside `pull_requests`. When
+/// `limit_reached` is true, the repository may have more open pull requests
+/// than were returned, so callers cannot treat the listing as complete.
 pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    list_pull_requests(
+    let limit = PR_LIST_OPEN_LIMIT.to_string();
+    let mut response = list_pull_requests(
         process_env,
         input,
         &[
             "--state",
             "open",
             "--limit",
-            PR_LIST_OPEN_LIMIT,
+            &limit,
             "--json",
             "number,title,headRefName,author,body",
         ],
-    )
+    )?;
+    let returned = response
+        .get("pull_requests")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    response["limit"] = json!(PR_LIST_OPEN_LIMIT);
+    response["limit_reached"] = json!(returned >= PR_LIST_OPEN_LIMIT);
+    Ok(response)
 }
 
 fn list_pull_requests(

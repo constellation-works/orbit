@@ -41,6 +41,7 @@ pub(crate) use identifier::{
     PR_MERGE, PR_MERGE_CAPABILITIES, PR_READY, PR_REQUIRED_CHECKS, PR_RETRIGGER_CHECKS, PR_STATUS,
     PR_UPDATE_BRANCH, PR_VIEW, PUSH, is_mutating_operation,
 };
+pub(super) use pr::PR_LIST_OPEN_LIMIT;
 pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };

@@ -13,6 +13,7 @@ pub(super) use edit_body::edit_pr_body;
 pub(super) use labels::add_labels;
 pub(super) use merge::pr_merge;
 pub(super) use mutations::{pr_close, pr_update_branch};
+pub(in crate::executor::automation::vcs) use queries::PR_LIST_OPEN_LIMIT;
 pub(super) use queries::{
     pr_list, pr_list_open, pr_merge_capabilities, pr_required_checks, pr_status, pr_view,
 };

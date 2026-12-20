@@ -92,9 +92,15 @@ pub(super) fn supersede_prior_pull_request<H: HostEnvironment + ?Sized>(
 /// body naming the task, and an author among `pr.delivery_authors` (when
 /// that is empty, the author of the pull request this run published). Only
 /// open pull requests are listed, so a merged one is never touched, and
-/// branches are kept. A host bound to no workspace configuration skips it. Best
-/// effort: a failed lookup or close is reported and logged, never a step
-/// failure.
+/// branches are kept. The provider listing is capped at
+/// [`operations::PR_LIST_OPEN_LIMIT`] (500) open pull requests, so in a
+/// repository with more open pull requests an earlier delivery PR can be
+/// omitted from the scan. When the cap is reached, qualifying PRs that were
+/// returned are still processed and a `lookup_incomplete` entry (with `limit`,
+/// `returned`, and `detail`) is appended and logged so callers know earlier
+/// PRs may remain open. A host bound to no workspace configuration skips it.
+/// Best effort: a failed, incomplete, or partially failed lookup or close is
+/// reported and logged, never a step failure.
 pub(in crate::executor::automation::vcs) fn close_earlier_task_pull_requests<
     H: HostEnvironment + ?Sized,
 >(
@@ -109,13 +115,24 @@ pub(in crate::executor::automation::vcs) fn close_earlier_task_pull_requests<
     if !config.close_superseded || kept.is_empty() || tasks.is_empty() {
         return json!([]);
     }
-    let listed = match host
+    let (listed, limit, limit_reached) = match host
         .run_private_vcs_operation(
             operations::PR_LIST_OPEN,
             json!({ "workspace_path": workspace_path }),
         )
-        .and_then(|response| PullRequestSummary::list_from_response(&response))
-    {
+        .and_then(|response| {
+            let listed = PullRequestSummary::list_from_response(&response)?;
+            let limit = response
+                .get("limit")
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(operations::PR_LIST_OPEN_LIMIT);
+            let limit_reached = response
+                .get("limit_reached")
+                .and_then(Value::as_bool)
+                .unwrap_or(listed.len() >= limit);
+            Ok((listed, limit, limit_reached))
+        }) {
         Ok(listed) => listed,
         Err(error) => {
             tracing::warn!(
@@ -212,6 +229,24 @@ pub(in crate::executor::automation::vcs) fn close_earlier_task_pull_requests<
             "task_id": task.id,
             "decision": decision,
             "detail": detail,
+        }));
+    }
+    if limit_reached {
+        tracing::warn!(
+            pr = kept,
+            limit,
+            returned = listed.len(),
+            "open pull request listing reached its limit; earlier delivery pull requests may still be open"
+        );
+        outcomes.push(json!({
+            "decision": "lookup_incomplete",
+            "limit": limit,
+            "returned": listed.len(),
+            "detail": format!(
+                "open pull request listing reached its {limit}-result limit ({} returned); \
+                 earlier pull requests may still be open beside #{kept} because the scan may be incomplete",
+                listed.len()
+            ),
         }));
     }
     Value::Array(outcomes)
