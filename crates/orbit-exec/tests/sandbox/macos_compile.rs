@@ -275,3 +275,67 @@ fn linux_cache_mount_requires_an_allowed_directory() {
             .any(|args| { args[0] == "--bind-fd" && args[2] == LINUX_STABLE_BUILD_MOUNT })
     );
 }
+
+#[test]
+fn loopback_replays_multiline_socket_mask() {
+    use orbit_exec::{MacosNetworkAccess, append_macos_network_access, append_macos_subpath_mask};
+    let path = std::path::PathBuf::from("/unlikely-orbit-mask/first\nsecond");
+    let mut profile = String::new();
+    append_macos_subpath_mask(&mut profile, &[path]);
+    let deny = profile[profile.find("(deny network-outbound").expect("socket deny")..]
+        .trim_end()
+        .to_string();
+    append_macos_network_access(&mut profile, MacosNetworkAccess::Loopback);
+    assert!(profile.ends_with(&format!("{deny}\n")), "{profile}");
+}
+
+#[test]
+fn provider_paths_escape_regex_wildcards() {
+    use orbit_exec::compile_macos_sandbox_profile;
+    use orbit_types::policy::ResolvedFsProfile;
+    let env = orbit_common::Env::from_vars([("HOME", "/unlikely-orbit-a*b?c")]);
+    let profile = ResolvedFsProfile {
+        name: "wildcards".into(),
+        read: vec![],
+        modify: vec![],
+    };
+    let text = compile_macos_sandbox_profile(&env, &profile, "claude").expect("compile");
+    assert!(text.contains(r"a\\*b\\?c"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn scratch_alias_pins_physical_ancestors() {
+    use orbit_exec::render_macos_profile_with_scratch_root;
+    use orbit_types::policy::ResolvedFsProfile;
+    use std::os::unix::fs::symlink;
+
+    // The host grants both /tmp and /private/tmp. Supply only a private
+    // alias so the resolved spelling cannot independently grant the parent.
+    let fixture = tempfile::tempdir().expect("scratch fixture");
+    let root = fixture.path().canonicalize().expect("physical fixture");
+    let scratch = root.join("scratch");
+    let parent = scratch.join("parent");
+    let alias = root.join("alias");
+    std::fs::create_dir_all(&parent).expect("scratch parent");
+    symlink(&scratch, &alias).expect("scratch alias");
+    let profile = ResolvedFsProfile {
+        name: "scratch".into(),
+        read: vec![],
+        modify: vec![format!("!{}/secret", parent.display())],
+    };
+    let text = render_macos_profile_with_scratch_root(&profile, alias.to_str().expect("UTF-8"))
+        .expect("compile");
+    let pinned = |path: &std::path::Path| {
+        text.lines()
+            .any(|line| line == format!("(deny file-write* (literal \"{}\"))", path.display()))
+    };
+    assert!(
+        pinned(&parent),
+        "pin the ancestor beneath the scratch alias"
+    );
+    assert!(
+        !pinned(&scratch),
+        "the grant excludes the scratch root itself"
+    );
+}

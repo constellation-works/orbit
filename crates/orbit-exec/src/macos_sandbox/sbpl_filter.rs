@@ -206,7 +206,7 @@ fn push_regex_literal_case_insensitive(out: &mut String, c: char) {
 pub(super) fn push_regex_escaped(out: &mut String, c: char) {
     if matches!(
         c,
-        '.' | '+' | '(' | ')' | '|' | '^' | '$' | '{' | '}' | '[' | ']' | '\\'
+        '.' | '*' | '?' | '+' | '(' | ')' | '|' | '^' | '$' | '{' | '}' | '[' | ']' | '\\'
     ) {
         out.push('\\');
     }
