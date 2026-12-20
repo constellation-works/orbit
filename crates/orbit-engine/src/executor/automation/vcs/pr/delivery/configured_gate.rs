@@ -159,21 +159,6 @@ fn configured_gates(document: &Value) -> Result<Vec<RequiredGate>, String> {
     Ok(gates)
 }
 
-/// Whether `check` is a run of `gate` from the source the gate names. A gate
-/// pinned to an app is proved only by a check run of that exact name from that
-/// app: never by a legacy status, a run whose app is unknown, or the
-/// `<workflow> / <name>` display alias.
-fn proves(check: &StatusCheck, gate: &RequiredGate) -> bool {
-    match gate.app_id {
-        None => check.matches_name(&gate.context),
-        Some(app) => {
-            check.is_check_run
-                && check.app_id == Some(app)
-                && check.name.as_deref() == Some(gate.context.as_str())
-        }
-    }
-}
-
 /// How a required check is named to the operator: with its app when pinned.
 fn label(gate: &RequiredGate) -> String {
     match gate.app_id {
@@ -202,7 +187,7 @@ fn judge_configured(
         let matched: Vec<&StatusCheck> = observed
             .contexts
             .iter()
-            .filter(|check| proves(check, gate))
+            .filter(|check| check.proves(gate))
             .collect();
         if matched.iter().any(|check| check.state.is_none()) {
             return Err("required-check evidence is unreadable".into());

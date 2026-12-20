@@ -4516,7 +4516,7 @@ fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str)
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 24] = [
+    let rows: [(&str, ChecksAnswer, bool); 27] = [
         (
             "successful rerun after failure",
             |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
@@ -4743,6 +4743,90 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
                 let mut policy = multi_check_policy(
                     head,
                     vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            false,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check passes unflagged",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), false, "SUCCESS"),
+                    ],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            true,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check fails unflagged",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), false, "FAILURE"),
+                    ],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                );
+                policy["classic_protection"] = json!({
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                });
+                policy
+            },
+            false,
+        ),
+        (
+            // Formation's shape: admins are not enforced, so GitHub flags the
+            // classic check optional to the admin token that reads it.
+            "REST classic check passes from another app",
+            |head| {
+                let mut policy = multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(2), false, "SUCCESS"),
+                    ],
                     None,
                     Some(json!([{
                         "type": "required_status_checks",

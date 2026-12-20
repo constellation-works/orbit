@@ -283,6 +283,22 @@ impl StatusCheck {
     /// Whether `name` answers this entry: its own name, or
     /// `<workflow> / <name>` as the forge displays a workflow's job. An empty
     /// workflow qualifies nothing.
+    /// Whether this check is a run of `gate` from the source the gate names.
+    /// A gate pinned to an app is proved only by a check run of that exact
+    /// name from that app: never by a legacy status, a run whose app is
+    /// unknown, or the `<workflow> / <name>` display alias. An unpinned gate
+    /// is proved by its name or that alias.
+    pub(crate) fn proves(&self, gate: &RequiredGate) -> bool {
+        match gate.app_id {
+            None => self.matches_name(&gate.context),
+            Some(app) => {
+                self.is_check_run
+                    && self.app_id == Some(app)
+                    && self.name.as_deref() == Some(gate.context.as_str())
+            }
+        }
+    }
+
     pub(crate) fn matches_name(&self, name: &str) -> bool {
         let own = self.name.as_deref().unwrap_or_default();
         own == name
@@ -643,11 +659,17 @@ impl RequiredChecks {
             && self.checks.iter().all(passed)
             && (!every_reported || self.contexts.iter().all(passed))
             && self.configured.as_ref().is_some_and(|configured| {
+                // A configured gate is judged on every check the head reports:
+                // under an admin token GitHub flags a classic check required
+                // only when admins are enforced. Each check that proves the
+                // gate must have passed, and at least one must.
                 configured.iter().all(|gate| {
-                    self.checks.iter().any(|check| {
-                        check.name.as_deref() == Some(gate.context.as_str())
-                            && gate.app_id.is_none_or(|app| check.app_id == Some(app))
-                    })
+                    let mut proving = self
+                        .contexts
+                        .iter()
+                        .filter(|check| check.proves(gate))
+                        .peekable();
+                    proving.peek().is_some() && proving.all(passed)
                 })
             })
     }
