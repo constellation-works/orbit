@@ -1347,3 +1347,249 @@ fi
         }
     }
 }
+
+fn blocked_handoff_input(fx: &Fixture, message: &str) -> Value {
+    let mut input = failure_input(fx, "validate", "pipeline_step_failed", message);
+    input["job_input"]["base_branch"] = json!(BASE);
+    input["job_input"]["base_sync"] = json!("local");
+    input["pipeline"]["prepare_branch"] =
+        json!({"head": BRANCH, "head_sha": fx.candidate, "base_sha": fx.base_sha});
+    input
+}
+
+#[test]
+fn pr_failure_handoff_honors_draft_and_evidence_policy() {
+    isolated(
+        "conventions::pr_failure_handoff_honors_draft_and_evidence_policy",
+        |sandbox| {
+            // 1. Failed candidate, no matching PR, required_fields configured,
+            // missing_required_section = "draft", blocked body missing evidence.
+            let (fx, host) = fx_host(sandbox);
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Draft,
+                ..DeliveryConventions::default()
+            });
+            let handoff = action_ok(
+                &host,
+                "pr_failure_handoff",
+                &blocked_handoff_input(&fx, "validation failed on candidate"),
+            );
+            assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+            assert_eq!(handoff["pr_created"], true, "{handoff}");
+            assert_eq!(handoff["draft"], true, "{handoff}");
+            assert_eq!(
+                handoff["missing_required_fields"],
+                json!(["Cases", "Coverage", "Cost", "Validation"])
+            );
+            let payloads = host.pr_create_payloads();
+            assert_eq!(payloads.len(), 1, "{payloads:?}");
+            assert_eq!(
+                payloads[0].get("draft"),
+                Some(&json!(true)),
+                "blocked PR create payload must send draft=true when evidence fields are missing: {}",
+                payloads[0]
+            );
+            assert!(fx.forge_state("pr-draft").is_some());
+            let published = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            assert!(published.contains(TASK_ID), "{published}");
+            assert!(published.contains(RUN_ID), "{published}");
+            assert!(published.contains("pipeline_step_failed"), "{published}");
+            assert!(
+                published.contains("validation failed on candidate"),
+                "{published}"
+            );
+            assert!(
+                !published.contains("Cases:"),
+                "must never fabricate evidence: {published}"
+            );
+            assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+            let comment = host.comments(TASK_ID).last().unwrap().message.clone();
+            assert!(
+                comment.contains(&format!("orbit run show {RUN_ID} --json")),
+                "{comment}"
+            );
+            let notes = gap_notes(&host);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            assert!(
+                notes[0].contains("pr_failure_handoff opens the pull request as a draft"),
+                "{notes:?}"
+            );
+            let [gap] = host.section_gap_decisions(TASK_ID).try_into().unwrap();
+            assert!(gap.missing_sections.is_empty());
+            assert_eq!(gap.missing_fields, evidence_fields());
+            assert_eq!(gap.action, MissingSectionPolicy::Draft);
+            assert_eq!(
+                gap.publication.as_ref().unwrap().body_sha256,
+                sha256_hex(published.as_bytes())
+            );
+
+            // 2. Refuse policy creates no PR, records missing evidence, keeps
+            // the branch pushed, and blocks the task with actionable recovery.
+            let (fx, host) = fx_host(sandbox);
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                draft: true,
+                ..DeliveryConventions::default()
+            });
+            let handoff = action_ok(
+                &host,
+                "pr_failure_handoff",
+                &blocked_handoff_input(&fx, "validation failed under refuse"),
+            );
+            assert_eq!(handoff["decision"], "blocked_pr_refused", "{handoff}");
+            assert_eq!(handoff["pr_created"], false, "{handoff}");
+            assert_eq!(handoff["candidate_preserved"], true, "{handoff}");
+            assert_eq!(handoff["pr_refused_reason"], "pr_required_section_missing");
+            assert_eq!(
+                handoff["missing_required_fields"],
+                json!(["Cases", "Coverage", "Cost", "Validation"])
+            );
+            assert!(host.pr_create_payloads().is_empty());
+            assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
+            assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
+            assert!(host.task(TASK_ID).external_refs.is_empty());
+            assert_eq!(
+                fx.remote_tip(BRANCH),
+                handoff["head_sha"].as_str().unwrap(),
+                "candidate commit must remain pushed for recovery"
+            );
+            let comment = host.comments(TASK_ID).last().unwrap().message.clone();
+            for expected in [
+                "pr.missing_required_section = \"refuse\"",
+                "`Cases`",
+                "`Validation`",
+                BRANCH,
+                "pipeline_step_failed",
+                "validate",
+                &format!("orbit run show {RUN_ID} --json"),
+            ] {
+                assert!(
+                    comment.contains(expected),
+                    "missing {expected} in {comment}"
+                );
+            }
+            let (_, _, status_note, _) = locked(&host.status_events).last().cloned().unwrap();
+            let status_note = status_note.unwrap();
+            assert!(
+                !status_note.starts_with("failure handoff published PR #"),
+                "{status_note}"
+            );
+            let decoded =
+                orbit_types::workflow::FailureHandoffHistoryNote::decode(Some(&status_note));
+            assert_eq!(
+                decoded.failed_step,
+                Some(orbit_types::workflow::FailureHandoffStep::Other(
+                    "validate".into()
+                ))
+            );
+            assert!(decoded.conflicting_paths.is_empty(), "{decoded:?}");
+            let [gap] = host.section_gap_decisions(TASK_ID).try_into().unwrap();
+            assert_eq!(gap.action, MissingSectionPolicy::Refuse);
+            assert_eq!(gap.missing_fields, evidence_fields());
+            assert_eq!(gap.publication, None);
+            assert!(
+                gap_notes(&host)[0].contains("pr_failure_handoff refuses to open the pull request")
+            );
+
+            // 3. Unconfigured controls honor explicit draft = false / true.
+            for explicit_draft in [false, true] {
+                let (fx, host) = fx_host(sandbox);
+                host.set_conventions(DeliveryConventions {
+                    draft: explicit_draft,
+                    ..DeliveryConventions::default()
+                });
+                let handoff = action_ok(
+                    &host,
+                    "pr_failure_handoff",
+                    &blocked_handoff_input(&fx, "unconfigured control"),
+                );
+                assert_eq!(handoff["decision"], "blocked_failure_pr", "{handoff}");
+                assert_eq!(handoff["pr_created"], true, "{handoff}");
+                assert_eq!(handoff["draft"], explicit_draft, "{handoff}");
+                assert!(handoff.get("missing_required_fields").is_none());
+                let payloads = host.pr_create_payloads();
+                assert_eq!(payloads.len(), 1, "{payloads:?}");
+                assert_eq!(payloads[0].get("draft"), Some(&json!(explicit_draft)));
+                assert_eq!(fx.forge_state("pr-draft").is_some(), explicit_draft);
+                assert!(gap_notes(&host).is_empty());
+            }
+
+            // 4. Ordinary publication control honors explicit draft = true even
+            // with complete evidence.
+            let (fx, host) = fx_host(sandbox);
+            locked(&host.tasks)
+                .get_mut(TASK_ID)
+                .unwrap()
+                .execution_summary = completed_evidence_summary();
+            host.set_conventions(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                draft: true,
+                ..DeliveryConventions::default()
+            });
+            let opened = open_ok(&fx, &host);
+            assert_eq!(opened["draft"], true);
+            assert_eq!(opened["missing_required_fields"], json!([]));
+            assert_eq!(host.pr_create_payloads()[0]["draft"], true);
+            assert!(fx.forge_state("pr-draft").is_some());
+            assert!(gap_notes(&host).is_empty());
+
+            // 5. Existing matching PR is reused untouched (no duplicate create,
+            // no promotion, no overwriting human edits) under Draft and Refuse.
+            for policy in [MissingSectionPolicy::Draft, MissingSectionPolicy::Refuse] {
+                let (fx, host) = fx_host(sandbox);
+                let human_body = "Human-edited blocked PR body.";
+                fx.write_forge("pr-head", BRANCH);
+                fx.write_forge("pr-base", BASE);
+                fx.write_forge("pr-body", human_body);
+                fx.write_forge("pr-draft", "");
+                host.set_conventions(DeliveryConventions {
+                    required_fields: evidence_fields(),
+                    missing_section: policy,
+                    draft: true,
+                    ..DeliveryConventions::default()
+                });
+                let handoff = action_ok(
+                    &host,
+                    "pr_failure_handoff",
+                    &blocked_handoff_input(&fx, "retry after existing PR"),
+                );
+                assert_eq!(
+                    handoff["decision"], "blocked_failure_pr",
+                    "{policy:?}: {handoff}"
+                );
+                assert_eq!(handoff["pr_created"], false, "{policy:?}: {handoff}");
+                assert!(host.pr_create_payloads().is_empty(), "{policy:?}");
+                assert!(
+                    !fx.forge_calls()
+                        .iter()
+                        .any(|call| matches!(call.as_str(), "pr create" | "pr ready" | "pr edit")),
+                    "{policy:?}: {:?}",
+                    fx.forge_calls()
+                );
+                assert_eq!(fx.forge_state("pr-body").as_deref(), Some(human_body));
+                assert!(fx.forge_state("pr-draft").is_some());
+                assert!(gap_notes(&host).is_empty());
+            }
+
+            // 6. Existing head/base check still refuses a PR targeting another base.
+            let (fx, host) = fx_host(sandbox);
+            fx.write_forge("pr-head", BRANCH);
+            fx.write_forge("pr-base", "other-base");
+            let error = action(
+                &host,
+                "pr_failure_handoff",
+                &blocked_handoff_input(&fx, "wrong base PR"),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains("targets base 'other-base'"),
+                "expected base mismatch refusal, got: {error}"
+            );
+            assert!(host.pr_create_payloads().is_empty());
+        },
+    );
+}

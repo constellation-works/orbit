@@ -150,6 +150,9 @@ impl_test_host! {
         }
 
         fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            if operation == "pr.create" {
+                locked(&self.pr_create_payloads).push(input.clone());
+            }
             if operation == "pr.merge" {
                 let before_merge = locked(&self.before_merge).take();
                 if let Some(before_merge) = before_merge {

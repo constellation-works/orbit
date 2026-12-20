@@ -40,7 +40,8 @@ use crate::executor::automation::vcs::handoff::{
 };
 use crate::executor::automation::vcs::interrupted_review::review_in_flight;
 use crate::executor::automation::vcs::pr::{
-    close_earlier_task_pull_requests, open_or_reuse_unchecked,
+    UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
+    open_or_reuse_unchecked, section_gaps,
 };
 use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
@@ -520,15 +521,104 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         &conflicting_paths,
     );
     ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
-    let (pr_number, pr_url, pr_created) =
-        open_or_reuse_unchecked(host, &workspace_path, &head, &base, &title, &body)?;
-
     let conflict_blocked = !conflicting_paths.is_empty();
     let event = if conflict_blocked {
         CONFLICT_BLOCKED_EVENT
     } else {
         FAILURE_HANDOFF_EVENT
     };
+    let (pr_number, pr_url, pr_created, draft_info) = match open_or_reuse_unchecked(
+        host,
+        UncheckedPrRequest {
+            task: &task,
+            run_id,
+            workspace_path: &workspace_path,
+            head: &head,
+            base: &base,
+            title: &title,
+            body: &body,
+        },
+    )? {
+        UncheckedPrOutcome::Refused { missing_fields } => {
+            let paths = if conflicting_paths.is_empty() {
+                "none reported".to_string()
+            } else {
+                conflicting_paths.join(", ")
+            };
+            let note = format!(
+                "failure handoff refused PR (missing required fields: {}): run={run_id}, \
+                 failed_step={failed_step_id}, branch={head}, head_sha={head_sha}, \
+                 original_base={original_base_sha}, target_base={target_base_sha}, \
+                 conflicts={paths}",
+                missing_fields.join(", "),
+            );
+            let gap_summary = section_gaps(&[], &missing_fields);
+            ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
+            host.apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Blocked),
+                    status_event: Some(event.to_string()),
+                    status_note: Some(note),
+                    status_decision: Some(TaskDecision::RunTransition {
+                        run_id: run_id.to_string(),
+                    }),
+                    append_comments: vec![TaskComment {
+                        actor: None,
+                        at: Utc::now(),
+                        by: "system".to_string(),
+                        message: format!(
+                            "Delivery failed because {} and opening a blocked pull request was \
+                             refused (pr.missing_required_section = \"refuse\"): {gap_summary}. \
+                             Candidate preserved on branch `{head}` at `{head_sha}` \
+                             (error_code `{error_code}`, failed_step `{failed_step_id}`); \
+                             inspect `orbit run show {run_id} --json` before retrying.",
+                            if conflict_blocked {
+                                "of a merge conflict"
+                            } else {
+                                "a delivery step failed"
+                            }
+                        ),
+                        operation_id: None,
+                    }],
+                    ..TaskAutomationUpdate::default()
+                },
+            )?;
+            return Ok(json!({
+                "phase": "failure_handoff",
+                "decision": FailureHandoffDecision::BlockedPrRefused.as_str(),
+                "task_id": task.id,
+                "handoff_run_id": run_id,
+                "checkpoint_owner": checkpoint_owner,
+                "preservation_commit_created": !committed_files.is_empty(),
+                "failed_step_id": failed_step_id,
+                "error_code": error_code,
+                "branch": head,
+                "head_sha": head_sha,
+                "original_base_sha": input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
+                "target_base_sha": target_base_sha,
+                "prepared_base_sha": prepared_base_sha,
+                "synchronized_base_sha": synchronized_base_sha,
+                "conflicting_paths": conflicting_paths,
+                "committed_files": committed_files,
+                "push": pushed,
+                "pr_created": false,
+                "pr_refused_reason": "pr_required_section_missing",
+                "missing_required_fields": missing_fields,
+                "candidate_preserved": true,
+                "task_status": "blocked",
+                "task_spec_digest": recorded_spec_digest(host, &task.id)?,
+            }));
+        }
+        UncheckedPrOutcome::Reused { pr_number, pr_url } => (pr_number, pr_url, false, None),
+        UncheckedPrOutcome::Created {
+            pr_number,
+            pr_url,
+            draft,
+            missing_fields,
+        } => (pr_number, pr_url, true, Some((draft, missing_fields))),
+    };
+
     let conflict = RecordedCandidateConflict {
         failed_step: Some(failed_step_id.into()),
         conflicting_paths: conflicting_paths.clone(),
@@ -583,7 +673,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         json!([])
     };
 
-    Ok(json!({
+    let mut output = json!({
         "phase": "failure_handoff",
         "decision": if conflict_blocked { FailureHandoffDecision::BlockedConflictPr.as_str() } else { FailureHandoffDecision::BlockedFailurePr.as_str() },
         "task_id": task.id,
@@ -608,5 +698,18 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         "closed_stale_pull_requests": closed_stale,
         "task_status": "blocked",
         "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    }))
+    });
+    if let Some((draft, missing_fields)) = draft_info {
+        output["draft"] = json!(draft);
+        if !host
+            .run_settings()
+            .pr_config
+            .conventions
+            .required_fields
+            .is_empty()
+        {
+            output["missing_required_fields"] = json!(missing_fields);
+        }
+    }
+    Ok(output)
 }

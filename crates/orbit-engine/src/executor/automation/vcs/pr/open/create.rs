@@ -27,6 +27,37 @@ use crate::executor::automation::vcs::pr::body::{
 use crate::executor::automation::vcs::pr::{draft_recovery, labels, screenshots, source_identity};
 use crate::executor::automation::vcs::remote_probe;
 
+/// Inputs for [`open_or_reuse_unchecked`].
+pub(in crate::executor::automation::vcs) struct UncheckedPrRequest<'a> {
+    pub(in crate::executor::automation::vcs) task: &'a orbit_types::task::Task,
+    pub(in crate::executor::automation::vcs) run_id: &'a str,
+    pub(in crate::executor::automation::vcs) workspace_path: &'a Path,
+    pub(in crate::executor::automation::vcs) head: &'a str,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) title: &'a str,
+    pub(in crate::executor::automation::vcs) body: &'a str,
+}
+
+/// Outcome of [`open_or_reuse_unchecked`].
+pub(in crate::executor::automation::vcs) enum UncheckedPrOutcome {
+    /// An existing open pull request matching head and base was reused untouched.
+    Reused {
+        pr_number: String,
+        pr_url: Option<String>,
+    },
+    /// A new pull request was created for the candidate.
+    Created {
+        pr_number: String,
+        pr_url: Option<String>,
+        draft: bool,
+        missing_fields: Vec<String>,
+    },
+    /// No matching pull request existed and `pr.missing_required_section = "refuse"`
+    /// withheld creation because configured required fields were missing or
+    /// placeholder-only after final body projection.
+    Refused { missing_fields: Vec<String> },
+}
+
 pub(in crate::executor::automation) fn pr_open<
     H: RunLifecycle + ReviewGate + HostEnvironment + Sync + ?Sized,
 >(
@@ -460,24 +491,77 @@ fn view_created_pr<H: HostEnvironment + ?Sized>(
 }
 
 /// Create or reuse a PR for an already-pushed recovery branch without the
-/// normal freshness/success gate. The caller owns candidate validation and
-/// must block, never promote, the associated task.
-pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: HostEnvironment + ?Sized>(
+/// normal freshness/success gate. Honors configured `draft`, `required_fields`
+/// and `missing_required_section` when creating a new PR, while reusing any
+/// matching open PR untouched. The caller owns candidate validation and must
+/// block, never promote, the associated task.
+pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
-    workspace_path: &std::path::Path,
-    head: &str,
-    base: &str,
-    title: &str,
-    body: &str,
-) -> Result<(String, Option<String>, bool), OrbitError> {
+    request: UncheckedPrRequest<'_>,
+) -> Result<UncheckedPrOutcome, OrbitError> {
+    let UncheckedPrRequest {
+        task,
+        run_id,
+        workspace_path,
+        head,
+        base,
+        title,
+        body,
+    } = request;
     let title = forge_text::neutralize_mentions(title);
     let body = bound_pr_body(body.to_string(), &[]);
     if let Some((number, url, _)) = lookup::find_pr_by_head(host, workspace_path, head, base)? {
-        return Ok((number, url, false));
+        return Ok(UncheckedPrOutcome::Reused {
+            pr_number: number,
+            pr_url: url,
+        });
+    }
+    let conventions = &host.run_settings().pr_config.conventions;
+    let missing_fields = conventions.missing_required_fields(&body);
+    let has_gap = !missing_fields.is_empty();
+    let section_gap = has_gap.then(|| PrSectionGap {
+        missing_sections: Vec::new(),
+        missing_fields: missing_fields.clone(),
+        action: conventions.missing_section,
+        run_id: run_id.to_string(),
+        head_branch: head.to_string(),
+        publication: None,
+    });
+    if has_gap && conventions.missing_section == MissingSectionPolicy::Refuse {
+        if let Some(gap) = &section_gap {
+            template::record_section_gap_for_tasks(
+                host,
+                std::slice::from_ref(task),
+                "pr_failure_handoff",
+                gap,
+            )?;
+        }
+        return Ok(UncheckedPrOutcome::Refused { missing_fields });
+    }
+    let draft = conventions.draft
+        || (has_gap && conventions.missing_section == MissingSectionPolicy::Draft);
+    // Recorded before the single-shot create so a create that took effect
+    // despite an error is still bound to its exact gap publication.
+    if let Some(gap) = &section_gap {
+        template::record_section_gap_for_tasks(
+            host,
+            std::slice::from_ref(task),
+            "pr_failure_handoff",
+            &PrSectionGap {
+                publication: Some(PrSectionGapPublication {
+                    head_branch: head.to_string(),
+                    body_sha256: sha256_hex(body.as_bytes()),
+                }),
+                ..gap.clone()
+            },
+        )?;
     }
     tracing::info!(
         constructed_body_bytes = body.len(),
         allowed_body_bytes = GITHUB_PR_BODY_BYTE_LIMIT,
+        draft,
         "creating unchecked pull request with bounded body projection"
     );
     let created = host.run_private_vcs_operation(
@@ -488,12 +572,325 @@ pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: HostEnvir
             "base": base,
             "head": head,
             "workspace_path": workspace_path,
+            "draft": draft,
         }),
     )?;
     let (number, url) = view_created_pr(host, workspace_path, &created).map_err(|error| error.1)?;
-    Ok((number, url, true))
+    Ok(UncheckedPrOutcome::Created {
+        pr_number: number,
+        pr_url: url,
+        draft,
+        missing_fields,
+    })
 }
 
 fn invalid_prepare(error: OrbitError) -> Box<(FailedHandoffPhase, OrbitError)> {
     Box::new((FailedHandoffPhase::PrLookup, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::{PrConfig, RunSettings, TaskAutomationUpdate};
+    use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus, TaskType};
+    use orbit_types::workflow::{DeliveryConventions, PR_SECTION_GAP_EVENT};
+    use std::sync::{Arc, Mutex};
+
+    struct UncheckedHost {
+        settings: Arc<RunSettings>,
+        existing_pr: Option<(String, String, String, bool)>,
+        create_payloads: Mutex<Vec<Value>>,
+        history: Mutex<Vec<TaskHistoryEntry>>,
+    }
+
+    impl UncheckedHost {
+        fn new(conventions: DeliveryConventions) -> Self {
+            let settings = RunSettings {
+                pr_config: PrConfig {
+                    conventions,
+                    ..PrConfig::default()
+                },
+                ..RunSettings::default()
+            };
+            Self {
+                settings: Arc::new(settings),
+                existing_pr: None,
+                create_payloads: Mutex::new(Vec::new()),
+                history: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl crate::context::RuntimeHostRunSettings for UncheckedHost {
+        fn run_settings(&self) -> Arc<RunSettings> {
+            Arc::clone(&self.settings)
+        }
+    }
+
+    crate::impl_test_host! {
+        impl HostEnvironment for UncheckedHost {
+            fn run_private_vcs_operation(
+                &self,
+                operation: &str,
+                input: Value,
+            ) -> Result<Value, OrbitError> {
+                match operation {
+                    operations::PR_LIST => {
+                        let prs = match &self.existing_pr {
+                            Some((number, head, base, _)) if input["head"] == head.as_str() => {
+                                vec![json!({
+                                    "number": number.parse::<u64>().unwrap_or(1),
+                                    "headRefName": head,
+                                    "baseRefName": base,
+                                    "state": "OPEN",
+                                })]
+                            }
+                            _ => Vec::new(),
+                        };
+                        Ok(json!({ "pull_requests": prs }))
+                    }
+                    operations::PR_CREATE => {
+                        self.create_payloads.lock().unwrap().push(input.clone());
+                        Ok(json!({ "url": "https://example.invalid/org/repo/pull/42" }))
+                    }
+                    operations::PR_VIEW => {
+                        if let Some((number, head, base, is_draft)) = &self.existing_pr {
+                            Ok(json!({
+                                "pull_request": {
+                                    "number": number.parse::<u64>().unwrap_or(42),
+                                    "url": format!("https://example.invalid/org/repo/pull/{number}"),
+                                    "headRefName": head,
+                                    "baseRefName": base,
+                                    "state": "OPEN",
+                                    "isDraft": is_draft,
+                                    "body": "Human-edited body",
+                                }
+                            }))
+                        } else {
+                            Ok(json!({
+                                "pull_request": {
+                                    "number": 42,
+                                    "url": "https://example.invalid/org/repo/pull/42",
+                                    "headRefName": "orbit/T-1-head",
+                                    "baseRefName": "agent-main",
+                                    "state": "OPEN",
+                                }
+                            }))
+                        }
+                    }
+                    other => Err(OrbitError::Execution(format!("unexpected vcs op: {other}"))),
+                }
+            }
+        }
+    }
+
+    crate::impl_test_host! {
+        impl RunLifecycle for UncheckedHost {
+            fn apply_task_automation_update(
+                &self,
+                _id: &str,
+                update: TaskAutomationUpdate,
+            ) -> Result<(), OrbitError> {
+                self.history.lock().unwrap().extend(update.append_history);
+                Ok(())
+            }
+        }
+    }
+
+    fn sample_task() -> Task {
+        let now = chrono::Utc::now();
+        Task {
+            granted_tools: Vec::new(),
+            requires_labels: Vec::new(),
+            job_run_machine: None,
+            id: "T-1".into(),
+            title: "Blocked recovery test".into(),
+            description: String::new(),
+            acceptance_criteria: Vec::new(),
+            tags: Vec::new(),
+            required_tools: Vec::new(),
+            plan: String::new(),
+            execution_summary: String::new(),
+            context_files: Vec::new(),
+            created_by: None,
+            planned_by: None,
+            implemented_by: None,
+            status: TaskStatus::InProgress,
+            priority: orbit_types::task::TaskPriority::Medium,
+            complexity: None,
+            task_type: TaskType::Bug,
+            pr_status: None,
+            external_refs: Vec::new(),
+            relations: Vec::new(),
+            job_run_id: Some("jrun-1".into()),
+            crew: None,
+            crew_source: None,
+            orchestrator: None,
+            orchestrator_model: None,
+            orchestrator_model_source: None,
+            created_by_model: None,
+            origin: None,
+            rule_fingerprint: None,
+            created_at: now,
+            updated_at: now,
+            context_creation_sealed_at: None,
+            hold: None,
+            not_before: None,
+        }
+    }
+
+    fn evidence_fields() -> Vec<String> {
+        vec![
+            "Cases".into(),
+            "Coverage".into(),
+            "Cost".into(),
+            "Validation".into(),
+        ]
+    }
+
+    fn complete_body() -> &'static str {
+        "## Delivery failure handoff\n\n\
+         Cases: 2 unit fixtures\n\
+         Coverage: unchecked PR creation\n\
+         Cost: <1s offline\n\
+         Validation: cargo test passed\n"
+    }
+
+    fn call_unchecked(host: &UncheckedHost, task: &Task, body: &str) -> UncheckedPrOutcome {
+        open_or_reuse_unchecked(
+            host,
+            UncheckedPrRequest {
+                task,
+                run_id: "jrun-1",
+                workspace_path: Path::new("workspace"),
+                head: "orbit/T-1-head",
+                base: "agent-main",
+                title: "[BLOCKED] Blocked recovery test",
+                body,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn open_or_reuse_unchecked_checks_placeholders_and_truncated_projection() {
+        let task = sample_task();
+        let placeholder_body = "Cases: TBD\nCoverage: TODO\nCost: N/A\nValidation: -\n";
+        let truncated_body = format!(
+            "## Summary\n\n{}\n\n{}",
+            "x".repeat(GITHUB_PR_BODY_BYTE_LIMIT + 1024),
+            complete_body()
+        );
+
+        for (label, body) in [
+            ("placeholders", placeholder_body),
+            ("truncated", truncated_body.as_str()),
+        ] {
+            // Draft policy sends draft=true and records the gap publication digest.
+            let host = UncheckedHost::new(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Draft,
+                ..DeliveryConventions::default()
+            });
+            let UncheckedPrOutcome::Created {
+                draft,
+                missing_fields,
+                ..
+            } = call_unchecked(&host, &task, body)
+            else {
+                panic!("{label}: expected Created");
+            };
+            assert!(draft, "{label}");
+            assert_eq!(missing_fields, evidence_fields(), "{label}");
+            let payloads = host.create_payloads.lock().unwrap();
+            assert_eq!(payloads.len(), 1, "{label}");
+            assert_eq!(payloads[0]["draft"], true, "{label}");
+            let created_body = payloads[0]["body"].as_str().unwrap();
+            let history = host.history.lock().unwrap();
+            assert_eq!(history.len(), 1, "{label}");
+            assert_eq!(history[0].event, PR_SECTION_GAP_EVENT, "{label}");
+            let Some(orbit_types::task::TaskDecision::PrSectionGap(gap)) = &history[0].decision
+            else {
+                panic!("{label}: expected PrSectionGap decision");
+            };
+            assert_eq!(gap.action, MissingSectionPolicy::Draft, "{label}");
+            assert_eq!(gap.missing_fields, evidence_fields(), "{label}");
+            assert_eq!(
+                gap.publication.as_ref().unwrap().body_sha256,
+                sha256_hex(created_body.as_bytes()),
+                "{label}"
+            );
+
+            // Refuse policy creates no PR and records the gap without publication.
+            let host = UncheckedHost::new(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                draft: true,
+                ..DeliveryConventions::default()
+            });
+            let UncheckedPrOutcome::Refused { missing_fields } = call_unchecked(&host, &task, body)
+            else {
+                panic!("{label}: expected Refused");
+            };
+            assert_eq!(missing_fields, evidence_fields(), "{label}");
+            assert!(host.create_payloads.lock().unwrap().is_empty(), "{label}");
+            let history = host.history.lock().unwrap();
+            assert_eq!(history.len(), 1, "{label}");
+            let Some(orbit_types::task::TaskDecision::PrSectionGap(gap)) = &history[0].decision
+            else {
+                panic!("{label}: expected PrSectionGap decision");
+            };
+            assert_eq!(gap.action, MissingSectionPolicy::Refuse, "{label}");
+            assert_eq!(gap.publication, None, "{label}");
+        }
+    }
+
+    #[test]
+    fn open_or_reuse_unchecked_honors_explicit_draft_and_reuses_existing_pr() {
+        let task = sample_task();
+        for explicit_draft in [false, true] {
+            let host = UncheckedHost::new(DeliveryConventions {
+                required_fields: evidence_fields(),
+                missing_section: MissingSectionPolicy::Refuse,
+                draft: explicit_draft,
+                ..DeliveryConventions::default()
+            });
+            let UncheckedPrOutcome::Created {
+                draft,
+                missing_fields,
+                ..
+            } = call_unchecked(&host, &task, complete_body())
+            else {
+                panic!("expected Created for complete evidence");
+            };
+            assert_eq!(draft, explicit_draft);
+            assert!(missing_fields.is_empty());
+            let payloads = host.create_payloads.lock().unwrap();
+            assert_eq!(payloads.len(), 1);
+            assert_eq!(payloads[0]["draft"], explicit_draft);
+            assert!(host.history.lock().unwrap().is_empty());
+        }
+
+        // An existing matching PR is reused untouched even under Refuse with gaps.
+        let mut host = UncheckedHost::new(DeliveryConventions {
+            required_fields: evidence_fields(),
+            missing_section: MissingSectionPolicy::Refuse,
+            draft: true,
+            ..DeliveryConventions::default()
+        });
+        host.existing_pr = Some((
+            "7".into(),
+            "orbit/T-1-head".into(),
+            "agent-main".into(),
+            true,
+        ));
+        let UncheckedPrOutcome::Reused { pr_number, .. } =
+            call_unchecked(&host, &task, "missing fields")
+        else {
+            panic!("expected Reused");
+        };
+        assert_eq!(pr_number, "7");
+        assert!(host.create_payloads.lock().unwrap().is_empty());
+        assert!(host.history.lock().unwrap().is_empty());
+    }
 }
