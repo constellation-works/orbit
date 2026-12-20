@@ -408,11 +408,13 @@ impl SourceRepairSubmission<'_> {
                     attempt,
                     review: current_review,
                 };
-                source_repair_event(
+                let note = serde_json::to_string(&record).map_err(|err| refuse(err.to_string()))?;
+                super::observe::source_repair_decision_event(
                     self.rt,
                     &task.id,
                     SOURCE_REPAIR_RESERVED,
-                    serde_json::to_value(&record).map_err(|err| refuse(err.to_string()))?,
+                    note,
+                    orbit_types::task::TaskDecision::SourceRepairReserved(Box::new(record.clone())),
                 )?;
                 record
             }
@@ -424,15 +426,20 @@ impl SourceRepairSubmission<'_> {
                 authorization.authorized_at = Utc::now();
                 current_review.captured_at = authorization.authorized_at;
                 authorization.review = current_review;
-                source_repair_event(
+                let reconciliation = orbit_types::workflow::SourceRepairReconciliation {
+                    reservation,
+                    authorization: authorization.clone(),
+                };
+                let note = serde_json::to_string(&reconciliation)
+                    .map_err(|err| refuse(err.to_string()))?;
+                super::observe::source_repair_decision_event(
                     self.rt,
                     &task.id,
                     orbit_types::workflow::SOURCE_REPAIR_RECONCILED,
-                    serde_json::to_value(orbit_types::workflow::SourceRepairReconciliation {
-                        reservation,
-                        authorization: authorization.clone(),
-                    })
-                    .map_err(|err| refuse(err.to_string()))?,
+                    note,
+                    orbit_types::task::TaskDecision::SourceRepairReconciled(Box::new(
+                        reconciliation,
+                    )),
                 )?;
                 authorization
             }
