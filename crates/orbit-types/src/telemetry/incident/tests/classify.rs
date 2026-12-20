@@ -1015,4 +1015,184 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
             "a complete handoff_land refusal quoted after another failure stays unexpected: {quoted}"
         );
     }
+
+    // [ORB-39801] When an owed hosted check fails before branch protection
+    // refuses the merge, `handoff_land` renders `pull request #<N>: hosted check
+    // '<name>' (failed|reports an unreadable state); the review owed it to that
+    // check` and still routes a candidate failure through `StopForRequeue`.
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for status_wording in ["failed", "reports an unreadable state"] {
+            for refusal in [
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #15521: hosted check 'Check / Clippy / Test' \
+                     {status_wording}; the review owed it to that check; classified `candidate`: \
+                     failed checks on head abc123; {outcome}"
+                ),
+                format!(
+                    "execution failed: deterministic action handoff_land refused: \
+                     handoff_land: pull request #42: hosted check 'Test' {status_wording}; \
+                     the review owed it to that check; classified `candidate`: one failed check; \
+                     {outcome}"
+                ),
+            ] {
+                assert_eq!(
+                    classify_failure(
+                        "job run-pipeline-worker",
+                        AuditEventStatus::Failure,
+                        Some(&refusal),
+                    ),
+                    FailureClass::Expected,
+                    "an owed hosted-check requeue is a documented hold: {refusal}"
+                );
+            }
+        }
+    }
+
+    // Denial wording inside a log excerpt does not override a recorded requeue.
+    let requeue_with_denial_log = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: 'Test' (candidate: failed, run Some(1), job 2) \
+         failed with signature `sig`; log excerpt:\nPermission denied while fetching artifact; \
+         {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&requeue_with_denial_log),
+        ),
+        FailureClass::Expected,
+        "denial wording in a failed owed check's log excerpt does not change a requeue hold"
+    );
+
+    // Truncated refusal reasons preserve both the owed-check prefix and the
+    // trailing requeue outcome.
+    let truncated_requeue = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: {}\n[… truncated …]\n{}; {requeue_outcome}",
+        "x".repeat(2900),
+        "y".repeat(800),
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&truncated_requeue),
+        ),
+        FailureClass::Expected,
+        "a truncated owed hosted-check requeue keeping prefix and outcome stays expected"
+    );
+
+    // Non-requeue owed hosted-check failures keep their existing classifications.
+    for unexpected in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check, so the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' reports an unreadable state; \
+         the review owed it to that check, so the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; the failure was not classified (job text unreadable), so the candidate \
+         stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `flaky`: one failed check; the candidate is handed to one \
+         automatic repair",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `base_suspect`: one failed check; waiting for a same-signature \
+         pull_request rerun and a successful same-check agent-main run on the accepted base \
+         ancestry; no candidate repair",
+        // A log excerpt quoting the requeue outcome inside a non-requeue stop
+        // must not turn that stop into an Expected requeue.
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         the owner ends the claim and returns the task to the backlog, where its next run \
+         repairs this candidate; the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         the automatic repair is already spent, so the owner ends the claim and returns the \
+         task to the backlog, where its next run repairs this candidate; retry landing",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(unexpected),
+            ),
+            FailureClass::Unexpected,
+            "a non-requeue owed hosted-check failure stays unexpected: {unexpected}"
+        );
+    }
+
+    let denied_non_requeue = "execution failed: deterministic action `handoff_land` refused: \
+                              handoff_land: pull request #42: hosted check 'Test' failed; the \
+                              review owed it to that check; the failure was not classified \
+                              (permission denied), so the candidate stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(denied_non_requeue),
+        ),
+        FailureClass::Denied,
+        "a non-requeue owed hosted-check failure keeps its Denied classification"
+    );
+
+    let fallback_expected_non_requeue = "execution failed: deterministic action `handoff_land` \
+                                         refused: handoff_land: pull request #42: hosted check \
+                                         'Test' failed; the review owed it to that check; the \
+                                         failure was not classified (not found), so the candidate \
+                                         stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(fallback_expected_non_requeue),
+        ),
+        FailureClass::Expected,
+        "a non-requeue owed hosted-check failure keeps its fallback Expected classification"
+    );
+
+    // Malformed, non-anchored, or non-refusal quotes stay unexpected.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` failed: \
+             handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {requeue_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` refused: \
+             handoff_land: pull request #abc: hosted check 'Test' failed; the review owed it to \
+             that check; classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` refused: \
+             delivery_forge_observation_unavailable: completion could not read the forge \
+             (pull request #42: hosted check 'Test' failed; the review owed it to that check); \
+             {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, malformed, or failed owed hosted-check message stays unexpected: {quoted}"
+        );
+    }
 }

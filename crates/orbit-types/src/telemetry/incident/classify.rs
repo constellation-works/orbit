@@ -330,17 +330,55 @@ fn is_delivery_outcome(message: &str) -> bool {
     // wrappers), so a complete refusal quoted after another failure's own
     // prefix — a plugin tool replaying captured landing output — stays
     // unexpected.
+    // [ORB-39801] When an owed hosted check fails before branch protection
+    // refuses the merge, `handoff_land` renders `pull request #<N>: hosted
+    // check '<name>' (failed|reports an unreadable state); the review owed it
+    // to that check` and still routes a candidate failure through
+    // `StopForRequeue`. Accept that branch only when the refusal ends with a
+    // requeue outcome so non-requeue stops and quoted outcomes in log excerpts
+    // keep their existing classification.
     if let Some(reason) = anchored_refusal(message, "handoff_land") {
-        return reason.starts_with("handoff_land: pull request #")
+        const CANDIDATE_OUTCOME: &str = "the owner ends the claim and returns the task to \
+             the backlog, where its next run repairs this candidate";
+        const REQUEUE_OUTCOME: &str = "the automatic repair is already spent, so the owner \
+             ends the claim and returns the task to the backlog, where its next run repairs \
+             this candidate";
+        fn is_owed_hosted_check_requeue(
+            reason: &str,
+            candidate_outcome: &str,
+            requeue_outcome: &str,
+        ) -> bool {
+            let reason = reason.trim_end();
+            let ends_with_requeue_outcome =
+                [requeue_outcome, candidate_outcome].iter().any(|outcome| {
+                    reason
+                        .strip_suffix(outcome)
+                        .is_some_and(|prefix| prefix.ends_with("; "))
+                });
+            if !ends_with_requeue_outcome {
+                return false;
+            }
+            let Some(rest) = reason.strip_prefix("handoff_land: pull request #") else {
+                return false;
+            };
+            let Some((pr_number, tail)) = rest.split_once(": hosted check '") else {
+                return false;
+            };
+            if pr_number.is_empty() || !pr_number.bytes().all(|byte| byte.is_ascii_digit()) {
+                return false;
+            }
+            [
+                "' failed; the review owed it to that check; ",
+                "' reports an unreadable state; the review owed it to that check; ",
+            ]
+            .iter()
+            .any(|marker| tail.contains(marker))
+        }
+        let is_required_check = reason.starts_with("handoff_land: pull request #")
             && reason.contains("cannot be merged (status check")
-            && (reason.contains(
-                "the owner ends the claim and returns the task to the backlog, \
-                 where its next run repairs this candidate",
-            ) || reason.contains(
-                "the automatic repair is already spent, so the owner ends the claim \
-                 and returns the task to the backlog, where its next run repairs \
-                 this candidate",
-            ));
+            && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
+        return is_required_check
+            || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
