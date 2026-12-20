@@ -12,10 +12,24 @@ use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
 use super::persist::{Workspace, proof, workspace};
+use crate::adapter::command::ToolEntryPoint;
+use crate::adapter::command::execute_tool_command_dispatch_with_session_context;
+use crate::adapter::tool_host::ToolHostRun;
+use crate::adapter::tool_host::build_orbit_tool_host;
+use crate::app;
+use crate::app::resident::begin_resident_cycle;
+use crate::app::run::read_run_state;
+use crate::app::run::write_run_state;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::pilot;
+use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::pilot::drain_promotion::approval_hook::{self, Hook};
 use crate::app::task::pilot::drain_promotion::held_classification;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::pilot::promotion::task_pilot_warnings;
+use crate::app::task::pilot::record_pilot_admission_as_human;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Run;
 
@@ -25,7 +39,7 @@ fn running(runtime: &Run, job: &str, input: Value) -> String {
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
-    crate::app::run::write_run_state(
+    write_run_state(
         runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
@@ -48,7 +62,7 @@ fn drain_with_pilot(runtime: &Run, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = crate::app::run::read_run_state(runtime.stored(), &drain)
+    let mut state = read_run_state(runtime.stored(), &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -59,8 +73,7 @@ fn drain_with_pilot(runtime: &Run, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    crate::app::run::write_run_state(runtime.stored(), &drain, &state)
-        .expect("record pilot dispatch");
+    write_run_state(runtime.stored(), &drain, &state).expect("record pilot dispatch");
     (drain, pilot)
 }
 
@@ -242,13 +255,13 @@ fn resident_promotion_tool_host(
         "human:daniel".into(),
     )
     .expect("mandate");
-    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+    execute_tool_command_dispatch_with_session_context(
         runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["promote_held"], "workspaces": [workspace_id]}),
         None,
         None,
-        crate::adapter::command::ToolEntryPoint::Mcp,
+        ToolEntryPoint::Mcp,
         ToolSessionContext {
             effective_capabilities: [McpCapability::Operator].into(),
             ..Default::default()
@@ -270,17 +283,16 @@ fn resident_promotion_tool_host(
     else {
         panic!("a fresh run key admits its run");
     };
-    crate::app::resident::begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now())
-        .expect("begin cycle");
+    begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now()).expect("begin cycle");
 
     let activity = orbit_tools::ActivityBinding {
         job_run_id: job_run.run_id,
         task_id: Some(mandate.clone()),
     };
-    crate::adapter::tool_host::build_orbit_tool_host(
+    build_orbit_tool_host(
         crate::Core::within_tool_entry(runtime.clone()),
         Some(mandate),
-        crate::adapter::tool_host::ToolHostRun::InProcess(Some(activity)),
+        ToolHostRun::InProcess(Some(activity)),
         ToolSessionContext {
             workspace_id: Some(workspace_id),
             effective_capabilities: [McpCapability::Agent].into(),
@@ -743,9 +755,8 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let current = task::get_task(runtime.stored(), &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [blocker.id.as_str()]);
-    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
-        .expect("comments");
-    let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
+    let comments = get_task_pilot_comments(runtime.stored(), &task.id).expect("comments");
+    let warnings = task_pilot_warnings(
         TaskStatus::Proposed,
         &comments,
         &current.dependencies(),
@@ -997,9 +1008,8 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                 assert!(current.dependencies().is_empty());
                 assert_eq!(approvals(runtime, &task), 0);
                 let comments =
-                    crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
-                        .expect("comments");
-                let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
+                    get_task_pilot_comments(runtime.stored(), &task.id).expect("comments");
+                let warnings = task_pilot_warnings(
                     current.status,
                     &comments,
                     &current.dependencies(),
@@ -1047,14 +1057,8 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
-    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
-        .expect("comments");
-    let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
-        TaskStatus::Proposed,
-        &comments,
-        &[],
-        &|_| false,
-    );
+    let comments = get_task_pilot_comments(runtime.stored(), &task.id).expect("comments");
+    let warnings = task_pilot_warnings(TaskStatus::Proposed, &comments, &[], &|_| false);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].kind, "contract_conflicts");
     assert!(warnings[0].text.contains("criterion 1"), "{warnings:?}");
@@ -1208,14 +1212,8 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
     let applied = pilot_without_promotion(&workspace, &validation_held, json!({}));
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let comments =
-        crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &validation_held.id)
-            .expect("pilot comments");
-    let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
-        TaskStatus::Proposed,
-        &comments,
-        &[],
-        &|_| false,
-    );
+        get_task_pilot_comments(runtime.stored(), &validation_held.id).expect("pilot comments");
+    let warnings = task_pilot_warnings(TaskStatus::Proposed, &comments, &[], &|_| false);
     assert!(
         warnings
             .iter()
@@ -1394,9 +1392,8 @@ fn stable_tier_breaking_tag_holds_auto_drain_even_when_pilot_is_clean() {
     .expect("edit text");
     assert!(
         matches!(
-            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id)
-                .expect("hold check"),
-            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+            app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold check"),
+            Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "editing description/criteria must not release stable-tier-breaking hold"
     );
@@ -1417,7 +1414,7 @@ fn stable_tier_breaking_tag_holds_auto_drain_even_when_pilot_is_clean() {
     )
     .expect("add backlog task");
     assert!(
-        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &backlog_task.id)
+        app::task::pilot::pilot_admission_hold(runtime.host(), &backlog_task.id)
             .expect("backlog hold check")
             .is_none(),
         "backlog tasks must not be retroactively held"
@@ -1459,7 +1456,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     let task = stable_tier_tagged_proposal(runtime, &[]);
 
     assert!(
-        crate::app::task::pilot::has_resolvable_pilot_admission_hold(runtime.host(), &task.id)
+        pilot::has_resolvable_pilot_admission_hold(runtime.host(), &task.id)
             .expect("resolvable check"),
         "stable-tier-breaking hold must be resolvable even before pilot runs"
     );
@@ -1477,8 +1474,8 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     .expect("free-text comment");
     assert!(
         matches!(
-            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
-            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "free-text comment must not release the hold"
     );
@@ -1496,8 +1493,8 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     .expect("evaluated comment");
     assert!(
         matches!(
-            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
-            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "`evaluated` must not release the hold"
     );
@@ -1511,13 +1508,9 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     // Agent, system and pilot actors cannot resolve the hold through the human
     // sign-off entry point or through their own task update paths.
     for non_human in ["codex", "claude", "system", "task-pilot"] {
-        let error = crate::app::task::pilot::record_pilot_admission_as_human(
-            runtime,
-            &task.id,
-            &sign_off_record,
-            non_human.into(),
-        )
-        .expect_err("non-human actor must be refused");
+        let error =
+            record_pilot_admission_as_human(runtime, &task.id, &sign_off_record, non_human.into())
+                .expect_err("non-human actor must be refused");
         assert!(
             matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
             "{non_human}: {error}"
@@ -1553,7 +1546,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
             .task_records()
             .update(
                 &task.id,
-                crate::app::task::TaskRecordUpdateParams {
+                TaskRecordUpdateParams {
                     actor: forged_by.into(),
                     append_history: vec![
                         TaskHistoryEntry::new(
@@ -1576,8 +1569,8 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     }
     assert!(
         matches!(
-            crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
-            Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "agent, system and pilot actors must leave the task held"
     );
@@ -1604,15 +1597,10 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     );
 
     // Operator-attributed typed sign-off resolves the hold.
-    crate::app::task::pilot::record_pilot_admission_as_human(
-        runtime,
-        &task.id,
-        &sign_off_record,
-        "human:daniel".into(),
-    )
-    .expect("operator sign-off");
+    record_pilot_admission_as_human(runtime, &task.id, &sign_off_record, "human:daniel".into())
+        .expect("operator sign-off");
     assert!(
-        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &task.id)
+        pilot::pilot_admission_hold(runtime.host(), &task.id)
             .expect("hold after sign-off")
             .is_none(),
         "operator typed sign-off must release the hold"
@@ -1663,8 +1651,8 @@ fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behav
     // 1. Removing the tag releases the hold so the next drain promotes it.
     let tagged = stable_tier_tagged_proposal(runtime, &[]);
     assert!(matches!(
-        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &tagged.id).expect("hold"),
-        Some(crate::app::task::pilot::PilotAdmissionHold::StableTierBreaking(_))
+        task::pilot::pilot_admission_hold(runtime.host(), &tagged.id).expect("hold"),
+        Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
     task::update_task_as_human(
         runtime,
@@ -1677,7 +1665,7 @@ fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behav
     )
     .expect("remove stable-tier-breaking tag");
     assert!(
-        crate::app::task::pilot::pilot_admission_hold(runtime.host(), &tagged.id)
+        task::pilot::pilot_admission_hold(runtime.host(), &tagged.id)
             .expect("hold after tag removal")
             .is_none(),
         "removing the tag must release the hold"
@@ -1825,13 +1813,8 @@ fn resident_promote_held_respects_stable_tier_breaking_hold() {
         "Owner sign-off granted for breaking change.",
     )
     .expect("sign-off record");
-    crate::app::task::pilot::record_pilot_admission_as_human(
-        runtime,
-        &held.id,
-        &sign_off,
-        "human:daniel".into(),
-    )
-    .expect("operator sign-off");
+    record_pilot_admission_as_human(runtime, &held.id, &sign_off, "human:daniel".into())
+        .expect("operator sign-off");
 
     let response = resident_task_update(tool_host.as_ref(), &held.id)
         .expect("promote_held must succeed after operator sign-off");

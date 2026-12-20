@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::{ObservationLimits, Source};
+use crate::app::automation::group_provider_deliveries;
+use crate::app::automation::provider_association;
 
 impl<'a> Source<'a> {
     pub(crate) fn observe(
@@ -175,11 +177,7 @@ impl<'a> Source<'a> {
 
             let association = match matching.as_slice() {
                 [] => None,
-                [pr] => Some(crate::app::automation::provider_association(
-                    pr,
-                    &repository,
-                    branch,
-                )?),
+                [pr] => Some(provider_association(pr, &repository, branch)?),
                 _ => {
                     unresolved.insert(sha.clone(), "provider_identity_ambiguous".into());
                     continue;
@@ -191,14 +189,8 @@ impl<'a> Source<'a> {
             unresolved.insert(sha.clone(), "landing_span_pending".into());
         }
 
-        let deliveries = crate::app::automation::group_provider_deliveries(
-            self,
-            state,
-            &repository,
-            branch,
-            &commits,
-            &associations,
-        )?;
+        let deliveries =
+            group_provider_deliveries(self, state, &repository, branch, &commits, &associations)?;
 
         for sha in &commits {
             if !deliveries

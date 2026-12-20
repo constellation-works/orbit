@@ -83,7 +83,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::scope::contain_worker_command_with_availability;
 use super::scope::{STRICT_WORKER_CONTAINMENT_ENV, WorkerLimits, contain_worker_command};
 use super::*;
+use crate::app::run::AutoDrainRequest;
 use crate::app::run::pipeline_worker_file_name;
+use crate::runtime::run_input::managed_run_context_from_env;
 
 /// Set only by a production Orbit binary's `main` before it can submit runs.
 /// A library consumer or libtest harness starts with this unset, regardless of
@@ -224,7 +226,7 @@ impl WorkerCommandConfig {
         // cycle outside a sandbox, say), it must not inherit that run's binding
         // and activity policy, or its own tool calls would be judged as the
         // submitter's. The workspace and registry locators stay.
-        if crate::runtime::run_input::managed_run_context_from_env(&self.env) {
+        if managed_run_context_from_env(&self.env) {
             for name in MCP_MANAGED_BINDING_ENV_VARS
                 .iter()
                 .copied()
@@ -394,7 +396,7 @@ pub(crate) fn pipeline_worker_profile_file(
 /// that predated it. Pure, so the durable contract this shape represents can
 /// be asserted without submitting a run.
 pub(crate) fn workspace_auto_run_input(
-    request: &crate::app::run::AutoDrainRequest<'_>,
+    request: &AutoDrainRequest<'_>,
     allowed_crews: &[String],
 ) -> Result<Value, OrbitError> {
     let for_seconds = request.for_seconds;

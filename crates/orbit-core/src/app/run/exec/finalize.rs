@@ -10,9 +10,20 @@ use serde_json::{Value, json};
 
 use super::entry::V2JobRunResult;
 use crate::app::port::JobGc;
+use crate::app::port::JobReview;
 use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
+use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::diagnostic_step;
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
+use crate::app::run::get_job_run_backend;
 use crate::app::run::log_best_effort;
+use crate::app::run::read_run_state;
+use crate::app::run::reconcile_resume_task_ownership;
+use crate::app::run::record_held_deferral;
+use crate::app::run::record_pipeline_diagnostic_step;
+use crate::app::run::stamp_run_starter;
+use crate::app::run::write_run_state;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -57,13 +68,13 @@ pub(crate) fn seed_v2_pipeline_run(
         Some(source_state) => super::seeded_resume_state(source_state, run),
         None => PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     };
-    crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
+    stamp_run_starter(&mut trigger, || rt.local_record_actor());
     initial_state.trigger = Some(trigger);
     // [ORB-11283] A queued drain can carry an operator stop (or worker
     // ceiling, or window extension) written before the worker seeded this
     // document. Replacing the whole state would silently resume
     // admissions.
-    if let Some(existing) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? {
+    if let Some(existing) = read_run_state(rt.stored(), &run.run_id)? {
         if initial_state.pull_drain.drain_worker_limit.is_none() {
             initial_state.pull_drain.drain_worker_limit = existing.pull_drain.drain_worker_limit;
         }
@@ -94,7 +105,7 @@ pub(crate) fn seed_v2_pipeline_run(
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
             .is_none()
     {
-        crate::app::run::reconcile_resume_task_ownership(rt.stored(), plan, &run.run_id)?;
+        reconcile_resume_task_ownership(rt.stored(), plan, &run.run_id)?;
     }
     Ok(())
 }
@@ -128,8 +139,8 @@ pub(crate) fn finalize_v2_pipeline_run(
                 &run.run_id,
                 TaskReservationReleaseReason::RunTerminal,
             );
-        crate::app::run::ReviewAdmissionHook::release_run_review_attempts(
-            &crate::app::port::JobReview(rt.stored()),
+        ReviewAdmissionHook::release_run_review_attempts(
+            &JobReview(rt.stored()),
             &run.run_id,
             finished_at,
         );
@@ -153,7 +164,7 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record held step",
                 &run.run_id,
-                crate::app::run::record_pipeline_diagnostic_step(
+                record_pipeline_diagnostic_step(
                     rt.stored(),
                     run,
                     started_at,
@@ -177,7 +188,7 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record held step",
                 &run.run_id,
-                crate::app::run::record_pipeline_diagnostic_step(
+                record_pipeline_diagnostic_step(
                     rt.stored(),
                     run,
                     started_at,
@@ -287,7 +298,7 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record failure step",
                 &run.run_id,
-                crate::app::run::record_pipeline_diagnostic_step(
+                record_pipeline_diagnostic_step(
                     rt.stored(),
                     run,
                     started_at,
@@ -302,7 +313,7 @@ pub(crate) fn finalize_v2_pipeline_run(
                     final_state,
                 ),
             );
-            crate::app::run::record_held_deferral(rt.stored(), run, held, &message);
+            record_held_deferral(rt.stored(), run, held, &message);
             final_state
         }
         Err(error) => {
@@ -331,7 +342,7 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record failure step",
                 &run.run_id,
-                crate::app::run::diagnostic_step(
+                diagnostic_step(
                     rt.stored().stores().jobs(),
                     run,
                     started_at,
@@ -341,11 +352,11 @@ pub(crate) fn finalize_v2_pipeline_run(
                     final_state,
                 ),
             );
-            crate::app::run::record_held_deferral(rt.stored(), run, held, &message);
+            record_held_deferral(rt.stored(), run, held, &message);
             final_state
         }
     };
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         rt,
         &run.run_id,
         final_state,
@@ -389,7 +400,7 @@ fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
         }),
     };
 
-    let Ok(Some(mut state)) = crate::app::run::read_run_state(rt.stored(), run_id) else {
+    let Ok(Some(mut state)) = read_run_state(rt.stored(), run_id) else {
         tracing::warn!(
             run_id,
             "delivery cleanup completed but its report could not read the pipeline state",
@@ -398,7 +409,7 @@ fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
     };
     if let Some(object) = state.pipeline.as_object_mut() {
         object.insert("worktree_cleanup".to_string(), cleanup);
-        if let Err(error) = crate::app::run::write_run_state(rt.stored(), run_id, &state) {
+        if let Err(error) = write_run_state(rt.stored(), run_id, &state) {
             tracing::warn!(
                 run_id,
                 %error,
@@ -416,7 +427,7 @@ fn persist_v2_run_state(
     final_state: JobRunState,
     options: V2RunFinalizationOptions,
 ) -> Result<(), OrbitError> {
-    let mut state = crate::app::run::read_run_state(rt, &run.run_id)?.unwrap_or_else(|| {
+    let mut state = read_run_state(rt, &run.run_id)?.unwrap_or_else(|| {
         PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone())
     });
     state.sync_pipeline(result.pipeline.clone());
@@ -451,7 +462,7 @@ fn record_synthetic_v2_terminal_step(
     // Cancellation diagnostics used to append after any stored steps;
     // keep that history while successful summaries retain step 0.
     let step_index = if state == JobRunState::Cancelled {
-        crate::app::run::get_job_run_backend(rt, &run.run_id)?
+        get_job_run_backend(rt, &run.run_id)?
             .and_then(|current| current.steps.iter().map(|step| step.step_index).max())
             .map_or(0, |index| index.saturating_add(1) as usize)
     } else {
@@ -492,7 +503,7 @@ fn persist_detached_worker_steps(
     finished_at: chrono::DateTime<chrono::Utc>,
     result: &V2JobRunResult,
 ) -> Result<(), OrbitError> {
-    let current = crate::app::run::get_job_run_backend(rt, &run.run_id)?;
+    let current = get_job_run_backend(rt, &run.run_id)?;
     if current.is_some_and(|stored| !stored.steps.is_empty()) {
         return Ok(());
     }

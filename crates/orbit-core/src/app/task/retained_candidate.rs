@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use super::TaskRunReadPort;
+use crate::app::port::TaskJob;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -253,7 +254,7 @@ pub(crate) fn retained_candidate(
         Err(error) => return absent(format!("run {run_id} names no worktree: {error}")),
     };
     let Some(path) = paths.into_iter().find(|path| path.is_dir()) else {
-        let rescue = crate::app::port::TaskJob(rt)
+        let rescue = TaskJob(rt)
             .stored_run_state(run_id)
             .ok()
             .flatten()

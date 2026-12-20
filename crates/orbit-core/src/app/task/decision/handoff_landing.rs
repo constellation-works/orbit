@@ -13,6 +13,8 @@ use super::answering::{
     DerivedAnswer, admit_derived_answer, decision_comment, with_derived_answer,
 };
 use super::query::{DecisionInputs, local_task_decision_requests};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{
@@ -21,6 +23,7 @@ use crate::app::task::{
 };
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::Run;
+use crate::runtime::context::ActorKind;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome};
 
 /// The audit step an operator's handoff landing decision names; its row's run
@@ -91,7 +94,7 @@ impl AdmittedHandoffLanding<'_> {
         task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
         // Reuse the publication authenticator without persisting a requeue:
         // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
-        crate::app::port::TaskJob(rt)
+        TaskJob(rt)
             .failure_handoff_preservation(&task)
             .map_err(handoff_answer_refused)?;
         let hold = orbit_engine::candidate_completion_hold(
@@ -122,8 +125,8 @@ impl AdmittedHandoffLanding<'_> {
         // the forge call.
         let reviewed = task::get_task(rt.stored(), &request.task_id)?;
         let reviewed_head = task::handoff_receipt(rt, &reviewed)?.map(|receipt| receipt.head_sha);
-        let review = crate::app::port::TaskReview(rt)
-            .prepare_handoff_landing_review(&reviewed, reviewed_head.as_deref())?;
+        let review =
+            TaskReview(rt).prepare_handoff_landing_review(&reviewed, reviewed_head.as_deref())?;
         rt.stored()
             .stores()
             .tasks()
@@ -382,7 +385,7 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
             let Some(receipt) = task::handoff_receipt(rt, task)? else {
                 continue;
             };
-            let review_ready = crate::app::port::TaskReview(rt).handoff_landing_review_ready(
+            let review_ready = TaskReview(rt).handoff_landing_review_ready(
                 task,
                 Some(receipt.head_sha.as_str()),
                 manifest,
@@ -431,9 +434,7 @@ pub(super) fn admit_handoff_landing<'rt>(
     // The probe module exists only in a test-support build.
     #[cfg(feature = "test-support")]
     let _landing_lock_probe = super::answer_checkpoint::enter_handoff_landing_lock_probe();
-    if rt.base().actor().kind != crate::runtime::context::ActorKind::Human
-        || rt.base().role().is_worker()
-    {
+    if rt.base().actor().kind != ActorKind::Human || rt.base().role().is_worker() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
             "only the operator may land a failure handoff; agent sessions cannot apply this answer",
@@ -465,11 +466,7 @@ pub(super) fn admit_handoff_landing<'rt>(
     {
         return Err(handoff_answer_refused("the candidate was discarded"));
     }
-    if !crate::app::port::TaskReview(rt).confirm_handoff_landing_review(
-        &task,
-        Some(&receipt.head_sha),
-        review,
-    )? {
+    if !TaskReview(rt).confirm_handoff_landing_review(&task, Some(&receipt.head_sha), review)? {
         return Err(handoff_answer_refused(
             "required pre-landing review has not settled for this candidate; requeue it",
         ));

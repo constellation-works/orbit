@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET;
 use crate::app::routine::RoutineEnabledOutcome;
 use crate::app::routine::toggle::toggle_enabled;
 use crate::runtime::Run;
@@ -59,8 +60,7 @@ fn first_disabled_cycle_name<'a>(
                 .ok()
                 .as_ref()
                 == Some(&orbit_dir)
-                && routine.definition.target.as_ref_string()
-                    == crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET
+                && routine.definition.target.as_ref_string() == RESIDENT_CYCLE_ROUTINE_TARGET
                 && !routine.definition.enabled
         })
         .map(|routine| routine.definition.name.clone())

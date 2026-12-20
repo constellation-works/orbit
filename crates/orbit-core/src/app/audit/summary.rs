@@ -7,6 +7,9 @@ use orbit_store::contract::{
 
 use super::event::{self, AuditPolicyDenialStats};
 use crate::app::run::JobRunListParams;
+use crate::app::run::count_job_runs;
+use crate::app::run::list_job_run_durations;
+use crate::app::run::list_job_runs;
 use crate::{Core, JobRunState};
 
 const FAILED_RUN_STATES: [JobRunState; 3] = [
@@ -119,7 +122,7 @@ fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitErro
     let runtime = core.run()?;
     let mut total: u64 = 0;
     for state in FAILED_RUN_STATES {
-        total = total.saturating_add(crate::app::run::count_job_runs(
+        total = total.saturating_add(count_job_runs(
             runtime,
             JobRunListParams {
                 job_id: None,
@@ -136,7 +139,7 @@ fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitErro
 
 fn count_active_long_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
     let runtime = core.run()?;
-    let mut finished_durations: Vec<i64> = crate::app::run::list_job_run_durations(
+    let mut finished_durations: Vec<i64> = list_job_run_durations(
         runtime,
         JobRunListParams {
             job_id: None,
@@ -159,7 +162,7 @@ fn count_active_long_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, Orbi
     let idx = idx.min(finished_durations.len()).saturating_sub(1);
     let p95_ms = finished_durations[idx];
 
-    let running = crate::app::run::list_job_runs(
+    let running = list_job_runs(
         runtime,
         JobRunListParams {
             job_id: None,

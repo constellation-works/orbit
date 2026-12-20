@@ -42,7 +42,15 @@ use orbit_types::workflow::{DRAIN_JOBS, JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 
+use crate::app::port::JobReview;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::drain_deadline;
+use crate::app::run::finalize_job_run_with_reservation_cleanup_and_diagnostic;
+use crate::app::run::plan_job_run_resume;
+use crate::app::run::read_run_state;
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::record_pipeline_diagnostic_step;
+use crate::app::run::submit_resume_run;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::runtime::Run;
@@ -223,7 +231,7 @@ fn interrupt_worker_run(rt: &Run, run_id: &str, message: &str) -> Result<(), Orb
             .max(0),
     )
     .ok();
-    let changed = crate::app::run::finalize_job_run_with_reservation_cleanup_and_diagnostic(
+    let changed = finalize_job_run_with_reservation_cleanup_and_diagnostic(
         rt,
         run_id,
         JobRunState::Interrupted,
@@ -235,7 +243,7 @@ fn interrupt_worker_run(rt: &Run, run_id: &str, message: &str) -> Result<(), Orb
     if !changed {
         return Ok(());
     }
-    crate::app::run::record_pipeline_diagnostic_step(
+    record_pipeline_diagnostic_step(
         rt.stored(),
         &run,
         started_at,
@@ -370,7 +378,7 @@ pub(crate) fn auto_resume_upgrade_interrupted_runs(
             continue;
         }
 
-        match crate::app::run::submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
+        match submit_resume_run(rt, &run.run_id, Some(CLOCK_ACTOR), None) {
             Ok(invoke) => {
                 tracing::info!(
                     target: "orbit.core.sweep",
@@ -471,13 +479,11 @@ fn upgrade_resume_skip(
         ));
     }
 
-    if let Some(detail) =
-        crate::app::port::JobReview(rt.stored()).upgrade_resume_review_mismatch(run)
-    {
+    if let Some(detail) = JobReview(rt.stored()).upgrade_resume_review_mismatch(run) {
         return Ok(Skip::new("review_admission_changed", detail));
     }
 
-    let state = crate::app::run::read_run_state(rt.stored(), &run.run_id)?;
+    let state = read_run_state(rt.stored(), &run.run_id)?;
     if DRAIN_JOBS.contains(&run.job_id.as_str()) {
         if state
             .as_ref()
@@ -513,7 +519,7 @@ fn upgrade_resume_skip(
         ));
     }
 
-    if let Err(error) = crate::app::run::plan_job_run_resume(rt, &run.run_id) {
+    if let Err(error) = plan_job_run_resume(rt, &run.run_id) {
         return Ok(Skip::new("not_resumable", error.to_string()));
     }
     Ok(None)
@@ -539,7 +545,7 @@ fn superseding_run(
         }
         let same_routine = match routine {
             None => true,
-            Some(routine) => crate::app::run::read_run_state(rt, &candidate.run_id)?
+            Some(routine) => read_run_state(rt, &candidate.run_id)?
                 .and_then(|state| state.trigger)
                 .and_then(|trigger| trigger.routine)
                 .is_some_and(|name| name == routine),
@@ -563,7 +569,7 @@ fn audit_upgrade_resume(rt: &Stored, run: &JobRun, status: AuditEventStatus, dec
     super::log_best_effort(
         "record upgrade resume audit",
         &run.run_id,
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             rt,
             UPGRADE_RESUME_AUDIT,
             Some(&run.run_id),
@@ -579,7 +585,7 @@ fn audit_upgrade_resume(rt: &Stored, run: &JobRun, status: AuditEventStatus, dec
 /// an operator extended it to [ORB-15383]. A run that never stamped one gets a
 /// window opened at its start, so replaying `open_window` cannot stretch it.
 fn drain_window_deadline(run: &JobRun, state: Option<&PipelineState>) -> DateTime<Utc> {
-    if let Some(deadline) = state.and_then(crate::app::run::drain_deadline) {
+    if let Some(deadline) = state.and_then(drain_deadline) {
         return deadline;
     }
     let opened = run.started_at.unwrap_or(run.created_at);

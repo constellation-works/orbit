@@ -7,7 +7,12 @@ use orbit_types::workflow::{JobRun, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::app::run::pipeline::worker::class_capture;
+use crate::app::run::pipeline::worker::class_capture::install_resource_class_admission;
 use crate::app::run::pipeline::worker::class_capture::work_class;
+#[cfg(target_os = "linux")]
+use crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in;
+use crate::app::run::write_run_state;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Run;
@@ -71,7 +76,7 @@ fn persisted_run(runtime: &Run, job: &str, input: Value) -> JobRun {
         .jobs()
         .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
         .expect("insert run");
-    crate::app::run::write_run_state(
+    write_run_state(
         runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
@@ -82,13 +87,7 @@ fn persisted_run(runtime: &Run, job: &str, input: Value) -> JobRun {
 
 fn admitted(runtime: &Run, job: &str, task_id: &str, parent: Option<&str>, retried: bool) -> Value {
     let mut input = json!({ "task_ids": [task_id] });
-    crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
-        runtime.stored(),
-        job,
-        &mut input,
-        parent,
-        retried,
-    );
+    install_resource_class_admission(runtime.stored(), job, &mut input, parent, retried);
     input
 }
 
@@ -145,12 +144,8 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         "a child of the delivery inherits its class"
     );
     let child = persisted_run(&runtime, "task_pr_pipeline", child_input);
-    let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-        runtime.stored(),
-        &child,
-        false,
-    )
-    .expect("a delivery run has a class");
+    let class = class_capture::delivery_resource_class(runtime.stored(), &child, false)
+        .expect("a delivery run has a class");
     assert_eq!(class.work_class, "auto-task:docs-audit");
     assert_eq!(class.complexity.as_deref(), Some("medium"));
     assert_eq!(
@@ -170,7 +165,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     forged[RESOURCE_CLASS_KEY] = json!({
         "task_id": task.id, "work_class": "no-diff", "admitted_at": Utc::now(), "resumed": false,
     });
-    crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
+    install_resource_class_admission(
         runtime.stored(),
         "task_auto_pipeline",
         &mut forged,
@@ -181,7 +176,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
 
     // A resume keeps the class it carries and is marked for exclusion.
     let mut resumed = parent_input.clone();
-    crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
+    install_resource_class_admission(
         runtime.stored(),
         "task_auto_pipeline",
         &mut resumed,
@@ -208,22 +203,14 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         )
         .expect("insert retry");
     assert!(
-        crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            runtime.stored(),
-            &retried,
-            false
-        )
-        .unwrap()
-        .resumed
+        class_capture::delivery_resource_class(runtime.stored(), &retried, false)
+            .unwrap()
+            .resumed
     );
     assert!(
-        crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            runtime.stored(),
-            &parent,
-            true
-        )
-        .unwrap()
-        .resumed,
+        class_capture::delivery_resource_class(runtime.stored(), &parent, true)
+            .unwrap()
+            .resumed,
         "adopted"
     );
 
@@ -233,14 +220,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         "task_pilot_pipeline",
         json!({ "task_id": task.id }),
     );
-    assert!(
-        crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            runtime.stored(),
-            &pilot,
-            false
-        )
-        .is_none()
-    );
+    assert!(class_capture::delivery_resource_class(runtime.stored(), &pilot, false).is_none());
 }
 
 /// A worker that resolved no scope (containment off, no user manager, macOS)
@@ -279,12 +259,7 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
         .with_writer(move || writer.try_clone().unwrap())
         .finish();
     let sampler = tracing::subscriber::with_default(subscriber, || {
-        crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in(
-            runtime.stored(),
-            None,
-            &run,
-            false,
-        )
+        start_resource_sampler_in(runtime.stored(), None, &run, false)
     });
     assert!(sampler.is_none());
     assert!(
@@ -316,13 +291,8 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     let scope =
         WorkerScopeCgroup::from_proc_cgroup(&format!("0::/{path}\n"), &root.path().join("cgroup"));
     drop(
-        crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in(
-            runtime.stored(),
-            scope,
-            &run,
-            false,
-        )
-        .expect("a scoped delivery samples"),
+        start_resource_sampler_in(runtime.stored(), scope, &run, false)
+            .expect("a scoped delivery samples"),
     );
     let rows = store
         .read()

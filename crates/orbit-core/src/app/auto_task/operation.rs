@@ -23,6 +23,13 @@ use super::{
     cursor_state_path, cursor_store,
 };
 use crate::Core;
+use crate::app::automation;
+use crate::app::automation::auto_task_enable_preview;
+use crate::app::automation::evaluate_auto_task;
+use crate::app::automation::inspect_auto_task;
+use crate::app::automation::recover_auto_task;
+use crate::app::automation::reset_auto_task;
+use crate::app::automation::review_crew_overrides_definition;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -161,7 +168,7 @@ fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let listed = super::scheduler::listed_auto_task(runtime.host(), definition);
     let mut value = projection::auto_task_definition_document(
         &listed,
-        crate::app::automation::auto_task_enabled(runtime.base(), &listed.definition),
+        automation::auto_task_enabled(runtime.base(), &listed.definition),
         listed.skipped_reason.as_deref(),
     )?;
     let (definition_root, definition_path) =
@@ -192,9 +199,7 @@ fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
         Err(error) => value["cursor_state_error"] = json!(error.to_string()),
     }
     let definition = listed.definition;
-    if let Some(note) =
-        crate::app::automation::review_crew_overrides_definition(runtime.base(), &definition)
-    {
+    if let Some(note) = review_crew_overrides_definition(runtime.base(), &definition) {
         value["crew_overridden"] = json!(note);
     }
     if let Some(condition) = projection::auto_task_condition_document(runtime.host(), &definition) {
@@ -202,14 +207,9 @@ fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     }
     if matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
         let diagnostic = if input.optional_bool("preview")?.unwrap_or(false) {
-            crate::app::automation::evaluate_auto_task(
-                runtime,
-                &definition,
-                true,
-                chrono::Utc::now(),
-            )?
+            evaluate_auto_task(runtime, &definition, true, chrono::Utc::now())?
         } else {
-            crate::app::automation::inspect_auto_task(runtime, &definition, chrono::Utc::now())?
+            inspect_auto_task(runtime, &definition, chrono::Utc::now())?
         };
         value["automation"] = serde_json::to_value(&diagnostic)
             .map_err(|e| OrbitError::InvalidInput(e.to_string()))?;
@@ -250,13 +250,11 @@ fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let waived = params.waive_batch.is_some();
     let definition = super::crud::auto_task_update(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
-    response["effective_enabled"] = json!(crate::app::automation::auto_task_enabled(
-        runtime.base(),
-        &definition
-    ));
+    response["effective_enabled"] =
+        json!(automation::auto_task_enabled(runtime.base(), &definition));
     let mut warnings = super::crud::auto_task_update_tool_warnings(runtime, &definition, waived)?;
     // An edited crew the review pool replaces would otherwise read as applied.
-    warnings.extend(crate::app::automation::review_crew_overrides_definition(
+    warnings.extend(review_crew_overrides_definition(
         runtime.base(),
         &definition,
     ));
@@ -283,14 +281,14 @@ fn toggle(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
                 "--dry-run previews enabling a condition definition; use `on`".into(),
             ));
         }
-        let preview = crate::app::automation::auto_task_enable_preview(runtime, &name)?;
+        let preview = auto_task_enable_preview(runtime, &name)?;
         return serde_json::to_value(&preview)
             .map_err(|error| OrbitError::Io(format!("encode enable preview: {error}")));
     }
     // Enabling a condition runs its dry run first; the write refuses
     // `too_many_matches` itself, and the preview says what the enable did.
     let preview = (enabled && condition)
-        .then(|| crate::app::automation::auto_task_enable_preview(runtime, &name))
+        .then(|| auto_task_enable_preview(runtime, &name))
         .transpose()?;
     let mut value = to_json(&super::toggle::auto_task_toggle(runtime, &name, enabled)?)?;
     if let Some(preview) = preview {
@@ -344,12 +342,7 @@ fn recover(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     } else {
         existing_definition(runtime.base(), &name)?
     };
-    let preview = crate::app::automation::recover_auto_task(
-        runtime,
-        &definition,
-        &request,
-        chrono::Utc::now(),
-    )?;
+    let preview = recover_auto_task(runtime, &definition, &request, chrono::Utc::now())?;
     serde_json::to_value(&preview).map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
@@ -366,12 +359,7 @@ fn reset(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     } else {
         existing_definition(runtime.base(), &name)?
     };
-    let preview = crate::app::automation::reset_auto_task(
-        runtime,
-        &definition,
-        &request,
-        chrono::Utc::now(),
-    )?;
+    let preview = reset_auto_task(runtime, &definition, &request, chrono::Utc::now())?;
     serde_json::to_value(&preview).map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 

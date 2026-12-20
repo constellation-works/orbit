@@ -26,6 +26,11 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use crate::app::exec::Caller;
+use crate::runtime::plugin::cache::load_installed_plugin;
+use crate::runtime::plugin::grants::verify_install_path;
+use crate::runtime::plugin::grants::verify_recorded_grants;
+
 /// A run's binding and whether it still admits its plugin's calls, as
 /// `orbit run show` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +65,7 @@ pub(crate) fn require_operator_dispatch(core: &crate::Core) -> Result<(), OrbitE
         core.base().env(),
         &orbit_types::tool::ToolSessionContext::default(),
     );
-    let operator = core.caller() == crate::app::exec::Caller::CommandLine
+    let operator = core.caller() == Caller::CommandLine
         && !process.agent_declared
         && CallerCapabilities::resolve(&process)
             .grants()
@@ -369,12 +374,12 @@ fn recheck_plugin_call_binding_at(
     if toggles.get(&invocation.plugin) == Some(&false) {
         return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
     }
-    if crate::runtime::plugin::grants::verify_install_path(&global_root, &installed).is_err()
-        || crate::runtime::plugin::grants::verify_recorded_grants(&global_root, &installed).is_err()
+    if verify_install_path(&global_root, &installed).is_err()
+        || verify_recorded_grants(&global_root, &installed).is_err()
     {
         return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
     }
-    let loaded = match crate::runtime::plugin::cache::load_installed_plugin(&installed) {
+    let loaded = match load_installed_plugin(&installed) {
         Ok(loaded) => loaded,
         Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked),
     };

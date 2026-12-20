@@ -23,12 +23,15 @@ use super::hold::{
     pilot_admission_hold_from_row,
 };
 use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::admission::holds::{
     HostOperationalHold, NativeOsHold, OperatorValidationHold, OperatorValidationRequirement,
     PilotAdmissionHold, StableTierBreakingHold,
 };
+use crate::app::task::pilot::latest_pilot_operation_id;
+use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -82,10 +85,9 @@ fn record_pilot_operator_handoff(
                 return Ok(());
             };
             let comments = task::get_task_comments(rt.stored(), task_id)?;
-            let operation_id = crate::app::task::pilot::latest_pilot_operation_id(&comments)
-                .ok_or_else(|| {
-                    OrbitError::Execution("operator handoff has no pilot receipt".into())
-                })?;
+            let operation_id = latest_pilot_operation_id(&comments).ok_or_else(|| {
+                OrbitError::Execution("operator handoff has no pilot receipt".into())
+            })?;
             let Some((mut event, header)) = hold.operator_handoff(operation_id) else {
                 return Ok(());
             };
@@ -111,7 +113,7 @@ fn record_pilot_operator_handoff(
             }];
             rt.stored().stores().task_records().update(
                 task_id,
-                crate::app::task::TaskRecordUpdateParams {
+                TaskRecordUpdateParams {
                     actor: "system".into(),
                     append_history: vec![event],
                     append_comments,
@@ -219,8 +221,7 @@ pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(
                 return Ok(());
             };
             let comments = task::get_task_comments(rt.stored(), task_id)?;
-            let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&comments)
-            else {
+            let Some(operation_id) = latest_pilot_operation_id(&comments) else {
                 return Ok(());
             };
             let history = task::get_task_history(rt.stored(), task_id)?;
@@ -251,7 +252,7 @@ pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(
             .with_category(&rt.base().workspace_id()?);
             rt.stored().stores().task_records().update(
                 task_id,
-                crate::app::task::TaskRecordUpdateParams {
+                TaskRecordUpdateParams {
                     actor: "task-pilot".into(),
                     append_history: vec![request.history_entry("task-pilot")],
                     ..Default::default()
@@ -307,7 +308,7 @@ pub fn record_pilot_admission_as_human(
 pub(crate) fn pilot_hold_resolution(
     rt: &Host,
     task: &Task,
-    params: &crate::app::task::TaskUpdateParams,
+    params: &TaskUpdateParams,
     actor: &str,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     let stated = params.comment.as_deref().and_then(stated_verdict);
@@ -382,7 +383,7 @@ pub(crate) fn pilot_hold_resolution(
         }
     }
     let comments = task::get_task_comments(rt.stored(), &task.id)?;
-    let operation_id = match crate::app::task::pilot::latest_pilot_operation_id(&comments) {
+    let operation_id = match latest_pilot_operation_id(&comments) {
         Some(operation_id) => operation_id.to_string(),
         None if !require_pilot_receipt => String::new(),
         None => {
@@ -425,9 +426,7 @@ pub(crate) fn pilot_hold_resolution(
 /// prepare, so admission stops waiting for it.
 pub(crate) fn task_pilot_assessed(rt: &Stored, task_id: &str) -> Result<bool, OrbitError> {
     let comments = task::get_task_comments(rt, task_id)?;
-    Ok(crate::app::task::pilot::pilot_receipts(&comments)
-        .next()
-        .is_some())
+    Ok(pilot_receipts(&comments).next().is_some())
 }
 
 /// Typed operator requirements derived directly from positive mentions of registered tools
@@ -658,7 +657,7 @@ fn handoff_recorded_in(
     history: &[TaskHistoryEntry],
     hold: &PilotAdmissionHold,
 ) -> bool {
-    let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(comments) else {
+    let Some(operation_id) = latest_pilot_operation_id(comments) else {
         return false;
     };
     let Some((event, _)) = hold.operator_handoff(operation_id) else {
@@ -672,8 +671,7 @@ fn handoff_recorded_in(
 /// Whether `row` already has an open decision request for its latest pilot
 /// receipt. No receipt is not open: the locked raise then reports it.
 fn pilot_decision_request_open(row: &TaskRow) -> bool {
-    let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&row.comments)
-    else {
+    let Some(operation_id) = latest_pilot_operation_id(&row.comments) else {
         return false;
     };
     let binding = DecisionBinding::PilotOperation {

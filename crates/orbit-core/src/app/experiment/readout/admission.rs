@@ -6,8 +6,11 @@ use orbit_store::contract::{ClaimInspection, JobRunQuery};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::runtime::Stored;
+use crate::unit::distributed::admission_claims;
+use crate::unit::distributed::admitted_claim_receipt;
 
 pub(super) struct ClaimTreatment {
     pub(super) at: DateTime<Utc>,
@@ -47,14 +50,12 @@ pub(super) fn latest_claim_experiment_treatments(
     }
     // An unreadable receipt leaves the claim's treatment unknown, as it
     // did when each receipt opened its own boundary.
-    let boundary = crate::unit::distributed::admission_claims(rt).ok();
+    let boundary = admission_claims(rt).ok();
     let mut latest: BTreeMap<String, ClaimTreatment> = BTreeMap::new();
     for (task, (at, inspection)) in claims {
         let capture = boundary
             .as_ref()
-            .and_then(|boundary| {
-                crate::unit::distributed::admitted_claim_receipt(boundary, &inspection.claim).ok()
-            })
+            .and_then(|boundary| admitted_claim_receipt(boundary, &inspection.claim).ok())
             .and_then(|receipt| receipt.experiments);
         let entry = capture.as_ref().and_then(|capture| {
             capture
@@ -115,9 +116,7 @@ pub(super) fn admitted_experiment_treatment(
         // An unreadable checkpoint leaves this run's state evidence
         // unavailable rather than failing the readout; the run input
         // below is still consulted.
-        let state = crate::app::run::read_run_state(rt, &run.run_id)
-            .ok()
-            .flatten();
+        let state = read_run_state(rt, &run.run_id).ok().flatten();
         let selection = state
             .as_ref()
             .and_then(|state| state.crew_selection.as_ref())

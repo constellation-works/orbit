@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::app::run::PipelineWaitStatus;
 use crate::app::task;
+use crate::app::task::workflow_admissible_statuses;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
@@ -140,7 +141,7 @@ pub(crate) fn gate_admission_stop(
                     }));
                     if matches!(status, TaskStatus::Review | TaskStatus::Done) {
                         stale_statuses.push((task_id.clone(), status.to_string()));
-                    } else if crate::app::task::workflow_admissible_statuses().contains(&status) {
+                    } else if workflow_admissible_statuses().contains(&status) {
                         // The status never left the admissible set, so the
                         // refusal is the admission check's own: a pilot hold,
                         // a native-OS wait, a scheduled start or an

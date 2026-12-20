@@ -8,6 +8,7 @@ use orbit_types::tool::ToolSessionContext;
 
 use super::execution::desktop_foreign_execution;
 use super::validation::{criteria, invalid};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
@@ -114,13 +115,9 @@ fn desktop_local_runs_stopped(rt: &Run, task: &Task) -> Result<(), OrbitError> {
         if !visited.insert(run_id.clone()) {
             continue;
         }
-        let run = crate::app::port::TaskJob(rt)
-            .stored_job_run(&run_id)?
-            .ok_or_else(|| {
-                invalid(
-                    "linked review run is unavailable; completion cannot verify stopped execution",
-                )
-            })?;
+        let run = TaskJob(rt).stored_job_run(&run_id)?.ok_or_else(|| {
+            invalid("linked review run is unavailable; completion cannot verify stopped execution")
+        })?;
         if matches!(
             run.state,
             orbit_types::workflow::JobRunState::Pending
@@ -131,7 +128,7 @@ fn desktop_local_runs_stopped(rt: &Run, task: &Task) -> Result<(), OrbitError> {
                 "linked review run is not stopped; pending, running and retrying execution cannot be completed",
             ));
         }
-        if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(&run_id)? {
+        if let Some(state) = TaskJob(rt).stored_run_state(&run_id)? {
             pending.extend(
                 state
                     .child_dispatches

@@ -14,6 +14,7 @@ use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
     Host, condition_consumer, condition_definition_for, condition_status,
 };
+use crate::app::automation::resolve_delivery_ownership;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -165,7 +166,7 @@ fn explain_automation_condition(
 
 /// Workspace and task conditions are the owner checkout's (§4).
 fn condition_ownership(rt: &Stored) -> ExplainOwnership {
-    let ownership = crate::app::automation::resolve_delivery_ownership(rt, None);
+    let ownership = resolve_delivery_ownership(rt, None);
     let replica = rt.base().role().is_replica();
     ExplainOwnership {
         verdict: if replica {

@@ -10,7 +10,9 @@ use orbit_common::OrbitError;
 
 use super::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 use crate::runtime::Run;
+use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::workspace::catalog::WorkspaceScope;
+use crate::unit::friction::ReadOptions;
 
 /// HTTP list ceiling, matching the dashboard's other list endpoints.
 const HTTP_MAX_LIMIT: usize = 200;
@@ -132,7 +134,7 @@ pub(crate) fn search_with_profile(
     mut request: SearchRequest,
     hub_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
-    let options = crate::unit::friction::ReadOptions {
+    let options = ReadOptions {
         scope: request.scope.take(),
         origin: request.origin.take(),
         applies_to: request.applies_to.take(),
@@ -154,9 +156,9 @@ pub(crate) fn search_with_profile(
         return super::runtime::workspace_search(rt, params, Some((&scope, offset)), true);
     }
     if params.workspaces.is_federated() {
-        super::federated::ensure_federated_scope_permitted(
-            crate::runtime::run_input::managed_run_context_from_env(rt.base().env()),
-        )?;
+        super::federated::ensure_federated_scope_permitted(managed_run_context_from_env(
+            rt.base().env(),
+        ))?;
         if !hub_granted && params.kind == GlobalSearchKind::Friction {
             let mut current = params;
             current.workspaces = WorkspaceScope::Current;

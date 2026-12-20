@@ -45,7 +45,11 @@ use super::wake::{
     ResidentWakeObservation, settled_decisions,
 };
 use super::would_wake::{ConditionWakeBrief, QualifyingAttention};
+use crate::app::notice::list_notices;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
+use crate::app::run::RunOwnerLiveness;
+use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -169,7 +173,7 @@ pub(super) fn resident_notices(
 ) -> Result<Vec<Notice>, OrbitError> {
     let mut workspaces: BTreeSet<String> = mandate.workspaces.iter().cloned().collect();
     workspaces.insert(rt.base().workspace_id()?);
-    let listing = crate::app::notice::list_notices(
+    let listing = list_notices(
         rt,
         &NoticeListFilter {
             status: NoticeStatusFilter::All,
@@ -398,10 +402,10 @@ pub(crate) fn resident_cycle_dead(
     if live.expires_at <= now {
         return Ok(true);
     }
-    match crate::app::run::show_job_run(rt, &live.run_id) {
-        Ok(run) => Ok(run.state.is_terminal()
-            && crate::app::run::run_owner_liveness(&run)
-                == crate::app::run::RunOwnerLiveness::Stopped),
+    match show_job_run(rt, &live.run_id) {
+        Ok(run) => {
+            Ok(run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped)
+        }
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
             ..

@@ -7,6 +7,8 @@ use orbit_types::tool::{
 use serde_json::{Value, json};
 
 use super::subject::{self, Subject};
+use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
+use crate::app::run::ReviewHold;
 
 /// The task projection every attention item carries.
 pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
@@ -72,7 +74,7 @@ pub(in crate::app::attention) fn finalize_attention_item(
     let stated_hold = (item.kind == AttentionKind::HeldReady
         && !item.detail["task_hold"].is_null())
         || (item.kind == AttentionKind::PilotWarning && item.detail["held"] == true);
-    let bumps = crate::app::attention::ATTENTION_AGE_BUMP_HOURS
+    let bumps = ATTENTION_AGE_BUMP_HOURS
         .iter()
         .filter(|hours| {
             item.age_seconds
@@ -100,7 +102,10 @@ pub(in crate::app::attention) fn finalize_attention_item(
         state["decision_id"] = json!(request.id);
         if item.kind == AttentionKind::ActFailed {
             // Answered: nothing expires and nothing is left to answer.
-            item.next = decision_show_next(subject, request, "Read what the pre-approved line ran");
+            let mut next =
+                decision_show_next(subject, request, "Read what the pre-approved line ran");
+            next.also.push(subject.show_next());
+            item.next = next;
             item.fingerprint = cursor::attention_fingerprint(&item, state);
             return item;
         }
@@ -149,7 +154,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
     item
 }
 
-/// The step that shows `request`: `orbit decision show`, then the task.
+/// The step that shows `request`: `orbit decision show`. Its `also` starts
+/// empty; each caller sets it (an act failure adds the task, an open request
+/// adds its answers).
 fn decision_show_next(
     subject: &Subject<'_>,
     request: &DecisionRequest,
@@ -170,7 +177,7 @@ fn decision_show_next(
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
-    hold: &crate::app::run::ReviewHold,
+    hold: &ReviewHold,
 ) -> AttentionItem {
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {

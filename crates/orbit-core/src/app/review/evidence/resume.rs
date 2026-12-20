@@ -5,6 +5,11 @@ use super::{
     Stored, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskStatus, evidence_hold,
     evidence_only, evidence_ready, hold_is_current, task,
 };
+use crate::app::review::TaskPort;
+#[cfg(feature = "test-support")]
+use crate::app::review::fulfilment_test_support::before_findings_transition;
+#[cfg(feature = "test-support")]
+use crate::app::review::fulfilment_test_support::before_findings_write;
 
 /// Called under the task write lock after an artifact update. All requirements
 /// must match the held candidate and unchanged task meaning before requeueing.
@@ -16,10 +21,8 @@ pub(crate) fn resume_evidence_hold(runtime: &Run, task_id: &str) -> Result<(), O
     if task.status == TaskStatus::Blocked {
         // Evidence that arrives while the decision is open leaves the task
         // blocked. A dismiss, or a decision that has not been raised, does too.
-        let ready = TaskReviewPort::owner_question_evidence(
-            &crate::app::review::TaskPort(runtime),
-            task_id,
-        )? == OwnerQuestionEvidence::Ready;
+        let ready = TaskReviewPort::owner_question_evidence(&TaskPort(runtime), task_id)?
+            == OwnerQuestionEvidence::Ready;
         if !ready {
             return Ok(());
         }
@@ -162,7 +165,7 @@ pub(crate) fn route_evidence_findings(
     results: usize,
 ) -> Result<bool, OrbitError> {
     #[cfg(feature = "test-support")]
-    crate::app::review::fulfilment_test_support::before_findings_transition();
+    before_findings_transition();
     let mut requeued = false;
     runtime
         .stores()
@@ -176,7 +179,7 @@ pub(crate) fn route_evidence_findings(
             }
             runtime.base().with_mutation(|| {
                 #[cfg(feature = "test-support")]
-                crate::app::review::fulfilment_test_support::before_findings_write();
+                before_findings_write();
                 let updated = runtime.stores().task_records().update(
                     task_id,
                     TaskRecordUpdateParams {

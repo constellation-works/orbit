@@ -10,6 +10,7 @@ use orbit_types::workflow::{
     current_completion_hold,
 };
 
+use crate::app::run::newest_single_task_delivery_run;
 use crate::runtime::Stored;
 
 /// Which hold is keeping the task in review.
@@ -142,7 +143,7 @@ pub fn current_review_hold(
     if task.status != TaskStatus::Review {
         return Ok(None);
     }
-    let newest = crate::app::run::newest_single_task_delivery_run(rt, &task.id)?;
+    let newest = newest_single_task_delivery_run(rt, &task.id)?;
     if newest.as_ref().is_some_and(delivery_run_is_live) {
         return Ok(None);
     }

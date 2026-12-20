@@ -8,6 +8,8 @@ use serde_json::Value;
 use super::reference::{Target, Write};
 use crate::runtime::Stored;
 use crate::unit::friction::record_to_json;
+use crate::unit::friction::render_applicability;
+use crate::unit::friction::workspace_names;
 
 pub(super) fn resolve(
     runtime: &Stored,
@@ -23,11 +25,7 @@ pub(super) fn resolve(
     let targets = stored.applicable_workspace_ids.clone();
     let mut value = record_to_json(stored)?;
     if !targets.is_empty() {
-        crate::unit::friction::render_applicability(
-            &mut value,
-            &targets,
-            &crate::unit::friction::workspace_names(runtime),
-        );
+        render_applicability(&mut value, &targets, &workspace_names(runtime));
     }
     Ok(target.identify(value))
 }

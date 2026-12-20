@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::app::task::pilot;
+use crate::app::task::pilot::MachineRequirement;
+use crate::app::task::pilot::NativeOsRequirement;
+use crate::app::task::pilot::PostDeployRequirement;
 use crate::app::task::pilot::drain_promotion::{
     self, Approval, DrainAdmissionDecision, DrainAuthority,
 };
@@ -78,14 +82,12 @@ pub(in crate::app::task::pilot) struct ValidatedTask {
     pub(in crate::app::task::pilot) operation_id: String,
     /// The typed native-OS finding, persisted as the audit's
     /// `native_os_hold`.
-    pub(in crate::app::task::pilot) required_os: Vec<crate::app::task::pilot::NativeOsRequirement>,
+    pub(in crate::app::task::pilot) required_os: Vec<NativeOsRequirement>,
     /// The typed owner-machine finding, persisted in the same hold.
-    pub(in crate::app::task::pilot) required_machine:
-        Option<crate::app::task::pilot::MachineRequirement>,
+    pub(in crate::app::task::pilot) required_machine: Option<MachineRequirement>,
     /// The typed post-deploy finding, persisted as the audit's
     /// `post_deploy`. It holds no admission.
-    pub(in crate::app::task::pilot) post_deploy:
-        Vec<crate::app::task::pilot::PostDeployRequirement>,
+    pub(in crate::app::task::pilot) post_deploy: Vec<PostDeployRequirement>,
     /// The typed UI finding: add the `ui` tag when the task lacks it.
     pub(in crate::app::task::pilot) user_facing_ui: bool,
     /// The pilot verified the task expects no repository diff: add the
@@ -216,7 +218,7 @@ pub(in crate::app::task::pilot) fn close_verified_no_diff(
         }
         _ => return,
     };
-    match crate::app::task::pilot::close_verified_no_diff(runtime, &validated.task_id) {
+    match pilot::close_verified_no_diff(runtime, &validated.task_id) {
         Ok(Some(NoDiffClosure::Archived { covering_commits })) => {
             closure.closed = Some(true);
             closure.covering_commits = Some(covering_commits);

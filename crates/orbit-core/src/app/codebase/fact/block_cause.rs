@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::runtime::Stored;
 use crate::unit::distributed::LeafSettlement;
+use crate::unit::distributed::leaf_settlements;
 
 pub(crate) use crate::app::task::{SettledFailure, actor_kind, classify_block, entry_marks_run};
 
@@ -18,11 +19,10 @@ pub(crate) use crate::app::task::{SettledFailure, actor_kind, classify_block, en
 /// written before their note named the cause. An owner whose claims cannot
 /// be read classifies those entries as unclassified rather than failing.
 pub(crate) fn failed_claim_settlements(runtime: &Stored) -> BTreeMap<String, Vec<SettledFailure>> {
-    let settlements = crate::unit::distributed::leaf_settlements(runtime, None, false)
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "codebase analytics: claim settlements unreadable");
-            Vec::new()
-        });
+    let settlements = leaf_settlements(runtime, None, false).unwrap_or_else(|error| {
+        tracing::warn!(%error, "codebase analytics: claim settlements unreadable");
+        Vec::new()
+    });
     failed_claim_settlements_of(&settlements)
 }
 

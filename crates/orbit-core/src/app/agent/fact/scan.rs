@@ -21,6 +21,9 @@ use crate::app::codebase::{
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::LateClaimAttribution;
+use crate::unit::distributed::LeafSettlement;
+use crate::unit::distributed::scorecard_claims;
 
 /// Per-run cost of the implementation invocations alone.
 type ImplementationCosts = BTreeMap<String, Option<f64>>;
@@ -36,8 +39,8 @@ struct HorizonTelemetry {
     runs: std::collections::BTreeMap<String, Vec<super::model::RunRecord>>,
     run_costs: ImplementationCosts,
     pilot_run_costs: PilotRunCosts,
-    leaves: Vec<crate::unit::distributed::LeafSettlement>,
-    late_claims: Vec<crate::unit::distributed::LateClaimAttribution>,
+    leaves: Vec<LeafSettlement>,
+    late_claims: Vec<LateClaimAttribution>,
 }
 
 /// Read the horizon telemetry: implementation runs, their costs and the
@@ -50,11 +53,10 @@ fn horizon_telemetry(
 ) -> HorizonTelemetry {
     let runs = implementation_runs(runtime, horizon);
     let (run_costs, pilot_run_costs) = run_costs(runtime, horizon, computed_at);
-    let (leaves, late_claims) =
-        crate::unit::distributed::scorecard_claims(runtime).unwrap_or_else(|error| {
-            tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
-            (Vec::new(), Vec::new())
-        });
+    let (leaves, late_claims) = scorecard_claims(runtime).unwrap_or_else(|error| {
+        tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
+        (Vec::new(), Vec::new())
+    });
     HorizonTelemetry {
         runs,
         run_costs,

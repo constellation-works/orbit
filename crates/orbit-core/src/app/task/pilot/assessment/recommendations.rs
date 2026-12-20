@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::app::task::pilot::input::{required_string, required_string_array, string_array_value};
+use crate::app::task::pilot::promotion::finding_holds_promotion;
 use crate::app::task::pilot::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS};
 
 /// Whether a validated assessment leaves the task ready for the state
@@ -61,9 +62,9 @@ pub(in crate::app::task) fn member_ready(assessment: &Value) -> bool {
                 .get(field)
                 .and_then(Value::as_array)
                 .is_some_and(|findings| {
-                    findings.iter().all(|finding| {
-                        !crate::app::task::pilot::promotion::finding_holds_promotion(field, finding)
-                    })
+                    findings
+                        .iter()
+                        .all(|finding| !finding_holds_promotion(field, finding))
                 })
         })
         && [

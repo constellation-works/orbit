@@ -1,5 +1,9 @@
 use super::fires::{FIRE_HISTORY_LIMIT, automation_fires, fire_history, newest_fire};
 use super::*;
+use crate::app::automation::SourceCache;
+use crate::app::automation::inspect_routine_with_cache;
+use crate::app::automation::routine_condition_listing;
+use crate::app::plugin::is_listed;
 use crate::app::routine::template::is_seeded_routine_file;
 
 /// Everything `orbit routine list` renders.
@@ -29,9 +33,9 @@ impl RoutineStatusReport {
         &self,
         include_inactive_plugins: bool,
     ) -> impl Iterator<Item = &RetiredRoutine> {
-        self.retired.iter().filter(move |routine| {
-            crate::app::plugin::is_listed(routine.skipped, include_inactive_plugins)
-        })
+        self.retired
+            .iter()
+            .filter(move |routine| is_listed(routine.skipped, include_inactive_plugins))
     }
 
     /// The plugin-parked definitions a default listing hides.
@@ -177,7 +181,7 @@ pub(super) fn routine_statuses_from_store(
     let now = now_utc.with_timezone(&Local);
 
     let mut statuses = Vec::with_capacity(collection.routines.len());
-    let source_cache = crate::app::automation::SourceCache::default();
+    let source_cache = SourceCache::default();
     // The sweep skips a duplicate owner before evaluating it, so its status says so.
     let duplicate_owners: Vec<bool> = collection
         .routines
@@ -206,7 +210,7 @@ pub(super) fn routine_statuses_from_store(
                 .map_or_else(
                     || serde_json::json!({"reason": "source_unavailable"}),
                     |(_, runtime)| {
-                        match crate::app::automation::inspect_routine_with_cache(
+                        match inspect_routine_with_cache(
                             runtime,
                             &routine.definition,
                             now_utc,
@@ -239,7 +243,7 @@ pub(super) fn routine_statuses_from_store(
                     .find(|(_, runtime)| runtime.base().shared_root() == routine.source_orbit_dir)
                     .map_or_else(
                         || serde_json::json!({"reason": "source_unavailable"}),
-                        |(_, runtime)| match crate::app::automation::routine_condition_listing(
+                        |(_, runtime)| match routine_condition_listing(
                             runtime.host(),
                             &routine.definition,
                         ) {

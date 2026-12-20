@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 
 use super::lane::{ARTIFACT_ATTACHMENT_TOOL, ImplementationLane, operator_reserved_finding};
 use super::prose::{ClauseToken, normalize_prose, prose_clause_tokens};
+use crate::app::task::pilot::VALIDATION_TOOL_WARNINGS;
+use crate::app::task::pilot::admission::invoked_operator_requirements;
+use crate::app::task::pilot::promotion::warning_text;
 use crate::app::task::validation_tool::names_tool;
 
 /// Wording that asks for a sign-off or approval only a person can give.
@@ -374,10 +377,7 @@ pub(in crate::app::task::pilot) fn drop_subject_operator_warnings(
     if detected.is_empty() {
         return;
     }
-    let invoked = crate::app::task::pilot::admission::invoked_operator_requirements(
-        assessment,
-        detected.clone(),
-    );
+    let invoked = invoked_operator_requirements(assessment, detected.clone());
     let subject_only = detected
         .iter()
         .map(|requirement| requirement.tool.as_str())
@@ -388,7 +388,7 @@ pub(in crate::app::task::pilot) fn drop_subject_operator_warnings(
         return;
     }
     if let Some(warnings) = assessment
-        .get_mut(crate::app::task::pilot::VALIDATION_TOOL_WARNINGS)
+        .get_mut(VALIDATION_TOOL_WARNINGS)
         .and_then(Value::as_array_mut)
     {
         warnings.retain(|warning| {
@@ -424,12 +424,10 @@ pub(in crate::app::task::pilot) fn drop_false_artifact_warnings(
     else {
         return;
     };
-    warnings.retain(
-        |warning| match crate::app::task::pilot::promotion::warning_text(warning) {
-            Some(text) => !false_artifact_attachment_warning(text, lane, &granted),
-            None => true,
-        },
-    );
+    warnings.retain(|warning| match warning_text(warning) {
+        Some(text) => !false_artifact_attachment_warning(text, lane, &granted),
+        None => true,
+    });
 }
 
 fn false_artifact_attachment_warning(

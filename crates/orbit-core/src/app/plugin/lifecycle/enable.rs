@@ -17,6 +17,7 @@ use crate::app::plugin::inspect::PluginSummary;
 use crate::app::plugin::install;
 use crate::app::plugin::secret::unset_secret_warnings;
 use crate::app::plugin::seed::{PluginSeedOutcome, seed_plugin_definitions};
+use crate::app::plugin::shipped_job_names;
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
 use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
@@ -301,8 +302,8 @@ pub(in crate::app::plugin) fn apply_enabled_contributions(
     force: bool,
 ) -> Result<PluginContributions, OrbitError> {
     let plugin = load_plugin_dir(install_path)?;
-    let definitions = load_plugin_definitions(&plugin, &crate::app::plugin::shipped_job_names())
-        .map_err(|message| {
+    let definitions =
+        load_plugin_definitions(&plugin, &shipped_job_names()).map_err(|message| {
             OrbitError::InvalidInput(format!(
                 "plugin '{}' is refused: {message}",
                 plugin.namespace()

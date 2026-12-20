@@ -12,14 +12,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::legacy_decision;
+use crate::app::task::pilot::FINDING_INVALID;
 use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
+use crate::app::task::pilot::discover_pilot_dependency_graph;
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
 use crate::app::task::pilot::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
 };
+use crate::app::task::pilot::reread_pilot_dependency_graph;
 use crate::app::task::pilot::{
     PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold, VerifiedNoDiff,
     stable_tier_breaking_hold,
@@ -306,10 +310,10 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
     }
     // Apply rejects the task once the pilot write lands; never approve it.
     if let Some(finding) = assessment
-        .get(crate::app::task::pilot::FINDING_INVALID)
+        .get(FINDING_INVALID)
         .filter(|finding| !finding.is_null())
     {
-        return hold(crate::app::task::pilot::FINDING_INVALID, finding.clone());
+        return hold(FINDING_INVALID, finding.clone());
     }
     if policy == PromotionPolicy::Drain && auto_approval_opted_out(&current.tags) {
         return hold(
@@ -491,11 +495,7 @@ pub(in crate::app::task::pilot) fn approve(
     for attempt in 0..4 {
         let discovered = task::get_task(runtime.stored(), task_id)?;
         let named = promotion_task_ids(&validated.assessment);
-        let graph = crate::app::task::pilot::discover_pilot_dependency_graph(
-            runtime.stored(),
-            &discovered,
-            &named,
-        )?;
+        let graph = discover_pilot_dependency_graph(runtime.stored(), &discovered, &named)?;
         let mut lock_ids = vec![task_id.to_string()];
         lock_ids.extend(graph.task_ids().cloned());
         // A dependency owned by another registered workspace is external:
@@ -536,12 +536,8 @@ pub(in crate::app::task::pilot) fn approve(
         let result = with_task_locks(runtime.stored(), task_id, &lock_ids, 0, &mut || {
             entered = true;
             let task = task::get_task(runtime.stored(), task_id)?;
-            let Some(locked_graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
-                runtime.stored(),
-                &task,
-                &named,
-                &graph,
-            )?
+            let Some(locked_graph) =
+                reread_pilot_dependency_graph(runtime.stored(), &task, &named, &graph)?
             else {
                 graph_changed = true;
                 return Ok(());
@@ -640,7 +636,7 @@ pub(crate) fn dispatched_child_pilot(
     else {
         return Ok(false);
     };
-    Ok(crate::app::port::TaskJob(runtime)
+    Ok(TaskJob(runtime)
         .stored_run_state(pilot_run_id)?
         .and_then(|state| state.trigger)
         .is_some_and(|trigger| trigger.kind == JobRunTriggerKind::Child))

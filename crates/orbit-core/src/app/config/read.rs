@@ -5,6 +5,7 @@ use orbit_config::{
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+use crate::app::review::review_switches_view;
 use crate::runtime::Base;
 use crate::{Core, ShipMode};
 
@@ -148,7 +149,7 @@ pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData
             .config()
             .effective_config(&config_roots(core.base()))?;
         let values = effective.values().to_vec();
-        let review = crate::app::review::review_switches_view(
+        let review = review_switches_view(
             core.run()?,
             core.base().operation_policy(),
             chrono::Utc::now(),

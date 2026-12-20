@@ -21,6 +21,7 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
+use crate::app::port::JobDrain;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
@@ -273,7 +274,7 @@ pub(crate) fn admit_handoff_base_update(
         candidate: accepted.handoff.candidate.clone(),
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         required_commands: rt.base().workflow_required_validation_commands().to_vec(),
-        owner_completion_authority: crate::app::port::JobDrain(rt).handoff_completion_authority(),
+        owner_completion_authority: JobDrain(rt).handoff_completion_authority(),
         review: None,
         known_red: vec![],
         // Approval and landing recompute this owner's judgement of the
@@ -292,7 +293,7 @@ pub(crate) fn admit_handoff_base_update(
         "owner-base-update".into(),
     )
     .with_handoff_observation(observation);
-    crate::app::port::JobDrain(rt)
+    JobDrain(rt)
         .owner_task_coordination()?
         .reserve_handoff_base_update(&auth, request)
 }
@@ -419,8 +420,7 @@ pub(crate) fn admit_ci_rerun(
             candidate: candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening.clone(),
             required_commands: rt.base().workflow_required_validation_commands().to_vec(),
-            owner_completion_authority: crate::app::port::JobDrain(rt)
-                .handoff_completion_authority(),
+            owner_completion_authority: JobDrain(rt).handoff_completion_authority(),
             review: None,
             known_red: vec![],
             light_delivery: task::owner_light_delivery(rt, &accepted.handoff.task_id, candidate)?,
@@ -431,7 +431,7 @@ pub(crate) fn admit_ci_rerun(
             "owner-ci-retry".into(),
         )
         .with_handoff_observation(observation);
-        return crate::app::port::JobDrain(rt)
+        return JobDrain(rt)
             .owner_task_coordination()?
             .reserve_handoff_ci_rerun(
                 &auth,

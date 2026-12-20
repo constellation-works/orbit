@@ -45,6 +45,10 @@ use serde_json::{Value, json};
 
 use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
+use crate::app::run::PipelineAuditRow;
+use crate::app::run::record_workspace_pipeline_audit;
+use crate::app::run::submit_workspace_auto_run;
+use crate::app::run::workspace_drain_intent;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -168,7 +172,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
             reason: "not_owner",
         }));
     }
-    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
+    let intent = workspace_drain_intent(rt.stored())?;
     if let Some(reason) = standing_drain_keeper_skip(rt.stored(), &settings, intent.as_ref(), now)?
     {
         record_keeper_skip(
@@ -185,7 +189,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
     } else {
         CompletionPolicy::Review
     };
-    let submitted = crate::app::run::submit_workspace_auto_run(
+    let submitted = submit_workspace_auto_run(
         rt,
         AutoDrainRequest {
             for_seconds: Some(settings.window_seconds),
@@ -371,7 +375,7 @@ pub fn standing_drain_keeper_view(rt: &Host) -> Result<StandingDrainKeeperView, 
             last_decision: None,
         });
     }
-    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
+    let intent = workspace_drain_intent(rt.stored())?;
     Ok(StandingDrainKeeperView {
         settings,
         breaker: Some(standing_drain_keeper_breaker(
@@ -456,9 +460,9 @@ fn record_keeper_audit(
     super::log_best_effort(
         "record standing drain keeper audit",
         run_id.unwrap_or(STANDING_DRAIN_KEEPER),
-        crate::app::run::record_workspace_pipeline_audit(
+        record_workspace_pipeline_audit(
             rt,
-            crate::app::run::PipelineAuditRow {
+            PipelineAuditRow {
                 tool_name: tool,
                 target_id: run_id,
                 actor: Some(STANDING_DRAIN_KEEPER),

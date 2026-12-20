@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use super::gate::ProviderLimitGate;
 use super::gate::first_local_limit_reset;
+use crate::app::port::TaskJob;
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
 use crate::runtime::Run;
 
@@ -101,14 +102,12 @@ impl ProviderLimitWaits<'_> {
             let Some(crews) = capability.crews.as_ref() else {
                 return Ok(None);
             };
-            let redrawn = match read_limit_or_disabled(
-                crate::app::port::TaskJob(runtime).executor_pool_redraw(
-                    task,
-                    crews,
-                    capability.os,
-                    &format!("wait:{}:{}", row.machine_id, task.id),
-                ),
-            )? {
+            let redrawn = match read_limit_or_disabled(TaskJob(runtime).executor_pool_redraw(
+                task,
+                crews,
+                capability.os,
+                &format!("wait:{}:{}", row.machine_id, task.id),
+            ))? {
                 LimitRead::NotALimit => return Ok(None),
                 LimitRead::Value(view) => view,
             };
@@ -144,14 +143,12 @@ impl ProviderLimitWaits<'_> {
                 let chosen = if future.unrunnable_reason(task.crew.as_deref()).is_none() {
                     task.crew.clone().or_else(|| future.default_crew.clone())
                 } else {
-                    match read_limit_or_disabled(
-                        crate::app::port::TaskJob(runtime).executor_pool_redraw(
-                            task,
-                            &future,
-                            capability.os,
-                            &format!("wait:{}:{}", row.machine_id, task.id),
-                        ),
-                    )? {
+                    match read_limit_or_disabled(TaskJob(runtime).executor_pool_redraw(
+                        task,
+                        &future,
+                        capability.os,
+                        &format!("wait:{}:{}", row.machine_id, task.id),
+                    ))? {
                         LimitRead::NotALimit => return Ok(None),
                         LimitRead::Value(view) => view.and_then(|view| view.crew),
                     }
@@ -187,7 +184,7 @@ impl ProviderLimitWaits<'_> {
         let provider = self
             .configured_crew(&crew)
             .map(|crew| provider_account_label(&crew.assignment.provider, crew.account()));
-        let pool_drawn = crate::app::port::TaskJob(runtime)
+        let pool_drawn = TaskJob(runtime)
             .recorded_crew_source(task)?
             .as_ref()
             .is_some_and(CrewSource::is_automatic);

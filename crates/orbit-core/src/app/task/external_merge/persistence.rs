@@ -20,6 +20,9 @@ use super::refusal::{
 };
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
@@ -56,9 +59,7 @@ pub(super) fn owner_publication_revision(
     task: &Task,
     publisher: Option<&str>,
 ) -> Result<Option<OwnerPublicationRevision>, OrbitError> {
-    let Some(run) =
-        crate::app::port::TaskJob(rt).current_publication_run_digest(task, publisher)?
-    else {
+    let Some(run) = TaskJob(rt).current_publication_run_digest(task, publisher)? else {
         return Ok(None);
     };
     let history = match rt
@@ -423,9 +424,7 @@ fn write_external_merge_settlement_checked(
         }
         if let Some(replacement) = delivery.and_then(|d| d.replacement.as_ref()) {
             let review_current = match &replacement.review {
-                Some(cert) => {
-                    crate::app::port::TaskReview(rt).confirm_replacement_review(&task, cert)?
-                }
+                Some(cert) => TaskReview(rt).confirm_replacement_review(&task, cert)?,
                 None => true,
             };
             if !review_current
@@ -447,7 +446,7 @@ fn write_external_merge_settlement_checked(
             let current = settlement_candidate(
                 rt,
                 task.clone(),
-                &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+                &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
                 &matching_pre_merge,
                 SettlementStage::PostMergeSweep,
             )

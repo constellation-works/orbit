@@ -11,6 +11,8 @@ use super::land::{bubblewrap_landing_evidence, required_checks_evidence, unprove
 use super::model::HeadObservedEvidence;
 use super::refusal::refused;
 use super::waiting::{native_completion, wait_path};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
 use crate::app::task::{self, TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::task_pr_forge::{MergedChecksProofGap, MergedPullRequest, PullRequestBlockers};
@@ -21,7 +23,7 @@ fn reached_completion(rt: &Run, run: &JobRun, task: &Task) -> Result<bool, Orbit
     let Some(number) = task.github_pr_number() else {
         return Ok(false);
     };
-    Ok(crate::app::port::TaskJob(rt)
+    Ok(TaskJob(rt)
         .stored_run_state(&run.run_id)?
         .is_some_and(|state| {
             state.run_id == run.run_id
@@ -40,7 +42,7 @@ pub(super) fn reconcile_completion_owner(rt: &Run, task: &Task) -> Result<bool, 
     let Some(run) = native_completion(rt, task)? else {
         return Ok(false);
     };
-    let jobs = crate::app::port::TaskJob(rt);
+    let jobs = TaskJob(rt);
     if run.state != JobRunState::Running
         || !jobs.run_owner_stopped(&run)
         || !reached_completion(rt, &run, task)?
@@ -99,7 +101,7 @@ pub(super) fn merged_landing_evidence(
     {
         return Err(refused(id, &hold.summary()));
     }
-    let review = crate::app::port::TaskReview(rt);
+    let review = TaskReview(rt);
     if !review.handoff_landing_review_ready(task, Some(&merge.head_sha), None)? {
         return Err(refused(
             id,

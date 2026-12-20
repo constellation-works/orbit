@@ -6,7 +6,10 @@ use orbit_types::task::SKIP_REVIEW_TAG;
 use orbit_types::workflow::{RunCompletion, run_completion};
 use serde_json::Value;
 
+use crate::app::review::evidence::evidence_hold;
+use crate::app::review::evidence::evidence_ready;
 use crate::app::review::gate::context::GateContext;
+use crate::app::run::host_validation_gates;
 use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };
@@ -31,7 +34,7 @@ pub(super) fn light_review_skipped(
     runtime: &Run,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
-    let gates = crate::app::run::host_validation_gates(runtime);
+    let gates = host_validation_gates(runtime);
     let any_mapped = context.tasks.iter().any(|task| {
         task.tags.iter().any(|tag| {
             gates
@@ -84,7 +87,7 @@ pub(super) fn awaiting_external_evidence(
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     for task in &context.tasks {
-        if let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, &task.id)?
+        if let Some(hold) = evidence_hold(runtime, &task.id)?
             && hold.task_meaning_digest == context.task_digests.1
             && orbit_engine::review_gate::revision(
                 runtime.base().env(),
@@ -93,7 +96,7 @@ pub(super) fn awaiting_external_evidence(
             )?
             .tree
                 == hold.candidate.tree
-            && !crate::app::review::evidence::evidence_ready(runtime, &task.id, &hold)?
+            && !evidence_ready(runtime, &task.id, &hold)?
         {
             return Ok(true);
         }

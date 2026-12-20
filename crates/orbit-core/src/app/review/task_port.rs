@@ -17,6 +17,7 @@ use super::{
     recover_claim_as_operator, resident_recovery_target, revoke_handoff_as_operator,
     task_review_projection,
 };
+use crate::app::automation::source::Source;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::task;
 use crate::app::task::{
@@ -327,10 +328,7 @@ impl TaskReviewPort for TaskPort<'_> {
         let root = super::gate::lineage_root(self.0.host(), &publication.publisher)?;
         let base = self.0.base();
         let paths = base.paths();
-        let source = crate::app::automation::source::Source::new(
-            &paths.repo_root,
-            base.environment().delivery_environment(),
-        );
+        let source = Source::new(&paths.repo_root, base.environment().delivery_environment());
         let head = &cert.final_candidate.commit;
         let matches = cert.lineage_key
             == super::lineage_key(

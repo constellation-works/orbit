@@ -2,6 +2,9 @@
 //! the spawn delegations to the supervisor.
 
 use super::*;
+use crate::app::run::record_pipeline_diagnostic_step;
+use crate::app::run::resolve_run_definition;
+use crate::app::run::show_job_run;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -69,7 +72,7 @@ pub(super) fn record_routine_dispatch_workspace_mismatch(
     log_best_effort(
         "record workspace mismatch diagnostic",
         &run.run_id,
-        crate::app::run::record_pipeline_diagnostic_step(
+        record_pipeline_diagnostic_step(
             rt,
             run,
             run.scheduled_at,
@@ -99,7 +102,7 @@ pub(crate) fn preflight_pipeline_worker_store(rt: &Base) -> Result<(), OrbitErro
 /// handed it over at an upgrade. The run keeps its start, owner and
 /// checkpoints; only steps that had not completed run again.
 pub(super) fn adopt_pipeline_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    let run = crate::app::run::show_job_run(rt, run_id)?;
+    let run = show_job_run(rt, run_id)?;
     if run.state != JobRunState::Running || run.pid != Some(std::process::id()) {
         return Err(OrbitError::Execution(format!(
             "pipeline worker cannot adopt run '{run_id}': it is {} and not owned by this \
@@ -107,7 +110,7 @@ pub(super) fn adopt_pipeline_run(rt: &Run, run_id: &str) -> Result<(), OrbitErro
             run.state
         )));
     }
-    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt.host(), &run)?;
+    let (yaml_path, _) = resolve_run_definition(rt.host(), &run)?;
     tracing::info!(
         target: "orbit.core.job_run",
         run_id,

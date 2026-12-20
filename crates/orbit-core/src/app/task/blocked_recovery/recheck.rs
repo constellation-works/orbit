@@ -25,6 +25,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry, TaskStatus};
 use serde::Serialize;
 
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskAutomationPort;
@@ -34,6 +35,7 @@ use crate::app::task::final_recovery::mechanical_bound;
 use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
 };
+use crate::app::task::settle_externally_merged_task;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -94,7 +96,7 @@ pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, 
     )?;
     for task in blocked {
         if task.tags.iter().any(|tag| tag.starts_with("auto-task:")) {
-            let reason = crate::app::port::TaskAutomation(rt).superseded_delivery_attempt(&task.id);
+            let reason = TaskAutomation(rt).superseded_delivery_attempt(&task.id);
             let result = reason.and_then(|reason| match reason {
                 Some(why) => settle_superseded_attempt(rt.stored(), &task, why),
                 None => Ok(None),
@@ -205,7 +207,7 @@ fn settle_external_merge_of(
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
     // A task that cannot settle is refused with its reason; that is the
     // common case and says nothing about the block.
-    let Ok(settlement) = crate::app::task::settle_externally_merged_task(rt, task_id) else {
+    let Ok(settlement) = settle_externally_merged_task(rt, task_id) else {
         return Ok(None);
     };
     let why = format!(

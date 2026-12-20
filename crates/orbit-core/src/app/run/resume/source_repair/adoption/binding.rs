@@ -3,6 +3,8 @@
 use orbit_common::SourceRepairAuthorityRefusal;
 use orbit_types::workflow::{RunCompletion, run_completion};
 
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::admission::refuse_authority;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
@@ -106,9 +108,9 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
             "task meaning or scope changed since original repair admission",
         ));
     }
-    let predecessor = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let predecessor = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source missing"))?;
-    let prior_state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
+    let prior_state = read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source checkpoints missing"))?;
     let definition = source_repair_definition(rt, &predecessor)?;
     if run_evidence_digest(&predecessor, &prior_state, &definition)? != binding.source_digest {

@@ -10,8 +10,18 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskExperiment;
+use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::app::task::pilot;
+use crate::app::task::pilot::observe_task_pilot_audit;
+use crate::app::task::pilot::observe_task_pilot_warning_findings;
+use crate::app::task::pilot::pilot_admission_hold_with_audit;
+use crate::app::task::pilot::pilot_notes_readout;
+use crate::app::task::pilot::task_pilot_audit;
+use crate::app::task::task_fields_response_json_projected_hydrated;
 use crate::app::task::{TaskExperimentPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -32,11 +42,8 @@ fn with_task_show_extras_with_pilot(
 ) -> Result<Map<String, Value>, OrbitError> {
     object.insert(
         "experiments".into(),
-        serde_json::to_value(
-            crate::app::port::TaskExperiment(rt)
-                .task_experiment_assignment_readout(&row.task.id)?,
-        )
-        .map_err(serialize_error("experiments"))?,
+        serde_json::to_value(TaskExperiment(rt).task_experiment_assignment_readout(&row.task.id)?)
+            .map_err(serialize_error("experiments"))?,
     );
     if let Some(block) = task::block_json(row) {
         object.insert("block".to_string(), block);
@@ -88,12 +95,9 @@ fn with_task_show_extras_with_pilot(
             object.insert("open_decisions".to_string(), open);
         }
     }
-    if let Some(notes) = crate::app::task::pilot::pilot_notes_readout(
-        rt.stored(),
-        &row.task.id,
-        &row.comments,
-        observational,
-    ) {
+    if let Some(notes) =
+        pilot_notes_readout(rt.stored(), &row.task.id, &row.comments, observational)
+    {
         object.insert("pilot_notes".into(), notes);
     }
     if let Some(url) = crate::runtime::task_permalink_url(rt.base(), &row.task.id) {
@@ -136,11 +140,7 @@ fn task_record_json_with_pilot(
     observational: bool,
 ) -> Result<Map<String, Value>, OrbitError> {
     let task = &row.task;
-    let mut object = task_base_json(
-        task,
-        status_by_id,
-        crate::app::port::TaskAutomation(rt).task_pilot_state(),
-    );
+    let mut object = task_base_json(task, status_by_id, TaskAutomation(rt).task_pilot_state());
     if let Some(actor) = creation_actor(&row.history) {
         object.insert(
             "actor".into(),
@@ -168,20 +168,16 @@ fn task_record_json_with_pilot(
     let resolvable_pilot_admission_hold = if task.status.is_terminal() {
         false
     } else {
-        match crate::app::task::pilot::pilot_admission_hold_with_audit(
+        match pilot_admission_hold_with_audit(
             rt.host(),
             task,
             &row.comments,
             &|| Ok(row.history.clone()),
             &|receipt| {
                 if observational {
-                    crate::app::task::pilot::observe_task_pilot_audit(
-                        rt.stored(),
-                        &task.id,
-                        receipt,
-                    )
+                    observe_task_pilot_audit(rt.stored(), &task.id, receipt)
                 } else {
-                    crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
+                    task_pilot_audit(rt.stored(), &task.id, receipt)
                 }
             },
         ) {
@@ -217,18 +213,11 @@ fn task_record_json_with_pilot(
         serde_json::json!(resolvable_pilot_admission_hold),
     );
     let warnings = if observational {
-        crate::app::task::pilot::observe_task_pilot_warning_findings(
-            rt.stored(),
-            task,
-            &row.comments,
-        )
+        observe_task_pilot_warning_findings(rt.stored(), task, &row.comments)
     } else {
-        crate::app::task::pilot::task_pilot_warning_findings(
-            rt.stored(),
-            task,
-            &row.comments,
-            &|id| task_is_done(rt.stored(), Some(status_by_id), id),
-        )
+        pilot::task_pilot_warning_findings(rt.stored(), task, &row.comments, &|id| {
+            task_is_done(rt.stored(), Some(status_by_id), id)
+        })
     };
     object.insert("pilot_warnings".into(), serde_json::json!(warnings));
     object.insert("comments".to_string(), comments_json(&row.comments)?);
@@ -240,9 +229,7 @@ fn task_record_json_with_pilot(
         "artifacts".to_string(),
         task_artifact_manifest_json(&row.artifacts),
     );
-    if let Some(review) =
-        crate::app::port::TaskReview(rt).task_review_evidence(task, &row.artifacts)?
-    {
+    if let Some(review) = TaskReview(rt).task_review_evidence(task, &row.artifacts)? {
         object.insert("review".to_string(), review);
     }
     rt.host().task_crew_read(task).insert_into(&mut object);
@@ -331,7 +318,7 @@ pub(crate) fn task_show_field_json_with_row(
         }
         "readiness" => Ok(orbit_types::task::task_readiness_json(
             task,
-            crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+            TaskAutomation(runtime).task_pilot_state(),
         )
         .unwrap_or(Value::Null)),
         "scheduled_hold" => {
@@ -366,8 +353,7 @@ pub(crate) fn task_show_field_json_with_row(
             )))
         }
         "experiments" => serde_json::to_value(
-            crate::app::port::TaskExperiment(runtime)
-                .task_experiment_assignment_readout(&task.id)?,
+            TaskExperiment(runtime).task_experiment_assignment_readout(&task.id)?,
         )
         .map_err(serialize_error("experiments")),
         "pilot_warnings" => {
@@ -379,14 +365,12 @@ pub(crate) fn task_show_field_json_with_row(
                     &comments_owned
                 }
             };
-            Ok(serde_json::json!(
-                crate::app::task::pilot::task_pilot_warning_findings(
-                    runtime.stored(),
-                    task,
-                    comments,
-                    &|id: &str| task_is_done(runtime.stored(), status_by_id, id),
-                )
-            ))
+            Ok(serde_json::json!(pilot::task_pilot_warning_findings(
+                runtime.stored(),
+                task,
+                comments,
+                &|id: &str| task_is_done(runtime.stored(), status_by_id, id),
+            )))
         }
         "pilot_notes" => {
             let comments_owned;
@@ -397,13 +381,10 @@ pub(crate) fn task_show_field_json_with_row(
                     &comments_owned
                 }
             };
-            Ok(crate::app::task::pilot::pilot_notes_readout(
-                runtime.stored(),
-                &task.id,
-                comments,
-                false,
+            Ok(
+                pilot_notes_readout(runtime.stored(), &task.id, comments, false)
+                    .unwrap_or(Value::Null),
             )
-            .unwrap_or(Value::Null))
         }
         "os_requirement" => Ok(TaskOsReadout::new(runtime.host())?.requirement(task)),
         "placement_wait" => Ok(TaskOsReadout::new(runtime.host())?
@@ -553,7 +534,7 @@ pub(crate) fn task_listing_field_json(
     status_by_id: &BTreeMap<String, TaskStatus>,
     warnings: &mut Vec<String>,
 ) -> Result<Value, OrbitError> {
-    let result = crate::app::task::task_fields_response_json_projected_hydrated(
+    let result = task_fields_response_json_projected_hydrated(
         runtime,
         &row.task,
         Some(row),

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::legacy_decision;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::runtime::{Host, Stored};
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
@@ -84,7 +85,7 @@ pub(crate) fn task_pilot_preparation_assessment(
     rt: &Host,
     task_id: &str,
 ) -> Result<Option<bool>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt.stored(), task_id)?;
+    let comments = get_task_pilot_comments(rt.stored(), task_id)?;
     let assessment = task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, true)?;
     if assessment.is_none() {
         return Ok(None);
@@ -223,7 +224,7 @@ pub(crate) fn pilot_requirement_edit_history(
     if !description_changed && !criteria_changed {
         return Ok(None);
     }
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
+    let comments = get_task_pilot_comments(rt, &task.id)?;
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(None);
     };

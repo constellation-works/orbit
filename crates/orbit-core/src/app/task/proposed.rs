@@ -18,6 +18,8 @@ use crate::ActorIdentity;
 use crate::app::exec::Session;
 use crate::app::task;
 use crate::app::task::TaskWriteScreen;
+use crate::app::task::bounded_text;
+use crate::app::task::criteria;
 use crate::runtime::Run;
 
 /// Maximum serialized payload size (256 KiB) for guarded proposal capture.
@@ -151,9 +153,9 @@ fn admit_proposal_capture(
     caller.authorize()?;
     ensure_owner_host(rt, caller.requires_bound_owner())?;
     validate_request_id(fields.request_id)?;
-    crate::app::task::bounded_text(fields.title, true)?;
-    crate::app::task::bounded_text(fields.description, false)?;
-    crate::app::task::criteria(fields.acceptance_criteria)?;
+    bounded_text(fields.title, true)?;
+    bounded_text(fields.description, false)?;
+    criteria(fields.acceptance_criteria)?;
     let payload = build_payload()?;
     if payload.len() > PROPOSAL_PAYLOAD_LIMIT {
         return Err(OrbitError::InvalidInput(

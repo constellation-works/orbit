@@ -9,6 +9,8 @@ use orbit_runtime::host::service_environment::evaluating_scope_hidden;
 use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
+use crate::app::run::configured_crew_env_sources;
+use crate::app::run::unset_crew_env;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -50,14 +52,14 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
         .collect();
     // A `file:` source is reported below by the file's own state, so only
     // variable sources are asked about this environment.
-    let crew_unset: Vec<_> = crate::app::run::unset_crew_env(runtime)
+    let crew_unset: Vec<_> = unset_crew_env(runtime)
         .into_iter()
         .filter_map(|mut unset| {
             unset.env.retain(|entry| entry.source.variable().is_some());
             (!unset.env.is_empty()).then_some(unset)
         })
         .collect();
-    let crews = crate::app::run::configured_crew_env_sources(runtime.base());
+    let crews = configured_crew_env_sources(runtime.base());
     let service_warnings =
         host.crew_source_environment_warnings(&runtime.base().global_root(), &crews, env);
     if effective_unset.is_empty() && crew_unset.is_empty() && service_warnings.is_empty() {

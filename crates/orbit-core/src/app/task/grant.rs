@@ -6,6 +6,7 @@ use orbit_types::task::{GRANTED_TOOLS_FIELD, normalize_required_tools};
 use orbit_types::tool::{McpCapability, tool_policy_operations};
 
 use super::TaskDispatchPort;
+use crate::app::port::TaskJob;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -32,7 +33,7 @@ pub(crate) fn validate_granted_tools(rt: &Run, names: &[String]) -> Result<(), O
                 "{GRANTED_TOOLS_FIELD} cannot grant '{name}': {reason}"
             )));
         }
-        if let Some(reason) = crate::app::port::TaskJob(rt).task_tool_availability_refusal(&name)? {
+        if let Some(reason) = TaskJob(rt).task_tool_availability_refusal(&name)? {
             return Err(OrbitError::InvalidInput(format!(
                 "{GRANTED_TOOLS_FIELD} cannot grant '{name}': {reason}"
             )));

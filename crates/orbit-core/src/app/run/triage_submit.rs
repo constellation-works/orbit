@@ -22,9 +22,13 @@ use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 use std::fmt;
 
+use crate::app::port::TaskAutomation;
 use crate::app::run::PipelineInvokeResult;
+use crate::app::run::submit_catalog_job_run;
 use crate::app::task;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
+use crate::app::task::pilot::pilot_dependency_closure;
+use crate::app::task::pilot::resolve_task_pilot_comments;
 use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
 use crate::app::task::{TaskAutomationPort, TaskRow};
 use crate::runtime::Run;
@@ -281,7 +285,7 @@ pub fn submit_explicit_escalation_triage(
         ));
     }
     let task_id = task.id.clone();
-    Ok(crate::app::run::submit_catalog_job_run(
+    Ok(submit_catalog_job_run(
         rt,
         ESCALATION_TRIAGE_JOB,
         json!({ "task_ids": [task_id], "subject": base.subject }),
@@ -303,12 +307,8 @@ fn base_eligibility(
             let candidacy = if observational {
                 task::observe_pilot_warning_candidacy(rt, row)?
             } else {
-                let comments = crate::app::task::pilot::resolve_task_pilot_comments(
-                    rt,
-                    &task.id,
-                    &row.comments,
-                )?;
-                let dependencies = crate::app::task::pilot::pilot_dependency_closure(rt, task)?;
+                let comments = resolve_task_pilot_comments(rt, &task.id, &row.comments)?;
+                let dependencies = pilot_dependency_closure(rt, task)?;
                 pilot_warning_candidacy(task, &comments, &row.history, &dependencies, &|id| {
                     task::warning_prerequisite_is_done(rt, id)
                 })
@@ -351,7 +351,7 @@ fn live_triage_run_for_task(rt: &Run, task_id: &str) -> Result<Option<String>, O
     if let Some(run) = named.into_iter().next() {
         return Ok(Some(run.run_id));
     }
-    let holders = crate::app::port::TaskAutomation(rt).escalation_triage_holders()?;
+    let holders = TaskAutomation(rt).escalation_triage_holders()?;
     Ok(holders
         .get(task_id)
         .and_then(|runs| runs.iter().next().cloned()))

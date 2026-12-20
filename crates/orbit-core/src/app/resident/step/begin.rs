@@ -14,10 +14,28 @@ use super::RESIDENT_CYCLE_LEASE_MINUTES;
 use super::brief::{ResidentBriefInput, resident_brief, resident_open_requests};
 use super::finish::{append_resident_history, resident_cycle_id, synthesize_resident_checkpoint};
 use crate::app::notice::resident_cycle_mandate_of_run;
+use crate::app::resident::assignment::activate_resident_assignment;
+use crate::app::resident::assignment::settle_resident_handoff;
+use crate::app::resident::control;
+use crate::app::resident::control::resident_control_from_history;
+use crate::app::resident::cycle::clear_resident_live_cycle;
 use crate::app::resident::cycle::live_cycle_from_history;
+use crate::app::resident::cycle::publish_resident_live_cycle;
+use crate::app::resident::due::continuity_rebuilt;
+use crate::app::resident::due::resident_cycle_dead;
+use crate::app::resident::due::resident_due;
 use crate::app::resident::due::{checkpoints, cycle_grant};
+use crate::app::resident::read::resident_view;
+use crate::app::resident::resident_mandate_from_artifact;
+use crate::app::resident::seat::ResidentSeats;
+use crate::app::resident::wake::CONDITION_BASELINE_EVENT;
+use crate::app::resident::wake::ConditionBaseline;
+use crate::app::resident::worktree::create_resident_cycle_worktree;
+use crate::app::resident::worktree::discard_resident_cycle_worktree;
+use crate::app::resident::would_wake::ResidentWouldWake;
 use crate::app::resident::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
 use crate::app::task;
+use crate::app::task::commit_at;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::{Base, Host, Run, Stored};
 
@@ -63,11 +81,11 @@ pub fn begin_resident_cycle(
     // read. When the seat publication still cannot land, this returns the
     // error and no cycle starts. A seat that remains paused does not admit
     // a cycle even if an earlier resume already marked the mandate active.
-    let seats = crate::app::resident::seat::ResidentSeats(rt);
+    let seats = ResidentSeats(rt);
     seats.recover_seat_control_for_task(&task_id)?;
     let task = task::get_task(rt.stored(), &task_id)?;
     let history = task::get_task_history(rt.stored(), &task_id)?;
-    let view = crate::app::resident::read::resident_view(rt, task.clone(), &history)?;
+    let view = resident_view(rt, task.clone(), &history)?;
     let state = view.state().0;
     if state == ResidentMandateState::Active && seats.task_seat_is_paused(&task_id)? {
         return Ok(skipped(&task_id, "seat_paused"));
@@ -101,14 +119,7 @@ pub fn begin_resident_cycle(
             },
         );
     }
-    let mut due = crate::app::resident::due::resident_due(
-        rt,
-        &task,
-        mandate.clone(),
-        &effective,
-        &history,
-        now,
-    )?;
+    let mut due = resident_due(rt, &task, mandate.clone(), &effective, &history, now)?;
     if let Some(skip) =
         try_skip_resident_cycle_before_start(rt, &task_id, run_id, live.as_ref(), &due, now)?
     {
@@ -117,7 +128,7 @@ pub fn begin_resident_cycle(
     // A heartbeat coinciding with a sweep skips only while the full qualifying
     // attention read is complete and unchanged since the last sweep.
     let attention_moved = due.reasons.iter().any(|reason| reason == "sweep")
-        && crate::app::resident::would_wake::ResidentWouldWake(rt)
+        && ResidentWouldWake(rt)
             .sweep_moved_from_read(due.qualifying_attention.as_ref(), &mut due.wake_observation);
     let may_skip =
         !attention_moved && may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
@@ -141,7 +152,7 @@ pub fn begin_resident_cycle(
         return record_unchanged_heartbeat_skip(rt, &task_id, run_id, &mandate, &grant, now);
     }
     // A mandate attached before core owned this status starts here.
-    crate::app::resident::assignment::activate_resident_assignment(rt, &task_id);
+    activate_resident_assignment(rt, &task_id);
     let history = task::get_task_history(rt.stored(), &task_id)?;
     let brief = launch_resident_cycle_brief(
         rt,
@@ -166,7 +177,7 @@ fn discard_other_cycle_worktree(
     current_run_id: &str,
 ) -> Option<String> {
     (dead.run_id != current_run_id)
-        .then(|| crate::app::resident::worktree::discard_resident_cycle_worktree(rt, &dead.run_id))
+        .then(|| discard_resident_cycle_worktree(rt, &dead.run_id))
         .flatten()
 }
 
@@ -186,17 +197,15 @@ fn skip_inactive_resident_mandate(
     // error is returned and the checkout is kept.
     let mut result = skipped(task_id, "mandate_not_active");
     if state == ResidentMandateState::Ended {
-        result["handoff"] = json!(crate::app::resident::control::hand_off_stopped_resident_at(
-            rt, task_id, now
-        )?);
+        result["handoff"] = json!(control::hand_off_stopped_resident_at(rt, task_id, now)?);
     }
     // `history` is the pre-handoff snapshot, so a dead cycle this
     // handoff just closed is still visible and its checkout can be
     // removed. An unreadable snapshot is kept, not deleted.
     let worktree_removal_error = if let Ok(Some(live)) = live_cycle_from_history(history)
-        && crate::app::resident::due::resident_cycle_dead(rt, &live, now)?
+        && resident_cycle_dead(rt, &live, now)?
     {
-        crate::app::resident::worktree::discard_resident_cycle_worktree(rt.base(), &live.run_id)
+        discard_resident_cycle_worktree(rt.base(), &live.run_id)
     } else {
         None
     };
@@ -215,13 +224,12 @@ fn try_skip_resident_cycle_before_start(
     // failed after writing it) or whose move was refused: it ends the
     // cycles, so settle it instead of starting another one.
     if (live.is_none() || due.dead_cycle.is_some())
-        && let Some(handoff) =
-            crate::app::resident::assignment::settle_resident_handoff(rt, task_id, now)?
+        && let Some(handoff) = settle_resident_handoff(rt, task_id, now)?
     {
         let mut worktree_removal_error = None;
         if let Some(dead) = &due.dead_cycle {
             if !handoff.live_cycle_settled {
-                crate::app::resident::cycle::clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
+                clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
             }
             worktree_removal_error = discard_other_cycle_worktree(rt.base(), dead, run_id);
         }
@@ -340,7 +348,7 @@ fn publish_and_grant_resident_cycle(
 ) -> Result<ResidentCycleGrant, OrbitError> {
     let cycle = resident_cycle_id(run_id);
     let last_cycle_at_before_publication = due.last_cycle.as_ref().map(|cycle| cycle.at);
-    let history_at_publication = crate::app::resident::cycle::publish_resident_live_cycle(
+    let history_at_publication = publish_resident_live_cycle(
         rt,
         task_id,
         live.map(|live| live.cycle.as_str()),
@@ -356,8 +364,7 @@ fn publish_and_grant_resident_cycle(
     // Fold any such pending wake into this cycle's grant instead.
     let mut grant_reasons = due.reasons.clone();
     let control_at_publication =
-        crate::app::resident::control::resident_control_from_history(&history_at_publication)
-            .map_err(OrbitError::Execution)?;
+        resident_control_from_history(&history_at_publication).map_err(OrbitError::Execution)?;
     if control_at_publication
         .pending_wake(last_cycle_at_before_publication)
         .is_some()
@@ -381,14 +388,14 @@ fn publish_and_grant_resident_cycle(
         None
     };
     if let Some(items) = due.wake_observation.condition_baseline() {
-        let snapshot = crate::app::resident::wake::ConditionBaseline {
+        let snapshot = ConditionBaseline {
             cycle: cycle.clone(),
             items: items.clone(),
         };
         append_resident_history(
             rt.stored(),
             task_id,
-            crate::app::resident::wake::CONDITION_BASELINE_EVENT,
+            CONDITION_BASELINE_EVENT,
             serde_json::to_string(&snapshot).map_err(|error| {
                 OrbitError::Execution(format!("serialize condition baseline: {error}"))
             })?,
@@ -465,7 +472,7 @@ fn record_unchanged_heartbeat_skip(
         conversation_ref: None,
     };
     append_system_resident_checkpoint(rt.stored(), task_id, record, now)?;
-    crate::app::resident::cycle::clear_resident_live_cycle(rt, task_id, &grant.cycle)?;
+    clear_resident_live_cycle(rt, task_id, &grant.cycle)?;
     Ok(skipped(task_id, "unchanged"))
 }
 
@@ -474,11 +481,10 @@ fn launch_resident_cycle_brief(
     run_id: &str,
     input: ResidentBriefInput<'_>,
 ) -> Result<Value, OrbitError> {
-    let (worktree, worktree_error) =
-        crate::app::resident::worktree::create_resident_cycle_worktree(rt.base(), run_id);
+    let (worktree, worktree_error) = create_resident_cycle_worktree(rt.base(), run_id);
     let worktree_sha = worktree
         .as_ref()
-        .and_then(|path| crate::app::task::commit_at(path, "HEAD").ok());
+        .and_then(|path| commit_at(path, "HEAD").ok());
     let mut brief = resident_brief(rt, input, worktree)?;
     brief["worktree_sha"] = json!(worktree_sha);
     if let Some(error) = worktree_error {
@@ -545,7 +551,7 @@ pub fn record_resident_cycle_event_for_run(
             let cycle = live
                 .map(|live| live.cycle)
                 .unwrap_or_else(|| resident_cycle_id(run_id));
-            if !crate::app::resident::due::continuity_rebuilt(&history, &cycle) {
+            if !continuity_rebuilt(&history, &cycle) {
                 let note = serde_json::to_string(&orbit_types::workflow::ResidentContinuityNote {
                     cycle,
                     reason,
@@ -561,9 +567,7 @@ pub fn record_resident_cycle_event_for_run(
             Ok(())
         }
         ResidentCycleEvent::ConversationCaptured { reference } => {
-            let Ok(Ok(mandate)) =
-                crate::app::resident::resident_mandate_from_artifact(rt, &task_id)
-            else {
+            let Ok(Ok(mandate)) = resident_mandate_from_artifact(rt, &task_id) else {
                 return Ok(());
             };
             let cycle = live

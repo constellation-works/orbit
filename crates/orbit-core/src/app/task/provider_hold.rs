@@ -31,6 +31,7 @@ use orbit_types::workflow::{
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::app::task::provider_limit::{reading_covers, reading_lifetime};
@@ -374,8 +375,7 @@ pub(crate) fn provider_held_candidates(
     if matches!(
         CrewSource::parse(source),
         CrewSource::Purpose(_) | CrewSource::Type { .. }
-    ) && let Some((pool, pool_source)) =
-        crate::app::port::TaskJob(rt).assigned_pool_candidates(task)?
+    ) && let Some((pool, pool_source)) = TaskJob(rt).assigned_pool_candidates(task)?
     {
         let pool = permitted(&pool);
         if drawable(&pool) {
@@ -383,7 +383,7 @@ pub(crate) fn provider_held_candidates(
         }
     }
     if let Some((pool, pool_source)) =
-        crate::app::port::TaskJob(rt).complexity_pool_members(task.complexity, pools)?
+        TaskJob(rt).complexity_pool_members(task.complexity, pools)?
     {
         let pool = permitted(&pool);
         if drawable(&pool) {
@@ -419,8 +419,7 @@ pub(crate) fn provider_backoff_deferral(
     // A hold that excludes no crew has no draw to narrow, so it defers
     // whatever the task would otherwise draw, even when that draw fails.
     if !hold.excluded_crews.is_empty() {
-        let (candidates, source) =
-            crate::app::port::TaskJob(rt).crew_candidates_before_holds(task, pools)?;
+        let (candidates, source) = TaskJob(rt).crew_candidates_before_holds(task, pools)?;
         if provider_held_candidates(rt, task, pools, &hold, &candidates, &source)?.is_some() {
             return Ok(None);
         }
@@ -470,9 +469,9 @@ fn held_crew_candidates_for(
     claimed_leaf: bool,
 ) -> Result<HeldCandidates, OrbitError> {
     let (candidates, source) = if claimed_leaf {
-        crate::app::port::TaskJob(rt).claimed_leaf_candidates_before_holds(task, pools)?
+        TaskJob(rt).claimed_leaf_candidates_before_holds(task, pools)?
     } else {
-        crate::app::port::TaskJob(rt).crew_candidates_before_holds(task, pools)?
+        TaskJob(rt).crew_candidates_before_holds(task, pools)?
     };
     let Some(hold) = admission_provider_hold(rt.stored(), task) else {
         return Ok((candidates, source, None, None));

@@ -17,13 +17,24 @@ use std::process::{Child, Command, Stdio};
 
 use super::drain_cancel::in_progress_task;
 use super::run::{insert_pending_run, test_runtime};
+use crate::app;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::WORKER_EXIT_AUDIT;
+use crate::app::run::keep_rescue_candidate;
+#[cfg(target_os = "linux")]
+use crate::app::run::pipeline_worker_file_name;
+use crate::app::run::read_run_state;
 use crate::app::run::record::WORKER_TERMINATED_ERROR_CODE;
+use crate::app::run::record::action::record_cancellation_completion;
 use crate::app::run::record::action::{CANCELLATION_REQUEST_AUDIT, CancellationRequest};
+use crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal;
 use crate::app::run::record::owner::signal_run_owner_process;
 use crate::app::run::record::root_cause::{RunFailureContextProfile, RunFailureRead};
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::run_failure_context;
+use crate::app::run::write_run_state;
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 
@@ -86,7 +97,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         owner.wait().expect("reap owner")
     });
 
-    let result = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let result = cancel_job_run_with_options_and_signal(
         &runtime,
         &run.run_id,
         CancellationRequest {
@@ -100,7 +111,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         |target| {
             let outcome = signal_run_owner_process(target)?;
             supervisor.join().expect("supervisor thread");
-            let observed = crate::app::run::show_job_run(&runtime, &target.run_id)?;
+            let observed = app::run::show_job_run(&runtime, &target.run_id)?;
             assert_eq!(
                 observed.state,
                 JobRunState::Running,
@@ -118,7 +129,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         Some("terminated_process_group")
     );
     assert_eq!(
-        crate::app::run::show_job_run(&runtime, &run.run_id)
+        app::run::show_job_run(&runtime, &run.run_id)
             .expect("show run")
             .state,
         JobRunState::Cancelled
@@ -178,7 +189,7 @@ fn reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish() 
             Request::Failed => Utc::now(),
             Request::Abandoned => Utc::now() - chrono::Duration::days(1),
         };
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             runtime.stored(),
             CANCELLATION_REQUEST_AUDIT,
             Some(&running.run_id),
@@ -193,7 +204,7 @@ fn reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish() 
         )
         .expect("record request");
         if matches!(request, Request::Failed) {
-            crate::app::run::record::action::record_cancellation_completion(
+            record_cancellation_completion(
                 runtime.stored(),
                 &running,
                 &request_id,
@@ -204,7 +215,7 @@ fn reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish() 
             .expect("record failure");
         }
 
-        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let reconciled = app::run::show_job_run(&runtime, &run.run_id).expect("show run");
         assert_eq!(reconciled.state, JobRunState::Interrupted, "{case}");
         assert_eq!(
             reconciled
@@ -268,7 +279,7 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
     }
     // The supervisor's exit row names the systemd sender.
     assert_host_manager_stop_keeps_its_candidate(|runtime, running| {
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             runtime.stored(),
             WORKER_EXIT_AUDIT,
             Some(&running.run_id),
@@ -338,8 +349,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &
         json!({}),
     );
     state.pipeline["worktree"] = json!({"workspace_path": worktree});
-    crate::app::run::write_run_state(runtime.stored(), &run.run_id, &state)
-        .expect("write run state");
+    write_run_state(runtime.stored(), &run.run_id, &state).expect("write run state");
 
     let mut owner = spawn_process();
     let running = mark_running(&runtime, &run, &owner);
@@ -347,7 +357,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &
     owner.wait().expect("reap owner");
     record_stop(&runtime, &running);
 
-    let shown = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+    let shown = app::run::show_job_run(&runtime, &run.run_id).expect("show run");
     assert_eq!(shown.state, JobRunState::Held);
     assert_eq!(
         shown
@@ -366,7 +376,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &
         message.contains(&format!("rescue candidate kept at `{rescue_ref}`")),
         "{message}"
     );
-    let kept = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+    let kept = read_run_state(runtime.stored(), &run.run_id)
         .expect("read state")
         .expect("state exists");
     let record = &kept.pipeline["rescue_candidate"];
@@ -398,7 +408,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &
     assert_eq!(git(&repo, &["rev-parse", &rescue_ref]), commit);
     let task = task::add_task(
         &runtime,
-        crate::app::task::TaskAddParams {
+        TaskAddParams {
             title: "Stopped worker task".into(),
             ..Default::default()
         },
@@ -497,7 +507,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
                 "tasks_refused": 0,
             })
         });
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             runtime.stored(),
             WORKER_EXIT_AUDIT,
             Some(&running.run_id),
@@ -519,7 +529,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
         )
         .expect("record worker exit");
 
-        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let reconciled = app::run::show_job_run(&runtime, &run.run_id).expect("show run");
         let code = reconciled
             .steps
             .last()
@@ -529,7 +539,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
             .last()
             .and_then(|step| step.error_message.as_deref())
             .unwrap_or("");
-        let context = crate::app::run::run_failure_context(
+        let context = run_failure_context(
             &runtime,
             &reconciled,
             None,
@@ -594,8 +604,7 @@ fn bind_candidate_run(runtime: &Run, repo: &std::path::Path) -> JobRun {
     let run = insert_pending_run(runtime, "task_pr_pipeline");
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
     state.pipeline["worktree"] = json!({"workspace_path": repo});
-    crate::app::run::write_run_state(runtime.stored(), &run.run_id, &state)
-        .expect("write run state");
+    write_run_state(runtime.stored(), &run.run_id, &state).expect("write run state");
     run
 }
 
@@ -651,13 +660,12 @@ fn stopped_worker_rescue_records_failure_for_distinct_staged_content() {
         );
         let run = bind_candidate_run(&runtime, &repo);
         let rescue_ref = format!("refs/orbit/rescue/{}", run.run_id);
-        let clause = crate::app::run::keep_rescue_candidate(runtime.stored(), &run)
-            .expect("preservation clause");
+        let clause = keep_rescue_candidate(runtime.stored(), &run).expect("preservation clause");
         assert!(
             clause.contains("could not be kept") && clause.contains("staged paths differ"),
             "{label}: {clause}"
         );
-        let record = &crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+        let record = &read_run_state(runtime.stored(), &run.run_id)
             .expect("read state")
             .expect("state")
             .pipeline["rescue_candidate"];
@@ -686,13 +694,12 @@ fn stopped_worker_rescue_records_failure_for_distinct_staged_content() {
     let clean_before = candidate_fingerprint(&clean);
     let clean_run = bind_candidate_run(&runtime, &clean);
     let clean_ref = format!("refs/orbit/rescue/{}", clean_run.run_id);
-    let clean_clause =
-        crate::app::run::keep_rescue_candidate(runtime.stored(), &clean_run).expect("clean clause");
+    let clean_clause = keep_rescue_candidate(runtime.stored(), &clean_run).expect("clean clause");
     assert!(
         clean_clause.contains(&format!("rescue candidate kept at `{clean_ref}`")),
         "{clean_clause}"
     );
-    let clean_record = &crate::app::run::read_run_state(runtime.stored(), &clean_run.run_id)
+    let clean_record = &read_run_state(runtime.stored(), &clean_run.run_id)
         .expect("read clean state")
         .expect("clean state")
         .pipeline["rescue_candidate"];
@@ -714,13 +721,13 @@ fn stopped_worker_rescue_records_failure_for_distinct_staged_content() {
     );
     let unstaged_run = bind_candidate_run(&runtime, &unstaged);
     let unstaged_ref = format!("refs/orbit/rescue/{}", unstaged_run.run_id);
-    let unstaged_clause = crate::app::run::keep_rescue_candidate(runtime.stored(), &unstaged_run)
-        .expect("unstaged clause");
+    let unstaged_clause =
+        keep_rescue_candidate(runtime.stored(), &unstaged_run).expect("unstaged clause");
     assert!(
         unstaged_clause.contains(&format!("rescue candidate kept at `{unstaged_ref}`")),
         "{unstaged_clause}"
     );
-    let unstaged_record = &crate::app::run::read_run_state(runtime.stored(), &unstaged_run.run_id)
+    let unstaged_record = &read_run_state(runtime.stored(), &unstaged_run.run_id)
         .expect("read unstaged state")
         .expect("unstaged state")
         .pipeline["rescue_candidate"];
@@ -756,13 +763,13 @@ fn stopped_worker_rescue_records_failure_for_distinct_staged_content() {
     );
     let matching_run = bind_candidate_run(&runtime, &matching);
     let matching_ref = format!("refs/orbit/rescue/{}", matching_run.run_id);
-    let matching_clause = crate::app::run::keep_rescue_candidate(runtime.stored(), &matching_run)
-        .expect("matching clause");
+    let matching_clause =
+        keep_rescue_candidate(runtime.stored(), &matching_run).expect("matching clause");
     assert!(
         matching_clause.contains(&format!("rescue candidate kept at `{matching_ref}`")),
         "{matching_clause}"
     );
-    let matching_record = &crate::app::run::read_run_state(runtime.stored(), &matching_run.run_id)
+    let matching_record = &read_run_state(runtime.stored(), &matching_run.run_id)
         .expect("read matching state")
         .expect("matching state")
         .pipeline["rescue_candidate"];
@@ -808,7 +815,7 @@ fn orphan_clause_uses_only_own_scope_and_detects_reboot() {
         } else {
             "orbit-worker-sibling-abcdef12.scope".to_string()
         };
-        crate::app::run::record_pipeline_audit(
+        record_pipeline_audit(
             runtime.stored(),
             WORKER_CLAIM_AUDIT,
             Some(&run.run_id),
@@ -824,8 +831,7 @@ fn orphan_clause_uses_only_own_scope_and_detects_reboot() {
         .expect("record claim");
         let logs = &runtime.base().paths().logs_dir;
         std::fs::create_dir_all(logs).expect("logs");
-        let name = crate::app::run::pipeline_worker_file_name(&run.run_id, ".worker.log")
-            .expect("log name");
+        let name = pipeline_worker_file_name(&run.run_id, ".worker.log").expect("log name");
         let receipt = json!({
             "run_id": run.run_id, "worker_pid": owner.id(),
             "pid_start_time": running.pid_start_time, "parent_pid": null,
@@ -844,7 +850,7 @@ fn orphan_clause_uses_only_own_scope_and_detects_reboot() {
         } else {
             entry - chrono::Duration::seconds(1)
         });
-        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let reconciled = app::run::show_job_run(&runtime, &run.run_id).expect("show run");
         let clause = reconciled
             .steps
             .iter()

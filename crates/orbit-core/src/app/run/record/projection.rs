@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::display_steps::{RunDisplayStep, RunDisplaySteps};
+use crate::app::run::agent_invoke_result;
+use crate::app::run::review_layer_json_for_run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::{RunExecutionProgress, RunProviderProcess, RunRecoveryAttempts};
 use crate::runtime::audit::run_logs::bounded_redacted_text;
@@ -282,7 +284,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
     // [ORB-11354] An agent invocation's answer is the reason its run exists,
     // so the shared projection carries it rather than making each surface dig
     // it out of the step output. `None` for every other job.
-    let agent_invocation = crate::app::run::agent_invoke_result(run, state_for_agent_result, None)
+    let agent_invocation = agent_invoke_result(run, state_for_agent_result, None)
         .and_then(|result| serde_json::to_value(result).ok())
         .unwrap_or(Value::Null);
 
@@ -345,7 +347,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
         .and_then(|input| orbit_types::workflow::ReviewAdmission::from_run_input(input).ok())
         .flatten()
     {
-        value["review_layer"] = crate::app::run::review_layer_json_for_run(&run.job_id, &admission);
+        value["review_layer"] = review_layer_json_for_run(&run.job_id, &admission);
     }
     value["task_ids"] = json!((!task_ids.is_empty()).then_some(task_ids));
     value["drain_window_extension"] = drain_window_extension;

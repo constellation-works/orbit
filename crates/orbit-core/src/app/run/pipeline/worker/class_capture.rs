@@ -17,6 +17,9 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::Value;
 
+use crate::app::run::claimed_leaf_admission;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::delivery::{
@@ -55,11 +58,7 @@ pub(crate) fn install_resource_class_admission(
         return;
     };
     let inherited = parent_run_id
-        .and_then(|run_id| {
-            crate::app::run::get_job_run_backend(rt, run_id)
-                .ok()
-                .flatten()
-        })
+        .and_then(|run_id| get_job_run_backend(rt, run_id).ok().flatten())
         .and_then(|parent| parent.input)
         .and_then(|parent| resource_class_in(&parent, &task_id));
     let carried = retried
@@ -114,11 +113,7 @@ pub(crate) fn delivery_resource_class(
         Some(class) => class,
         None => {
             let claimed_complexity = claimed
-                .then(|| {
-                    crate::app::run::claimed_leaf_admission(rt, &run.run_id)
-                        .ok()
-                        .flatten()
-                })
+                .then(|| claimed_leaf_admission(rt, &run.run_id).ok().flatten())
                 .flatten()
                 .and_then(|admission| admission.receipt)
                 .and_then(|receipt| receipt.task)
@@ -141,7 +136,7 @@ pub(crate) fn delivery_resource_class(
         .get("resume_candidate")
         .is_some_and(|candidate| !candidate.is_null())
         || input.get(CLAIM_REPAIR_KEY).is_some();
-    let checkpointed = crate::app::run::read_run_state(rt, &run.run_id)
+    let checkpointed = read_run_state(rt, &run.run_id)
         .ok()
         .flatten()
         .is_some_and(|state| {

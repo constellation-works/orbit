@@ -1195,4 +1195,136 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
             "a quoted, malformed, or failed owed hosted-check message stays unexpected: {quoted}"
         );
     }
+
+    // [ORB-39884] A primary `review_gate_settle` reject/incomplete verdict is
+    // a documented delivery outcome: the refusal wrapper leads the failure
+    // text past the dispatch wrappers.
+    for primary in [
+        "deterministic action review_gate_settle refused: review_gate_blocked: verdict \
+         reject (findings); 1 finding(s) recorded",
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict incomplete (missing evidence)",
+        "execution failed: v2 job dispatch: deterministic action `review_gate_settle` \
+         failed: execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(primary),
+            ),
+            FailureClass::Expected,
+            "a primary review-gate verdict stays expected: {primary}"
+        );
+    }
+
+    // A primary non-verdict review refusal is not a verdict outcome.
+    for primary in [
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_abandoned: reviewer exited with only its placeholder report",
+        "execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict rejected_by_executor",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(primary),
+            ),
+            FailureClass::Unexpected,
+            "a primary non-verdict review refusal stays unexpected: {primary}"
+        );
+    }
+
+    // A quoted review-gate verdict inside an otherwise unexpected failure
+    // does not make that failure a verdict outcome.
+    for quoted in [
+        "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+         execution failed: deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+        "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+         deterministic action review_gate_settle refused: \
+         review_gate_blocked: verdict incomplete (missing evidence)",
+        "execution failed: deterministic action `candidate_validate` failed: \
+         execution failed: required check exited 2; earlier step recorded \
+         deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings)",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted review-gate verdict stays unexpected: {quoted}"
+        );
+    }
+
+    // A recorded landing requeue stays expected when the failed job's log
+    // excerpt quotes a review-gate refusal, verdict or not, for both the
+    // candidate and already-spent repair outcomes.
+    let quoted_refusals = [
+        "deterministic action `review_gate_settle` refused: review_abandoned: \
+         reviewer exited with only its placeholder report",
+        "deterministic action review_gate_settle refused: review_gate_blocked: verdict \
+         reject (findings)",
+        "deterministic action `review_gate_settle` refused: review_gate_blocked: verdict \
+         incomplete (missing evidence)",
+    ];
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for quote in quoted_refusals {
+            for refusal in [
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                     failed); classified `candidate`: 'Test' (candidate: failed, run Some(1), \
+                     job 2) failed with signature `sig`; log excerpt:\n{quote}; {outcome}"
+                ),
+                format!(
+                    "execution failed: deterministic action `handoff_land` refused: \
+                     handoff_land: pull request #42: hosted check 'Test' failed; the review \
+                     owed it to that check; classified `candidate`: 'Test' \
+                     (candidate: failed, run Some(1), job 2) failed with signature `sig`; \
+                     log excerpt:\n{quote}; {outcome}"
+                ),
+            ] {
+                assert_eq!(
+                    classify_failure(
+                        "job run-pipeline-worker",
+                        AuditEventStatus::Failure,
+                        Some(&refusal),
+                    ),
+                    FailureClass::Expected,
+                    "a landing requeue quoting a review refusal stays expected: {refusal}"
+                );
+            }
+        }
+    }
+
+    // A quoted verdict inside a non-requeue landing stop does not turn that
+    // stop into an expected outcome.
+    for refusal in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42: hosted check 'Test' failed; the review owed it to \
+         that check; classified `candidate`: log excerpt:\n\
+         deterministic action `review_gate_settle` refused: \
+         review_gate_blocked: verdict reject (findings); the candidate stays in review",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42 cannot be merged (status check 'Test' failed); \
+         classified `candidate`: log excerpt:\n\
+         deterministic action review_gate_settle refused: \
+         review_gate_blocked: verdict incomplete (missing evidence); retry landing",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(refusal),
+            ),
+            FailureClass::Unexpected,
+            "a non-requeue landing stop quoting a verdict stays unexpected: {refusal}"
+        );
+    }
 }

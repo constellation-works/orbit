@@ -7,6 +7,7 @@ use orbit_store::Store;
 use orbit_types::workflow::automation::*;
 
 use crate::app::automation::source::Source;
+use crate::app::run::show_job_run;
 use crate::runtime::Run;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -48,7 +49,7 @@ pub(crate) fn record_direct_landing_intent(
         .collect::<Vec<_>>();
 
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
-        crate::app::run::show_job_run(runtime, &request.run_id)?
+        show_job_run(runtime, &request.run_id)?
             .input
             .as_ref()
             .map(recorded_task_ids)

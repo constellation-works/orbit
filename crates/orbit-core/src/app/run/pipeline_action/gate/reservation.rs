@@ -15,7 +15,11 @@ use orbit_types::task::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use crate::app::port::JobAdmission;
 use crate::app::run::JobAdmissionPort;
+use crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT;
+use crate::app::run::grant_after_stale_owner_reconcile;
+use crate::app::run::reconcile_stale_owned_reservations_for_files;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -77,7 +81,7 @@ pub(crate) fn context_conflict_check(
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let task_conflicts =
         task_lock_conflicts_indexed(&index, &task_ids, &requested_files, repo_root);
-    crate::app::run::reconcile_stale_owned_reservations_for_files(runtime, &requested_files, 32)
+    reconcile_stale_owned_reservations_for_files(runtime, &requested_files, 32)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let reservation_check = runtime
         .stored()
@@ -160,22 +164,21 @@ pub(crate) fn reserve_locks(
         &lock_index,
         EmptyTaskSurfacePolicy::Admit,
     )
-    .and_then(|prepared| crate::app::run::grant_after_stale_owner_reconcile(runtime, prepared))
+    .and_then(|prepared| grant_after_stale_owner_reconcile(runtime, prepared))
     .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     // A resumed published delivery adopts before it edits, so its
     // gate does not wait on the holders that refused it; the leaf
     // takes its footprint before its first edit, unless an operator's
     // explicit ship overrode those local locks below.
-    let published_delivery = if let Some((deferred, publication)) =
-        crate::app::port::JobAdmission(runtime)
-            .published_delivery_reservation(
-                input,
-                &output,
-                tool_context.agent_name.clone(),
-                tool_context.model_name.clone(),
-                tool_context.reservation_owner.clone(),
-            )
-            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?
+    let published_delivery = if let Some((deferred, publication)) = JobAdmission(runtime)
+        .published_delivery_reservation(
+            input,
+            &output,
+            tool_context.agent_name.clone(),
+            tool_context.model_name.clone(),
+            tool_context.reservation_owner.clone(),
+        )
+        .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?
     {
         output = deferred;
         Some(publication)
@@ -220,7 +223,7 @@ fn operator_lock_override(
     task_ids: &[String],
 ) -> Result<ReservationOutcome, OrbitError> {
     let operator_override = input
-        .get(crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT)
+        .get(OPERATOR_READINESS_OVERRIDE_INPUT)
         .and_then(Value::as_bool)
         == Some(true);
     if !operator_override {
@@ -247,10 +250,10 @@ fn operator_lock_override(
             conflicts.clone(),
         )?,
     };
-    let gate = crate::app::port::JobAdmission(runtime).lock_conflict_gate(&conflicts);
+    let gate = JobAdmission(runtime).lock_conflict_gate(&conflicts);
     let actor = runtime.base().actor().label.clone();
     for task_id in task_ids {
-        crate::app::port::JobAdmission(runtime).record_readiness_override(
+        JobAdmission(runtime).record_readiness_override(
             task_id,
             std::slice::from_ref(&gate),
             &actor,

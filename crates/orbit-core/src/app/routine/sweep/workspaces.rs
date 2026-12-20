@@ -10,7 +10,9 @@ use super::SweepOptions;
 use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineLoadError};
 use crate::app::run::PullSettlementOutcome;
 use crate::runtime::Run;
+use crate::runtime::host_signal::HOST_SHUTDOWN_HOLD_MINUTES;
 use crate::runtime::host_signal::{HostSignalProbe, ScheduledShutdown};
+use crate::unit::pull_drain;
 
 /// Load the `clock.env` values any discovered workspace's effective
 /// `execution.env.pass` lists or a crew's `env` reads. A refused or
@@ -97,7 +99,7 @@ pub(super) fn each_workspace_in_tick<'a, T>(
 /// Deliver one checkout's recorded pull settlements, logging what is still
 /// pending; the next tick retries it.
 pub(super) fn deliver_recorded_pull_settlements(workspace: &Workspace, runtime: &Run) {
-    for entry in crate::unit::pull_drain::deliver_recorded_pull_settlements(runtime) {
+    for entry in pull_drain::deliver_recorded_pull_settlements(runtime) {
         match entry.outcome {
             PullSettlementOutcome::Settled | PullSettlementOutcome::ClosedObsolete => {
                 tracing::info!(
@@ -156,10 +158,7 @@ pub(super) fn shutdown_holding_admission(
 ) -> Option<ScheduledShutdown> {
     let shutdown = host_signals.scheduled_shutdown()?;
     shutdown
-        .holds_admission(
-            now_utc,
-            crate::runtime::host_signal::HOST_SHUTDOWN_HOLD_MINUTES,
-        )
+        .holds_admission(now_utc, HOST_SHUTDOWN_HOLD_MINUTES)
         .then_some(shutdown)
 }
 

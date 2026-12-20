@@ -13,6 +13,8 @@ use super::registration::ChannelRegistration;
 use super::token;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::answer_decision_request_as_human_with_commit_hook;
+use crate::app::task::get_decision_request;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -134,16 +136,15 @@ pub fn submit_decision_via_channel_with_resolver(
             ),
         ));
     }
-    let request =
-        crate::app::task::get_decision_request(rt, &params.request_id)?.ok_or_else(|| {
-            OrbitError::decision_refused(
-                DecisionRefusalCode::RequestNotFound,
-                format!(
-                    "no decision request `{}` in this workspace; nothing was applied",
-                    params.request_id
-                ),
-            )
-        })?;
+    let request = get_decision_request(rt, &params.request_id)?.ok_or_else(|| {
+        OrbitError::decision_refused(
+            DecisionRefusalCode::RequestNotFound,
+            format!(
+                "no decision request `{}` in this workspace; nothing was applied",
+                params.request_id
+            ),
+        )
+    })?;
     let token = params.token.trim().to_ascii_uppercase();
     let fingerprint = release::sha256_hex(token.as_bytes());
     if !token::token_well_formed(&token)
@@ -231,7 +232,7 @@ pub fn submit_decision_via_channel_with_resolver(
         "decision-channel {} (request {}, token sha256:{fingerprint})",
         registration.channel, request.id
     );
-    crate::app::task::answer_decision_request_as_human_with_commit_hook(
+    answer_decision_request_as_human_with_commit_hook(
         rt,
         &request.id,
         answer_id,

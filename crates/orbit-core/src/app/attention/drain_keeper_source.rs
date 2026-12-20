@@ -15,6 +15,9 @@ use orbit_types::tool::{
 use serde_json::{Value, json};
 
 use super::source::attention_reason;
+use crate::app::run::standing_drain_keeper_breaker;
+use crate::app::run::standing_drain_work_waiting;
+use crate::app::run::workspace_drain_intent;
 use crate::runtime::Host;
 
 /// How long a pause must last, with work waiting, before it is reported.
@@ -41,7 +44,7 @@ pub(super) fn drain_keeper_items(
     if !settings.enabled || runtime.base().role().is_replica() {
         return Ok(Vec::new());
     }
-    let Some(intent) = crate::app::run::workspace_drain_intent(runtime.stored())? else {
+    let Some(intent) = workspace_drain_intent(runtime.stored())? else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();
@@ -49,7 +52,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::Paused => {
             if want_paused
                 && now.signed_duration_since(intent.updated_at) > PAUSED_ATTENTION_AFTER
-                && crate::app::run::standing_drain_work_waiting(runtime.stored())?
+                && standing_drain_work_waiting(runtime.stored())?
             {
                 let reason = intent
                     .reason
@@ -80,12 +83,8 @@ pub(super) fn drain_keeper_items(
         }
         DrainIntentState::On => {
             if want_breaker {
-                let breaker = crate::app::run::standing_drain_keeper_breaker(
-                    runtime.stored(),
-                    &settings,
-                    Some(&intent),
-                    now,
-                )?;
+                let breaker =
+                    standing_drain_keeper_breaker(runtime.stored(), &settings, Some(&intent), now)?;
                 if breaker.open() {
                     items.push(keeper_item(
                         workspace,

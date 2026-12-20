@@ -10,9 +10,12 @@ use super::action::ResidentActionTicket;
 use super::grant::{
     ensure_named_workspaces_in_scope, refuse_act_routed_job, refused, require_right,
 };
+use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::resident::cycle::live_cycle_from_history;
 use crate::app::resident::due::cycle_grant;
+use crate::app::run::show_job_run_observed;
 use crate::app::task;
+use crate::runtime::authorization::is_drain_claims_read;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 use crate::runtime::{Base, Run, Stored};
 
@@ -186,7 +189,7 @@ pub(in crate::app::resident) fn live_cycle_home_grant_local(
     rt: &Stored,
     run_id: &str,
 ) -> Option<(BTreeSet<String>, ResidentCycleGrant)> {
-    let run = crate::app::run::show_job_run_observed(rt, run_id).ok()?;
+    let run = show_job_run_observed(rt, run_id).ok()?;
     if run.job_id != RESIDENT_CYCLE_JOB {
         return None;
     }
@@ -194,7 +197,7 @@ pub(in crate::app::resident) fn live_cycle_home_grant_local(
     // fail closed when non-repairing inspection cannot verify that the home
     // partition is settled before reading the grant.
     task::inspect_live_execution_claims(rt).ok()?;
-    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id).ok()?;
+    let task_id = resident_cycle_mandate_of_run(rt, run_id).ok()?;
     let history = task::get_task_history(rt, &task_id).ok()?;
     let grant = live_cycle_from_history(&history)
         .ok()?
@@ -211,7 +214,7 @@ pub(crate) fn live_cycle_home_grant(
     if run_id.is_empty() {
         return None;
     }
-    match crate::app::run::show_job_run_observed(rt, run_id) {
+    match show_job_run_observed(rt, run_id) {
         Ok(_) => live_cycle_home_grant_local(rt, run_id),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
@@ -289,7 +292,7 @@ pub(crate) fn resident_cycle_drain_status_allowed(
     ensure_named_workspaces_in_scope(rt, &covered, input)?;
     // The claim inspection names every in-flight attempt and its host; a
     // cycle reads it only to decide a claim recovery its grant allows.
-    if crate::runtime::authorization::is_drain_claims_read(tool) {
+    if is_drain_claims_read(tool) {
         require_right(&grant, tool, ResidentRight::Recover)?;
     }
     Ok(true)

@@ -12,6 +12,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::Host;
+use crate::app::automation::SourceCache;
+use crate::app::automation::incidents::IncidentSession;
 use crate::app::automation::preparation::InstructionSnapshot;
 use crate::app::automation::source::Source;
 use crate::app::automation::{PinOwner, consumer_key, preparation};
@@ -33,7 +35,7 @@ impl<'a> Host<'a> {
             trigger,
             dry_run,
             policy: preparation::resolve_policy(runtime.base(), Some(trigger)),
-            incidents: RefCell::new(crate::app::automation::incidents::IncidentSession::new()),
+            incidents: RefCell::new(IncidentSession::new()),
             instructions: RefCell::new(BTreeMap::new()),
             owner: RefCell::new(None),
             head: RefCell::new(None),
@@ -123,7 +125,7 @@ pub(crate) fn evaluate_with_cache(
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
-    cache: Option<&crate::app::automation::SourceCache>,
+    cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let trigger = definition
         .trigger

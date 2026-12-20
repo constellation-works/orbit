@@ -9,6 +9,7 @@ use super::persist::{Workspace, proof, workspace};
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::pilot::prepare::hydration_test_hook;
+use crate::app::task::pilot::promotion::promotion_findings;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Run;
 
@@ -274,14 +275,8 @@ fn unliftable_required_tool_is_a_blocking_pilot_finding() {
         "already_landed": Value::Null,
         "validation_tool_warnings": warnings,
     });
-    let held = crate::app::task::pilot::promotion::promotion_findings(
-        "prepare_task_pilot",
-        &task.id,
-        &assessment,
-        &[],
-        &|_| false,
-    )
-    .expect("promotion findings");
+    let held = promotion_findings("prepare_task_pilot", &task.id, &assessment, &[], &|_| false)
+        .expect("promotion findings");
     assert!(
         held.warnings
             .iter()
