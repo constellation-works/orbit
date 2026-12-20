@@ -513,13 +513,15 @@ approval mechanism:
   the full panel, and a split or a timeout going to the operator.
 - **Resident act route:** residents reach `config set`, `auto-task add`/`update` and
   `store_gc_pipeline` by raising `orbit` act requests (`[ORB-38938]`), which the operator or an
-  enabled act council approves. Direct resident calls to those operations are refused as
-  `resident_act_route` only after the home broker's earlier checks pass — activity policy and the
-  input floors, then the resident guard's workspace-scope check — so a call naming an explicit
-  workspace outside the mandate is refused earlier as `resident_scope_refused`. Once a call
-  reaches the resident guard, the jobs-less store-GC refusal stays distinct from the act-route
-  refusal: `capability_denied` for `store_gc_pipeline` without `jobs`, `resident_act_route` when
-  the call holds `jobs` and the earlier checks pass.
+  enabled act council approves. A live cycle without `jobs` that calls `store_gc_pipeline`
+  directly never reaches the resident guard: the pre-broker pipeline capability check refuses it
+  as `capability_denied` before dispatch forwards the call. On the forwarded branch, direct
+  resident calls to those operations are refused as `resident_act_route` only after the home
+  broker's earlier checks pass — activity policy and the input floors, then the resident guard's
+  workspace-scope check — so a call naming an explicit workspace outside the mandate is refused
+  earlier as `resident_scope_refused`. For `store_gc_pipeline` with `workspace` omitted, the
+  guard's named-workspace and mandate-deadline checks likewise precede the act-route refusal: a
+  passed deadline is refused as `resident_right_refused` before `resident_act_route`.
 
 ### 6.2 Where each part belongs
 
