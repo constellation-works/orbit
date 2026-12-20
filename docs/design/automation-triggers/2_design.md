@@ -796,13 +796,16 @@ and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
 `GET /api/workflows/auto/readiness` and `orbit run readiness --json` carry the pilot-off
 block `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` ([ORB-30083]).
-Plain `orbit run readiness` text instead prints the total and one bounded line per
-unprepared backlog task the drain admits under it — task id and its waived gaps —
-ending with `and N more; use --limit N` when the limit cuts the list. The dashboard
-Drain card reads only the state and `unprepared.total` and shows a count note
-(`Task pilot off: N unprepared backlog tasks run beside other work without file
-locks.`, or a generic sentence about tasks with no context files when the count is
-zero), never task ids or gaps. On a replica checkout the readiness payload omits the
+Plain `orbit run readiness` text instead prints a heading carrying the total — tasks
+with no context files run beside other work without file locks, and tasks with
+selectors keep their file locks — and one bounded line per unprepared backlog task
+the drain admits under it — task id and its waived gaps — ending with
+`and N more; use --limit N` when the limit cuts the list. The dashboard Drain card
+reads only the state and `unprepared.total` and shows a count note (`Task pilot
+off: N unprepared backlog tasks admitted without pilot preparation. Tasks with no
+context files run beside other work without file locks; tasks with selectors keep
+their file locks.`, or a generic sentence about tasks with no context files when
+the count is zero), never task ids or gaps. On a replica checkout the readiness payload omits the
 `task_pilot` block — its owner orders and prepares its work — so neither the CLI
 readiness output nor the Drain card reports the pilot as off there. A
 local multi-slot drain prints one line at start while the pilot is off; a pull

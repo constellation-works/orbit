@@ -176,11 +176,15 @@ Where it appears:
    `task_pilot: {state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}` while the
    pilot is off, and `GET /api/workflows/auto/readiness` serves that block; `orbit run
    readiness --json` preserves it unchanged, with `tasks` bounded by the readiness
-   limit. Plain `orbit run readiness` text instead prints the total and one bounded
-   line per unprepared backlog task it would admit — task id and its waived gaps —
-   then `and N more; use --limit N` when the limit cuts the list. The Drain card reads
+   limit. Plain `orbit run readiness` text instead prints a heading carrying the
+   total — tasks with no context files run beside other work without file locks, and
+   tasks with selectors keep their file locks — and one bounded line per unprepared
+   backlog task it would admit — task id and its waived gaps — then
+   `and N more; use --limit N` when the limit cuts the list. The Drain card reads
    only `state` and `unprepared.total`: it shows `Task pilot off: N unprepared backlog
-   tasks run beside other work without file locks.`, or a generic sentence about tasks
+   tasks admitted without pilot preparation. Tasks with no context files run beside
+   other work without file locks; tasks with selectors keep their file locks.`, or a
+   generic sentence about tasks
    with no context files when the count is zero, and never lists task ids or gaps. On a
    replica checkout the readiness payload omits the `task_pilot` block — its owner
    orders and prepares its work — so neither the CLI readiness output nor the Drain
