@@ -1136,6 +1136,8 @@ fn check_evidence_followup(sandbox: &Path) {
         "over_limit_backtick_fence",
         "over_limit_tilde_fence",
         "over_limit_html_comment",
+        "over_limit_midline_comment_backtick",
+        "over_limit_midline_comment_tilde",
     ] {
         let is_over_limit = case.starts_with("over_limit");
         let (fx, host) = fx_host(sandbox);
@@ -1209,6 +1211,16 @@ fi
             )
         } else if case == "over_limit_html_comment" {
             format!("Cases: one fixture\n\n<!-- {}\n-->", "x ".repeat(35_000))
+        } else if case == "over_limit_midline_comment_backtick" {
+            format!(
+                "Cases: one fixture\n\nfoo <!-- note -->```text\n    <!-- note -->```text\nfoo <!--\nbar\n-->```text\n{}",
+                "x ".repeat(35_000)
+            )
+        } else if case == "over_limit_midline_comment_tilde" {
+            format!(
+                "Cases: one fixture\n\nfoo <!-- note -->~~~text\n<!-- a -->    <!-- b -->~~~text\n{}",
+                "x ".repeat(35_000)
+            )
         } else {
             "Cases: one fixture Coverage: renderer Cost: one fixture Validation: passed".into()
         };
@@ -1301,6 +1313,10 @@ fi
         }
         if is_over_limit {
             let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            assert!(
+                fx.forge_calls().iter().any(|call| call == "pr create"),
+                "{case}: no pull request was opened"
+            );
             assert!(body.len() <= 65_536, "{case}: {} bytes", body.len());
             assert!(body.contains("\nCoverage: renderer\n"), "{case}: {body}");
             assert!(body.contains("\nCost: one fixture\n"), "{case}: {body}");
@@ -1315,6 +1331,17 @@ fi
                 assert!(
                     body.contains(closer),
                     "{case}: missing closer before audit note"
+                );
+            }
+            let forbidden_closer = match case {
+                "over_limit_midline_comment_backtick" => Some("\n```\n\n> **Audit note:**"),
+                "over_limit_midline_comment_tilde" => Some("\n~~~\n\n> **Audit note:**"),
+                _ => None,
+            };
+            if let Some(closer) = forbidden_closer {
+                assert!(
+                    !body.contains(closer),
+                    "{case}: emitted a spurious closer before audit note"
                 );
             }
         }
