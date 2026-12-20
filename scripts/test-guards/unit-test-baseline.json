@@ -724,6 +724,7 @@
         "run/tests/git_sandbox.rs::git_scan_revalidation_denies_unsafe_replacements",
         "run/tests/git_sandbox.rs::git_scan_survives_worker_spawn_failure_with_the_same_refusals",
         "run/tests/git_sandbox.rs::metadata_aliases_and_invalid_pointers_fail_closed",
+        "run/tests/git_sandbox.rs::symlinked_metadata_pointer_targets_fail_closed",
         "run/tests/host_signal.rs::the_hold_includes_the_horizon_and_a_later_instant_admits",
         "run/tests/resolve.rs::invalid_runtime_config_names_home_redacted_path",
         "run/tests/resolve.rs::linked_worktree_roots_resolve_without_spawning_git",
