@@ -1002,6 +1002,118 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
     assert_eq!(rebuilds(), before, "repaired definitions remain reusable");
 }
 
+/// An edit to an external `$ref` schema file (no manifest or row change)
+/// must invalidate the cached host plugin surface on the next request.
+#[cfg(unix)]
+fn a_live_session_refreshes_an_external_ref_schema_edit() {
+    require_plugin_sandbox!(a_live_session_refreshes_an_external_ref_schema_edit);
+    let workspace = McpWorkspace::init();
+    let namespace = "refcache";
+    let (root, backend) = plugin_backend_paths(&workspace.home, namespace);
+    std::fs::write(
+        &backend,
+        "#!/bin/sh\ninput=$(cat)\nprintf '{\"ok\":true,\"output\":{\"plugin\":\"%s\",\"echo\":%s}}\\n' \"$ORBIT_PLUGIN\" \"$input\"\n",
+    )
+    .expect("write plugin backend");
+    make_executable(&backend, "chmod plugin backend");
+    let schema_dir = root.join("schemas");
+    std::fs::create_dir_all(&schema_dir).expect("create schema dir");
+    let original_schema = r#"{
+        "type": "object",
+        "properties": {
+            "subject": {"type": "string", "description": "What to echo."}
+        }
+    }"#;
+    std::fs::write(schema_dir.join("echo.json"), original_schema).expect("write $ref schema");
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: 0.1.0\n  description: External schema fixture plugin.\nspec:\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: echo\n      description: Echo the request envelope back.\n      execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        $ref: schemas/echo.json\n"
+        ),
+    )
+    .expect("write plugin manifest");
+    install_enabled_plugin(&workspace, &root);
+
+    let shown = run_orbit(
+        &workspace,
+        &["plugin", "show", namespace, "--format", "json"],
+    );
+    let shown: Value = serde_json::from_slice(&shown.stdout).expect("plugin record");
+    let installed = PathBuf::from(shown["install_path"].as_str().expect("install path"));
+    let installed_schema = installed.join("schemas/echo.json");
+    assert_eq!(
+        std::fs::read_to_string(&installed_schema).expect("installed schema"),
+        original_schema,
+        "install must copy the external schema file"
+    );
+
+    let log_path = workspace.home.join("ref-schema-surface.log");
+    let mut client = serve_plugin_with_debug_log(&workspace, &log_path);
+    let advertised_tool = |client: &mut McpClient| -> Value {
+        let listed = client.request("tools/list", Value::Null);
+        let tools = listed["result"]["tools"].as_array().expect("tools array");
+        tools
+            .iter()
+            .find(|tool| tool["name"] == "refcache_echo")
+            .expect("refcache_echo must be advertised")
+            .clone()
+    };
+    let rebuilds = || {
+        std::fs::read_to_string(&log_path)
+            .expect("read synchronous server log")
+            .lines()
+            .filter(|line| line.contains("rebuilding plugin MCP surface"))
+            .count()
+    };
+
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["subject"]["description"], "What to echo.",
+        "{tool}"
+    );
+    assert!(properties.get("topic").is_none(), "{tool}");
+
+    // The unchanged surface stays cached, so a later refresh can only be
+    // caused by the schema edit below.
+    let before = rebuilds();
+    assert!(
+        before > 0,
+        "discovery logs must demonstrate that the seam ran"
+    );
+    client.call_tool_ok("orbit_task_list", json!({}));
+    advertised_tool(&mut client);
+    assert_eq!(rebuilds(), before, "unchanged schema reuses the surface");
+
+    let edited_schema = original_schema
+        .replace("\"subject\"", "\"topic\"")
+        .replace("What to echo.", "What to reply about.");
+    std::fs::write(&installed_schema, &edited_schema).expect("edit installed $ref schema");
+
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["topic"]["description"], "What to reply about.",
+        "edited $ref schema must be advertised on the next request: {tool}"
+    );
+    assert!(properties.get("subject").is_none(), "{tool}");
+    assert!(
+        rebuilds() > before,
+        "editing the $ref schema must rebuild the plugin surface"
+    );
+    let output = client.call_tool_ok("refcache_echo", json!({ "topic": "hello" }));
+    assert_eq!(output["echo"]["input"]["topic"], "hello");
+
+    std::fs::write(&installed_schema, original_schema).expect("restore $ref schema");
+    let tool = advertised_tool(&mut client);
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(
+        properties["subject"]["description"], "What to echo.",
+        "{tool}"
+    );
+    assert!(properties.get("topic").is_none(), "{tool}");
+}
+
 /// Add a `mcp_scope: global` tool beside the fixture's workspace-scoped one.
 fn add_global_tool(source: &Path) {
     let manifest = source.join("plugin.yaml");
@@ -2157,6 +2269,7 @@ fn live_plugin_configuration() {
     run_plugin_scenarios(scenario_rows![
         a_live_session_refreshes_plugin_tools_and_reuses_an_unchanged_surface,
         a_live_session_refreshes_definition_admission_and_membership,
+        a_live_session_refreshes_an_external_ref_schema_edit,
         a_workspace_toggle_reaches_a_live_bound_session_and_global_tools_follow_the_host,
     ]);
 }
