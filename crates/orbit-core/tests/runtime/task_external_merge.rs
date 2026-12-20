@@ -126,14 +126,17 @@ crate::scenario_table!(
 );
 
 fn has_all(text: &str, needles: &[&str], case: &str) {
-    for n in needles {
-        assert!(text.contains(n), "{case}: missing {n:?}: {text}");
+    for needle in needles {
+        assert!(text.contains(needle), "{case}: missing {needle:?}: {text}");
     }
 }
 
 fn has_none(text: &str, needles: &[&str], case: &str) {
-    for n in needles {
-        assert!(!text.contains(n), "{case}: unexpected {n:?}: {text}");
+    for needle in needles {
+        assert!(
+            !text.contains(needle),
+            "{case}: unexpected {needle:?}: {text}"
+        );
     }
 }
 
@@ -152,14 +155,14 @@ fn mutate(
     fx: &Fixture,
     inv: &ClaimInvocation,
     id: &str,
-    m: ClaimMutation,
+    mutation: ClaimMutation,
 ) -> Result<ClaimMutationResult, OrbitError> {
-    task::mutate_execution_claim(fx.runtime.host(), Some(inv), id, &m)
+    task::mutate_execution_claim(fx.runtime.host(), Some(inv), id, &mutation)
 }
 
-fn obs(c: &HandoffCandidate, req: Vec<String>, auth: Option<&str>) -> HandoffObservation {
+fn obs(candidate: &HandoffCandidate, req: Vec<String>, auth: Option<&str>) -> HandoffObservation {
     HandoffObservation {
-        candidate: c.clone(),
+        candidate: candidate.clone(),
         required_commands: req,
         footprint_widening: vec![],
         owner_completion_authority: auth.map(str::to_string),
@@ -169,9 +172,9 @@ fn obs(c: &HandoffCandidate, req: Vec<String>, auth: Option<&str>) -> HandoffObs
     }
 }
 
-fn review_handed_off(fx: &Fixture, h: &Handoff, case: &str) {
-    fx.assert_status(&h.task, Review, case);
-    fx.assert_phase(&h.claim_id, HandedOff, case);
+fn review_handed_off(fx: &Fixture, handoff: &Handoff, case: &str) {
+    fx.assert_status(&handoff.task, Review, case);
+    fx.assert_phase(&handoff.claim_id, HandedOff, case);
 }
 
 fn check_evidence(
@@ -204,11 +207,11 @@ fn tick_empty(fx: &Fixture, replica: bool, case: &str) {
 }
 
 fn set_plan(fx: &Fixture, task: &str, plan: &str) {
-    let p = task::TaskUpdateParams {
+    let params = task::TaskUpdateParams {
         plan: Some(plan.into()),
         ..Default::default()
     };
-    task::update_task_with_identity(&fx.runtime, task, p, None, None).unwrap();
+    task::update_task_with_identity(&fx.runtime, task, params, None, None).unwrap();
 }
 
 fn cli_update_task(rt: &orbit_core::runtime::Run, fields: Value) -> Result<(), OrbitError> {
@@ -250,8 +253,8 @@ fn merged_task(
 ) -> (Fixture, String) {
     let fx = Fixture::new();
     let task = fx.add_task(title, status, &[pr]);
-    if let Some(c) = run {
-        auto_landing::delivery_run(&fx, &task, c, JobRunState::Success, None);
+    if let Some(completion) = run {
+        auto_landing::delivery_run(&fx, &task, completion, JobRunState::Success, None);
     }
     fx.report_unmet_criteria(&task, note);
     fx.merge(pr, &task, BOT, &fx.base.clone());
@@ -285,12 +288,16 @@ fn released_claim_pull_requests_settle_without_an_accepted_handoff_or_task_ref()
         let number = if held { 101 } else { 102 };
         let task = fx.released_pr(number, held, landing);
         fx.merge(number, &task, "follower-bot", landing);
-        let s = if held {
+        let settled = if held {
             fx.settle_one(&task)
         } else {
             settle_only(&fx, &format!("held={held}"))
         };
-        assert_eq!((s.pr_number, &s.task_id), (number, &task), "held={held}");
+        assert_eq!(
+            (settled.pr_number, &settled.task_id),
+            (number, &task),
+            "held={held}"
+        );
         fx.assert_done(&task, "held settles to done");
         fx.note_has(
             &task,
@@ -316,10 +323,10 @@ fn released_claim_pull_requests_require_a_merge_naming_the_task_into_the_capture
             let fx = Fixture::new();
             let task = fx.released_pr(103, held, "captured-landing");
             let before = fx.status(&task);
-            let sql = |q: &str| {
+            let sql = |query: &str| {
                 rusqlite::Connection::open(fx.runtime.base().global_root().join("orbit.db"))
                     .unwrap()
-                    .execute(q, [fx.runtime.base().workspace_id().unwrap()])
+                    .execute(query, [fx.runtime.base().workspace_id().unwrap()])
                     .unwrap()
             };
             match rejected {
@@ -443,14 +450,14 @@ fn a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_
     fx.bind_live_run(&live);
     fx.claim(&holder, "jrun-20261017-0625-t1");
     fx.claim(&own, "jrun-own-claim");
-    for (n, id, author, br) in [
+    for (pr, id, author, br) in [
         (4937, &merged, BOT, base.as_str()),
         (50, &own, BOT, base.as_str()),
         (51, &other_br, BOT, "release"),
         (52, &not_deliv, "alice", base.as_str()),
         (54, &live, BOT, base.as_str()),
     ] {
-        fx.merge(n, id, author, br);
+        fx.merge(pr, id, author, br);
     }
     fx.push_merged(
         53,
@@ -518,9 +525,9 @@ fn the_operator_settles_one_task_from_a_merge_older_than_the_listing() {
         "owner pass reads only recent listing"
     );
     fx.assert_status(&reviewed, Review, "older merge not in listing");
-    let s = fx.settle_one(&reviewed);
+    let settled = fx.settle_one(&reviewed);
     assert_eq!(
-        (s.pr_number, s.previous_status),
+        (settled.pr_number, settled.previous_status),
         (71, Review),
         "operator settlement"
     );
@@ -558,10 +565,10 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
         HandoffDelivery::PullRequest { number: 4940 },
         "Follower candidate is complete",
     );
-    let o = obs(&ho.candidate, vec!["newly-required-check".into()], None);
+    let observation = obs(&ho.candidate, vec!["newly-required-check".into()], None);
     let ref_err = mutate(
         &fx,
-        &worker.with_handoff_observation(o),
+        &worker.with_handoff_observation(observation),
         "refused-handoff",
         ClaimMutation::AcceptHandoff(ho),
     )
@@ -631,9 +638,9 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
 fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit() {
     for owner_pass in [false, true] {
         let fx = Fixture::new();
-        let h = fx.handed_off(4930, Authority::Revoked);
-        let task = h.task.as_str();
-        fx.assert_phase(&h.claim_id, HandedOff, "revoked claim handed off");
+        let handoff = fx.handed_off(4930, Authority::Revoked);
+        let task = handoff.task.as_str();
+        fx.assert_phase(&handoff.claim_id, HandedOff, "revoked claim handed off");
         let auth = fx.console_authority(task);
         assert_eq!(auth["state"], "revoked", "console revoked: {auth}");
         let cmd = auth["settle_command"]
@@ -655,18 +662,18 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             (reqs.len(), reqs[0].state, atts[0].state),
             (1, LandingStartState::Revoked, LandingAttemptState::Stopped)
         );
-        let s = if owner_pass {
+        let settlement = if owner_pass {
             settle_only(&fx, "revoked owner pass")
         } else {
             fx.settle_one(task)
         };
         assert_eq!(
             (
-                &s.task_id,
-                s.pr_number,
-                s.previous_status,
-                &s.base_branch,
-                &s.merge_commit
+                &settlement.task_id,
+                settlement.pr_number,
+                settlement.previous_status,
+                &settlement.base_branch,
+                &settlement.merge_commit
             ),
             (
                 &task.to_string(),
@@ -692,7 +699,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
         for st in task::inspect_execution_claims(fx.runtime.stored())
             .unwrap()
             .iter()
-            .filter(|c| c.claim.task_id == task)
+            .filter(|claim| claim.claim.task_id == task)
         {
             assert!(
                 !st.claim.phase.is_unsettled() && !st.claim.phase.protects_footprint(),
@@ -715,9 +722,9 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
 fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
     for auth in [Authority::Stopped, Authority::Revoked] {
         let fx = Fixture::new();
-        let h = fx.handed_off(4939, auth);
+        let handoff = fx.handed_off(4939, auth);
         let before = landing::landing_attempts(fx.runtime.stored()).unwrap();
-        let err = task::land_task_pull_request(&fx.runtime, &h.task, None)
+        let err = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
             .unwrap_err()
             .to_string();
         let case = format!("{auth:?}");
@@ -737,7 +744,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
             before,
             "{case}"
         );
-        review_handed_off(&fx, &h, "stopped/revoked stays review and handed off");
+        review_handed_off(&fx, &handoff, "stopped/revoked stays review and handed off");
     }
 }
 
@@ -763,8 +770,8 @@ fn a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merg
         ("unmerged", Authority::Revoked, "recover the claim"),
     ] {
         let fx = Fixture::new();
-        let h = fx.handed_off(4931, auth);
-        let task = h.task.as_str();
+        let handoff = fx.handed_off(4931, auth);
+        let task = handoff.task.as_str();
         match case {
             "other-pr" => fx.merge(4932, task, BOT, LANDING),
             "other-branch" => fx.merge(4931, task, BOT, &fx.base.clone()),
@@ -773,7 +780,7 @@ fn a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merg
         }
         assert!(fx.settle_err(task, case).contains(reason), "{case}");
         assert!(fx.settle_all().is_empty(), "{case}");
-        review_handed_off(&fx, &h, case);
+        review_handed_off(&fx, &handoff, case);
         if auth == Authority::Authorized {
             assert!(
                 fx.console_authority(task)["settle_command"].is_null(),
@@ -784,20 +791,20 @@ fn a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merg
 }
 
 fn external_merge_recovery_suggestions_include_the_observed_claim_phase() {
-    let rec = |c: &str, p: &str| {
+    let rec = |claim_id: &str, phase: &str| {
         format!(
-            "orbit task recover-claim {c} --phase {p} --status blocked --reason <reason> --request <key>"
+            "orbit task recover-claim {claim_id} --phase {phase} --status blocked --reason <reason> --request <key>"
         )
     };
-    for p in ["claimed", "running", "repair_pending"] {
+    for phase in ["claimed", "running", "repair_pending"] {
         let fx = Fixture::new();
-        let t = fx.add_task("Live claim refusal", InProgress, &[4935]);
-        fx.claim_with_phase(&t, &format!("live-{p}"), p);
-        fx.merge(4935, &t, BOT, &fx.base.clone());
-        let msg = fx.settle_err(&t, "live claim refuses settlement");
+        let task = fx.add_task("Live claim refusal", InProgress, &[4935]);
+        fx.claim_with_phase(&task, &format!("live-{phase}"), phase);
+        fx.merge(4935, &task, BOT, &fx.base.clone());
+        let msg = fx.settle_err(&task, "live claim refuses settlement");
         assert!(
-            msg.contains(&rec(&format!("claim-live-{p}"), p)),
-            "{p}: {msg}"
+            msg.contains(&rec(&format!("claim-live-{phase}"), phase)),
+            "{phase}: {msg}"
         );
     }
     for (case, auth) in [
@@ -805,44 +812,45 @@ fn external_merge_recovery_suggestions_include_the_observed_claim_phase() {
         ("authorized-pending", Authority::Authorized),
     ] {
         let fx = Fixture::new();
-        let h = fx.handed_off(4936, auth);
-        fx.merge(4936, &h.task, BOT, LANDING);
+        let handoff = fx.handed_off(4936, auth);
+        fx.merge(4936, &handoff.task, BOT, LANDING);
         assert!(
-            fx.settle_err(&h.task, case)
-                .contains(&rec(&h.claim_id, "handed_off")),
+            fx.settle_err(&handoff.task, case)
+                .contains(&rec(&handoff.claim_id, "handed_off")),
             "{case}"
         );
     }
     let fx = Fixture::new();
-    let h = fx.handed_off_with_delivery(4937, Authority::Revoked, HandoffDelivery::LocalCandidate);
+    let handoff =
+        fx.handed_off_with_delivery(4937, Authority::Revoked, HandoffDelivery::LocalCandidate);
     assert!(
-        fx.settle_err(&h.task, "revoked local candidate refuses")
-            .contains(&rec(&h.claim_id, "handed_off"))
+        fx.settle_err(&handoff.task, "revoked local candidate refuses")
+            .contains(&rec(&handoff.claim_id, "handed_off"))
     );
 }
 
 fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neither() {
-    let settle = |fx: &Fixture, h: &Handoff, pr: u64, branch: &str, mid: &str| {
+    let settle = |fx: &Fixture, handoff: &Handoff, pr: u64, branch: &str, mid: &str| {
         let op = ClaimInvocation::trusted_operator(
-            h.task.clone(),
-            h.claim_id.clone(),
+            handoff.task.clone(),
+            handoff.claim_id.clone(),
             "operator".into(),
         );
-        let m = ClaimMutation::SettleExternalMerge {
-            handoff_id: h.handoff_id.clone(),
+        let mutation = ClaimMutation::SettleExternalMerge {
+            handoff_id: handoff.handoff_id.clone(),
             pull_request: pr,
             base_branch: branch.into(),
             merge_commit: MERGE_COMMIT.into(),
             note: format!("settled from pull request #{pr}"),
             verified_candidate_head: None,
         };
-        mutate(fx, &op, mid, m)
+        mutate(fx, &op, mid, mutation)
     };
     let auth_fx = Fixture::new();
     let auth_h = auth_fx.handed_off(4933, Authority::Authorized);
     let fx = Fixture::new();
     let rev_h = fx.handed_off(4934, Authority::Revoked);
-    for (owner, h, pr, br, why) in [
+    for (owner, handoff, pr, br, why) in [
         (
             &auth_fx,
             &auth_h,
@@ -854,20 +862,20 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         (&fx, &rev_h, 4934, "main", "a merge into another branch"),
     ] {
         assert!(
-            settle(owner, h, pr, br, &format!("refused-{pr}-{br}")).is_err(),
+            settle(owner, handoff, pr, br, &format!("refused-{pr}-{br}")).is_err(),
             "{why}"
         );
-        review_handed_off(owner, h, why);
+        review_handed_off(owner, handoff, why);
     }
-    let r = settle(&fx, &rev_h, 4934, LANDING, "settle").expect("the exact settlement");
+    let result = settle(&fx, &rev_h, 4934, LANDING, "settle").expect("the exact settlement");
     assert_eq!(
-        (r.phase, r.status),
+        (result.phase, result.status),
         (PhaseRevoked, Done),
         "owner store settlement"
     );
     fx.assert_done(&rev_h.task, "owner store task done");
     fx.assert_phase(&rev_h.claim_id, PhaseRevoked, "owner store claim revoked");
-    let e = check_evidence(
+    let entry = check_evidence(
         &fx,
         &rev_h.task,
         4934,
@@ -876,7 +884,7 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         "owner store claim settlement",
     );
     assert_eq!(
-        e.note.as_deref(),
+        entry.note.as_deref(),
         Some("settled from pull request #4934"),
         "display note byte-identical"
     );
@@ -943,9 +951,9 @@ fn a_template_body_without_a_task_placeholder_still_settles_an_external_merge() 
         fx.push_merged(n, head, b, author, bs);
         ids.push((n, id, why));
     }
-    let s = fx.settle_one(&ids[0].1);
+    let settled = fx.settle_one(&ids[0].1);
     assert_eq!(
-        (s.pr_number, &s.task_id),
+        (settled.pr_number, &settled.task_id),
         (61, &ids[0].1),
         "template settlement"
     );
@@ -974,9 +982,9 @@ fn external_merge_does_not_settle_a_sibling_delivery_named_in_an_external_ref() 
         "sibling does not settle"
     );
     fx.assert_status(&sibling, Review, "sibling stays in review");
-    let s = fx.settle_one(&owner);
+    let settled = fx.settle_one(&owner);
     assert_eq!(
-        (s.pr_number, &s.task_id),
+        (settled.pr_number, &settled.task_id),
         (61, &owner),
         "sibling owner settlement"
     );
@@ -1012,10 +1020,10 @@ fn clock_tick_settles_blocked_and_review_tasks_without_a_drain() {
             .all(|r| r.source == "tick-workspace"),
         "tick source"
     );
-    for (t, pr) in [(&blocked, 601), (&reviewed, 602)] {
-        fx.history_to(t, Done, "tick history");
-        fx.note_has(t, &[MERGE_COMMIT], "tick note");
-        check_evidence(&fx, t, pr, &fx.base, MERGE_COMMIT, "ordinary settlement");
+    for (task, pr) in [(&blocked, 601), (&reviewed, 602)] {
+        fx.history_to(task, Done, "tick history");
+        fx.note_has(task, &[MERGE_COMMIT], "tick note");
+        check_evidence(&fx, task, pr, &fx.base, MERGE_COMMIT, "ordinary settlement");
     }
 }
 
@@ -1100,34 +1108,34 @@ fn an_owner_landed_distributed_claim_held_for_unmet_criteria_stays_in_review() {
         let pr = 4971 + idx as u64;
         *fx.report_before_claim.borrow_mut() = before_claim;
         *fx.handoff_unmet_criteria.borrow_mut() = handoff_unmet;
-        let h = fx.handed_off(pr, Authority::Authorized);
-        let task = h.task.as_str();
-        let acc = accepted_task_handoff(fx.runtime.stored(), &h.claim_id).unwrap();
-        let o = obs(&acc.handoff.candidate, vec![], Some(COMPLETION_POLICY));
+        let handoff = fx.handed_off(pr, Authority::Authorized);
+        let task = handoff.task.as_str();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let observation = obs(&acc.handoff.candidate, vec![], Some(COMPLETION_POLICY));
         let op = ClaimInvocation::trusted_operator(
-            h.task.clone(),
-            h.claim_id.clone(),
+            handoff.task.clone(),
+            handoff.claim_id.clone(),
             "operator".into(),
         )
-        .with_handoff_observation(o);
+        .with_handoff_observation(observation);
         let disp = ClaimMutation::DispatchLanding {
-            handoff_id: h.handoff_id.clone(),
+            handoff_id: handoff.handoff_id.clone(),
             job_run_id: None,
         };
         mutate(&fx, &op, "dispatch-owner-land", disp).expect("dispatch owner landing");
         let ev = json!({"delivery": {"pr_number": pr.to_string()}, "merge_commit": MERGE_COMMIT})
             .to_string();
         let comp = ClaimMutation::CompleteLanding {
-            handoff_id: h.handoff_id.clone(),
+            handoff_id: handoff.handoff_id.clone(),
             evidence: ev,
         };
         mutate(&fx, &op, "complete-owner-land", comp).expect("complete owner landing");
-        fx.assert_phase(&h.claim_id, Landed, "claim settles to landed");
+        fx.assert_phase(&handoff.claim_id, Landed, "claim settles to landed");
         fx.assert_status(task, Review, case);
         let held = task::get_task_history(fx.runtime.stored(), task)
             .unwrap()
             .iter()
-            .any(|e| e.event == UNMET_CRITERIA_HELD_EVENT);
+            .any(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT);
         assert!(held, "{case}: owner landing recorded unmet_criteria_held");
         fx.merge(pr, task, BOT, LANDING);
         assert_unmet_hold_everywhere(&fx, task, expected, case);
@@ -1300,21 +1308,21 @@ fn setup_merged_pr_publication(
     let repo = fx.runtime.base().paths().repo_root.clone();
     let remote = root.join("origin.git");
     create_dir_all(&remote).unwrap();
-    let g = |d: &std::path::Path, a: &[&str]| settlement_git(d, a);
+    let git = |dir: &std::path::Path, args: &[&str]| settlement_git(dir, args);
     let url = "https://github.com/owner/repository.git";
     let instead = format!("url.{}.insteadOf", remote.display());
-    g(&remote, &["init", "--bare", "-q"]);
-    for a in [
+    git(&remote, &["init", "--bare", "-q"]);
+    for args in [
         &["init", "-q", "-b", "main"][..],
         &["remote", "add", "origin", url],
         &["config", &instead, url],
         &["add", "shared.txt"],
         &["commit", "-qm", "base"],
     ] {
-        g(&repo, a);
+        git(&repo, args);
     }
-    let base_sha = g(&repo, &["rev-parse", "HEAD"]);
-    g(&repo, &["push", "-q", "-u", "origin", "main"]);
+    let base_sha = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["push", "-q", "-u", "origin", "main"]);
 
     let pr_url = format!("https://github.com/owner/repository/pull/{pr}");
     let params = task::TaskAddParams {
@@ -1337,17 +1345,17 @@ fn setup_merged_pr_publication(
     };
     let task = task::add_task(&fx.runtime, params).unwrap().id;
     let br = format!("orbit/{task}-47642870");
-    g(&repo, &["checkout", "-qb", &br]);
+    git(&repo, &["checkout", "-qb", &br]);
     write(repo.join("shared.txt"), "candidate\n").unwrap();
-    for a in [&["add", "shared.txt"][..], &["commit", "-qm", "candidate"]] {
-        g(&repo, a);
+    for args in [&["add", "shared.txt"][..], &["commit", "-qm", "candidate"]] {
+        git(&repo, args);
     }
-    let head = g(&repo, &["rev-parse", "HEAD"]);
-    for a in [
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    for args in [
         &["push", "-q", "-u", "origin", &br][..],
         &["checkout", "-q", "main"],
     ] {
-        g(&repo, a);
+        git(&repo, args);
     }
 
     let answer = root.join("pr.json");
@@ -1397,8 +1405,9 @@ fn setup_merged_pr_publication(
     let run_id = src.run_id.clone();
     let step = |idx, tt, tid, state, fin, err: Option<(String, String)>| {
         let ok = err.is_none();
-        let (error_code, error_message) = err.map_or((None, None), |(c, m)| (Some(c), Some(m)));
-        let p = JobRunStepParams {
+        let (error_code, error_message) =
+            err.map_or((None, None), |(code, msg)| (Some(code), Some(msg)));
+        let params = JobRunStepParams {
             step_index: idx,
             target_type: tt,
             target_id: tid,
@@ -1412,7 +1421,7 @@ fn setup_merged_pr_publication(
             error_code,
             error_message,
         };
-        host.complete_job_run_step(&run_id, &p).unwrap();
+        host.complete_job_run_step(&run_id, &params).unwrap();
     };
     let br_out = |phase: &str, extra: Value| {
         let mut obj = json!({
@@ -1643,8 +1652,8 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
         let pr = 4931 + idx as u64;
         *fx.report_before_claim.borrow_mut() = earlier;
         *fx.handoff_unmet_criteria.borrow_mut() = carried;
-        let h = fx.handed_off(pr, Authority::Revoked);
-        let task = h.task.as_str();
+        let handoff = fx.handed_off(pr, Authority::Revoked);
+        let task = handoff.task.as_str();
         fx.merge(pr, task, "alice", LANDING);
         match held {
             Some(expected) => {
@@ -1656,7 +1665,7 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
                 );
                 let rec = format!(
                     "orbit task recover-claim {} --phase handed_off --status",
-                    h.claim_id
+                    handoff.claim_id
                 );
                 assert!(err.contains(&rec), "must suggest claim recovery: {err}");
                 assert!(
@@ -1664,7 +1673,11 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
                     "approval fails under claim"
                 );
                 assert_unmet_hold_everywhere(&fx, task, expected, "revoked handoff");
-                fx.assert_phase(&h.claim_id, HandedOff, "claim stays handed off while held");
+                fx.assert_phase(
+                    &handoff.claim_id,
+                    HandedOff,
+                    "claim stays handed off while held",
+                );
             }
             None => {
                 assert_eq!(fx.settle_one(task).pr_number, pr);
@@ -1679,13 +1692,13 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
         let fx = Fixture::new();
         let pr = 4961 + idx as u64;
         *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
-        let h = fx.handed_off(pr, Authority::Revoked);
-        let task = h.task.as_str();
+        let handoff = fx.handed_off(pr, Authority::Revoked);
+        let task = handoff.task.as_str();
         fx.merge(pr, task, "alice", LANDING);
         let msg = fx.settle_err(task, "revoked handoff with unmet criteria");
         let rec = format!(
             "orbit task recover-claim {} --phase handed_off --status done --reason <reason> --request <key>",
-            h.claim_id
+            handoff.claim_id
         );
         has_all(
             &msg,
@@ -1697,10 +1710,10 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
             .expect_err("approval refuses")
             .to_string();
         assert!(app_err.contains("active execution claim"), "{app_err}");
-        review_handed_off(&fx, &h, "refusals leave claim and review intact");
+        review_handed_off(&fx, &handoff, "refusals leave claim and review intact");
         let out = recover_claim_as_operator(
             &fx.runtime,
-            &h.claim_id,
+            &handoff.claim_id,
             "handed_off",
             target,
             "operator",
@@ -1714,7 +1727,7 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
             (Some("revoked"), Some(target_s.as_str())),
             "{out}"
         );
-        fx.assert_phase(&h.claim_id, PhaseRevoked, "recovered");
+        fx.assert_phase(&handoff.claim_id, PhaseRevoked, "recovered");
         fx.assert_status(task, target, "recovered target status");
     }
 }
@@ -1748,9 +1761,9 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
         "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
     for foreign in [false, true] {
         let fx = Fixture::with_config(CFG);
-        let h = fx.handed_off(4938, Authority::Stopped);
+        let handoff = fx.handed_off(4938, Authority::Stopped);
         let repo = fx.runtime.base().paths().repo_root.clone();
-        let acc = accepted_task_handoff(fx.runtime.stored(), &h.claim_id).unwrap();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
         let cand = &acc.handoff.candidate;
         let remote = fx._root.path().join("remote.git");
         let rstr = remote.to_str().unwrap().to_string();
@@ -1801,7 +1814,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
             !absent.status.success(),
             "updated PR head starts outside owner checkout"
         );
-        fx.merge(4938, &h.task, "alice", LANDING);
+        fx.merge(4938, &handoff.task, "alice", LANDING);
         {
             let mut st = fx.forge.0.lock().unwrap();
             (st.recent[0].head_sha, st.recent[0].merge_commit) = (head.clone(), merge.clone());
@@ -1809,9 +1822,9 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
         let result = fx.settle_all();
         if foreign {
             assert!(result.is_empty(), "foreign: settles nothing");
-            let error = fx.settle_err(&h.task, "foreign refuses");
+            let error = fx.settle_err(&handoff.task, "foreign refuses");
             assert!(error.contains("reconcile_review"), "{error}");
-            review_handed_off(&fx, &h, "foreign stays review and handed off");
+            review_handed_off(&fx, &handoff, "foreign stays review and handed off");
             // Replay real refusal on a review task to exercise the public attention projection.
             let att = fx.add_task("Refusal projection", Review, &[]);
             let refusal = task::MergeSettlementRefusal {
@@ -1852,16 +1865,16 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "{item}"
             );
             assert!(
-                item["next"]["also"].as_array().unwrap().iter().all(|a| {
-                    let c = a["command"].as_str().unwrap_or_default();
-                    !c.contains("--approve") && !c.contains("settle-merged")
+                item["next"]["also"].as_array().unwrap().iter().all(|alt| {
+                    let cmd = alt["command"].as_str().unwrap_or_default();
+                    !cmd.contains("--approve") && !cmd.contains("settle-merged")
                 }),
                 "{item}"
             );
         } else {
             assert_eq!(result.len(), 1, "stopped settles one");
-            fx.assert_done(&h.task, "stopped done");
-            fx.assert_phase(&h.claim_id, Landed, "stopped landed");
+            fx.assert_done(&handoff.task, "stopped done");
+            fx.assert_phase(&handoff.claim_id, Landed, "stopped landed");
             assert_eq!(
                 landing::landing_attempts(fx.runtime.stored()).unwrap()[0].state,
                 LandingAttemptState::Merged
@@ -1870,18 +1883,29 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 landing_start_requests(fx.runtime.stored()).unwrap()[0].state,
                 LandingStartState::Completed
             );
-            let e = check_evidence(&fx, &h.task, 4938, LANDING, &merge, "stopped verified-head");
+            let entry = check_evidence(
+                &fx,
+                &handoff.task,
+                4938,
+                LANDING,
+                &merge,
+                "stopped verified-head",
+            );
             let suffix = format!(
                 " outside Orbit; verified accepted candidate plus base merges at head {head}"
             );
             assert!(
-                e.note.as_deref().expect("stopped note").ends_with(&suffix),
+                entry
+                    .note
+                    .as_deref()
+                    .expect("stopped note")
+                    .ends_with(&suffix),
                 "suffix: {:?}",
-                e.note
+                entry.note
             );
             let legacy = TaskHistoryEntry {
                 decision: None,
-                ..e
+                ..entry
             };
             let want = ExternalMergeSettlementEvidence {
                 pr_number: 4938,
@@ -1920,8 +1944,8 @@ fn land_refused(
     );
     has_all(&msg, want, case);
     has_none(&msg, deny, case);
-    if let Some(n) = reads {
-        assert_eq!(forge.reads(), n, "{case}: read count");
+    if let Some(expected_reads) = reads {
+        assert_eq!(forge.reads(), expected_reads, "{case}: read count");
     }
     assert!(forge.merges().is_empty(), "{case}: must never merge");
     fx.assert_status(task, Review, case);
@@ -1931,18 +1955,18 @@ fn land_waits_out_unknown_mergeability_then_merges() {
     let _wait = virtual_mergeability_wait();
     let (fx, forge, task) = mergeability_land(&[Unknown, Unknown, Mergeable], Mergeable);
     let t0 = Instant::now();
-    let l = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("yields to mergeable");
     assert!(
         t0.elapsed() < Duration::from_secs(5),
         "advanced without sleeping"
     );
     assert_eq!(
-        (l.pull_request, &l.merge_commit, l.status),
+        (landed.pull_request, &landed.merge_commit, landed.status),
         (LAND_PR, &MERGE_COMMIT.to_string(), Done),
         "landed identity"
     );
-    assert!(l.settlement_pending.is_none(), "{l:?}");
+    assert!(landed.settlement_pending.is_none(), "{landed:?}");
     assert_eq!(
         forge.reads(),
         4,
@@ -1998,9 +2022,9 @@ fn land_refuses_a_pull_request_retargeted_before_merge() {
         "retargeted refusal",
     );
     forge.script_base_answers(&[], &stable);
-    let l = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("stable target lands");
-    assert_eq!(l.status, Done);
+    assert_eq!(landed.status, Done);
     assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
     fx.assert_done(&task, "restored target lands and settles");
 }
