@@ -784,7 +784,8 @@ fn a_fresh_attempt_reports_when_the_open_pr_scan_reaches_its_limit() {
             assert_eq!(fx.pr_file(PRIOR_PR, "state"), "CLOSED");
             assert!(!fx.pr_file(PRIOR_PR, "comment").is_empty());
 
-            // 2. 500 unrelated filler PRs omit #41 past the cap even with explicit delivery_authors.
+            // 2. 500 unrelated filler PRs omit #41 past the cap even with
+            // explicit delivery_authors.
             let fx_omitted = Fixture::new(sandbox);
             fx_omitted.describe_pr(PRIOR_PR, None, &format!("Blocked delivery of {TASK_ID}."));
             fx_omitted.seed_filler_open_prs(500);
