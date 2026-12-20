@@ -1127,11 +1127,11 @@ fn only_required_evidence_failure_routes_to_source_repair() {
 // The implementer returned the evidence inline. Drive both the provider and
 // forge boundaries to distinguish a repaired publication from a manual ready.
 fn check_evidence_followup(sandbox: &Path) {
-    for case in ["filled", "missing", "refuse", "complete"] {
+    for case in ["filled", "missing", "refuse", "complete", "over_limit"] {
         let (fx, host) = fx_host(sandbox);
         let root = fx.repo.parent().unwrap();
         let provider = root.join("claude");
-        let reply = if case == "filled" {
+        let reply = if matches!(case, "filled" | "over_limit") {
             json!({"fields":"Coverage: renderer\nCost: one fixture\nValidation: passed",
                    "sections":{"Rollback":"Revert the patch."}})
         } else {
@@ -1181,6 +1181,10 @@ fi
                 r#"{"sections":{"Rollback":"Revert."}}"#,
             );
             completed_evidence_summary()
+        } else if case == "over_limit" {
+            // Past GitHub's 65,536-byte body limit: appending the follow-up
+            // fields after this summary must not truncate them away.
+            format!("Cases: one fixture\n\n{}", "x ".repeat(35_000))
         } else {
             "Cases: one fixture Coverage: renderer Cost: one fixture Validation: passed".into()
         };
@@ -1206,7 +1210,7 @@ fi
         } else {
             run_job(&host, &job).unwrap();
         }
-        if case == "filled" || case == "missing" {
+        if matches!(case, "filled" | "missing" | "over_limit") {
             job.steps.remove(0);
             run_job(&host, &job).unwrap();
         }
@@ -1248,7 +1252,7 @@ fi
             };
             assert_eq!(
                 record.outcome,
-                if case == "filled" {
+                if matches!(case, "filled" | "over_limit") {
                     orbit_types::workflow::PrEvidenceOutcome::Filled
                 } else {
                     orbit_types::workflow::PrEvidenceOutcome::StillMissing
@@ -1262,12 +1266,19 @@ fi
         );
         assert_eq!(
             gap_notes(&host).is_empty(),
-            matches!(case, "complete" | "filled")
+            matches!(case, "complete" | "filled" | "over_limit")
         );
         if case == "filled" {
             let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
             assert!(body.contains("## Rollback\n\nRevert the patch."), "{body}");
             assert!(body.contains("\nCoverage: renderer\n"), "{body}");
+        }
+        if case == "over_limit" {
+            let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            assert!(body.len() <= 65_536, "{} bytes", body.len());
+            assert!(body.contains("\nCoverage: renderer\n"), "{body}");
+            assert!(body.contains("\nCost: one fixture\n"), "{body}");
+            assert!(body.contains("\nValidation: passed"), "{body}");
         }
     }
 }
