@@ -514,6 +514,8 @@ def line_suppressed(line):
     for kind, text in line.comments:
         if kind not in ("line", "block"):
             continue
+        if kind == "block" and text.rstrip().endswith("*/"):
+            text = text.rstrip()[:-2]
         match = ALLOW.search(text)
         if match and len(match.group(1).split()) >= 2:
             return True
