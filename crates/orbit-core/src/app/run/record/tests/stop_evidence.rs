@@ -244,6 +244,108 @@ fn stop_evidence_is_a_host_stop_only_when_every_check_passes() {
         "parsed cgroup must be printable without spaces: {parsed_cgroup:?}"
     );
 
+    // Literal field delimiters inside sender_comm preserve the trimmed command
+    // and actual cgroup across old, new, and empty-cgroup lines, and never
+    // spoof host-manager classification through either reader.
+    let delimiter_cases = [
+        (
+            "old line delimiter in command",
+            signal_line(libc::SIGTERM, pid, own_uid, " sender_comm=x"),
+            "sender_comm=x",
+            None,
+            "command 'sender_comm=x'), cgroup not recorded",
+        ),
+        (
+            "new line delimiter in command",
+            signal_line_with_cgroup(
+                libc::SIGTERM,
+                pid,
+                1,
+                own_uid,
+                "/demo.scope",
+                " sender_comm=x",
+            ),
+            "sender_comm=x",
+            Some("/demo.scope"),
+            "command 'sender_comm=x'), cgroup '/demo.scope'",
+        ),
+        (
+            "new line empty cgroup delimiter in command",
+            signal_line_with_cgroup(libc::SIGTERM, pid, 1, own_uid, "", " sender_comm=x"),
+            "sender_comm=x",
+            None,
+            "command 'sender_comm=x'), cgroup not recorded",
+        ),
+        (
+            "new line trailing systemd delimiter in command",
+            signal_line_with_cgroup(
+                libc::SIGTERM,
+                pid,
+                1,
+                own_uid,
+                "/demo.scope",
+                "x sender_comm=systemd",
+            ),
+            "x sender_comm=systemd",
+            Some("/demo.scope"),
+            "command 'x sender_comm=systemd'), cgroup '/demo.scope'",
+        ),
+        (
+            "old line leading systemd delimiter in command",
+            signal_line(libc::SIGTERM, pid, own_uid, "systemd sender_comm=x"),
+            "systemd sender_comm=x",
+            None,
+            "command 'systemd sender_comm=x'), cgroup not recorded",
+        ),
+        (
+            "new line cgroup delimiter in command",
+            signal_line_with_cgroup(
+                libc::SIGTERM,
+                pid,
+                1,
+                own_uid,
+                "/demo.scope",
+                "a sender_cgroup=/fake",
+            ),
+            "a sender_cgroup=/fake",
+            Some("/demo.scope"),
+            "command 'a sender_cgroup=/fake'), cgroup '/demo.scope'",
+        ),
+        (
+            "old line cgroup and comm delimiters in command",
+            signal_line(
+                libc::SIGTERM,
+                pid,
+                own_uid,
+                "a sender_cgroup=/fake sender_comm=bar",
+            ),
+            "a sender_cgroup=/fake sender_comm=bar",
+            None,
+            "command 'a sender_cgroup=/fake sender_comm=bar'), cgroup not recorded",
+        ),
+    ];
+    for (label, line, expected_comm, expected_cgroup, expected_clause) in delimiter_cases {
+        let (parsed_sig, parsed_worker, sender) =
+            SignalSender::parse_line(&line).unwrap_or_else(|| panic!("{label}: parses"));
+        assert_eq!((parsed_sig, parsed_worker), (libc::SIGTERM, pid), "{label}");
+        assert_eq!(sender.command.as_deref(), Some(expected_comm), "{label}");
+        assert_eq!(sender.cgroup.as_deref(), expected_cgroup, "{label}");
+        let log_line = format!("{SIGNAL_SENDER_MARKER}{line}\n");
+        let from_log = SignalSender::from_worker_log(&log_line, pid, libc::SIGTERM)
+            .unwrap_or_else(|| panic!("{label}: from_worker_log"));
+        assert_eq!(from_log, sender, "{label}");
+        let text = evidence(&header, Some(&line));
+        match judge_stop_evidence(&text, &run, no_scope) {
+            StopDisposition::Unknown(found) => {
+                assert!(
+                    found.contains("not the host manager") && found.contains(expected_clause),
+                    "{label}: {found}"
+                );
+            }
+            other => panic!("{label} must stay unknown: {other:?}"),
+        }
+    }
+
     // Header plus three maximum-length sender lines fit within STOP_EVIDENCE_MAX_BYTES,
     // and parsing keeps every fixed field intact.
     let max_cgroup = format!("/{}", "a".repeat(SENDER_CGROUP_MAX_BYTES - 1));

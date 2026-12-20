@@ -142,15 +142,30 @@ impl SignalSender {
     /// receiving worker's pid and the sender. `None` for a malformed line.
     ///
     /// Pre-change lines carry no `sender_cgroup=` field and parse with
-    /// `cgroup: None`. New lines write `sender_cgroup=` before `sender_comm=`
-    /// so the command never absorbs the cgroup, and splitting `sender_comm=`
-    /// from the right keeps even crafted cgroup text out of the command and
-    /// fixed numeric fields.
+    /// `cgroup: None`. New lines write a sanitized single-token
+    /// `sender_cgroup=` before `sender_comm=`, so splitting at the first
+    /// `sender_comm=` preserves spaces and literal field delimiters in the
+    /// command while keeping the actual cgroup. When a crafted line carries
+    /// unsanitized bytes inside `sender_cgroup=`, splitting from the right
+    /// keeps fake delimiters out of the command and fixed numeric fields.
     pub(crate) fn parse_line(line: &str) -> Option<(i32, u32, Self)> {
-        let (fields, command) = line.rsplit_once(" sender_comm=").unwrap_or((line, ""));
-        let (fields, cgroup) = fields
-            .split_once(" sender_cgroup=")
-            .map_or((fields, None), |(fields, cgroup)| (fields, Some(cgroup)));
+        let (fields, command) = line.split_once(" sender_comm=").unwrap_or((line, ""));
+        let (fields, cgroup, command) = match fields.split_once(" sender_cgroup=") {
+            Some((head, cgroup)) if cgroup.bytes().all(is_sanitized_cgroup_byte) => {
+                (head, Some(cgroup), command)
+            }
+            Some(_) => {
+                // Crafted/unsanitized cgroup text may contain spaces or fake
+                // delimiters; split from the last `sender_comm=` so the cgroup
+                // stays contained instead of leaking into `command` or fields.
+                let (fields, command) = line.rsplit_once(" sender_comm=").unwrap_or((line, ""));
+                match fields.split_once(" sender_cgroup=") {
+                    Some((head, cgroup)) => (head, Some(cgroup), command),
+                    None => (fields, None, command),
+                }
+            }
+            None => (fields, None, command),
+        };
         let mut values = (None, None, None, None);
         for field in fields.split_whitespace() {
             match field.split_once('=') {
@@ -446,6 +461,11 @@ fn reconciled_worker_exit_clause_at_boot(
     })
 }
 
+/// True for bytes allowed verbatim in a single sanitized cgroup token.
+fn is_sanitized_cgroup_byte(byte: u8) -> bool {
+    (0x21..0x7f).contains(&byte)
+}
+
 /// Trim surrounding whitespace and replace spaces and non-printable bytes so a
 /// parsed cgroup stays one safe diagnostic token.
 fn sanitize_cgroup(raw: &str) -> Option<String> {
@@ -457,7 +477,7 @@ fn sanitize_cgroup(raw: &str) -> Option<String> {
         trimmed
             .bytes()
             .map(|byte| {
-                if (0x21..0x7f).contains(&byte) {
+                if is_sanitized_cgroup_byte(byte) {
                     byte as char
                 } else {
                     '_'
