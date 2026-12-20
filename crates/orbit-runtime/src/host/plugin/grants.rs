@@ -587,11 +587,8 @@ pub fn forget_authorized_grants(global_root: &Path, name: &str) {
 /// that re-authorizes it. The caller refuses the plugin and audits the
 /// refusal; this function never decides to trust a row it cannot verify.
 ///
-/// A row with no grants and no witness is accepted: nothing was authorized and
-/// nothing is claimed, which is the state of every plugin enabled without
-/// `--grant` and of every host that has not enabled one yet. A row that *holds*
-/// grants without a witness is refused — that is exactly the injected row, and
-/// back-filling a witness from the row would authorize the injection.
+/// Every enabled row requires a witness, including rows with no grants.
+/// Re-enable legacy installations to record operator consent.
 pub fn verify_recorded_grants(
     global_root: &Path,
     installed: &InstalledPlugin,
@@ -607,9 +604,6 @@ pub fn verify_recorded_grants(
     let raw = match read_witness_text(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if installed.grants.is_empty() {
-                return Ok(());
-            }
             return Err(unauthorized_message(
                 installed,
                 &format!(

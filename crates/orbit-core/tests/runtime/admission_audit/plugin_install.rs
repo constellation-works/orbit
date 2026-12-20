@@ -442,3 +442,43 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
             .contains("does not match the stored digest")
     );
 }
+
+#[test]
+fn disabled_grantless_install_cannot_be_enabled_by_database_edit() {
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "disabled_grantless_install_cannot_be_enabled_by_database_edit",
+    ) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("source path"),
+        &PluginAddOptions::default(),
+    )
+    .expect("install disabled plugin");
+    let witness = orbit_core::runtime::plugin::grants::plugin_grant_witness_path(
+        &fixture.global_root,
+        "demo",
+    );
+    assert!(witness.exists());
+    let db =
+        rusqlite::Connection::open(fixture.global_root.join("orbit.db")).expect("open database");
+    assert_eq!(
+        db.execute("UPDATE plugins SET enabled = 1 WHERE name = 'demo'", [])
+            .expect("edit row"),
+        1
+    );
+    let runtime = fixture.reopen();
+    let shown = orbit_core::app::plugin::show_plugin(runtime.host(), "demo").expect("show plugin");
+    assert_eq!(shown.status, PluginStatus::Inactive);
+    assert!(
+        shown
+            .diagnostic
+            .expect("refusal diagnostic")
+            .contains("do not match")
+    );
+    assert!(fixture.call(&runtime, "demo.hello").is_err());
+}

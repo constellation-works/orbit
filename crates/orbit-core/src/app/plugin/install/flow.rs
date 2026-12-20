@@ -366,7 +366,7 @@ fn install_plugin_inner(
     // database write then fails, the old enabled row fails closed rather than
     // leaving a witness that a database writer could replay onto the new
     // manifest and its wider request.
-    if grants_reset {
+    if grants_reset || (existing.is_none() && !options.enable) {
         record_authorized_grants(&global_root, &name, false, &[])?;
     }
     // Likewise the build witness: written first, so a failed row write leaves

@@ -85,7 +85,7 @@ spec:
 - **The operator sees pages before consenting.** The preview is `orbit plugin add <source>`
   without `--enable`, then `orbit plugin show <name>` (or `GET /api/plugins`). `add` installs
   the plugin disabled and names each page, the tools it may call and its actions; it records
-  no grant witness, so every action reads `consented: false` and `active: false`. `show` and
+  a disabled, empty-grant witness with no page consent, so every action reads `consented: false` and `active: false`. `show` and
   the API list `pages[]` with id, title, tools, `actions[]` (each with `tool`, `consented`
   and `active`), kit version and the active or inactive state with its diagnostic, and
   change nothing. Only then does the operator run `orbit plugin enable <name>`.
