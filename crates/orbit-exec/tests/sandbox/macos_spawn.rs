@@ -109,14 +109,10 @@ fn spawn_under_macos_sandbox_runs_an_option_shaped_program_as_the_program() {
         inherited_fds: &[],
     })
     .expect("spawn sandboxed child");
-    let output = child.wait_with_output().expect("wait for child");
-
+    let (stdout, stderr) = super::macos_sandbox::wait_bounded(child);
     assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "ran-as-program\n",
-        "an option-shaped program must run as the program; status={} stderr={}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
+        stdout, "ran-as-program\n",
+        "an option-shaped program must run as the program; stderr={stderr}"
     );
 }
 
