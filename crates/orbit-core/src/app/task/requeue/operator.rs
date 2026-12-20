@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::authentication::authenticate_operator_requeue;
 use super::candidate::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
-    stopped_run_kept_this_candidate, task_has_discardable_candidate,
+    refused_pr_candidate_requeue, stopped_run_kept_this_candidate, task_has_discardable_candidate,
 };
 use super::{
     CandidateRequeue, DISCARDED_SUFFIX, OPERATOR_REQUEUE_LABEL, OPERATOR_REQUEUED_EVENT,
@@ -238,12 +238,17 @@ fn requeue_task_by(
     } else {
         authenticate_operator_requeue(rt, &task, receipt.as_ref())?
     };
-    let held = if discard || resume.is_some() {
+    let refused_pr = if discard || resume.is_some() {
+        None
+    } else {
+        refused_pr_candidate_requeue(rt, &task)?
+    };
+    let held = if discard || resume.is_some() || refused_pr.is_some() {
         None
     } else {
         held_candidate_requeue(rt.stored(), &task)?
     };
-    let kept = if discard || resume.is_some() || held.is_some() {
+    let kept = if discard || resume.is_some() || refused_pr.is_some() || held.is_some() {
         None
     } else {
         kept_claim_requeue(rt.stored(), &task)?
@@ -270,7 +275,8 @@ fn requeue_task_by(
         held.durable_ref.is_some()
             || held.machine_id.as_deref() == rt.stored().automation_machine_identity()
     });
-    let fresh_local = !discard && resume.is_none() && !held_owner_local && !owner_local;
+    let fresh_local =
+        !discard && resume.is_none() && refused_pr.is_none() && !held_owner_local && !owner_local;
     if fresh_local {
         guard_uncommitted_requeue(rt, &task)?;
     }
@@ -363,6 +369,19 @@ fn requeue_task_by(
                         Vec::new(),
                     )
                 }
+                (None, None) if refused_pr.is_some() => {
+                    let candidate = refused_pr.as_ref();
+                    let note = candidate.map_or_else(
+                        || format!("requeued: {reason}"),
+                        |candidate| {
+                            format!(
+                                "requeued onto the preserved candidate (head {} on {}): {reason}",
+                                candidate.head_sha, candidate.branch
+                            )
+                        },
+                    );
+                    (note, None, Vec::new())
+                }
                 (None, None) if held_status_note.is_some() => (
                     held_status_note.clone().unwrap_or_default(),
                     None,
@@ -435,6 +454,14 @@ fn requeue_task_by(
             "owner_local": owner_local,
             "host_local": !kept.candidate.durable(),
         })),
+        (None, None) if refused_pr.is_some() => refused_pr.as_ref().map(|candidate| {
+            json!({
+                "source": "failure_handoff",
+                "pull_request": null,
+                "branch": candidate.branch,
+                "head_sha": candidate.head_sha,
+            })
+        }),
         (None, None) if held.is_some() => held.as_ref().map(|held| {
             json!({
                 "source": "held",
@@ -489,6 +516,17 @@ fn requeue_task_by(
                             through the normal gates. Any fresh independent review follows \
                             the next run's selected review policy, which may be off."
             .to_string(),
+        (None, None) if refused_pr.is_some() => {
+            let candidate = refused_pr.as_ref();
+            format!(
+                "The next run continues the preserved candidate on branch `{}` at {} \
+                 (blocked pull request creation was refused) without re-implementing, then \
+                 validates it and lands it through the normal gates. Any fresh independent \
+                 review follows the next run's selected review policy, which may be off.",
+                candidate.map_or("", |c| c.branch.as_str()),
+                candidate.map_or("", |c| c.head_sha.as_str()),
+            )
+        }
         (None, None) if held.is_some() => {
             let held = held.as_ref();
             if held.is_some_and(|held| held.durable_ref.is_some()) {
@@ -520,7 +558,11 @@ fn requeue_task_by(
     Ok(json!({
         "id": task.id,
         "status": task.status,
-        "source_run_id": receipt.as_ref().map(|r| r.run_id.clone()).or(task.job_run_id.clone()),
+        "source_run_id": receipt
+            .as_ref()
+            .map(|r| r.run_id.clone())
+            .or_else(|| refused_pr.as_ref().map(|r| r.run_id.clone()))
+            .or(task.job_run_id.clone()),
         "resumes": resumes,
         "candidate_discarded": discard,
         "discard_closure": discard_closure,
