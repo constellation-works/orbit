@@ -675,6 +675,7 @@
         "host/forge/tests/bubblewrap_coverage.rs::paginates_latest_jobs_and_rejects_incomplete_job_listings",
         "host/forge/tests/bubblewrap_coverage.rs::retains_earlier_still_effective_shard_passes_across_failed_job_reruns",
         "host/forge/tests/bubblewrap_coverage.rs::returns_none_when_only_skipped_or_failed_shards_exist_without_downloading",
+        "host/forge/tests/pr_forge.rs::base_without_required_checks_is_green_only_when_reported_checks_pass",
         "host/forge/tests/pr_forge.rs::forge_gh_children_get_only_the_gh_environment",
         "host/forge/tests/pr_forge.rs::held_forge_read_is_refused_typed_and_runs_nothing",
         "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",
