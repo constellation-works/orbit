@@ -23,8 +23,10 @@ These entries preserve the reasoning recorded during design; current
 implementation details are in [2_design.md](./2_design.md) and the linked
 source. Where a consequence below is superseded, it is labeled so the
 original decision remains legible without describing current behavior
-incorrectly. The folder remains `Draft`: rollout is in shadow and current
-forecast-accuracy evidence is too sparse to establish enforcement readiness.
+incorrectly. The feature is `stage: shipped`: rollout has moved beyond
+shadow — dk-server-2 runs in `enforce` mode ([2_design.md](./2_design.md)
+evaluation record) — while current forecast-accuracy evidence remains too
+sparse to establish enforcement readiness everywhere.
 Per-task measurement, the host-wide forecast with serialized reservations,
 local gap-fit admission under `shadow` and `enforce`, pull-drain admission,
 and the starvation signal are implemented.
