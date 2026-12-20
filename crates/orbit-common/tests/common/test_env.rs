@@ -285,9 +285,10 @@ fn short_socket_temp_dir_budgets_the_resolved_tmpdir() {
     std::fs::create_dir_all(&long_target).unwrap();
     std::os::unix::fs::symlink(&long_target, work.path().join("a")).unwrap();
 
+    // Pass native paths so a non-UTF-8 TMPDIR parent survives unchanged.
     for (mode, tmpdir) in [
-        ("alias", "a".to_string()),
-        ("direct", long_target.to_string_lossy().into_owned()),
+        ("alias", PathBuf::from("a")),
+        ("direct", long_target.clone()),
     ] {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
