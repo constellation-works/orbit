@@ -37,7 +37,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 
 | Feature | Next | Lead |
 | --- | --- | --- |
-| [Run execution boundaries](./run-execution/1_overview.md) | Review replay ownership, host ports and VCS integration in ORB-39570. | codex |
+| [Run execution boundaries](./run-execution/1_overview.md) | Review resume routes, write ownership, host capabilities and direct dependencies. | codex |
 | [VCS domains](./vcs-domain/1_overview.md) | Review the domain boundaries, composition and proposed Rust rules before authorizing implementation. | codex |
 
 ### Shipped (43)

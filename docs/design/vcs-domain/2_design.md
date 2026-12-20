@@ -74,8 +74,8 @@ This table is the complete allowlist of direct production dependencies **within 
 | Layer | Consumer | May directly use | What crosses the boundary |
 | --- | --- | --- | --- |
 | 1 | operations | none | Shared identifiers and attribution only |
-| 2 | git | operations | Operation values for the Git port |
-| 2 | pr | operations | Operation values for the forge port |
+| 2 | git | operations | Operation values for Git reads and writes |
+| 2 | pr | operations | Operation values for forge reads, publication and merge |
 | 3 | worktree | git | Revision, checkout and integration operations |
 | 3 | validation | git | Revision and baseline facts |
 | 4 | candidate | git, pr, worktree, validation | Checkout, identity, publication and judgment |
@@ -184,15 +184,19 @@ Keep translation of existing JSON action payloads at [the dispatcher boundary](.
 
 Core composition binds a run-scoped [EngineHost](../run-execution/2_design.md#host-adapter-layout-and-interfaces) to the engine's public port traits through `automation::vcs`. Expose only those traits and the values their signatures need across the crate boundary. The engine assembles the private collaborators for the chosen action. Construction decides no business outcome.
 
-```text
-core supplies       git::Port, pr::Port, validation command and evidence ports
-engine constructs   Repository, PullRequests, Worktree and Validation
-candidate receives  Repository, Worktree, Validation, PullRequests and pinned identity
-review receives     immutable identity, validation judgment, PR status and requirements
-delivery receives   Candidate, Gate, PullRequests and Worktree
-```
+Bind the [caller-owned ports](../run-execution/2_design.md#activities-and-automation) separately. A domain edge permits the operations needed by that caller. It never grants every operation in a namespace.
 
-Candidate is the workflow that coordinates checkout, validation and publication. Its identity owns the pinned value. Delivery asks candidate for a summary and PR for hosted observations. It passes facts to review for each evaluation. Review can report missing evidence but cannot fetch, retry or publish. A changed candidate invalidates the previous decision.
+| Consumer | Constructor inputs or immutable facts |
+| --- | --- |
+| Git observation | `git::Reader` |
+| Git mutation | `git::Writer` scoped to the authorized change, plus a reader when needed |
+| PR observation, publication and merge | `pr::Reader`, `pr::Publisher` and `pr::Merger` respectively, bound to separate collaborators |
+| Validation | Git observations, `validation::CommandPort` and `validation::EvidencePort` |
+| Candidate | Pinned identity, revision reader, checkout, validation and publication collaborators |
+| Review | Immutable identity, validation judgment, hosted status and requirements |
+| Delivery | Candidate, gate and PR observations. Supply the authorized landing operation only on the owner path. |
+
+Candidate coordinates checkout, validation and publication. Delivery passes a candidate-owned summary and hosted observations to review. Review reads the judgment from that summary through its own allowed validation edge. Delivery never names the validation type. Review returns a decision or identifies missing evidence. It has no callback, clock, client or repository. A changed candidate invalidates the previous decision.
 
 Keep the graph on the stack for the operation. Use owned handles for independently scheduled work. A shared immutable capability can use a borrowed trait object or a generic bound. Use shared ownership only where lifetimes and concurrency require it. No global registry or self-referential container is needed.
 
@@ -200,10 +204,10 @@ Keep the graph on the stack for the operation. Use owned handles for independent
 // Representative interface notation. The candidate owns a pinned identity.
 pub(crate) struct Candidate<'a> {
     identity: Identity,
-    repository: &'a Repository<'a>,
-    worktree: &'a Worktree<'a>,
+    revisions: &'a dyn git::Reader,
+    checkout: &'a worktree::Checkout<'a>,
     validation: &'a Validation<'a>,
-    pull_requests: &'a PullRequests<'a>,
+    publication: &'a pr::publication::Publisher<'a>,
 }
 
 impl Candidate<'_> {
@@ -214,7 +218,7 @@ impl Candidate<'_> {
 
 Keep long-lived collaborators in the constructor. Pass per-call scope, head, deadlines and requests to methods. Rebuild a pinned view after a head change. Keep claim authority in the runtime binding, never in caller-supplied JSON.
 
-Under STD-02 §R42, git owns its Git port and pr owns its forge port. The host adapters implement these ports through the existing audited path. The operations contract imports neither consumer. External command execution and clocks are also suitable ports. Keep project storage concrete while there is one backend. Give retention a narrow handle to the existing artifact capability. Keep domain logic concrete and substitute external adapters in tests.
+Under STD-02 §R42, Git owns its read and write ports and PR owns its forge ports. A checkout cannot integrate a branch, and a publication collaborator cannot merge a PR. Only owner landing receives local integration or audited merge capability. The host adapters implement these ports through the [existing audited path](../run-execution/2_design.md#what-each-consumer-receives). The operations contract imports neither consumer. Keep project storage concrete while there is one backend. Give retention a narrow handle to the existing artifact capability. Keep domain logic concrete and substitute external adapters in tests.
 
 ## Two execution paths
 
