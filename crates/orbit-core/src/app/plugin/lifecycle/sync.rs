@@ -518,15 +518,20 @@ pub fn sync_plugins(
 
 /// Read the final state as the next workspace load will see it. The loader
 /// verifies an enabled row before applying the workspace toggle, then checks
-/// the loaded manifest against the effective plugin config.
+/// the loaded manifest against the effective plugin config. A host-disabled
+/// row skips the grant and build witnesses there, but its install path is
+/// still verified before any lazy reader touches the tree.
 fn sync_effective_status(
     runtime: &Base,
     installed: &InstalledPlugin,
 ) -> Result<(PluginStatus, Option<String>), OrbitError> {
+    let global_root = runtime.global_root();
     if !installed.enabled {
+        if let Err(diagnostic) = verify_install_path(&global_root, installed) {
+            return Ok((PluginStatus::Inactive, Some(diagnostic)));
+        }
         return Ok((PluginStatus::Disabled, None));
     }
-    let global_root = runtime.global_root();
     if let Err(diagnostic) = verify_recorded_grants(&global_root, installed) {
         return Ok((PluginStatus::Inactive, Some(diagnostic)));
     }
