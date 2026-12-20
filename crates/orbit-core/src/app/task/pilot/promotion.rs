@@ -109,6 +109,11 @@ pub(crate) fn resident_promotion_assessment(
             "only bug, refactor or chore proposals without breaking-change, design or no-drain qualify",
         ));
     }
+    if let Some(hold) = super::stable_tier_breaking_hold(rt.host(), task, &|| {
+        crate::app::task::get_task_history(rt.stored(), &task.id)
+    })? {
+        return Err(refused(&hold.detail()));
+    }
     match classify_reuse(rt, task, true, PromotionPolicy::ResidentHeld)? {
         ExplicitAssessmentReuse::Promote { operation_id } => Ok(operation_id),
         ExplicitAssessmentReuse::Hold { reason, .. } => Err(refused(&format!(

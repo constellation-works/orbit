@@ -557,6 +557,9 @@ pub(crate) fn option_returns_blocked_task_to_backlog(action: &Option<DecisionAct
 /// approval and admission already report.
 fn pilot_hold_classification(hold: &PilotAdmissionHold) -> &'static str {
     match hold {
+        PilotAdmissionHold::StableTierBreaking(_) => {
+            crate::app::task::pilot::STABLE_TIER_BREAKING_HOLD
+        }
         PilotAdmissionHold::StaleAssessment(_) => "pilot_assessment_stale",
         PilotAdmissionHold::Duplicate => "pilot_duplicate",
         PilotAdmissionHold::AlreadyLanded => "pilot_already_landed",

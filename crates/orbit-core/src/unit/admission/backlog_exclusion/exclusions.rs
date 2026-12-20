@@ -295,6 +295,9 @@ pub(super) fn pilot_hold_exclusion(
 ) -> Option<BacklogTaskExclusion> {
     hold.and_then(|hold| {
         let (reason, detail) = match hold {
+            // Stable-tier-breaking holds apply only to `proposed` work; tasks
+            // already in `backlog` are never retroactively held.
+            PilotAdmissionHold::StableTierBreaking(_) => return None,
             PilotAdmissionHold::StaleAssessment(detail) => {
                 (BacklogTaskExclusionReason::PilotAssessmentStale, detail)
             }

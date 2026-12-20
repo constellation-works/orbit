@@ -20,7 +20,10 @@ use crate::app::task::pilot::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
 };
-use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
+use crate::app::task::pilot::{
+    PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold, VerifiedNoDiff,
+    stable_tier_breaking_hold,
+};
 use crate::app::task::{AdmissionClosure, PromotionDecision, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -126,6 +129,22 @@ pub(in crate::app::task::pilot) struct DrainAdmissionTask<'a> {
     /// The pilot's write adds `no-diff-expected` to this task, so it is
     /// judged as the tagged task it becomes.
     pub(in crate::app::task::pilot) no_diff_expected: bool,
+    /// Unresolved deterministic `stable-tier-breaking` admission hold on the
+    /// task, if any.
+    pub(in crate::app::task::pilot) stable_tier_hold: Option<&'a StableTierBreakingHold>,
+}
+
+/// Inputs to [`classify_promotion`], shared by fresh drain apply and certified
+/// assessment reuse.
+pub(super) struct PromotionClassification<'a> {
+    pub(super) snapshot: &'a PreparedTaskSnapshot,
+    pub(super) current: &'a Task,
+    pub(super) assessment: &'a Value,
+    pub(super) findings: &'a PromotionFindings<'a>,
+    pub(super) selectors: &'a [String],
+    pub(super) complexity: Option<TaskComplexity>,
+    pub(super) policy: PromotionPolicy,
+    pub(super) stable_tier_hold: Option<&'a StableTierBreakingHold>,
 }
 
 /// The first promotion condition a task fails. Fresh apply records
@@ -259,15 +278,17 @@ pub(crate) fn held_classification(entry: &TaskHistoryEntry) -> Option<&str> {
 /// the opt-out and status read `current`, and `selectors` and `complexity` are
 /// the assessed values. Certified reuse passes a snapshot built from the task
 /// it certifies, so its readiness and no-diff reads match the task's.
-pub(super) fn classify_promotion(
-    snapshot: &PreparedTaskSnapshot,
-    current: &Task,
-    assessment: &Value,
-    findings: &PromotionFindings<'_>,
-    selectors: &[String],
-    complexity: Option<TaskComplexity>,
-    policy: PromotionPolicy,
-) -> Option<PromotionHold> {
+pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<PromotionHold> {
+    let PromotionClassification {
+        snapshot,
+        current,
+        assessment,
+        findings,
+        selectors,
+        complexity,
+        policy,
+        stable_tier_hold,
+    } = *input;
     let hold = |classification: &'static str, evidence: Value| {
         Some(PromotionHold {
             classification,
@@ -295,6 +316,14 @@ pub(super) fn classify_promotion(
             auto_approval_hold_classification(&current.tags),
             Value::Null,
         );
+    }
+    if let Some(stable_tier) = stable_tier_hold {
+        let detail = stable_tier.detail();
+        return Some(PromotionHold {
+            classification: STABLE_TIER_BREAKING_HOLD,
+            evidence: json!(detail),
+            detail: Some(detail),
+        });
     }
     if !no_diff && let Some(finding) = VerifiedNoDiff::from_assessment(assessment) {
         return hold(PILOT_VERIFIED_NO_DIFF, finding.to_json());
@@ -362,6 +391,7 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
         dependencies,
         is_done,
         no_diff_expected,
+        stable_tier_hold,
     } = task;
     // The pilot write adds the tag in the same atomic mutation, so judge the
     // task as the tagged one it becomes: the verdict that earned the tag must
@@ -380,15 +410,16 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
             snapshot
         };
     let findings = promotion_findings(action, task_id, assessment, dependencies, is_done)?;
-    let (decision, classification, evidence) = match classify_promotion(
+    let (decision, classification, evidence) = match classify_promotion(&PromotionClassification {
         snapshot,
         current,
         assessment,
-        &findings,
+        findings: &findings,
         selectors,
-        Some(complexity),
-        PromotionPolicy::Drain,
-    ) {
+        complexity: Some(complexity),
+        policy: PromotionPolicy::Drain,
+        stable_tier_hold,
+    }) {
         Some(hold) => (
             PromotionDecision::Withhold,
             hold.classification,
@@ -550,6 +581,13 @@ pub(in crate::app::task::pilot) fn approve(
                 Approval::Held {
                     classification: auto_approval_hold_classification(&task.tags),
                     evidence: Value::Null,
+                }
+            } else if let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
+                task::get_task_history(runtime.stored(), task_id)
+            })? {
+                Approval::Held {
+                    classification: STABLE_TIER_BREAKING_HOLD,
+                    evidence: json!(hold.detail()),
                 }
             } else if let Some((reason, detail)) =
                 assessed_material_drift(runtime, &task, snapshot, validated, policy)
