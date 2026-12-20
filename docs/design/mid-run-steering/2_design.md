@@ -2,9 +2,9 @@
 title: Mid-Run Operator Steering — Design
 owner: codex
 created_date: 2026-10-17
-updated_date: 2026-12-03
-last_validated: 2026-11-06
-status: Implemented
+updated_date: 2026-12-20
+last_validated: 2026-12-20
+status: Accepted
 feature: mid-run-steering
 doc_role: design
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-16577, ORB-10499, ORB-12467, ORB-16572]
 
 # Mid-Run Operator Steering — Design
 
-This doc describes the implemented safe-point delivery contract. The configuration keys (section 5), the snapshot watermark (section 1), the host's delivery at safe points (section 2), the activity checkpoint re-read of comments and the promotion gate (section 3) are implemented, including owner-authoritative delivery and gate readings for claimed follower leaves. It covers the watermark, delivery at safe points, the promotion gate, configuration and authority. It deliberately leaves provider-native mid-session injection, urgency classes that interrupt a running step, dashboard treatment and automation-authored steering to [3_vision.md](./3_vision.md). Executor and pipeline vocabulary follows [activity-job](../activity-job/); compatibility obligations follow [state-compatibility](../state-compatibility/).
+This doc describes the implemented safe-point delivery contract (motivated by [ORB-16577]). The configuration keys (section 5), the snapshot watermark (section 1), the host's delivery at safe points (section 2), the activity checkpoint re-read of comments and the promotion gate (section 3) are implemented, including owner-authoritative delivery and gate readings for claimed follower leaves. It covers the watermark, delivery at safe points, the promotion gate, configuration and authority. It deliberately leaves provider-native mid-session injection, urgency classes that interrupt a running step, dashboard treatment and automation-authored steering to [3_vision.md](./3_vision.md). Executor and pipeline vocabulary follows [activity-job](../activity-job/); compatibility obligations follow [state-compatibility](../state-compatibility/).
 
 Steering is additive and default off. With `workflow.mid_run_steering.enabled = false` (the built-in default), prompt construction, task records and every pipeline checkpoint match the pre-steering baseline. Steering does not change lane or crew selection, and adds no fields to task records.
 
@@ -85,6 +85,8 @@ The isolated runtime [replay suite](../../../crates/orbit-core/tests/runtime/mid
 
 With the proposed [Orbit hooks registry](../_archived/orbit-hook/2_design.md) and its `pending_task_comments` rule enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
 
+Status note (2026-12-20): the referenced `orbit-hook` design was archived on 2026-12-19 as not planned. The implementation tasks [ORB-31611], [ORB-31612], [ORB-31613] and [ORB-31614] remain `backlog` (blocked by [ORB-28173], `someday`; the slice-selection decision [ORB-31620] is `done`).
+
 ## 6. Concerns & Honest Limitations
 
 - **Delivery is not compliance.** The host can prove a comment entered a prompt; it cannot prove the model weighted it correctly. The gate guarantees the agent *saw* the guidance before promotion, and review remains the judge of whether the candidate honoured it. Any stronger claim would have to read the response envelope, which this design refuses to do.
@@ -111,5 +113,11 @@ With the proposed [Orbit hooks registry](../_archived/orbit-hook/2_design.md) an
 - [ORB-10382] — kept recovery response envelopes advisory rather than accepting them as delivery evidence.
 - [ORB-12467] — bounded the diagnostics handed to recovery activities (head, tail, size marker), the bounding shape section 2 reuses for the steering block.
 - [ORB-16572] — added the strengthen-only `--review` run option, the precedent section 4 cites for what mid-run input may and may not change.
+- [ORB-28173] — proposes migrating task events and comments to SQLite (`someday`, blocks [ORB-31611]–[ORB-31614]).
+- [ORB-31611] — configures tool-result hooks and signals pending operator guidance (`backlog`).
+- [ORB-31612] — selects pending guidance and confirms tool-result delivery on the owner (`backlog`).
+- [ORB-31613] — attaches pending comments to Orbit MCP and managed CLI tool results (`backlog`).
+- [ORB-31614] — verifies and documents configurable task-comment delivery on Orbit tool calls (`backlog`).
+- [ORB-31620] — decided which hook slice verifies agent-facing delivery (`done`).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

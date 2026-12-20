@@ -17,4 +17,6 @@ No decisions have been accepted. The [review questions](2_design.md#review-and-c
 
 ## Task References
 
-- ORB-39570 tracks review of the proposed boundaries.
+- [ORB-39570] — tracks review of the proposed boundaries.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

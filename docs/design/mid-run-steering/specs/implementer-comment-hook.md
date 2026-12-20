@@ -2,7 +2,7 @@
 type: design
 status: Draft
 summary: "Include pending human and operator guidance in the implementing agent's next Orbit tool result."
-last_validated: 2026-12-18
+last_validated: 2026-12-20
 created_date: 2026-12-03
 ---
 
@@ -20,6 +20,9 @@ works across agent providers and costs no extra Orbit process per call.
 
 Register the `pending_task_comments` built-in under the proposed
 [Orbit hooks configuration](../../_archived/orbit-hook/2_design.md#1-configure-a-hook).
+(Status note, 2026-12-20: `orbit-hook` was archived 2026-12-19 as not planned;
+follow-up tasks [ORB-31611]–[ORB-31614] remain `backlog`, blocked by
+[ORB-28173], `someday`, after [ORB-31620] completed.)
 The registry and its rule must be enabled alongside the existing
 `workflow.mid_run_steering.enabled` policy. The rule's own switch is the
 comment-delivery toggle. Disabling the response path leaves pending comments
