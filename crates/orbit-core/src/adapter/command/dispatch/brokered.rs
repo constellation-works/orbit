@@ -29,8 +29,13 @@ use std::path::{Path, PathBuf};
 
 use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
 use super::execute::{BrokeredAudit, ToolEntryPoint};
+use crate::adapter::command::{ensure_tool_agent_facing, stamp_plugin_call_binding};
+use crate::adapter::tool_execution::run_tool_with_context_and_capability;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::app::resident;
+use crate::app::resident::{clear_failed_resident_action_key, take_failed_resident_action_key};
+use crate::app::run::plugin_call_binding;
+use crate::app::task::{ActCouncils, CouncilCaller};
 use crate::runtime::Run;
 use crate::runtime::authorization::{
     is_resident_drain_observation_call, resident_workspace_write_right,
@@ -287,7 +292,7 @@ impl BrokerDispatch for RunDispatch {
             EntryPoint::Cli => ToolEntryPoint::Cli,
             EntryPoint::Mcp => ToolEntryPoint::Mcp,
         };
-        crate::app::resident::clear_failed_resident_action_key();
+        clear_failed_resident_action_key();
         let result = super::execute::execute_brokered_dispatch(self.runtime.host(),
                 &tool,
                 input,
@@ -304,10 +309,10 @@ impl BrokerDispatch for RunDispatch {
                             job_run_id: id.clone(),
                             task_id: run.task_id.clone(),
                         };
-                        crate::app::run::plugin_call_binding(
+                        plugin_call_binding(
                             &self.runtime, Some(&activity), None,
                             orbit_types::tool::tool_operation_name(&tool, &input),
-                            crate::adapter::command::stamp_plugin_call_binding,
+                            stamp_plugin_call_binding,
                         )?;
                     }
                     let notice_write = super::is_notice_mutation(&tool);
@@ -317,7 +322,7 @@ impl BrokerDispatch for RunDispatch {
                     if is_claimed_owner_tool(&tool)
                         && (!notice_write || self.runtime.claim_owner().is_some())
                     {
-                        crate::adapter::command::ensure_tool_agent_facing(
+                        ensure_tool_agent_facing(
                             self.runtime.host(),
                             &tool,
                         )?;
@@ -357,8 +362,8 @@ impl BrokerDispatch for RunDispatch {
                         {
                             return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
                         }
-                        return crate::app::task::ActCouncils(&self.runtime).cast_ballot(
-                            &crate::app::task::CouncilCaller {
+                        return ActCouncils(&self.runtime).cast_ballot(
+                            &CouncilCaller {
                                 run_id,
                                 provider: run.agent_name.as_deref(),
                                 model: run.model_name.as_deref(),
@@ -378,7 +383,7 @@ impl BrokerDispatch for RunDispatch {
                         // The answer stays inactive on the agent surface; a
                         // cycle reaches it only here, under its guard.
                         if tool != BROKERED_RESIDENT_ANSWER_TOOL {
-                            crate::adapter::command::ensure_tool_agent_facing(
+                            ensure_tool_agent_facing(
                                 self.runtime.host(),
                                 &tool,
                             )?;
@@ -422,7 +427,7 @@ impl BrokerDispatch for RunDispatch {
                         );
                     }
                     if is_resident_drain_observation_call(&tool, &input) {
-                        crate::adapter::command::ensure_tool_agent_facing(
+                        ensure_tool_agent_facing(
                             self.runtime.host(),
                             &tool,
                         )?;
@@ -448,7 +453,7 @@ impl BrokerDispatch for RunDispatch {
                         );
                         let mut context = self.tool_context(&cwd, session_context);
                         context.orbit_host = Some(host);
-                        return crate::adapter::tool_execution::run_tool_with_context_and_capability(
+                        return run_tool_with_context_and_capability(
                             &self.runtime,
                             &tool,
                             input,
@@ -473,12 +478,12 @@ impl BrokerDispatch for RunDispatch {
                              only; '{tool}' is none of these"
                         )));
                     }
-                    crate::adapter::command::ensure_tool_agent_facing(
+                    ensure_tool_agent_facing(
                         self.runtime.host(),
                         &tool,
                     )?;
                     self.refuse_outside_activity_policy(&tool)?;
-                    crate::adapter::tool_execution::run_tool_with_context_and_capability(
+                    run_tool_with_context_and_capability(
                         &self.runtime,
                         &tool,
                         input,
@@ -496,9 +501,9 @@ impl BrokerDispatch for RunDispatch {
             )
             .map(|outcome| outcome.value);
         let action_key = if result.is_err() {
-            crate::app::resident::take_failed_resident_action_key()
+            take_failed_resident_action_key()
         } else {
-            crate::app::resident::clear_failed_resident_action_key();
+            clear_failed_resident_action_key();
             None
         };
         (result, action_key)

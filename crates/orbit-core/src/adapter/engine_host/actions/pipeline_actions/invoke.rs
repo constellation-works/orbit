@@ -8,8 +8,13 @@ use orbit_types::workflow::{CHILD_TIMEOUT_ERROR_CODE, ChildDispatchPhase};
 use serde_json::Value;
 
 use crate::adapter::engine_host::actions::child_dispatch;
+use crate::adapter::tool_execution::run_tool_with_context;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
+use crate::app::run::{
+    cancel_timed_out_child, drain_admissions_stopped, get_job_run_backend, read_run_state,
+    wait_pipeline_runs,
+};
 use crate::app::run::{gate_admission_stop, wait_success_status};
 use crate::app::run::{kept_candidate, kept_clause};
 use crate::runtime::Run;
@@ -58,22 +63,8 @@ pub(in crate::adapter::engine_host::actions) fn invoke_and_wait(
         runtime,
         action,
         input,
-        |args| {
-            crate::adapter::tool_execution::run_tool_with_context(
-                runtime,
-                "orbit.pipeline.invoke",
-                args,
-                invoke_context,
-            )
-        },
-        |args| {
-            crate::adapter::tool_execution::run_tool_with_context(
-                runtime,
-                "orbit.pipeline.wait",
-                args,
-                wait_context,
-            )
-        },
+        |args| run_tool_with_context(runtime, "orbit.pipeline.invoke", args, invoke_context),
+        |args| run_tool_with_context(runtime, "orbit.pipeline.wait", args, wait_context),
     )
 }
 
@@ -292,7 +283,7 @@ fn cancels_child_on_timeout(input: &Value) -> bool {
 /// Whether `child_run_id` is still pending or running. An unreadable child
 /// counts as live: a caller is never told an unobserved child settled.
 fn child_is_live(runtime: &Stored, child_run_id: &str) -> bool {
-    match crate::app::run::get_job_run_backend(runtime, child_run_id) {
+    match get_job_run_backend(runtime, child_run_id) {
         Ok(Some(run)) => !run.state.is_terminal(),
         Ok(None) => false,
         Err(error) => {
@@ -334,9 +325,9 @@ fn stop_unfinished_child(
         parent_run_id.unwrap_or("-"),
     );
     let mut stopped = entry;
-    match crate::app::run::cancel_timed_out_child(runtime, child_run_id, &reason) {
+    match cancel_timed_out_child(runtime, child_run_id, &reason) {
         Ok(result) if result.outcome == JobRunCancelOutcome::Cancelled => {
-            let handoff = crate::app::run::read_run_state(runtime.stored(), child_run_id)
+            let handoff = read_run_state(runtime.stored(), child_run_id)
                 .ok()
                 .flatten()
                 .and_then(|state| state.failure_activity_checkpoint)
@@ -364,7 +355,7 @@ fn stop_unfinished_child(
 
 /// The settled child's own wait entry, read without waiting.
 fn observe_settled_child(runtime: &Run, child_run_id: &str) -> Option<PipelineWaitEntry> {
-    crate::app::run::wait_pipeline_runs(runtime, &[child_run_id.to_string()], 0, 1, None)
+    wait_pipeline_runs(runtime, &[child_run_id.to_string()], 0, 1, None)
         .ok()
         .and_then(|result| result.results.into_iter().next())
 }
@@ -449,7 +440,7 @@ pub(in crate::adapter::engine_host::actions) fn invoke_detached(
     // state inside the SQLite transaction that creates and links the child.
     if parent_run_id
         .as_deref()
-        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime.stored(), run_id))
+        .is_some_and(|run_id| drain_admissions_stopped(runtime.stored(), run_id))
     {
         return Ok(serde_json::json!({
             "skipped": true,
@@ -465,7 +456,7 @@ pub(in crate::adapter::engine_host::actions) fn invoke_detached(
         parent_step_id.clone(),
         false,
     )?;
-    let invoke_output = crate::adapter::tool_execution::run_tool_with_context(
+    let invoke_output = run_tool_with_context(
         runtime,
         "orbit.pipeline.invoke",
         invoke_args(&job_name, input),

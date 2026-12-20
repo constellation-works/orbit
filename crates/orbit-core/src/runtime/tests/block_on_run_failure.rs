@@ -9,6 +9,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use tempfile::tempdir;
 
 use crate::adapter::engine_host::EngineHost;
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::runtime::Run;
@@ -84,7 +85,7 @@ fn insert_running_pipeline_run(runtime: &Run) -> JobRun {
 }
 
 fn finalize_failed(runtime: &Run, run_id: &str) -> bool {
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         runtime,
         run_id,
         JobRunState::Failed,

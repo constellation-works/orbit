@@ -25,6 +25,7 @@ use super::pool::{
     COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
+use crate::app::port::JobExperiment;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
 use crate::app::task::TaskRecords;
@@ -220,12 +221,11 @@ pub(crate) fn install_auto_crew_admission(
                 if let Some(capture) = parent.get("experiment_capture") {
                     input["experiment_capture"] = capture.clone();
                 } else {
-                    crate::app::port::JobExperiment(&snapshot)
-                        .install_job_experiment_capture(input)?;
+                    JobExperiment(&snapshot).install_job_experiment_capture(input)?;
                 }
                 return Ok(None);
             }
-            crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
+            JobExperiment(&snapshot).install_job_experiment_capture(input)?;
             capture_auto_task_selection(&snapshot, input, &task_id, random)
         }
         // A top-level submission — a drain, a ship wrapper, or an ordinary
@@ -234,7 +234,7 @@ pub(crate) fn install_auto_crew_admission(
         // multi-task or discovery run leaves each leaf to draw at its own
         // admission, so siblings stay independent.
         None => {
-            crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
+            JobExperiment(&snapshot).install_job_experiment_capture(input)?;
             input[POOLS_KEY] = json!(capture_auto_crew_pools(snapshot.host(), input)?);
             let Some(task_id) = auto_task_id(input).map(ToOwned::to_owned) else {
                 return Ok(None);
@@ -339,7 +339,7 @@ pub(crate) fn capture_task_crew_selection(
     {
         None
     } else {
-        crate::app::port::JobExperiment(rt).job_experiment_crew_pool(task_id)?
+        JobExperiment(rt).job_experiment_crew_pool(task_id)?
     };
     let allowlist = rt.host().crew_allowlist_from_input(input)?;
     let explicit = input

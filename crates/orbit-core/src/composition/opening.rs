@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 use super::core::Core;
 use crate::ActorIdentity;
+use crate::adapter::tool_execution::execute_owner_coordination;
 use crate::app::exec::{Caller, Session};
+use crate::app::routine::DiscoveredWorkspaces;
+use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::workspace::catalog::WorkspaceCatalog;
 use crate::runtime::{
     Base, OrbitRuntimeRoots, Run, StateAccess, Stored, WorkspaceRootHint, WorkspaceRuntimeBinding,
@@ -153,7 +156,7 @@ impl Opening {
         input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::tool_execution::execute_owner_coordination(run, name, input, session)
+        execute_owner_coordination(run, name, input, session)
     }
 
     pub fn with_actor(self, actor: ActorIdentity) -> Self {
@@ -320,8 +323,7 @@ impl Opening {
     }
 
     pub(super) fn maintenance(&self) -> bool {
-        self.access == StateAccess::Write
-            && !crate::runtime::run_input::managed_run_context_from_env(self.env())
+        self.access == StateAccess::Write && !managed_run_context_from_env(self.env())
     }
 
     /// Clear any worker-process binding when opening an in-process owner route.
@@ -363,7 +365,7 @@ impl Opening {
     }
 }
 
-impl crate::app::routine::DiscoveredWorkspaces {
+impl DiscoveredWorkspaces {
     pub fn push_entry(&mut self, workspace: orbit_types::workspace::Workspace, run: Run) {
         self.entries.push((workspace, run));
     }

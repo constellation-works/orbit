@@ -54,11 +54,17 @@ use std::time::Instant;
 
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
+use crate::app::review::pull_review_request_refusal;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
+use crate::app::run::{
+    canonical_allowed_crews, drain_crews_runnable_here, local_validation_gates,
+    record_drain_start_intent, submit_pipeline_run_with_trigger, validate_drain_window,
+};
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -384,7 +390,7 @@ pub fn submit_workspace_pull_run(
     ensure_distributed_mutation_available("orbit.workflow.auto --pull")?;
     // Operator input that needs no owner is checked before the probe, so a
     // typo costs no network round trip.
-    crate::app::run::validate_drain_window(request.for_seconds)?;
+    validate_drain_window(request.for_seconds)?;
     if request.max_active_leaf_runs == Some(0) {
         return Err(OrbitError::InvalidInput(
             "--concurrency must be at least 1".into(),
@@ -392,9 +398,9 @@ pub fn submit_workspace_pull_run(
     }
     // Unknown or blank names fail here, before the probe and before any
     // run exists; canonical names are what every pass reads back.
-    let allowed_crews = crate::app::run::drain_crews_runnable_here(
+    let allowed_crews = drain_crews_runnable_here(
         rt,
-        crate::app::run::canonical_allowed_crews(rt.host(), request.allowed_crews)?,
+        canonical_allowed_crews(rt.host(), request.allowed_crews)?,
     )?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
     super::entry::preflight_git_protection(rt.stored())?;
@@ -409,20 +415,14 @@ pub fn submit_workspace_pull_run(
         input["max_active_leaf_runs"] = json!(ceiling);
     }
     if !allowed_crews.is_empty() {
-        input[crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY] = json!(allowed_crews);
+        input[ALLOWED_CREWS_INPUT_KEY] = json!(allowed_crews);
     }
     let drift = gate_drift(rt.base(), input.get(OWNER_GATES_INPUT_KEY));
     let start_trigger = trigger.kind;
-    let submitted = crate::app::run::submit_pipeline_run_with_trigger(
-        rt,
-        PULL_DRAIN_JOB,
-        input,
-        None,
-        request.actor,
-        trigger,
-    )?;
+    let submitted =
+        submit_pipeline_run_with_trigger(rt, PULL_DRAIN_JOB, input, None, request.actor, trigger)?;
     // [ORB-25965] A hand start of a pull drain lifts this replica's pause.
-    crate::app::run::record_drain_start_intent(rt.stored(), start_trigger);
+    record_drain_start_intent(rt.stored(), start_trigger);
     if let Some(drift) = drift {
         tracing::warn!("pull drain {}: {drift}", submitted.run_id);
     }
@@ -462,7 +462,7 @@ fn gate_drift(rt: &Base, recorded: Option<&Value>) -> Option<String> {
         }
         value => serde_json::from_value::<ValidationGates>(value.clone()).ok()?,
     };
-    let drift = crate::app::run::local_validation_gates(rt).drift_from(&owner);
+    let drift = local_validation_gates(rt).drift_from(&owner);
     (!drift.is_empty()).then(|| {
         format!(
             "this replica's validation gates differ from the owner's: {}. Claimed leaves \
@@ -607,7 +607,7 @@ pub(crate) fn resolve_pull_destination(
 /// Why a pull drain refuses a review request, when one was made. The CLI asks
 /// this after its owner preflight, once its parser has refused the conflicts.
 pub fn pull_start_review_refusal(review_requested: bool) -> Option<&'static str> {
-    review_requested.then(crate::app::review::pull_review_request_refusal)
+    review_requested.then(pull_review_request_refusal)
 }
 
 fn pull_on_owner_refusal() -> OrbitError {

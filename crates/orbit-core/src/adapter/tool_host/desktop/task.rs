@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::adapter::tool_host::dispatch::MutationOutcome;
 use crate::app::task::audit_status_for_task_mutation_error;
+use crate::app::task::{desktop_task_snapshot, desktop_task_write};
 use crate::runtime::Run;
 
 pub(in crate::adapter::tool_host) fn read(
@@ -25,10 +26,8 @@ pub(in crate::adapter::tool_host) fn snapshot(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let id = required_string(&input, &["id"], "id")?;
-    let mut value = serde_json::to_value(crate::app::task::desktop_task_snapshot(
-        runtime, &id, session,
-    )?)
-    .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
+    let mut value = serde_json::to_value(desktop_task_snapshot(runtime, &id, session)?)
+        .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
     if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
@@ -59,7 +58,7 @@ pub(in crate::adapter::tool_host) fn write(
         | DesktopTaskOperation::Comment { id, .. }
         | DesktopTaskOperation::Review { id, .. } => Some(id.clone()),
     };
-    let outcome = crate::app::task::desktop_task_write(runtime, request, agent, model, session);
+    let outcome = desktop_task_write(runtime, request, agent, model, session);
     let written_task_id = outcome
         .as_ref()
         .ok()
@@ -98,7 +97,7 @@ pub(in crate::adapter::tool_host) fn write(
                 "refresh_error":orbit_common::security::redaction::redact_all(&reason)}))
         }
         Err(OrbitError::TaskRevisionConflict { task_id }) => {
-            let snapshot = crate::app::task::desktop_task_snapshot(runtime, &task_id, session)?;
+            let snapshot = desktop_task_snapshot(runtime, &task_id, session)?;
             Ok(serde_json::json!({
                 "conflict": {"code":"revision_conflict", "message":"Task changed. Review the fresh snapshot before submitting again."},
                 "snapshot": snapshot,

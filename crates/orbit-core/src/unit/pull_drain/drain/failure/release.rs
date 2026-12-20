@@ -5,6 +5,7 @@ use orbit_types::task::HostOs;
 use orbit_types::workflow::ClaimFailureClass;
 
 use super::settlement::is_candidate_delivery_hold;
+use crate::unit::distributed::{claim_failure_excludes_crew, claim_failure_suppresses_host};
 use crate::unit::pull_drain::candidate::candidate_note;
 
 /// The release comment's reason for a typed failure.
@@ -72,11 +73,11 @@ pub(super) fn release_reason(
             failure.reason
         ),
     };
-    if crate::unit::distributed::claim_failure_suppresses_host(failure) {
+    if claim_failure_suppresses_host(failure) {
         why.push_str(", and this drain claims no more work on this host in its window");
     } else if failure.provider_limit {
         why.push_str(", and this drain runs no more tasks on that provider's crews in its window");
-    } else if crate::unit::distributed::claim_failure_excludes_crew(failure) {
+    } else if claim_failure_excludes_crew(failure) {
         why.push_str(&format!(
             ", and this drain runs no more `{crew}` tasks in its window"
         ));

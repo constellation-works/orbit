@@ -99,6 +99,15 @@ pub mod test_support {
         pub use orbit_automation::checkpoint::{commit_state, initialize, stall};
     }
 
+    #[cfg(unix)]
+    use crate::adapter::command::RunDispatch;
+    use crate::app::routine::{SweepContext, run_sweep_pass};
+    use crate::app::run;
+    use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
+    use crate::app::task::pilot::feasibility_rules_digest;
+    #[cfg(unix)]
+    use crate::runtime::plugin::broker::PluginBroker;
+
     /// Adapter implementing `orbit-engine`'s host traits over a borrowed
     /// [`FixtureRuntime`], for fixtures that drive engine entry points or host
     /// traits directly.
@@ -221,7 +230,7 @@ pub mod test_support {
     pub fn has_ci_sweep_resolution(
         runtime: &crate::runtime::Stored,
     ) -> Result<bool, orbit_common::OrbitError> {
-        Ok(crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)?.is_some())
+        Ok(CiSweepResolution::load(runtime)?.is_some())
     }
 
     /// Exercise the persisted CI sweep resolution used by admission.
@@ -229,7 +238,7 @@ pub mod test_support {
         runtime: &crate::runtime::Stored,
         candidate: &orbit_types::task::Task,
     ) -> Result<Option<orbit_types::task::Task>, orbit_common::OrbitError> {
-        match crate::app::task::ci_sweep_resolution::CiSweepResolution::load(runtime)? {
+        match CiSweepResolution::load(runtime)? {
             Some(resolution) => resolution.archive_if_green(runtime, candidate, None),
             None => Ok(None),
         }
@@ -240,18 +249,18 @@ pub mod test_support {
         runtime: &crate::runtime::Stored,
         id: &str,
     ) -> Result<(), orbit_common::OrbitError> {
-        crate::app::task::ci_sweep_resolution::refuse_resolved_repair(runtime, id)
+        refuse_resolved_repair(runtime, id)
     }
 
     /// Delivery repository identity reads on this thread.
     pub fn delivery_repository_reads() -> u64 {
-        crate::app::run::delivery_repository_reads()
+        run::delivery_repository_reads()
     }
 
     /// The digest of the shipped pilot feasibility rules that a current
     /// task-pilot receipt seals; a receipt without it is stale.
     pub fn pilot_feasibility_rules_digest() -> &'static str {
-        crate::app::task::pilot::feasibility_rules_digest()
+        feasibility_rules_digest()
     }
 
     /// The `Core` a service opens over a fixture's workspace handle. It
@@ -289,12 +298,12 @@ pub mod test_support {
     pub fn start_test_run_broker(
         runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
-    ) -> Result<crate::runtime::plugin::broker::PluginBroker, orbit_common::OrbitError> {
+    ) -> Result<PluginBroker, orbit_common::OrbitError> {
         use crate::runtime::plugin::broker::PeerAnchor;
         let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
             .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
-        let dispatch = crate::adapter::command::RunDispatch::new(runtime.clone(), run);
+        let dispatch = RunDispatch::new(runtime.clone(), run);
         let broker = runtime
             .host()
             .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
@@ -324,11 +333,11 @@ pub mod test_support {
         workspace_provider: &dyn RoutineWorkspaceProvider,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<SweepOutcome, crate::OrbitError> {
-        crate::app::routine::run_sweep_pass(
+        run_sweep_pass(
             crate::composition::store_opener(),
-            crate::app::routine::SweepContext {
+            SweepContext {
                 now_utc: now,
-                ..crate::app::routine::SweepContext::production(
+                ..SweepContext::production(
                     &orbit_common::Env::capture(),
                     global_root,
                     workspace_provider,

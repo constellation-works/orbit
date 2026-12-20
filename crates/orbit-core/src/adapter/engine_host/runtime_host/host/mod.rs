@@ -11,9 +11,11 @@ mod review;
 use orbit_engine::RunSettings;
 use std::sync::Arc;
 
+use crate::app::run::ensure_run_not_terminal;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
+use crate::runtime::context::ActorKind::Agent;
 
 /// Adapter that implements `orbit-engine`'s host traits over a borrowed
 /// [`Run`], holding the run settings resolved when it was built.
@@ -117,7 +119,7 @@ impl<'a> EngineHost<'a> {
         let Some(run_id) = self.bound_run_id.as_deref() else {
             return Ok(());
         };
-        crate::app::run::ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)
+        ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)
     }
 }
 
@@ -135,11 +137,8 @@ impl EngineHostPort for Run {
 
 /// The model label an agent actor writes under, or `None` for any other actor.
 pub(super) fn actor_model_identity(runtime: &Base) -> Option<String> {
-    matches!(
-        runtime.actor().kind,
-        crate::runtime::context::ActorKind::Agent
-    )
-    .then(|| runtime.actor_label().trim())
-    .filter(|label| !label.is_empty())
-    .map(ToOwned::to_owned)
+    matches!(runtime.actor().kind, Agent)
+        .then(|| runtime.actor_label().trim())
+        .filter(|label| !label.is_empty())
+        .map(ToOwned::to_owned)
 }

@@ -18,6 +18,7 @@ use std::path::Path;
 
 use super::attribution::terminal_failure_summary_with;
 use super::release::{release_evidence, release_reason, release_settlement};
+use crate::app::run::run_error_step;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 use crate::unit::pull_drain::candidate::{
@@ -693,7 +694,7 @@ pub(super) fn is_candidate_delivery_hold(
         DeliveryRefusal::from_error_code(code)
             .is_some_and(DeliveryRefusal::is_claimed_candidate_hold)
     };
-    crate::app::run::run_error_step(run)
+    run_error_step(run)
         .and_then(|step| step.error_code.as_deref())
         .is_some_and(is_hold)
         || diagnostic.is_some_and(|(code, _)| is_hold(code))

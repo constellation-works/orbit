@@ -20,6 +20,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::auth_recovery::relogin_hint;
+use crate::app::run::read_run_states;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::runtime::Base;
 use crate::runtime::Stored;
@@ -349,7 +350,7 @@ pub(crate) fn recorded_run_crews<'a>(
         return Ok(RunCrewLookup(HashMap::new()));
     }
     Ok(RunCrewLookup(
-        crate::app::run::read_run_states(rt, &ids)?
+        read_run_states(rt, &ids)?
             .into_iter()
             .filter_map(|(id, state)| state.map(|state| (id, state)))
             .collect(),

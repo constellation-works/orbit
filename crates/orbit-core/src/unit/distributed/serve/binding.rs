@@ -4,6 +4,7 @@ use orbit_types::tool::ToolSessionContext;
 
 use crate::app::task;
 use crate::runtime::Host;
+use crate::unit::distributed::contract::ensure_distributed_owner_workspace;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// Bind the follower's one local leaf run to its claim, `claimed → running`.
@@ -19,7 +20,7 @@ pub fn serve_claim_bind(
     ship: orbit_store::contract::AdmissionShipContract,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.bind")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
+    ensure_distributed_owner_workspace(rt.stored())?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
     let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run_id = run_id.trim();

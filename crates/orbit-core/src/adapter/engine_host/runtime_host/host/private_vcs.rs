@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use super::EngineHost;
+use crate::app::task::audited_private_vcs_merge;
 
 /// Run one private VCS operation. The engine's PR merge takes the audited
 /// branch; every other operation runs the engine's private driver directly.
@@ -18,7 +19,7 @@ pub(super) fn run_private_vcs_operation(
     let runtime = host.runtime;
     // [ORB-26389] Every merge the engine requests leaves an audit row.
     if operation == orbit_engine::PRIVATE_VCS_PR_MERGE {
-        return crate::app::task::audited_private_vcs_merge(runtime.stored(), &input);
+        return audited_private_vcs_merge(runtime.stored(), &input);
     }
     orbit_engine::run_private_vcs_operation(runtime.base().env(), operation, &input)
 }

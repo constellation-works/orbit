@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::app::tool_fields::optional_u32;
 use crate::runtime::Run;
+use crate::runtime::authorization::resolved_caller_capabilities;
+use crate::unit::workspace_auto::workspace_auto_readiness;
 
 pub(super) fn readiness(
     runtime: &Run,
@@ -22,15 +24,10 @@ pub(super) fn readiness(
     let allowed_crews =
         optional_csv_or_string_list_alias(input, &["allow_crew"])?.unwrap_or_default();
     // This is a bounded observational read, not a reconciliation tick.
-    let mut value = crate::unit::workspace_auto::workspace_auto_readiness(
-        runtime,
-        &task_ids,
-        concurrency,
-        limit,
-        &allowed_crews,
-    )?;
+    let mut value =
+        workspace_auto_readiness(runtime, &task_ids, concurrency, limit, &allowed_crews)?;
     value["controls_authorized"] = json!(
-        crate::runtime::authorization::resolved_caller_capabilities(runtime.base().env(), session)
+        resolved_caller_capabilities(runtime.base().env(), session)
             .contains(&McpCapability::Operator)
     );
     Ok(value)

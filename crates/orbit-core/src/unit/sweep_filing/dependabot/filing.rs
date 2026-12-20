@@ -25,6 +25,8 @@ use super::duplicates::{
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
 use super::snapshot::SecurityAlertFilingSnapshot;
+use crate::app::port::TaskAutomation;
+use crate::app::run::{find_task_delivery, read_run_state};
 use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::runtime::Run;
@@ -111,11 +113,11 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<RunDeliveryObservation>, OrbitError> {
-        crate::app::run::find_task_delivery(self.runtime, task_id)
+        find_task_delivery(self.runtime, task_id)
     }
 
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        crate::app::run::read_run_state(self.runtime.stored(), run_id)
+        read_run_state(self.runtime.stored(), run_id)
     }
 
     fn is_ancestor(&self, older: &str, newer: &str) -> bool {
@@ -300,7 +302,7 @@ where
     let mut uncovered_code_alerts = Vec::new();
     let mut covered_by_cause: BTreeMap<String, Vec<CoveredAlert>> = BTreeMap::new();
     let mut suppressed_code_alerts = 0usize;
-    let automation = crate::app::port::TaskAutomation(runtime);
+    let automation = TaskAutomation(runtime);
     let repair_env = RuntimeRepairEnv {
         runtime,
         source: TaskAutomationPort::bounded_source(&automation),

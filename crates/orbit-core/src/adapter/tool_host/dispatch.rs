@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use std::time::Instant;
 
 use crate::Core;
+use crate::app::config::Command::ResidentSet;
+use crate::app::config::{Outcome, exec};
 use crate::app::resident::{self, ResidentActionTicket, ResidentCallAdmission};
 use crate::app::task;
 use crate::app::task::{
@@ -515,14 +517,12 @@ fn execute_admitted(
             ),
         )
         .map(friction::Outcome::into_value),
-        OrbitBuiltinAction::ConfigSet => {
-            match crate::app::config::exec(core, crate::app::config::Command::ResidentSet(input))? {
-                crate::app::config::Outcome::ResidentSet(value) => Ok(value),
-                _ => Err(OrbitError::Execution(
-                    "config set answered with another command's outcome".into(),
-                )),
-            }
-        }
+        OrbitBuiltinAction::ConfigSet => match exec(core, ResidentSet(input))? {
+            Outcome::ResidentSet(value) => Ok(value),
+            _ => Err(OrbitError::Execution(
+                "config set answered with another command's outcome".into(),
+            )),
+        },
         OrbitBuiltinAction::PipelineInvoke => {
             let trigger = submission_trigger(session_context);
             let command = if resident_action_key.is_some() && input["default_input"] == true {
@@ -586,7 +586,7 @@ fn execute_admitted(
                     input
                         .get("comment")
                         .and_then(Value::as_str)
-                        .filter(|comment| crate::app::resident::is_checkpoint_comment_json(comment))
+                        .filter(|comment| resident::is_checkpoint_comment_json(comment))
                         .map(ToOwned::to_owned)
                 })
                 .flatten();

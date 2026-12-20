@@ -7,8 +7,12 @@ use serde_json::{Value, json};
 use std::fmt::Display;
 
 use crate::app::run::DrainClaimedLeaf;
+use crate::app::run::complete_graceful_drain_cancel;
 use crate::runtime::Run;
 use crate::unit::distributed::{OwnerAnswer, PullPassRecord};
+use crate::unit::distributed::{
+    pull_drain_admissions, pull_drain_claimed_leaves, record_pull_pass,
+};
 use crate::unit::pull_drain::drain::PullDrain;
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 
@@ -27,7 +31,7 @@ pub(super) fn cancelling_pass(
     // Only what this drain carries: another live drain's work is its own.
     let mut error = None;
     let carried = carried_admissions(
-        || crate::unit::distributed::pull_drain_admissions(runtime.stored(), run_id),
+        || pull_drain_admissions(runtime.stored(), run_id),
         &mut error,
     );
     let carries = |record: &LocalPullAdmission| {
@@ -51,8 +55,7 @@ pub(super) fn cancelling_pass(
         error.get_or_insert(failure.to_string());
     }
     let reclaimed_build_bytes = reclaim_settled_leaf_build_output(runtime, &settled_before_pass);
-    let unsettled = match crate::unit::distributed::pull_drain_admissions(runtime.stored(), run_id)
-    {
+    let unsettled = match pull_drain_admissions(runtime.stored(), run_id) {
         Ok(records) => Some(records.len()),
         Err(failure) => {
             error.get_or_insert(failure.to_string());
@@ -60,11 +63,11 @@ pub(super) fn cancelling_pass(
         }
     };
     let waiting_leaves = waiting_leaves(
-        || crate::unit::distributed::pull_drain_claimed_leaves(runtime.stored(), run_id),
+        || pull_drain_claimed_leaves(runtime.stored(), run_id),
         &mut error,
     );
     let mut done = unsettled == Some(0);
-    if done && let Err(failure) = crate::app::run::complete_graceful_drain_cancel(runtime, run_id) {
+    if done && let Err(failure) = complete_graceful_drain_cancel(runtime, run_id) {
         // The drain stays running and the next pass tries again.
         error.get_or_insert(failure.to_string());
         done = false;
@@ -77,7 +80,7 @@ pub(super) fn cancelling_pass(
             "cancelling pull drain pass did not complete; retrying next iteration",
         );
     }
-    let health = crate::unit::distributed::record_pull_pass(
+    let health = record_pull_pass(
         runtime.stored(),
         run_id,
         PullPassRecord {

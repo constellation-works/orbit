@@ -6,6 +6,7 @@ use serde::de::Deserializer;
 use serde_json::{Value, json};
 
 use crate::app::run::MAX_DRAIN_WINDOW_SECONDS;
+use crate::app::run::read_run_state;
 use crate::runtime::Stored;
 
 /// Decoded drain-window input. Callers past `decode_drain_window_request`
@@ -288,9 +289,7 @@ fn decode_drain_window_request(
 
 fn read_drain_state(runtime: &Stored, run_id: Option<&str>) -> Option<PipelineState> {
     let run_id = run_id?;
-    crate::app::run::read_run_state(runtime, run_id)
-        .ok()
-        .flatten()
+    read_run_state(runtime, run_id).ok().flatten()
 }
 
 fn seconds_to_delta(action: &str, seconds: f64) -> Result<TimeDelta, DispatchError> {

@@ -12,6 +12,7 @@ use super::pool::{
     capture_auto_crew_pools, complexity_pool_candidates, pool_member_candidates,
     refresh_auto_crew_pools,
 };
+use crate::app::port::JobExperiment;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::runtime::Host;
@@ -513,8 +514,7 @@ fn unheld_task_crew_candidates_for(
             .transpose()
     };
     if include_experiment
-        && let Some(pool) =
-            crate::app::port::JobExperiment(rt).job_experiment_crew_pool(&task.id)?
+        && let Some(pool) = JobExperiment(rt).job_experiment_crew_pool(&task.id)?
     {
         return resolved(pool_member_candidates(
             rt.host(),

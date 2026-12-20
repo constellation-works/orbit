@@ -16,8 +16,10 @@ use super::{dependencies, model, outcomes, resource_fit, rework, usage};
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
+use crate::unit::admission::ForecastAdmission;
 use crate::unit::admission::{forecast_admission, no_drain_exclusion};
 use crate::unit::crew_pool;
+use crate::unit::workspace_auto::drain_concurrency_ceiling;
 
 /// Days the arrival rate is measured over.
 pub(super) const ARRIVAL_DAYS: i64 = 7;
@@ -48,7 +50,7 @@ pub(super) struct ForecastSimulationInputs {
     pub(super) done_recently: u64,
     pub(super) plan: dependencies::DependencyPlan,
     pub(super) resource_fit_report: Value,
-    pub(super) admission: crate::unit::admission::ForecastAdmission,
+    pub(super) admission: ForecastAdmission,
     pub(super) review_evidence_gaps: BTreeMap<String, ReviewEvidenceGap>,
 }
 
@@ -246,7 +248,7 @@ pub(super) fn assemble_forecast_simulation(
 
     let (concurrency, concurrency_source) = match options.concurrency {
         Some(requested) => (u64::from(requested), "requested"),
-        None => crate::unit::workspace_auto::drain_concurrency_ceiling(runtime.host())?,
+        None => drain_concurrency_ceiling(runtime.host())?,
     };
     let slots = usize::try_from(concurrency).unwrap_or(1).max(1);
 

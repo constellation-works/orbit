@@ -31,6 +31,9 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, TASK_SHOW, require_claimed_task};
 use crate::app::run::ClaimedLeaf;
+use crate::app::run::{
+    claimed_leaf_in_final_recovery, live_claimed_leaf, observe_claimed_leaf_delivery,
+};
 use crate::runtime::Run;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
@@ -62,7 +65,7 @@ fn recovering_leaf(
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    crate::app::run::claimed_leaf_in_final_recovery(runtime, job_run_id).map_err(reason)
+    claimed_leaf_in_final_recovery(runtime, job_run_id).map_err(reason)
 }
 
 /// The claimed leaf this run belongs to, while it holds its claim.
@@ -71,7 +74,7 @@ fn live_leaf(runtime: &Run, run: &orbit_engine::PluginBrokerRun) -> Result<Claim
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    crate::app::run::live_claimed_leaf(runtime, job_run_id).map_err(reason)
+    live_claimed_leaf(runtime, job_run_id).map_err(reason)
 }
 
 fn reason(error: OrbitError) -> String {
@@ -195,7 +198,7 @@ pub(super) fn delivery(
         &session,
         CapabilityEnforcement::McpSessionOnly,
     )?;
-    let observation = crate::app::run::observe_claimed_leaf_delivery(runtime, &leaf)?;
+    let observation = observe_claimed_leaf_delivery(runtime, &leaf)?;
     serde_json::to_value(observation)
         .map_err(|error| OrbitError::Execution(format!("serialize task delivery: {error}")))
 }

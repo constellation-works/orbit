@@ -19,11 +19,15 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::broker::{SHOW, TaskOwner, refused};
+use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, GET, PUT};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::adapter::command::execute_tool_command;
+use crate::runtime::plugin::broker::PeerAnchor::Ancestor;
+use crate::runtime::plugin::broker::PluginBroker;
 
 /// The claimed task and a related task in the same workspace, each with a
 /// comment and an artifact, on the owner's store.
@@ -208,19 +212,9 @@ fn a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace() {
     let fixture = &workspace.fixture;
     let mut run = fixture.run("agent_implement");
     run.task_id = Some(fixture.binding.task_id.clone());
-    let dispatch = Arc::new(
-        crate::adapter::command::dispatch::brokered::RunDispatch::new(
-            fixture.runtime.clone(),
-            run.clone(),
-        ),
-    );
-    let broker = crate::runtime::plugin::broker::PluginBroker::start(
-        &fixture.global_root,
-        &run.run_id,
-        dispatch,
-    )
-    .unwrap();
-    broker.bind_anchor(crate::runtime::plugin::broker::PeerAnchor::Ancestor(
+    let dispatch = Arc::new(RunDispatch::new(fixture.runtime.clone(), run.clone()));
+    let broker = PluginBroker::start(&fixture.global_root, &run.run_id, dispatch).unwrap();
+    broker.bind_anchor(Ancestor(
         orbit_common::process::ancestry::process_start_key(std::process::id()).unwrap(),
     ));
 
@@ -609,14 +603,8 @@ fn a_claimed_worker_on_its_owners_machine_reads_and_writes_review_artifacts_only
         PUT,
         json!({"task_id": fixture.binding.task_id, "path": "evidence-alias.json", "source_path": ordinary_source}),
     );
-    let ordinary_put = crate::adapter::command::execute_tool_command(
-        &fixture.runtime,
-        &ordinary_tool,
-        ordinary_input,
-        None,
-        None,
-    )
-    .unwrap();
+    let ordinary_put =
+        execute_tool_command(&fixture.runtime, &ordinary_tool, ordinary_input, None, None).unwrap();
     assert_eq!(ordinary_put["id"], fixture.binding.task_id);
     let puts = fixture.owner.puts();
     assert_eq!(puts.len(), 3);

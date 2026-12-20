@@ -13,8 +13,14 @@ use super::runtime_grants::{
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
+use crate::adapter::engine_host::runtime_host::agent::agent_provider_config;
 use crate::runtime::Base;
 use crate::runtime::Stored;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::runtime::git_sandbox::append_git_denies;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::runtime::plugin::sandbox_mask::prepare_agent_mask;
+use crate::runtime::recovery_authority::append_recovery_authority_denies;
 
 pub(crate) fn resolve_executor_sandbox(
     runtime: &Stored,
@@ -273,11 +279,10 @@ fn append_terminal_denies(
     append_recovery_authority_deny(runtime, resolved)?;
     // Host Git state is never a provider convenience grant. Append
     // these last so even a side root inside metadata stays denied.
-    crate::runtime::git_sandbox::append_git_denies(&runtime.paths().repo_root, resolved)
+    append_git_denies(&runtime.paths().repo_root, resolved)
         .map_err(git_protection_dispatch_error)?;
     if let Some(cwd) = subprocess_cwd {
-        crate::runtime::git_sandbox::append_git_denies(cwd, resolved)
-            .map_err(git_protection_dispatch_error)?;
+        append_git_denies(cwd, resolved).map_err(git_protection_dispatch_error)?;
     }
     deny_recovery_checkout_orbit(recovery_checkout, resolved);
     Ok(())
@@ -362,9 +367,8 @@ pub(super) fn agent_sandbox_mask(
     runtime: &Base,
 ) -> Result<orbit_engine::SandboxMask, DispatchError> {
     let global_root = runtime.global_root();
-    let prepared =
-        crate::runtime::plugin::sandbox_mask::prepare_agent_mask(runtime.env(), &global_root)
-            .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let prepared = prepare_agent_mask(runtime.env(), &global_root)
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let global_root = global_root.canonicalize().map_err(|error| {
         DispatchError::CliInvocationPermanent(format!(
             "resolve the global root `{}` for the agent sandbox mask: {error}",
@@ -442,7 +446,7 @@ pub(super) fn codex_side_write_roots(
         return Ok(Vec::new());
     }
 
-    let config = crate::adapter::engine_host::runtime_host::agent::agent_provider_config(runtime);
+    let config = agent_provider_config(runtime);
     let Some(raw_dirs) = config.get("writable_dirs_json") else {
         return Ok(Vec::new());
     };
@@ -726,11 +730,8 @@ fn append_recovery_authority_deny(
     runtime: &Base,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<(), DispatchError> {
-    crate::runtime::recovery_authority::append_recovery_authority_denies(
-        &runtime.paths().global_dir,
-        resolved,
-    )
-    .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))
+    append_recovery_authority_denies(&runtime.paths().global_dir, resolved)
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))
 }
 
 pub(super) fn append_unique_modify_root(resolved: &mut ResolvedFsProfile, root: String) {

@@ -8,8 +8,10 @@ use orbit_types::workflow::{
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+use crate::app::review::ledger::import_claimed_ledger;
 use crate::app::run::WorkerLaunchError;
 use crate::composition::tests::fixture::runtime_with_workspace_layout;
+use crate::unit::pull_drain::drain::release_settlement;
 use crate::unit::pull_drain::drain::{
     PullDrain, PullLauncher, PullPeer, RefusedDelivery, no_claimed_review,
 };
@@ -301,8 +303,7 @@ fn a_launch_failure_adopts_a_concurrent_settlement_and_retries_queued_cancellati
     }
     impl PullLauncher for InterleavedLauncher<'_> {
         fn launch(&self, record: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
-            let settlement =
-                crate::unit::pull_drain::drain::release_settlement(record, "concurrent release");
+            let settlement = release_settlement(record, "concurrent release");
             self.jobs.mutate_local_pull(
                 &record.destination,
                 &record.request.request_id,
@@ -667,7 +668,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
         .stored()
         .sqlite_store()
         .expect("review store")
-        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &ledger))
+        .write(|tx| import_claimed_ledger(tx, &workspace, &ledger))
         .expect("seed ledger");
     let now = Utc::now();
     {
@@ -752,13 +753,13 @@ fn claimed_review_import_keeps_an_operator_decision() {
     });
     let store = runtime.stored().sqlite_store().expect("review store");
     store
-        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &decided))
+        .write(|tx| import_claimed_ledger(tx, &workspace, &decided))
         .expect("seed decision");
     let mut exhausted = decided.clone();
     exhausted.decisions.clear();
     exhausted.consumed_seconds = 1_800;
     let kept = store
-        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &exhausted))
+        .write(|tx| import_claimed_ledger(tx, &workspace, &exhausted))
         .expect("replay");
     assert_eq!(kept.decisions.len(), 1);
     assert_eq!(kept.consumed_seconds, 0);

@@ -8,6 +8,7 @@ use orbit_types::workflow::activity_job::{Provider, RETIRED_PROVIDER_IDS};
 use orbit_types::workflow::{ExecutorDef, ExecutorImageInput, ExecutorSandboxKind, ExecutorType};
 
 use crate::runtime::Stored;
+use crate::unit::executor;
 
 pub(crate) const DEFAULT_EXECUTOR_FILES: &[(&str, &str)] = &[
     ("claude", include_str!("../../assets/executors/claude.yaml")),
@@ -245,7 +246,7 @@ pub(crate) fn can_inspect(rt: &Stored, crew: &Crew) -> Result<bool, OrbitError> 
         return Ok(false);
     }
     let installed = rt.get_executor_def(provider)?;
-    Ok(crate::unit::executor::declared_inspection_args(installed.as_ref(), provider).is_some())
+    Ok(executor::declared_inspection_args(installed.as_ref(), provider).is_some())
 }
 
 /// The `image_input` the executor named `name` declares, or `None` when it

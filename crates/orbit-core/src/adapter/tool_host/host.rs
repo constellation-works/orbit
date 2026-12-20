@@ -8,7 +8,13 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::Core;
+use crate::adapter::command::ToolEntryPoint::Cli;
+use crate::app::drain::prepare_input;
 use crate::app::resident;
+use crate::app::run::recheck_plugin_call_binding;
+use crate::app::task::{ToolCaller, with_task_write_provenance};
+use crate::app::tool::Command::Run;
+use crate::app::tool::exec;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -46,7 +52,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
     ) -> Result<(), OrbitError> {
         use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
         match action {
-            OrbitBuiltinAction::Drain(verb) => crate::app::drain::prepare_input(verb, input),
+            OrbitBuiltinAction::Drain(verb) => prepare_input(verb, input),
             OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {
                 WorkspaceClaimVerb::Acquire
                 | WorkspaceClaimVerb::Release
@@ -74,7 +80,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
             &self.core,
             &self.task_scope,
             self.brokered_resident,
-            crate::app::task::ToolCaller {
+            ToolCaller {
                 session_context: &session,
                 agent,
                 model,
@@ -130,15 +136,15 @@ impl OrbitToolHost for CoreOrbitToolHost {
             ))),
             ..Default::default()
         };
-        crate::app::task::with_task_write_provenance(provenance, || {
-            crate::app::tool::exec(
+        with_task_write_provenance(provenance, || {
+            exec(
                 &self.core,
-                crate::app::tool::Command::Run {
+                Run {
                     name: tool,
                     input,
                     agent: None,
                     model: None,
-                    entry_point: crate::adapter::command::ToolEntryPoint::Cli,
+                    entry_point: Cli,
                     session,
                 },
             )?
@@ -162,7 +168,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         let Ok(runtime) = self.core.run() else {
             return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
         };
-        let decision = crate::app::run::recheck_plugin_call_binding(runtime, invocation);
+        let decision = recheck_plugin_call_binding(runtime, invocation);
         let status = if decision.is_allowed() {
             AuditEventStatus::Success
         } else {
@@ -260,7 +266,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
             &self.core,
             &self.task_scope,
             self.brokered_resident,
-            crate::app::task::ToolCaller {
+            ToolCaller {
                 session_context: &session,
                 agent: None,
                 model: Some(actor_label),

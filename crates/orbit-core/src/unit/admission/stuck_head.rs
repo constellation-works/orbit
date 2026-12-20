@@ -19,6 +19,7 @@ use orbit_types::workflow::{GapFitHead, GapFitHeadMiss, GapFitHeadStall};
 use std::fmt::Write as _;
 
 use crate::runtime::Host;
+use crate::runtime::stored::friction::store_for;
 
 /// The friction tag for a stuck head, when the workspace knows it.
 const FRICTION_TAG: &str = "automation";
@@ -118,7 +119,7 @@ fn file(
     );
     let _ = writeln!(body, "dedupe-key: {key}");
 
-    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
+    let frictions = store_for(runtime.stored())?;
     let accepted = frictions.tags()?;
     let tags = [FRICTION_TAG, FALLBACK_TAG]
         .into_iter()

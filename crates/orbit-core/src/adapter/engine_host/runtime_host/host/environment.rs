@@ -16,7 +16,9 @@ use super::{EngineHost, private_vcs};
 use crate::adapter::engine_host::runtime_host::{
     agent, crew, host_metadata, invocation, validation,
 };
+use crate::adapter::tool_execution::run_tool_with_context;
 use crate::app::gc;
+use crate::app::run::{cancel_job_run, host_validation_gates};
 
 impl RuntimeHostRunSettings for EngineHost<'_> {
     fn run_settings(&self) -> Arc<RunSettings> {
@@ -57,19 +59,17 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn required_validation_commands(&self) -> Vec<String> {
-        crate::app::run::host_validation_gates(self.runtime)
+        host_validation_gates(self.runtime)
             .gates
             .required_validation_commands
     }
 
     fn review_baseline_commands(&self) -> Vec<String> {
-        crate::app::run::host_validation_gates(self.runtime)
-            .gates
-            .baseline_commands
+        host_validation_gates(self.runtime).gates.baseline_commands
     }
 
     fn validation_gates(&self) -> orbit_types::workflow::HostValidationGates {
-        crate::app::run::host_validation_gates(self.runtime)
+        host_validation_gates(self.runtime)
     }
 
     fn record_validated_tree(&self, tree: &orbit_engine::ValidatedTree) -> Result<(), OrbitError> {
@@ -147,7 +147,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError> {
-        crate::app::run::cancel_job_run(self.runtime, run_id).map(|_| ())
+        cancel_job_run(self.runtime, run_id).map(|_| ())
     }
 
     fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
@@ -192,12 +192,7 @@ impl HostEnvironment for EngineHost<'_> {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::tool_execution::run_tool_with_context(
-            self.runtime,
-            name,
-            input,
-            tool_context,
-        )
+        run_tool_with_context(self.runtime, name, input, tool_context)
     }
 
     fn run_private_vcs_operation(

@@ -13,6 +13,9 @@ use crate::app::gc;
 use crate::app::run::pull_window_closed;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
+use crate::unit::distributed::{
+    pull_drain_admissions, recover_pull_auth_exclusions, take_pull_single_pass,
+};
 use crate::unit::pull_drain::drain::{
     BreakerGate, ReconciliationHold, breaker_gate, settle_breaker,
 };
@@ -76,11 +79,7 @@ impl Pass<'_, '_> {
         // A windowless drain's only admission pass is this one if nothing has
         // taken it yet; a timed window is open until it expires.
         let open = if self.refill.single_pass {
-            crate::unit::distributed::take_pull_single_pass(
-                self.runtime.stored(),
-                &self.refill.run_id,
-            )
-            .map_err(|error| {
+            take_pull_single_pass(self.runtime.stored(), &self.refill.run_id).map_err(|error| {
                 deterministic_failure(
                     self.action,
                     format!("pull drain could not record its single admission pass: {error}"),
@@ -138,8 +137,7 @@ impl Pass<'_, '_> {
             && streak.is_some();
         let settled_before_pass = self.settled_before_pass();
         if ledger.admitting
-            && let Err(failure) =
-                crate::unit::distributed::recover_pull_auth_exclusions(self.runtime, run_id)
+            && let Err(failure) = recover_pull_auth_exclusions(self.runtime, run_id)
         {
             ledger.note(failure);
             ledger.admitting = false;
@@ -176,10 +174,7 @@ impl Pass<'_, '_> {
             None | Some(BreakerGate::Closed) => false,
             Some(BreakerGate::Open) => true,
             Some(BreakerGate::HalfOpen) => {
-                match crate::unit::distributed::pull_drain_admissions(
-                    self.runtime.stored(),
-                    &self.refill.run_id,
-                ) {
+                match pull_drain_admissions(self.runtime.stored(), &self.refill.run_id) {
                     Ok(carried) => !carried.is_empty(),
                     Err(failure) => {
                         ledger.note(failure);

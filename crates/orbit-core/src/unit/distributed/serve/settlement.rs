@@ -8,12 +8,20 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFailureHold};
 
 use super::refusal;
+use crate::app::review::accept_task_handoff_outcome;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::unit::crew_pool;
+#[cfg(feature = "test-support")]
+use crate::unit::distributed::admission_checkpoint::notify_settle;
+use crate::unit::distributed::claimed_review::{
+    import_claimed_review_ledgers, prepare_claimed_review_settlement, validate_claimed_review_carry,
+};
+use crate::unit::distributed::contract::ensure_distributed_owner_workspace;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
+use crate::unit::distributed::final_recovery::apply_settled_final_recovery;
 
 /// Settle a claim with the follower's durable settlement: a typed handoff
 /// or a failure. Anything else is a lifecycle operation the executor does
@@ -30,7 +38,7 @@ pub fn serve_claim_settle(
     attribution: ClaimAttribution,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.settle")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
+    ensure_distributed_owner_workspace(rt.stored())?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
     let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run = run_id
@@ -52,7 +60,7 @@ pub fn serve_claim_settle(
         .filter(|crew| !crew.trim().is_empty())
         .or_else(|| settlement_reported_crew(&settlement));
     #[cfg(feature = "test-support")]
-    crate::unit::distributed::admission_checkpoint::notify_settle();
+    notify_settle();
     // Fence the post-receipt write-back against replay [ORB-19486,
     // ORB-19521]: only the call whose mutation committed writes the crew.
     // A replay, including one that read the claim unsettled before
@@ -73,17 +81,8 @@ pub fn serve_claim_settle(
     .with_attribution(attribution);
     let outcome = match settlement {
         ClaimMutation::Fail(evidence) => {
-            crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt.base(),
-                &claim,
-                evidence.claimed_review.as_ref(),
-            )?;
-            let evidence =
-                crate::unit::distributed::claimed_review::prepare_claimed_review_settlement(
-                    rt.stored(),
-                    &claim,
-                    evidence,
-                );
+            validate_claimed_review_carry(rt.base(), &claim, evidence.claimed_review.as_ref())?;
+            let evidence = prepare_claimed_review_settlement(rt.stored(), &claim, evidence);
             let final_recovery = evidence.final_recovery.clone();
             let carry = evidence.claimed_review.clone();
             let outcome = task::mutate_execution_claim_outcome(
@@ -92,27 +91,14 @@ pub fn serve_claim_settle(
                 &fail_mutation_id(&claim.claim_id),
                 &ClaimMutation::Fail(evidence),
             )?;
-            crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt.stored(),
-                carry.as_ref(),
-            );
+            import_claimed_review_ledgers(rt.stored(), carry.as_ref());
             if let Some(final_recovery) = final_recovery {
-                crate::unit::distributed::final_recovery::apply_settled_final_recovery(
-                    rt,
-                    &claim,
-                    run_id,
-                    &outcome.result,
-                    &final_recovery,
-                );
+                apply_settled_final_recovery(rt, &claim, run_id, &outcome.result, &final_recovery);
             }
             Ok(outcome)
         }
         ClaimMutation::Release(evidence) => {
-            crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt.base(),
-                &claim,
-                evidence.claimed_review.as_ref(),
-            )?;
+            validate_claimed_review_carry(rt.base(), &claim, evidence.claimed_review.as_ref())?;
             let carry = evidence.claimed_review.clone();
             let context = match refused_release_hold(rt.host(), &claim, run_id, &evidence) {
                 Some(hold) => context.with_provider_hold(hold),
@@ -124,10 +110,7 @@ pub fn serve_claim_settle(
                 &release_mutation_id(&claim.claim_id),
                 &ClaimMutation::Release(evidence),
             )?;
-            crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt.stored(),
-                carry.as_ref(),
-            );
+            import_claimed_review_ledgers(rt.stored(), carry.as_ref());
             Ok(outcome)
         }
         ClaimMutation::AcceptHandoff(handoff) => {
@@ -162,7 +145,7 @@ pub fn serve_claim_settle(
                 ));
             }
             observation.known_red = known_red.observations;
-            crate::app::review::accept_task_handoff_outcome(
+            accept_task_handoff_outcome(
                 rt,
                 &context,
                 &handoff_mutation_id(&claim.claim_id),

@@ -10,6 +10,7 @@ use orbit_types::workflow::PullBreaker;
 
 use super::record::breaker_refusal;
 use crate::runtime::host_signal::ScheduledShutdown;
+use crate::unit::distributed::OWNER_BUSY_EPISODE_LIMIT;
 use crate::unit::distributed::PullCrewWindow;
 use crate::unit::pull_drain::drain::BreakerGate;
 
@@ -72,7 +73,7 @@ pub(super) fn no_runnable_crew_refusal(crews: Option<&PullCrewWindow>) -> String
             backoff.reason,
             backoff.until.to_rfc3339(),
             backoff.episodes,
-            crate::unit::distributed::OWNER_BUSY_EPISODE_LIMIT,
+            OWNER_BUSY_EPISODE_LIMIT,
         )
     } else if crews.is_some_and(PullCrewWindow::held_until_lift) {
         // [ORB-14697, ORB-14902, ORB-15791] A usage limit and a capacity

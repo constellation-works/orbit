@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::authorization::resolved_caller_capabilities;
+use crate::runtime::run_input::managed_run_context_from_env;
+use crate::runtime::stored::friction::{files_root, prepare_partition};
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 #[derive(Clone, Default)]
@@ -63,10 +66,7 @@ impl ReadOptions {
                     .next()
             });
         let mut origins = BTreeMap::from([(own.clone(), current)]);
-        let mut roots = BTreeMap::from([(
-            own.clone(),
-            crate::runtime::stored::friction::files_root(runtime.base()),
-        )]);
+        let mut roots = BTreeMap::from([(own.clone(), files_root(runtime.base()))]);
         if shared
             && hub_granted
             && let Some(catalog) = runtime.workspace_catalog()
@@ -86,9 +86,9 @@ impl ReadOptions {
                 let owner = catalog.open_observational(&target)?;
                 if !owner.base().role().is_replica() && !owner.base().role().is_worker() {
                     let id = owner.base().workspace_id()?;
-                    roots.entry(id.clone()).or_insert_with(|| {
-                        crate::runtime::stored::friction::files_root(owner.base())
-                    });
+                    roots
+                        .entry(id.clone())
+                        .or_insert_with(|| files_root(owner.base()));
                     origins.entry(id).or_insert(Some(target));
                 }
             }
@@ -118,9 +118,7 @@ impl ReadOptions {
         let mut pending = Vec::new();
         for (id, target) in &origins {
             let ready = match roots.get(id) {
-                Some(root) => {
-                    crate::runtime::stored::friction::prepare_partition(runtime, id, root)?
-                }
+                Some(root) => prepare_partition(runtime, id, root)?,
                 None => false,
             };
             if !ready {
@@ -207,11 +205,8 @@ pub(crate) fn workspace_tag_id(
 pub(crate) fn tool_hub_granted(runtime: &Run, session: &ToolSessionContext) -> bool {
     let operator = match session.transport {
         Some(McpTransport::Local) | None if session.effective_capabilities.is_empty() => {
-            crate::runtime::authorization::resolved_caller_capabilities(
-                runtime.base().env(),
-                session,
-            )
-            .contains(&McpCapability::Operator)
+            resolved_caller_capabilities(runtime.base().env(), session)
+                .contains(&McpCapability::Operator)
         }
         _ => session
             .effective_capabilities
@@ -224,7 +219,7 @@ pub(crate) fn can_widen(runtime: &crate::runtime::Stored) -> bool {
     !runtime.base().role().is_replica()
         && !runtime.base().role().is_worker()
         && !runtime.task().held_by_owner()
-        && !crate::runtime::run_input::managed_run_context_from_env(runtime.base().env())
+        && !managed_run_context_from_env(runtime.base().env())
 }
 
 /// Current registry names for display. An unregistered ID stays visible

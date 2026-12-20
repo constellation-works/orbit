@@ -25,6 +25,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use crate::app::run::{get_job_run_backend, read_run_state, resolve_run_definition};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -69,28 +70,25 @@ pub(super) fn resolve_plugin_delivery_worktree(
     let requested_workspace_path = extract_requested_workspace_path(action, config, input)?;
 
     let stored_run = match run_id {
-        Some(run_id) => {
-            crate::app::run::get_job_run_backend(runtime.stored(), run_id).map_err(|error| {
-                DispatchError::action_failed(
-                    action,
-                    format!("read job run '{run_id}' for plugin worktree binding: {error}"),
-                )
-            })?
-        }
+        Some(run_id) => get_job_run_backend(runtime.stored(), run_id).map_err(|error| {
+            DispatchError::action_failed(
+                action,
+                format!("read job run '{run_id}' for plugin worktree binding: {error}"),
+            )
+        })?,
         None => None,
     };
     let job_spec = match stored_run.as_ref() {
         Some(run) => {
-            let (_, spec) =
-                crate::app::run::resolve_run_definition(runtime, run).map_err(|error| {
-                    DispatchError::action_failed(
-                        action,
-                        format!(
-                            "resolve job definition '{}' for run '{}': {error}",
-                            run.job_id, run.run_id
-                        ),
-                    )
-                })?;
+            let (_, spec) = resolve_run_definition(runtime, run).map_err(|error| {
+                DispatchError::action_failed(
+                    action,
+                    format!(
+                        "resolve job definition '{}' for run '{}': {error}",
+                        run.job_id, run.run_id
+                    ),
+                )
+            })?;
             Some(spec)
         }
         None => None,
@@ -170,7 +168,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
         ));
     }
 
-    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+    let state = read_run_state(runtime.stored(), &run.run_id)
         .map_err(|error| {
             DispatchError::action_failed(
                 action,
@@ -591,7 +589,7 @@ fn authenticate_checkpoint_owner(
                 ),
             ));
         }
-        let parent = crate::app::run::get_job_run_backend(runtime, parent_id)
+        let parent = get_job_run_backend(runtime, parent_id)
             .map_err(|error| {
                 DispatchError::action_failed(
                     action,

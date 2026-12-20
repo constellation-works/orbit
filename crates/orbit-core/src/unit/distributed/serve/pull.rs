@@ -4,6 +4,10 @@ use orbit_types::tool::ToolSessionContext;
 
 use super::model::TaskPullResponse;
 use crate::runtime::Run;
+use crate::unit::distributed::contract::{
+    adopt_requested_review_crew, ensure_distributed_owner_workspace, on_off,
+    owner_ship_contract_for,
+};
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// Serve one pull admission for a caller this session speaks for.
@@ -20,7 +24,7 @@ pub fn serve_task_pull(
     request: &AdmissionRequest,
 ) -> Result<TaskPullResponse, OrbitError> {
     ensure_distributed_mutation_available("orbit.task.pull")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
+    ensure_distributed_owner_workspace(rt.stored())?;
     let identity = super::identity::session_admission_identity(
         rt.base(),
         session,
@@ -31,15 +35,8 @@ pub fn serve_task_pull(
         claims.lookup_admission(&identity, &request.request_id)?,
         AdmissionLookup::NotFound
     ) {
-        let mut owner = crate::unit::distributed::contract::owner_ship_contract_for(
-            rt.host(),
-            Some(&identity.location().machine_id),
-        );
-        crate::unit::distributed::contract::adopt_requested_review_crew(
-            rt.host(),
-            &mut owner,
-            &request.ship,
-        );
+        let mut owner = owner_ship_contract_for(rt.host(), Some(&identity.location().machine_id));
+        adopt_requested_review_crew(rt.host(), &mut owner, &request.ship);
         if request.ship != owner {
             return Err(OrbitError::InvalidInput(format!(
                 "ship_contract_mismatch: this owner now resolves mode '{}', base '{}', landing \
@@ -48,8 +45,8 @@ pub fn serve_task_pull(
                 owner.mode,
                 owner.base_branch,
                 owner.landing_branch,
-                crate::unit::distributed::contract::on_off(owner.before_pr),
-                crate::unit::distributed::contract::on_off(owner.before_landing),
+                on_off(owner.before_pr),
+                on_off(owner.before_landing),
                 owner.completion
             )));
         }

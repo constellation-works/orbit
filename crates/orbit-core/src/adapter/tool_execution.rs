@@ -7,7 +7,15 @@ use orbit_types::record::OrbitEvent;
 use serde_json::Value;
 use std::path::Path;
 
+use crate::adapter::command::ToolEntryPoint::Mcp;
+use crate::adapter::command::{
+    ensure_tool_agent_facing_with_context, execute_tool_command_dispatch_with_session_context,
+    execute_tool_command_with_session_context, run_tool_dry_run_with_session_context,
+    stamp_plugin_call_binding, stamp_registered_tool_denial_liveness,
+};
 use crate::app::resident;
+use crate::app::run::{ensure_run_not_terminal, plugin_call_binding};
+use crate::app::tool_call::ToolAdmission;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -31,7 +39,7 @@ impl ToolInvocationPort for Run {
         model_override: Option<String>,
         session_context: orbit_types::tool::ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        crate::adapter::command::execute_tool_command_with_session_context(
+        execute_tool_command_with_session_context(
             self,
             name,
             input,
@@ -65,18 +73,14 @@ impl ToolInvocationPort for Run {
         name: &str,
         input: &Value,
         session_context: orbit_types::tool::ToolSessionContext,
-    ) -> Result<crate::app::tool_call::ToolAdmission, OrbitError> {
-        crate::adapter::command::run_tool_dry_run_with_session_context(
-            self.host(),
-            name,
-            input,
-            session_context,
+    ) -> Result<ToolAdmission, OrbitError> {
+        run_tool_dry_run_with_session_context(self.host(), name, input, session_context).map(
+            |found| ToolAdmission {
+                allowed: found.policy_allowed,
+                denial: found.policy_denial_reason,
+                missing: found.missing_params,
+            },
         )
-        .map(|found| crate::app::tool_call::ToolAdmission {
-            allowed: found.policy_allowed,
-            denial: found.policy_denial_reason,
-            missing: found.missing_params,
-        })
     }
 
     fn authorize_tool(
@@ -115,14 +119,8 @@ pub fn execute_owner_coordination(
     // The worker routes the operation it resolved; the owner's dispatch
     // takes the family call a caller makes.
     let (name, input) = orbit_types::tool::tool_family_call(name, input);
-    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &owner,
-        &name,
-        input,
-        None,
-        None,
-        crate::adapter::command::ToolEntryPoint::Mcp,
-        session,
+    execute_tool_command_dispatch_with_session_context(
+        &owner, &name, input, None, None, Mcp, session,
     )
     .map(|outcome| outcome.value)
 }
@@ -189,11 +187,7 @@ pub(crate) fn run_tool_with_context_and_capability(
     rt.stored()
         .bind_worker_session(&mut tool_context.session_context)?;
     if !rt.host().tool_registry().has(name) {
-        crate::adapter::command::ensure_tool_agent_facing_with_context(
-            rt.host(),
-            name,
-            &tool_context,
-        )?;
+        ensure_tool_agent_facing_with_context(rt.host(), name, &tool_context)?;
     }
     if tool_context.orbit_host.is_none() {
         let task_id = resolve_task_id_from_context(rt.base(), &tool_context)?;
@@ -250,7 +244,7 @@ fn execute_registered_tool(
         // Admission reads liveness from this host's run id. Record the
         // same answer for the denial row, including when the call was
         // not a drain-status read and the exemption never ran.
-        crate::adapter::command::stamp_registered_tool_denial_liveness(live);
+        stamp_registered_tool_denial_liveness(live);
     }
     result
 }
@@ -274,12 +268,12 @@ fn execute_registered_tool_checked(
     tool_context.run_binding = None;
     tool_context.run_role = None;
     tool_context.run_binding_invocation = None;
-    if let Some((binding, role)) = crate::app::run::plugin_call_binding(
+    if let Some((binding, role)) = plugin_call_binding(
         rt,
         tool_context.activity_binding.as_ref(),
         plugin.as_ref().map(|p| p.provenance.name.as_str()),
         name,
-        crate::adapter::command::stamp_plugin_call_binding,
+        stamp_plugin_call_binding,
     )? {
         if let (Some(activity), Some(plugin_binding)) =
             (tool_context.activity_binding.as_ref(), plugin.as_ref())
@@ -340,7 +334,7 @@ fn execute_registered_tool_checked(
             .as_ref()
             .and_then(|host| host.task_scope().run_id)
     {
-        crate::app::run::ensure_run_not_terminal(rt.stored().stores().jobs(), &run_id)?;
+        ensure_run_not_terminal(rt.stored().stores().jobs(), &run_id)?;
     }
 
     if let Some(owner) = rt.claim_owner()

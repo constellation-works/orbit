@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::read_run_states;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::base_backoff;
@@ -339,7 +340,7 @@ fn note_probe_recoveries(
     if ids.is_empty() {
         return Ok(());
     }
-    let states = match crate::app::run::read_run_states(rt, &ids) {
+    let states = match read_run_states(rt, &ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!("could not read pull-drain auth recoveries: {error}");

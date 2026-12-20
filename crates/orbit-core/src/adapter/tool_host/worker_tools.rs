@@ -19,10 +19,15 @@ use orbit_tools::OrbitBuiltinAction;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
+use crate::app::friction::{add_params, resolve_applicability, submitted_record_json};
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::{admit_agent_artifact, parse_artifacts, serialize_task};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the
@@ -226,11 +231,11 @@ fn worker_friction_add(
     binding.validate_arguments(input)?;
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
     let model = claimed_friction_model(runtime.host(), binding);
-    let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
+    let (mut params, substitutions) = add_params(&parsed, Some(model))?;
     params.actor = task::record_actor::write_provenance(runtime.base().actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime.stored())?.tags()?;
-    crate::app::friction::resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
+    let taxonomy = store_for(runtime.stored())?.tags()?;
+    resolve_applicability(runtime.stored(), &mut params, &taxonomy)?;
     params.tags = orbit_common::governance::friction::normalize_friction_tags(
         params.tags,
         &taxonomy.into_iter().collect(),
@@ -265,8 +270,7 @@ fn claimed_friction_model(runtime: &Host, binding: &WorkerInvocation) -> String 
     let bound_run_is_local = runtime.stored().automation_machine_identity()
         == Some(binding.execution.machine_id.as_str());
     if bound_run_is_local
-        && let Ok(Some(run)) =
-            crate::app::run::get_job_run_backend(runtime.stored(), &binding.bound_run_id)
+        && let Ok(Some(run)) = get_job_run_backend(runtime.stored(), &binding.bound_run_id)
         && let Some(model) = run.crew_model.as_deref().and_then(trimmed)
     {
         return model;
@@ -396,7 +400,7 @@ fn worker_read(
             if input["pilot_artifacts"] == true && id == binding.task_id {
                 task::get_task_comments(runtime, id)?
             } else {
-                crate::app::task::pilot::get_task_pilot_comments(runtime, id)?
+                get_task_pilot_comments(runtime, id)?
             },
         ),
         "history" => serde_json::to_value(task::get_task_history(runtime, id)?),
@@ -534,14 +538,14 @@ fn worker_update(
             "fields",
         ],
     )?;
-    let mut artifacts = crate::app::task::parse_artifacts(input)?;
+    let mut artifacts = parse_artifacts(input)?;
     // A worker on its owner's machine reaches this boundary in
     // process, past any broker, so the reserved review namespace is
     // enforced here for every route. Only the host's own channel —
     // the review gate writing its records — is the system writer.
     if !session.worker_host_call {
         for artifact in &mut artifacts {
-            crate::app::task::admit_agent_artifact(artifact)?;
+            admit_agent_artifact(artifact)?;
         }
     }
     // The claim receipt can replay after another write to the same path.
@@ -663,17 +667,12 @@ fn apply(
     let result =
         task::mutate_execution_claim(runtime.host(), Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
+        let store = store_for(runtime.stored())?;
         let stored = store.show(&record.id)?.ok_or_else(|| {
             OrbitError::not_found(orbit_common::NotFoundKind::Friction, &record.id)
         })?;
-        return crate::app::friction::submitted_record_json(
-            runtime.stored(),
-            &store,
-            stored,
-            friction_tag_substitutions,
-        );
+        return submitted_record_json(runtime.stored(), &store, stored, friction_tag_substitutions);
     }
     let task = task::get_task(runtime.stored(), &binding.task_id)?;
-    crate::app::task::serialize_task(runtime, &task)
+    serialize_task(runtime, &task)
 }

@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::ffi::OsStr;
 
 use super::execute::ToolEntryPoint;
+use crate::app::exec::audit_role_label;
 use crate::runtime::run_input::{
     managed_dispatch_context_from_env, managed_run_context_from_env,
     managed_run_context_run_id_from_env,
@@ -191,7 +192,7 @@ pub(super) fn audit_role_label_for_entry_point_with_env(
     entry_point: ToolEntryPoint,
 ) -> String {
     if entry_point != ToolEntryPoint::Mcp {
-        return crate::app::exec::audit_role_label(env, input, agent_override, model_override);
+        return audit_role_label(env, input, agent_override, model_override);
     }
     if !managed_run_context(env) {
         return "unverified".to_string();

@@ -11,6 +11,7 @@ use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Stored;
 use crate::runtime::stored::locks::lock_context_files_for_task;
+use crate::unit::admission::BacklogTaskExclusionReason;
 use crate::unit::admission::{
     AdmissionSelection, BacklogSnapshot, BacklogTaskExclusion, ClaimHolders, PassError,
 };
@@ -24,7 +25,7 @@ const DRAIN_ACTOR: &str = "drain";
 const EXCLUDED_BACKLOG_RECORDED: usize = 20;
 
 /// An exclusion's reason code, as the drain records it.
-pub(super) fn waiting_reason(reason: crate::unit::admission::BacklogTaskExclusionReason) -> String {
+pub(super) fn waiting_reason(reason: BacklogTaskExclusionReason) -> String {
     orbit_common::protocol::serde_string_label(&reason).unwrap_or_else(|| "excluded".to_string())
 }
 

@@ -13,6 +13,7 @@ use super::{
     TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
 };
 use crate::app::auto_task::cursor_state_path;
+use crate::migrate::tool_name::migrate_plugin_manifest_tool_names;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 
@@ -136,7 +137,7 @@ pub(crate) fn migrate_stored_task_tool_names(rt: &Stored) -> Result<usize, Orbit
 pub(crate) fn migrate_pre_family_tool_names_on_open(rt: &Stored) {
     let global_state = rt.base().global_root().join("state");
     run_plugin_manifest_migration_once(&global_state, || {
-        crate::migrate::tool_name::migrate_plugin_manifest_tool_names(rt).map(|_| ())
+        migrate_plugin_manifest_tool_names(rt).map(|_| ())
     });
     let workspace_state = rt.base().paths().state_dir.clone();
     run_once(

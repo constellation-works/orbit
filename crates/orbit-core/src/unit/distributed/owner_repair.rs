@@ -23,6 +23,7 @@ use orbit_types::workflow::{DrainWaitingTask, JobRun};
 use serde_json::{Value, json};
 
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::submit_child_pipeline_run;
 use crate::app::run::{ChildPipelineAdmission, ChildSubmission};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -259,7 +260,7 @@ fn submit_owner_repair_pull(
     {
         input[ALLOWED_CREWS_INPUT_KEY] = crews;
     }
-    let submitted = crate::app::run::submit_child_pipeline_run(
+    let submitted = submit_child_pipeline_run(
         rt,
         PULL_DRAIN_JOB,
         input,

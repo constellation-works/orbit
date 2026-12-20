@@ -24,6 +24,7 @@ use crate::bootstrap::workspace_authority::{
 };
 #[cfg(target_os = "macos")]
 use crate::runtime::run_input::managed_dispatch_context_from_env;
+use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::{
     Base, OrbitRuntimeRoots, ResolvedOrbitRoots, Run, RuntimeConfigLoader, StateAccess, Stored,
     WorkspaceRootHint, WorkspaceRuntimeBinding, resolve_bootstrap_roots_with_hint,
@@ -172,7 +173,7 @@ pub fn pin_executable_generation_as(
             role,
             handover,
             access,
-            in_activity: crate::runtime::run_input::managed_run_context_from_env(env),
+            in_activity: managed_run_context_from_env(env),
         },
         || super::open_store_read_only(&root.join("orbit.db"))?.schema_version(),
     )

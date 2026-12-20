@@ -14,6 +14,7 @@ use orbit_store::contract::{ClaimMutation, JobRunQuery, LocalPullAdmission};
 use orbit_types::workflow::{Provider, PullAuthExclusion, PullAuthRecovery};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::run::{PULL_DRAIN_JOB, read_run_state};
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -31,7 +32,7 @@ pub fn active_pull_auth_exclusions(rt: &Run) -> Result<Vec<PullAuthExclusion>, O
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(crate::app::run::PULL_DRAIN_JOB.into()),
+            job_id: Some(PULL_DRAIN_JOB.into()),
             active_only: true,
             include_steps: false,
             ..Default::default()
@@ -132,7 +133,7 @@ pub(crate) fn pull_auth_incident(
 /// backoff before spawn makes a crash/retry wait too; capacity and
 /// refusal never enter here.
 pub(crate) fn recover_pull_auth_exclusions(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    let stored = crate::app::run::read_run_state(rt.stored(), run_id)?
+    let stored = read_run_state(rt.stored(), run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut incidents = BTreeMap::new();

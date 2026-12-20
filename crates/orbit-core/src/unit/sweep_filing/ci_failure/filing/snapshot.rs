@@ -28,6 +28,7 @@ use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, split_waiters_of_deferred_leaves,
 };
+use crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete;
 use crate::unit::sweep_filing::ci_failure::evidence::{
     CapturedFailure, DeferralKind, DeferredFailure, NOT_INVESTIGATED_MESSAGE, PendingSupersession,
     audit_summary, deferral_audit, exclude_already_repaired, normalize_retryable_error,
@@ -252,9 +253,7 @@ where
     // suppressed as `repaired_pending_rerun` when a recent Done repair covers
     // every pre-repair run).
     let evidence_incomplete =
-        crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete(
-            &evidence, lookup, &audit, now, add_task,
-        )?;
+        file_landing_evidence_incomplete(&evidence, lookup, &audit, now, add_task)?;
     let mut audit = audit;
     audit["evidence_incomplete_task_ids"] = json!(
         evidence_incomplete

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::model::ForecastAdmission;
 use super::task_set::ForecastTaskSet;
+use crate::app::automation::FootprintPilots;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::stored::locks::{
@@ -133,7 +134,7 @@ pub(crate) fn forecast_admission(
     sort_tasks_for_automatic_dispatch(&mut refs, &expiring, &owner_dispatch_order(rt, &limits));
     let order = refs.iter().map(|task| index_of[task.id.as_str()]).collect();
 
-    let pilots = crate::app::automation::FootprintPilots::load(rt.stored());
+    let pilots = FootprintPilots::load(rt.stored());
     let pilot = pilots.state();
     let no_footprint: Vec<bool> = tasks
         .iter()

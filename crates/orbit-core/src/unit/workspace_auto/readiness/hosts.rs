@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::runtime::stored::locks::lock_context_files_for_task;
+use crate::unit::admission::{AdmissionConflict, AdmissionHolders};
 
 /// Read once per readiness response. Historical claims and host reachability
 /// cannot establish the capability of a currently pulling drain.
@@ -252,12 +254,12 @@ fn capability_refusal(
 pub(super) fn follower_footprint_conflicts(
     runtime: &Base,
     task: &Task,
-    holders: &crate::unit::admission::AdmissionHolders,
-) -> Vec<crate::unit::admission::AdmissionConflict> {
+    holders: &AdmissionHolders,
+) -> Vec<AdmissionConflict> {
     if orbit_types::task::is_no_diff_expected(&task.tags) {
         return Vec::new();
     }
-    let mut conflicts = crate::runtime::stored::locks::lock_context_files_for_task(
+    let mut conflicts = lock_context_files_for_task(
         task,
         &runtime.paths().repo_root,
         runtime.unlocked_context_paths(),
