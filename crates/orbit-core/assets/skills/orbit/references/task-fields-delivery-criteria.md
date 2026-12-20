@@ -76,6 +76,14 @@ settlement records no criterion met.
 
 `orbit.workflow` action `land` and owner auto-landing anticipate `required_checks` and
 `merged` at candidate selection so a task whose only partials are owed to
-them is not refused pre-merge, then settle on evidence observed for that
-merge. A skipped or neutral required check withholds `required_checks`, even
-when the merge succeeds.
+them is not refused pre-merge merely for owing them, then settle on evidence observed for that
+merge.
+
+A skipped or neutral required check is inconclusive, so ordinary direct and sweep
+landing refuse before merging (no merge intent is recorded and no merge is sent) rather
+than merging and withholding `required_checks`.
+
+That refusal is specific to Orbit's own landing: for a pull request already merged,
+settlement reads the checks on the merged head, and a skipped or neutral required check
+withholds `required_checks` evidence there (the merge stands; the criterion stays held
+until the operator approves it).
