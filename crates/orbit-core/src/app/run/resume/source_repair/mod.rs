@@ -28,7 +28,7 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     ActivityV2Spec, CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody,
     PipelineState, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission,
-    SourceRepairBinding,
+    SourceRepairBinding, SourceRepairLink,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -37,8 +37,8 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 use admission::source_repair_definition;
 use admission::{
-    RepairLink, digest, field, refuse, refuse_operator_decision, refuse_run_state,
-    run_evidence_digest, task_digest, task_pr_association,
+    digest, field, refuse, refuse_operator_decision, refuse_run_state, run_evidence_digest,
+    task_digest, task_pr_association,
 };
 use adoption::conflict as adoption_conflict;
 use adoption::source_repair_adopted_binding_with;

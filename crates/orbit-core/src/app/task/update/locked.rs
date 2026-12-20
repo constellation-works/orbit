@@ -10,7 +10,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SHORTFALL_ACCEPTED_EVENT, SOURCE_REPAIR_KEY,
-    SOURCE_REPAIR_LINKED,
+    SOURCE_REPAIR_LINKED, SourceRepairLink,
 };
 use serde_json::Value;
 
@@ -800,13 +800,7 @@ fn live_source_repair_owned_by(rt: &Run, task: &Task, owner: &str) -> Result<boo
         .any(|entry| {
             entry.event == SOURCE_REPAIR_LINKED
                 && entry.by == SYSTEM_ACTOR_LABEL
-                && entry
-                    .note
-                    .as_deref()
-                    .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                    .is_some_and(|link| {
-                        link["run_id"].as_str() == Some(owner)
-                            && link["request_key"].as_str() == Some(request_key)
-                    })
+                && SourceRepairLink::from_history_entry(entry)
+                    .is_ok_and(|link| link.run_id == owner && link.request_key == request_key)
         }))
 }
