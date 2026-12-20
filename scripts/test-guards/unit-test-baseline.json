@@ -739,6 +739,7 @@
         "host/resource/tests/monitor.rs::concurrent_prepare_preserves_newer_window_across_reversed_publication",
         "host/resource/tests/monitor.rs::prepare_accepts_hint_published_during_read_and_rejects_future_history",
         "host/resource/tests/monitor.rs::probe_preparation_runs_before_the_shared_history_lock",
+        "host/resource/tests/monitor.rs::snapshot_holds_cpu_ticks_across_final_read_during_concurrent_prepare_publication",
         "host/resource/tests/platform.rs::cpu_window_handles_tick_wrap_and_the_freshness_boundary",
         "host/resource/tests/platform.rs::cpu_window_missing_stale_future_or_identical_baselines_take_a_real_window",
         "host/resource/tests/platform.rs::cpu_window_native_failures_clock_reversal_and_stalls_remain_unknown",
