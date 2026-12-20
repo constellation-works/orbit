@@ -374,8 +374,8 @@ form requires operator capability and is not available to resident cycles.
 
 A cycle cannot invoke a resident cycle or drain job, or cancel a run of one.
 Resident `orbit.pipeline.invoke` calls also refuse subroutines, disabled jobs,
-task-delivery jobs, and `workspace_`, `epic_` or `task_` jobs other than the
-task pilot, even when the call passes explicit input.
+task-delivery jobs, `act_council_pipeline`, and `workspace_`, `epic_` or `task_`
+jobs other than the task pilot, even when the call passes explicit input.
 
 A direct `store_gc_pipeline` invocation from a live cycle that lacks `jobs` is refused as `capability_denied` by the pipeline capability, because dispatch does not forward that call to the home broker. When the call is forwarded, it is refused as `resident_act_route` only after the earlier live home-broker checks pass: the `default_input: true` input floor (`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or `workspaces` selector, refused as `resident_scope_refused`; with `workspace` omitted, the mandate deadline also refuses it as `resident_right_refused` before the act route. See [Raise a config, auto-task or store GC act](#raise-a-config-auto-task-or-store-gc-act).
 
