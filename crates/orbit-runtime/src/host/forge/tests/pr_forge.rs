@@ -7,7 +7,7 @@ use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaS
 use tempfile::TempDir;
 
 use crate::host::forge::task_forge_gh_request;
-use crate::host::forge::{GhTaskPrForge, ReviewDelivery, TaskPrForge};
+use crate::host::forge::{GhTaskPrForge, PullRequestMergeOutcome, ReviewDelivery, TaskPrForge};
 
 #[test]
 fn held_forge_read_is_refused_typed_and_runs_nothing() {
@@ -128,4 +128,86 @@ fn forge_gh_children_get_only_the_gh_environment() {
         gh.last_environment_outside_gh_allowlist(),
         Vec::<String>::new()
     );
+}
+
+/// Drive `merge_pull_request` against a fake `gh` whose merge call fails
+/// with `stderr` (the pattern in orbit-core's resident-cycle landing test).
+/// Private fixture, public forge behavior.
+#[cfg(unix)]
+fn merge_with_fake_gh(
+    scratch: &std::path::Path,
+    stderr: &str,
+) -> Result<PullRequestMergeOutcome, orbit_common::OrbitError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let answer = scratch.join("answer");
+    std::fs::write(&answer, format!("printf '%s\\n' '{stderr}' >&2; exit 1")).unwrap();
+    let gh = scratch.join("gh");
+    let mut script = String::from("#!/bin/sh\ncase \"$1 $2\" in\n");
+    script.push_str(" 'repo view') echo '{\"squashMergeAllowed\":true,");
+    script.push_str("\"rebaseMergeAllowed\":false,\"mergeCommitAllowed\":false}';;\n");
+    script.push_str(&format!(" 'api '*) . '{}';;\n", answer.display()));
+    script.push_str(" *) exit 99;;\nesac\n");
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.display()),
+        ),
+        ("HOME".to_string(), scratch.display().to_string()),
+        ("GH_TOKEN".to_string(), "test-token".to_string()),
+    ]);
+    let forge = GhTaskPrForge::new(&env);
+    forge.merge_pull_request(
+        scratch,
+        7,
+        &"a".repeat(40),
+        &orbit_types::workflow::MergeMessage {
+            title: "fix: land the reviewed head (#7)".to_string(),
+            body: "Orbit-Task: ORB-1".to_string(),
+        },
+    )
+}
+
+/// GitHub reports primary and secondary rate limits as HTTP 403 (and plain
+/// throttles as 429): a transient throttle leaves the merge outcome unknown,
+/// so it must propagate as an error the caller retries — never as the
+/// permanent `Refused` that stops auto-landing.
+#[test]
+fn merge_rate_limits_are_unknown_outcomes_not_refusals() {
+    let scratch = TempDir::new().unwrap();
+    for stderr in [
+        "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)",
+        "gh: You have exceeded a secondary rate limit. (HTTP 403)",
+        "gh: API rate limit exceeded for user ID 270255973. (HTTP 429)",
+    ] {
+        let outcome = merge_with_fake_gh(scratch.path(), stderr);
+        match &outcome {
+            Err(orbit_common::OrbitError::Execution(message)) => {
+                assert!(message.contains("gh api merge"), "{stderr}: {message}");
+            }
+            other => panic!("{stderr}: {other:?}"),
+        }
+    }
+}
+
+/// A genuine HTTP 403 permission refusal is permanent and stays `Refused`.
+#[test]
+fn merge_permission_refusal_stays_refused() {
+    let scratch = TempDir::new().unwrap();
+    let outcome = merge_with_fake_gh(
+        scratch.path(),
+        "gh: Resource not accessible by integration (HTTP 403)",
+    )
+    .expect("a permission refusal is an outcome, not an error");
+    match &outcome {
+        PullRequestMergeOutcome::Refused { reason } => {
+            assert!(
+                reason.contains("Resource not accessible by integration"),
+                "{reason}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

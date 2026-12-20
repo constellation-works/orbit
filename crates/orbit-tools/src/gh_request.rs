@@ -38,7 +38,7 @@ pub fn gh_exec_request(
 /// other failure. Header lines (`Retry-After`, `X-RateLimit-Reset`,
 /// `X-RateLimit-Resource`, `X-GitHub-Request-Id`) are read only when the
 /// diagnostic carries them; an absent one stays unknown.
-pub(crate) fn read_throttle(diagnostic: &str) -> Option<ProviderReadThrottle> {
+pub fn read_throttle(diagnostic: &str) -> Option<ProviderReadThrottle> {
     let lower = diagnostic.to_ascii_lowercase();
     let principal = ["user ID ", "installation ID "]
         .iter()
