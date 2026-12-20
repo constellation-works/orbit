@@ -2,18 +2,32 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
-    GitAncestry, git_ancestry, git_fetch_cas_retry_delay, run_git, run_git_within,
-    should_retry_git_ref_cas, try_with_git_fetch_lock,
+    GIT_FETCH_CAS_ATTEMPTS, GitAncestry, git_ancestry, git_common_dir, git_fetch_cas_retry_delay,
+    run_git, run_git_within, should_retry_git_ref_cas, try_with_git_fetch_lock,
 };
 use orbit_engine::DispatchError;
 use orbit_types::plugin::is_full_commit_id;
-use std::io;
+use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Namespace of the per-call refs [`fetch_origin_branch`] fetches into.
 const PRIVATE_SOURCE_REF_PREFIX: &str = "refs/orbit/pilot-source/";
+
+/// Dotfile that keeps [`PRIVATE_SOURCE_REF_PREFIX`]'s directory from being removed.
+///
+/// Git skips directory entries that start with `.` when it scans loose refs, so
+/// this is not a ref and `for-each-ref` does not list it. A non-dot file in the
+/// same directory is reported as a broken ref.
+const PRIVATE_SOURCE_NAMESPACE_KEEP: &str = ".orbit-keep";
+
+/// Text stored in [`PRIVATE_SOURCE_NAMESPACE_KEEP`] for whoever finds the file.
+const PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE: &str = "\
+Orbit keeps this directory so deleting a pilot source ref cannot remove it
+while another fetch is creating one.
+";
 
 /// Local-error wrapper so [`try_with_git_fetch_lock`] (which requires
 /// `E: From<io::Error>`) can carry lock-acquisition failures or a Git failure
@@ -81,9 +95,15 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 ///
 /// The fetch writes only objects and a ref private to each attempt
 /// (`refs/orbit/pilot-source/…`): no remote-tracking ref, tag or `FETCH_HEAD`.
-/// Nothing it writes is shared with another Orbit fetch, so it takes no lock
-/// and a slow remote never holds up another workspace fetch; a stalled remote
-/// is still killed at the deadline.
+/// That ref is not shared, so the fetch takes no lock and a slow remote never
+/// holds up another workspace fetch; a stalled remote is still killed at the
+/// deadline.
+///
+/// The namespace directory is shared. Git's files backend removes it when the
+/// last loose ref inside it is deleted, and a concurrent fetch then fails with
+/// `unable to create directory` while locking its own ref. A dotfile Git does
+/// not treat as a ref (`.orbit-keep`) pins the directory before the fetch and
+/// again before a contention retry, so deleting a private ref cannot remove it.
 ///
 /// Two kinds of retry keep separate budgets:
 /// - A timed-out fetch is retried once. A timeout is not charged to the
@@ -112,6 +132,7 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
 ) -> Result<String, DispatchError> {
     let mut timeout_retried = false;
     let mut cas_attempts = 0;
+    ensure_private_source_namespace(workspace);
     loop {
         let attempt_deadline = if timeout_retried {
             retry_deadline
@@ -150,6 +171,9 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
                         "retrying origin fetch after git ref update contention"
                     );
                     cas_attempts += 1;
+                    // The failed attempt may have lost the race before the pin
+                    // existed. Put it back before spending another fetch.
+                    ensure_private_source_namespace(workspace);
                     std::thread::sleep(git_fetch_cas_retry_delay());
                     continue;
                 }
@@ -197,6 +221,99 @@ fn private_source_ref() -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// Keep `refs/orbit/pilot-source/` from disappearing when its last loose ref is
+/// deleted. Best effort: a failure is logged and the fetch still runs, with the
+/// existing contention retries as the backstop.
+fn ensure_private_source_namespace(workspace: &Path) {
+    let Ok(common) = git_common_dir(&orbit_common::Env::capture(), workspace) else {
+        tracing::debug!(
+            workspace = %workspace.display(),
+            "could not resolve the git directory for the pilot source namespace"
+        );
+        return;
+    };
+    let namespace = common.join("refs").join("orbit").join("pilot-source");
+    let keep = namespace.join(PRIVATE_SOURCE_NAMESPACE_KEEP);
+    for attempt in 0..GIT_FETCH_CAS_ATTEMPTS {
+        if pin_private_source_namespace(&common, &namespace, &keep) {
+            return;
+        }
+        if attempt + 1 < GIT_FETCH_CAS_ATTEMPTS {
+            std::thread::sleep(git_fetch_cas_retry_delay());
+        }
+    }
+    tracing::warn!(
+        path = %namespace.display(),
+        "could not pin the pilot source namespace; a concurrent delete can remove it"
+    );
+}
+
+/// `true` when the namespace needs no pin or the dotfile is in place.
+///
+/// A missing `refs/` directory means this checkout is not using the files
+/// backend's loose refs, so there is no empty directory for Git to remove.
+/// Each component is created only as a real directory: a symlink is left
+/// untouched rather than followed out of the git directory.
+fn pin_private_source_namespace(common: &Path, namespace: &Path, keep: &Path) -> bool {
+    if namespace_keep_is_file(keep) {
+        return true;
+    }
+    let refs_dir = common.join("refs");
+    if !is_real_directory(&refs_dir) {
+        return true;
+    }
+    if !ensure_real_directory(&refs_dir.join("orbit")) {
+        return false;
+    }
+    if !ensure_real_directory(namespace) {
+        return false;
+    }
+    write_namespace_keep(keep) && namespace_keep_is_file(keep)
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "repository ref directories keep Git's umask, not Orbit's private mode"
+)]
+fn ensure_real_directory(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => true,
+        Ok(_) => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(path).is_ok() || is_real_directory(path)
+        }
+        Err(_) => false,
+    }
+}
+
+fn namespace_keep_is_file(keep: &Path) -> bool {
+    fs::symlink_metadata(keep).is_ok_and(|meta| meta.is_file())
+}
+
+fn write_namespace_keep(keep: &Path) -> bool {
+    let Ok(mut file) = open_namespace_keep(keep) else {
+        return false;
+    };
+    file.write_all(PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE.as_bytes())
+        .is_ok()
+}
+
+fn open_namespace_keep(keep: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    // A symlink planted at the keep path must not be followed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(keep)
 }
 
 /// Best-effort removal of a [`private_source_ref`]. A leftover only keeps its
