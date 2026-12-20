@@ -1815,10 +1815,11 @@ for moved_subject in app/gc app/review app/automation unit/landing unit/managed_
 done
 
 # `app/update` no longer calls adapter, bootstrap or composition after its
-# authority-ledger read moved into a unit. Keep its forbidden-upcall check
-# separate from the port-presence checks above, which require such a path.
-if ! super_chains_into "$core_src" app/update 'crate::bootstrap|crate::composition' named-path; then
-  echo "orbit-core app::update must not name bootstrap or composition"
+# authority-ledger read moved into a unit, so it may name none of them. Its
+# forbidden-upcall check stays apart from the moved-subject loop above, whose
+# subjects must reach those modules through ports they own.
+if ! super_chains_into "$core_src" app/update 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
+  echo "orbit-core app::update must not name adapter, bootstrap or composition"
   fail=1
 fi
 
