@@ -392,19 +392,29 @@ fn a_live_leaf_carrying_a_released_claim_task_prevents_settlement() {
 }
 
 fn external_merge_settlement_refuses_every_ineligible_status() {
-    use TaskStatus::*;
     let fx = Fixture::new();
-    for status in [Proposed, Backlog, Someday, Done, Archived, Rejected] {
-        let initial = if status == Archived { Proposed } else { status };
+    for status in [
+        TaskStatus::Proposed,
+        TaskStatus::Backlog,
+        TaskStatus::Someday,
+        TaskStatus::Done,
+        TaskStatus::Archived,
+        TaskStatus::Rejected,
+    ] {
+        let initial = if status == TaskStatus::Archived {
+            TaskStatus::Proposed
+        } else {
+            status
+        };
         let task = fx.add_task("Ineligible status", initial, &[105]);
-        if status == Archived {
+        if status == TaskStatus::Archived {
             task::archive_task_as_operator(&fx.runtime, &task, false).unwrap();
         }
         fx.merge(105, &task, BOT, &fx.base.clone());
         let err = task::settle_externally_merged_task(&fx.runtime, &task)
             .expect_err("ineligible refuses");
         let (msg, case) = (err.to_string(), format!("{status:?}"));
-        if status == Backlog {
+        if status == TaskStatus::Backlog {
             assert!(
                 matches!(&err, OrbitError::InvalidInput(_)),
                 "backlog invalid_input: {msg}"
