@@ -263,9 +263,6 @@ The other shipped executors declare none. An installed file that omits the
 field takes the shipped default for the same executor name; a value you set
 wins.
 
-Before you declare `image_input` for a lane, probe it with
-`orbit agents vision-probe`; see [CLI commands](/reference/cli/#analytics).
-
 ### When a crew cannot take images
 
 - **The executor omits `image_input`.** An activity that asks for images on
@@ -285,12 +282,6 @@ random six-character code, which the agent must return as `result.canary`. A
 result without the right code is refused as `[image_not_seen]`, a retryable
 step failure. Each check emits an `activity.image_canary_checked` audit
 event. The canary proves delivery, not judgement.
-
-The probe reports a visual hold on a crew's row when its newest two or more
-canary checks all missed. The initial backoff lasts 30 minutes after the last
-miss; each further miss doubles it, up to 24 hours, and a passing check clears
-the hold. This reported status alone does not exclude the crew from image-input
-dispatch. Probes and deliveries both count.
 
 ## What this is not
 

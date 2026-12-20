@@ -1,12 +1,14 @@
 //! Sibling tests for `host.rs`: one broken plugin must not take the
 //! runtime, the built-ins, or another plugin down with it (design §4.9).
 
-use orbit_core::runtime::plugin::grants::record_authorized_grants;
-use orbit_core::runtime::plugin::host::load_host_plugins;
+use orbit_core::runtime::plugin::grants::{record_authorized_grants, verify_install_path};
+use orbit_core::runtime::plugin::host::{PluginHostLoad, RegisteredPlugin, load_host_plugins};
 use orbit_core::runtime::plugin::paths::plugin_install_path;
 use orbit_store::Store;
+use orbit_store::contract::AuditEventFilter;
 use orbit_tools::ToolRegistry;
-use orbit_types::plugin::{InstalledPlugin, PluginStatus};
+use orbit_types::plugin::{InstalledPlugin, PluginDisabledLayer, PluginStatus};
+use orbit_types::telemetry::AuditEventStatus;
 use std::path::Path;
 
 fn write_plugin(root: &Path, name: &str, requires: &str) {
@@ -79,6 +81,7 @@ fn a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_ac
 
     let store = Store::open(&global_root.join("orbit.db")).expect("open store");
     for name in ["a", "b"] {
+        record_authorized_grants(&global_root, name, true, &[]).expect("authorize fixture");
         store
             .write(|tx| tx.plugin().put(&record(&global_root, name)))
             .expect("record the install");
@@ -246,10 +249,301 @@ fn fs_write_traversal_to_a_protected_global_path_is_refused_at_registration() {
     );
 }
 
+fn write_plugin_with_delivery_job(root: &Path, name: &str, job_name: &str) {
+    write_plugin_verb(
+        root,
+        name,
+        "hello",
+        "  definitions:\n    jobs: [definitions/jobs/*.yaml]\n",
+    );
+    let jobs_dir = root.join("definitions/jobs");
+    std::fs::create_dir_all(&jobs_dir).expect("create jobs dir");
+    std::fs::write(
+        jobs_dir.join(format!("{job_name}.yaml")),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {job_name}\nspec:\n  state: enabled\n  task_delivery: {{}}\n  steps:\n    - id: locks\n      target: activity:release_locks\n"
+        ),
+    )
+    .expect("write job manifest");
+}
+
+fn disabled_record(name: &str, install_path: &Path) -> InstalledPlugin {
+    let manifest_digest = std::fs::read(install_path.join("plugin.yaml"))
+        .map(|bytes| orbit_tools::plugin::manifest_digest(&bytes))
+        .unwrap_or_else(|_| "0".repeat(64));
+    InstalledPlugin {
+        name: name.to_string(),
+        version: "1.0.0".to_string(),
+        source: "fixture".to_string(),
+        install_path: install_path.to_string_lossy().into_owned(),
+        manifest_digest,
+        archive_digest: None,
+        enabled: false,
+        grants: Vec::new(),
+        first_party: false,
+        certified_orbit_version: None,
+        build: None,
+        page_digests: Default::default(),
+        installed_at: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+/// Host-disabled rows pointing outside `<global_root>/plugins/<name>/` or
+/// carrying an invalid namespace must be refused at load and skipped by
+/// `inactive_job_owner` without reading their matching job manifests, while a
+/// verified host-disabled row still names its delivery job.
+fn tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner() {
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global");
+    let orbit_dir = temp.path().join("repo/.orbit");
+    std::fs::create_dir_all(&orbit_dir).expect("create orbit dir");
+
+    let outside_dir = temp.path().join("outside-plugin");
+    write_plugin_with_delivery_job(&outside_dir, "relocated", "relocated_delivery");
+
+    let traversal_dir = global_root.join("plugins/../invalid-ns/1.0.0");
+    write_plugin_with_delivery_job(&traversal_dir, "invalid-ns", "invalid_ns_delivery");
+
+    let legit_dir = plugin_install_path(&global_root, "legit-disabled", "1.0.0");
+    write_plugin_with_delivery_job(&legit_dir, "legit-disabled", "legit_delivery");
+
+    let relocated_row = disabled_record("relocated", &outside_dir);
+    let invalid_ns_row = disabled_record("../invalid-ns", &traversal_dir);
+    let legit_row = disabled_record("legit-disabled", &legit_dir);
+
+    for bad_name in ["../invalid-ns", "", ".grants", "orbit"] {
+        let mut row = legit_row.clone();
+        row.name = bad_name.to_string();
+        let error = verify_install_path(&global_root, &row)
+            .expect_err("invalid namespace must fail verify_install_path");
+        assert!(
+            error.contains("namespace is invalid"),
+            "unexpected error for {bad_name:?}: {error}"
+        );
+    }
+
+    let store = Store::open(&global_root.join("orbit.db")).expect("open store");
+    for row in [&relocated_row, &invalid_ns_row, &legit_row] {
+        store
+            .write(|tx| tx.plugin().put(row))
+            .expect("record disabled plugin");
+    }
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let load = load_host_plugins(
+        &orbit_common::Env::capture(),
+        &global_root,
+        &orbit_dir,
+        &store,
+        &mut registry,
+        &std::collections::BTreeMap::new(),
+    );
+
+    let relocated_entry = load
+        .registered
+        .iter()
+        .find(|entry| entry.name == "relocated")
+        .expect("relocated entry");
+    assert_eq!(relocated_entry.status, PluginStatus::Inactive);
+    assert!(!relocated_entry.grants_authorized);
+    assert!(relocated_entry.loaded.is_none());
+    assert!(relocated_entry.disabled_by.is_none());
+    assert!(
+        relocated_entry
+            .diagnostic
+            .as_deref()
+            .is_some_and(|message| message.contains("does not resolve beneath")),
+        "{:?}",
+        relocated_entry.diagnostic
+    );
+
+    let invalid_entry = load
+        .registered
+        .iter()
+        .find(|entry| entry.name == "../invalid-ns")
+        .expect("invalid namespace entry");
+    assert_eq!(invalid_entry.status, PluginStatus::Inactive);
+    assert!(!invalid_entry.grants_authorized);
+    assert!(invalid_entry.loaded.is_none());
+    assert!(invalid_entry.disabled_by.is_none());
+    assert!(
+        invalid_entry
+            .diagnostic
+            .as_deref()
+            .is_some_and(|message| message.contains("namespace is invalid")),
+        "{:?}",
+        invalid_entry.diagnostic
+    );
+
+    let legit_entry = load
+        .registered
+        .iter()
+        .find(|entry| entry.name == "legit-disabled")
+        .expect("legit disabled entry");
+    assert_eq!(legit_entry.status, PluginStatus::Disabled);
+    assert!(legit_entry.grants_authorized);
+    assert_eq!(legit_entry.disabled_by, Some(PluginDisabledLayer::Host));
+    assert!(legit_entry.loaded.is_none());
+    assert!(legit_entry.diagnostic.is_none());
+
+    assert_eq!(
+        load.inactive_job_owner("relocated_delivery"),
+        None,
+        "relocated host-disabled row must not be read by inactive_job_owner"
+    );
+    assert_eq!(
+        load.inactive_job_owner("invalid_ns_delivery"),
+        None,
+        "invalid-namespace host-disabled row must not be read by inactive_job_owner"
+    );
+    let owner = load
+        .inactive_job_owner("legit_delivery")
+        .expect("verified host-disabled plugin still reports its job");
+    assert_eq!(owner.plugin, "legit-disabled");
+    assert_eq!(owner.state, "is disabled on this host");
+
+    // Defense in depth: even a directly constructed load with
+    // `grants_authorized: true` skips invalid namespaces.
+    let crafted = PluginHostLoad {
+        installed: vec![invalid_ns_row.clone()],
+        workspace_toggles: Default::default(),
+        registered: vec![RegisteredPlugin {
+            name: invalid_ns_row.name.clone(),
+            version: invalid_ns_row.version.clone(),
+            status: PluginStatus::Disabled,
+            tools: Vec::new(),
+            diagnostic: None,
+            grants_authorized: true,
+            loaded: None,
+            config_values: Default::default(),
+            disabled_by: Some(PluginDisabledLayer::Host),
+        }],
+        diagnostics: Vec::new(),
+    };
+    assert_eq!(crafted.inactive_job_owner("invalid_ns_delivery"), None);
+
+    let audits = store
+        .read()
+        .and_then(|snapshot| {
+            snapshot.audit_event().list(&AuditEventFilter {
+                status: Some(AuditEventStatus::Denied),
+                ..Default::default()
+            })
+        })
+        .expect("read denied audit events");
+    for refused in ["relocated", "../invalid-ns"] {
+        assert!(
+            audits.iter().any(|event| {
+                event.command == "plugin.load"
+                    && event.subcommand.as_deref() == Some("verify_install_path")
+                    && event.target_id.as_deref() == Some(refused)
+            }),
+            "missing denied verify_install_path audit event for {refused}: {audits:?}"
+        );
+    }
+    assert!(
+        !audits
+            .iter()
+            .any(|event| event.target_id.as_deref() == Some("legit-disabled")),
+        "verified host-disabled row must not produce a denied audit event"
+    );
+}
+
+/// The invalid-namespace diagnostic names a rendered `remove` command built
+/// from row-controlled text, so the name must be POSIX-quoted behind `--`,
+/// and control characters in the name or the recorded path must never reach
+/// the terminal raw (STD-05@3 §R28).
+fn invalid_namespace_diagnostic_quotes_the_recorded_name_in_its_remove_command() {
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global");
+
+    let message_for = |name: &str, install_path: &str| -> String {
+        let mut row = disabled_record(name, Path::new("/recorded/1.0.0"));
+        row.install_path = install_path.to_string();
+        verify_install_path(&global_root, &row)
+            .expect_err("an invalid namespace must fail verify_install_path")
+    };
+
+    // Shell metacharacters and a single quote survive only as one quoted
+    // literal word, never as bare command text.
+    for (name, quoted) in [
+        ("$(id)", "'$(id)'"),
+        ("a;id", "'a;id'"),
+        ("a'b", r"'a'\''b'"),
+        ("a`id`b", "'a`id`b'"),
+    ] {
+        let error = message_for(name, "/recorded/1.0.0");
+        assert!(
+            error.contains("namespace is invalid"),
+            "name={name:?}: {error}"
+        );
+        assert!(
+            error.contains(&format!(
+                "`orbit plugin remove --yes --record-only -- {quoted}`"
+            )),
+            "name={name:?} must be quoted behind `--`: {error}"
+        );
+    }
+
+    // An empty name still renders one (empty) quoted positional, and a
+    // leading-dash name is kept behind `--` with the flags ahead of it, so
+    // it cannot be parsed as `--purge-state`.
+    let error = message_for("", "/recorded/1.0.0");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- ''`"),
+        "empty name: {error}"
+    );
+    let error = message_for("--purge-state", "/recorded/1.0.0");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- --purge-state`"),
+        "leading-dash name must stay behind `--`: {error}"
+    );
+    assert!(
+        !error.contains("remove '--purge-state' --yes") && !error.contains("remove --purge-state"),
+        "leading-dash name must not be flag-shaped: {error}"
+    );
+
+    // Control characters in the name are presented escaped, separately from
+    // a `<name>` placeholder in the command, and never reach the output raw.
+    let error = message_for("bad\u{1b}[31m\u{202e}", "/recorded/bad\u{1b}[31m\npath");
+    assert!(
+        !error.contains('\u{1b}') && !error.contains('\n') && !error.contains('\u{202e}'),
+        "raw terminal control characters leaked: {error:?}"
+    );
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- <name>`"),
+        "control-bearing name must not be inlined into the command: {error}"
+    );
+    assert!(
+        error.contains(r"terminal control characters: bad\u{1b}[31m\u{202e}"),
+        "escaped name must be presented separately: {error}"
+    );
+    // The recorded install path is displayed with its newline escaped too.
+    assert!(
+        error.contains(r"/recorded/bad\u{1b}[31m\npath"),
+        "install path controls must be escaped: {error}"
+    );
+
+    // Control characters confined to the install path are escaped in place
+    // while a printable name is still quoted.
+    let error = message_for("$(id)", "/recorded/\u{1b}[31m");
+    assert!(!error.contains('\u{1b}'), "raw escape leaked: {error:?}");
+    assert!(
+        error.contains("`orbit plugin remove --yes --record-only -- '$(id)'`"),
+        "{error}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool_scenarios,
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool,
     fs_write_covering_the_plugin_root_is_refused_at_registration,
-    fs_write_traversal_to_a_protected_global_path_is_refused_at_registration
+    fs_write_traversal_to_a_protected_global_path_is_refused_at_registration,
+    tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner,
+    invalid_namespace_diagnostic_quotes_the_recorded_name_in_its_remove_command
 );

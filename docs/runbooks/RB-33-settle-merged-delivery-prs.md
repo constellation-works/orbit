@@ -148,7 +148,7 @@ While a live native delivery with completion authority is waiting for checks, `o
 
 A delivery run started with `--complete` (`completion: done`) can end with its pull request open and the task in `review`. It held after a checks retrigger or a rerun hold, or ended before the checks went green.
 
-An owner sweep tick (`orbit clock tick` / `orbit sweep`) attempts the same merge and settlement as `orbit.workflow.land` for owner workspaces it reaches before the per-tick deadline. It needs all of these:
+An owner sweep tick (`orbit clock tick`) attempts the same merge and settlement as `orbit.workflow.land` for owner workspaces it reaches before the per-tick deadline. It needs all of these:
 
 - The task is in `review`, no run or claim of its own is live, and no decision request is open.
 - Its newest delivery run carried `completion: done` and ended `success`, or `held` on a delivery hold a fresh forge read can clear. The codes are listed under [a conflicting or red pull request no run is watching](./RB-32-unwatched-delivery-prs.md#a-conflicting-or-red-pull-request-no-run-is-watching).

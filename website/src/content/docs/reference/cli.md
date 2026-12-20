@@ -277,9 +277,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 |---|---|
 | `orbit agents scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
 | `orbit agents show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
-| `orbit agents rank` \| `rank calibrate` | Rank implementer models by quality and reliability in tie bands; `--live` skips the settle lag and is provisional. `calibrate` freezes a new season's noise scales. |
 | `orbit agents ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
-| `orbit agents vision-probe` | Check that each crew's model [sees images](/reference/executor-yaml/#image-input), with one probe run per crew. |
 | `orbit codebase analytics` \| `show <path>` | Rank risky repository paths, or show one path's place in every ranking with backing tasks. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
 | `orbit codebase related <path>` | List files that usually change alongside one file. |
 
@@ -287,7 +285,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 
 | Command | Purpose |
 |---|---|
-| `orbit clock tick` | Run one scheduler pass: fire due [routines](/concepts/scheduling/#routine) and mint due [auto-tasks](/concepts/scheduling/#auto-task). `--dry-run` fires nothing, but persists checkout validation and opens the scheduler store. Alias: `orbit sweep`. |
+| `orbit clock tick` | Run one scheduler pass: fire due [routines](/concepts/scheduling/#routine) and mint due [auto-tasks](/concepts/scheduling/#auto-task). `--dry-run` fires nothing, but persists checkout validation and opens the scheduler store. |
 | `orbit clock status\|pause\|enable\|repair` \| `set --cadence-seconds <n>` | Inspect and control the [host scheduler clock](/concepts/scheduling/#the-host-scheduler-clock). `repair` rewrites a clock unit that names a missing, moved, or stale program. |
 | `orbit routine list` \| `show <name>` | List routines with their next-due time and last fire, or show one. |
 | `orbit routine enable\|disable\|pause\|resume <name>` | `enable` and `disable` change the versioned definition (operator only); `pause` and `resume` act on this host only. |
@@ -373,10 +371,22 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report resident [metrics or digest](/how-to/run-a-resident/#digest-and-metrics): interventions, escalations, and reversals. |
 
-#### Resident consensus
+#### Resident acts
 
-A resident write classified as `leader_approval`, `quorum_approval`, or
-`operator_only` is refused with `consensus_held` and opens a decision request.
-Leader readers record a verdict, quorum seats cast sealed ballots, and the
-operator settles requests while shadow is on. `no_approval` calls and
-`orbit.resident.checkpoint` are not held.
+A resident does not set a configuration key or write an auto-task definition
+itself. On the live home-broker route, an explicit workspace outside the
+mandate is refused as `resident_scope_refused`; a covered or omitted workspace
+selector reaches the act route and is refused as `resident_act_route`. A direct
+store GC invocation from a live cycle that lacks `jobs` is refused as
+`capability_denied` by the pipeline capability, because dispatch does not
+forward that call to the home broker. When the call is forwarded, it is
+separately refused as `resident_act_route` only after the earlier live
+home-broker checks pass: the `default_input: true` input floor
+(`capability_denied`), and an uncovered, unknown or ambiguous `workspace` or
+`workspaces` selector, refused as `resident_scope_refused`;
+with `workspace` omitted, the mandate deadline also refuses it as
+`resident_right_refused` before the act route.
+The resident [raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
+instead. The act council releases a config change or an auto-task definition
+under `[acts] machine_approval = "on"`; store GC runs on the operator's
+approval.

@@ -137,7 +137,6 @@ pub fn begin_resident_cycle(
         live.as_ref(),
         now,
     )?;
-    crate::app::resident::ConsensusLeader(rt).cycle_started(&task_id, &mandate, now)?;
     if may_skip && heartbeat_wake(&grant.reasons) {
         return record_unchanged_heartbeat_skip(rt, &task_id, run_id, &mandate, &grant, now);
     }

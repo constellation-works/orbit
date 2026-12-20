@@ -43,7 +43,7 @@ Open a file only when its condition holds; each stands alone.
 | Configure or verify mid-run steering, rollout timing and limits | [configuration-mid-run-steering](references/configuration-mid-run-steering.md) |
 | The fixed bounds of fleet notices, the attention feed, the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
 | Experiments: `[experiments]` settings, config overlays, lifecycle, shadow/live modes, readouts; crew comparison | [configuration-experiments](references/configuration-experiments.md) |
-| Executor image input: `spec.image_input`, `vision = false`, the canary and visual hold, `orbit agents vision-probe` | [configuration-image-input](references/configuration-image-input.md) |
+| Executor image input: `spec.image_input`, `vision = false`, the canary | [configuration-image-input](references/configuration-image-input.md) |
 | Recovery settings: generated-file conflict recovery, prose-only validation, CI infrastructure reruns | [configuration-recovery](references/configuration-recovery.md) |
 | Crews, human crews (`kind = "human"`), crew selection; every `orbit` command fails to load because a crew name contains `:` (repair the file by hand) | [configuration-crews](references/configuration-crews.md) |
 | Automatic per-draw effort (`<crew>@auto` bands, `workflow.auto_effort.*`): which pools accept it, verifying a resolved effort without dispatching | [configuration-auto-effort](references/configuration-auto-effort.md) |
@@ -88,7 +88,7 @@ Open a file only when its condition holds; each stands alone.
 | Upgrade, resource sync, persistent MCP clients during upgrades, database and layout migrations, offline SQLite permission repair | [maintenance-upgrades](references/maintenance-upgrades.md) |
 | Deploy a local build pinned to a source commit; reclaim what deploys leave behind | [maintenance-local-deploys](references/maintenance-local-deploys.md) |
 | Workspace removal or teardown, source-remote rebinding, re-pointing this host at a moved checkout (`workspace rebind --path`) | [maintenance-removal-and-rebind](references/maintenance-removal-and-rebind.md) |
-| Installed skill catalog or user-level skill links (`orbit skill list`, `show`, `doctor`, `link`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
+| User-level core skill links (`orbit skill link`, `unlink`) and skill health (`orbit doctor`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
 | Retired features and their leftover keys, commands, toolset names, MCP tool names or task inputs: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
 | Deprecated keys that are translated, ignored or fixed; verify the cleanup with `orbit doctor` | [maintenance-deprecated-keys](references/maintenance-deprecated-keys.md) |
 | Retired `workflow.agent_corpus` config and its legacy pilot audits: remove it and verify cleanup | [corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |
@@ -96,7 +96,7 @@ Open a file only when its condition holds; each stands alone.
 | GitHub run-log cache: fixed behavior, retention, access boundary, inspection; no settings | [maintenance-storage](references/maintenance-storage.md#github-run-log-cache) |
 | Operator procedure for mid-run steering | [mid-run steering](../orbit-orchestrate/references/mid-run-steering.md) |
 | Single-owner distributed drain setup or claimed-attempt recovery | [distributed drain setup](../orbit/references/setup/distributed-drain-setup.md) |
-| Compare implementer models or crews: `orbit agents rank` | [model ranking](../orbit-orchestrate/references/model-ranking.md) |
+| Compare implementer models or crews: dashboard Rank view or `orbit agents scorecard` | [model ranking](../orbit-orchestrate/references/model-ranking.md) |
 
 Task tracking alone needs no provider, PR credentials, scheduler or remote
 hosts; add them only for the requested workflow. Agent execution needs an

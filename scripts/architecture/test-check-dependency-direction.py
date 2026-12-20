@@ -2026,6 +2026,24 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
         ], rejected=False)
 
+    def test_update_reaches_the_authority_ledger_through_its_unit(self):
+        # The updater reads the authorities a layout migration must fence from
+        # `unit::authority_ledger`, never through composition or bootstrap.
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::composition::layout_migration_fenced_authorities(a, b, c);\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = super::super::super::adapter::foo::bar();\n"),
+            ("../app/update/admission.rs",
+             "let _ = crate::bootstrap::foo::bar();\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::unit::authority_ledger::layout_migration_fenced_authorities(a, b, c);\n"),
+        ], rejected=False)
+
     def run_guard(self, env=None, shell="bash", guard=None):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
@@ -3686,12 +3704,36 @@ class RelativeImportTests(unittest.TestCase):
             ("store.rs", "use crate::TaskCommitBoundary;\n", 1),
             ("store.rs", "use crate::task::TaskV2Store;\n", 1),
             ("store.rs", "use crate::TaskV2Store;\n", 1),
+            ("store.rs", "use crate::migrate::Probe;\n", 1),
+            ("store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+            ("store.rs", "fn check() { crate::migrate::Probe; }\n", 1),
         ])
         self.check_files({
             "store.rs": (
                 "use crate::contract::AuditEventInsertParams;\n"
                 "use crate::repository::audit::AuditEventRepository;\n"
-                "// crate::claim and TaskCoordination are not facade dependencies.\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
+            ),
+        }, rejected=False, base=store)
+        # The FileStore facade is in the same tier as Store and the
+        # repositories it hands out, so those imports stay legal, but it must
+        # not name boundary, claim, task or migrate owners, direct or through
+        # crate-root re-exports.
+        self.check_rejected_exact_rows(store, [
+            ("file_store.rs", "use crate::boundary::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::TaskCommitBoundary;\n", 1),
+            ("file_store.rs", "use crate::claim::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::TaskCoordination;\n", 1),
+            ("file_store.rs", "use crate::task::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::TaskV2Store;\n", 1),
+            ("file_store.rs", "use crate::migrate::Probe;\n", 1),
+            ("file_store.rs", "use crate::{Other, migrate::Probe};\n", 1),
+        ])
+        self.check_files({
+            "file_store.rs": (
+                "use crate::driver::file::Probe;\n"
+                "use crate::repository::Probe;\n"
+                "// crate::claim, TaskCoordination and crate::migrate are not facade dependencies.\n"
             ),
         }, rejected=False, base=store)
 
@@ -3719,6 +3761,74 @@ class RelativeImportTests(unittest.TestCase):
                     (f"{layer}/legal.rs", legal),
                     (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
                 ], rejected=False, base=store)
+
+    def test_task_store_cannot_import_migrate(self):
+        # [ORB-39287] The task store sits below migrations in the orbit-store
+        # order, so `crate::migrate` is an upward edge from `task/`, direct,
+        # grouped, inline or through `super::`. Test trees stay excluded and
+        # legal downward edges (claim, boundary, Store) remain open.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("task/direct.rs", "use crate::migrate::Probe;\n"),
+            ("task/grouped.rs", "use crate::{Other, migrate::Probe};\n"),
+            ("task/inline.rs", "fn check() { crate::migrate::Probe; }\n"),
+            ("task/super_probe.rs", "use super::super::migrate::Probe;\n"),
+            ("task/inner.rs", "mod inner {\n    use super::super::super::migrate::Probe;\n}\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("task/lower.rs", "use crate::claim::Probe;\n"),
+            ("task/boundary.rs", "use crate::boundary::Probe;\n"),
+            ("task/root_store.rs", "use crate::Store;\n"),
+            ("task/comment.rs", "// use crate::migrate::Probe;\n"),
+            ("task/tests/probe.rs", "use crate::migrate::Probe;\n"),
+        ], rejected=False, base=store)
+
+    def test_lower_store_layers_cannot_import_store_or_file_facades(self):
+        # [ORB-39287] contract and both drivers sit below the store and
+        # file_store facades, so neither the owning module nor its crate-root
+        # exports (`Snapshot`, `Tx`, `FileStore`, `FileSnapshot`, `FileTx`,
+        # `AutoTaskStore`) may be named there. Contract also refuses
+        # `crate::Store`/`crate::StoreTx`; driver/sqlite defines those types,
+        # so they stay legal there.
+        store = self.root / "crates/orbit-store/src"
+        facade_sources = [
+            "use crate::store::Snapshot;\n",
+            "use crate::Snapshot;\n",
+            "use crate::Tx;\n",
+            "use crate::file_store::FileStore;\n",
+            "use crate::FileStore;\n",
+            "use crate::FileSnapshot;\n",
+            "use crate::FileTx;\n",
+            "use crate::AutoTaskStore;\n",
+        ]
+        for layer in ("contract", "driver/file", "driver/sqlite"):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/facade{index}.rs", source)
+                    for index, source in enumerate(facade_sources)
+                ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/facade_grouped.rs", "use crate::{Other, Snapshot};\n"),
+            ("contract/facade_inline.rs", "fn check() { crate::FileStore; }\n"),
+            ("contract/store_root.rs", "use crate::Store;\n"),
+            ("contract/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/file/facade_grouped.rs", "use crate::{Other, file_store::FileStore};\n"),
+            ("driver/file/facade_inline.rs", "fn check() { crate::AutoTaskStore; }\n"),
+            ("driver/sqlite/facade_grouped.rs", "use crate::{Other, store::Snapshot};\n"),
+            ("driver/sqlite/facade_inline.rs", "fn check() { crate::FileSnapshot; }\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/legal.rs", "use orbit_types::Probe;\n"),
+            ("contract/comment.rs", "// use crate::store::Snapshot;\n"),
+            ("driver/file/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/file/comment.rs", "// use crate::FileStore;\n"),
+            ("driver/sqlite/legal.rs", "use crate::contract::Probe;\n"),
+            ("driver/sqlite/store_root.rs", "use crate::Store;\n"),
+            ("driver/sqlite/store_tx.rs", "use crate::StoreTx;\n"),
+            ("driver/sqlite/store_grouped.rs", "use crate::{Store, StoreTx};\n"),
+            ("driver/sqlite/store_inline.rs", "fn check() { crate::Store; }\n"),
+            ("driver/sqlite/comment.rs", "// use crate::file_store::FileStore;\n"),
+        ], rejected=False, base=store)
 
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under unit adds
@@ -4259,6 +4369,25 @@ class RelativeImportTests(unittest.TestCase):
                 'const NOTE: &str = "crate::github_auth";\n',
         }, rejected=False, base=tools)
 
+    def test_tools_context_cannot_name_plugin(self):
+        # [ORB-39282] context sits below plugin: the plugin types ToolContext
+        # carries live in context.rs, so naming plugin from it re-forms the
+        # context/tool/program_policy/plugin cycle.
+        tools = self.root / "crates/orbit-tools/src"
+        self.check_rejected_exact_rows(tools, [
+            ("context.rs", source + "\n", 1) for source in (
+                "pub struct Probe { pub caller: Option<crate::plugin::BrokeredCaller> }",
+                "use super::plugin::BrokerCall;",
+                "use crate::{host, plugin::PluginProgramGrants};",
+            )
+        ])
+        self.check_files({
+            "context.rs":
+                "pub struct Probe { pub caller: Option<BrokeredCaller> }\n"
+                "// crate::plugin::BrokeredCaller\n"
+                'const NOTE: &str = "crate::plugin";\n',
+        }, rejected=False, base=tools)
+
     def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
         # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
         # result mapping, so mcp_result must not reach back into the backend,
@@ -4466,54 +4595,6 @@ class RelativeImportTests(unittest.TestCase):
         self.assertEqual(result.stderr, "", result.stderr)
         self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
 
-    def check_surface_dependency(self, crate, dependency, kind, target, rejected):
-        """Run the guard over a synthetic Cargo metadata edge for a surface crate.
-
-        Builds `cargo metadata --no-deps`-shaped packages for `crate`, the
-        `dependency` crate and the `orbit-core` fixture the guard also scans,
-        then runs the real public script against them.
-        """
-        names = {crate, dependency, "orbit-core"}
-        packages = []
-        for name in sorted(names):
-            manifest = self.root / f"crates/{name}/Cargo.toml"
-            manifest.parent.mkdir(parents=True, exist_ok=True)
-            if not manifest.exists():
-                manifest.write_text(f'[package]\nname = "{name}"\n')
-            dependencies = (
-                [{"name": dependency, "kind": kind, "target": target}]
-                if name == crate else []
-            )
-            packages.append({"id": name, "name": name,
-                             "manifest_path": str(manifest),
-                             "dependencies": dependencies})
-        metadata = self.root / "metadata.json"
-        metadata.write_text(json.dumps({
-            "workspace_members": sorted(names), "packages": packages}))
-        result = self.run_guard()
-        self.assertEqual(result.stderr, "", result.stderr)
-        self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
-        if rejected:
-            self.assertIn(
-                f"forbidden dependency '{dependency}'", result.stdout)
-        else:
-            self.assertIn("dependency direction guard passed", result.stdout)
-
-    def test_cli_auth_edge_is_refused(self):
-        # Cargo and ARCHITECTURE.md give orbit-cli no orbit-auth edge, in
-        # normal or dev form; credential code reaches the assembled binary
-        # only through orbit-web, so the guard refuses a direct edge.
-        for kind, target in ((None, None), ("dev", None), (None, "cfg(unix)")):
-            with self.subTest(kind=kind, target=target):
-                self.check_surface_dependency(
-                    "orbit-cli", "orbit-auth", kind, target, rejected=True)
-
-    def test_web_auth_edge_remains_legal(self):
-        # orbit-web's lease listener wraps orbit-auth's token verification,
-        # client-address rule and limiter, so its normal edge stays allowed.
-        self.check_surface_dependency(
-            "orbit-web", "orbit-auth", None, None, rejected=False)
-
     def test_core_policy_edge_is_dev_only(self):
         # [ORB-22418] ARCHITECTURE.md records orbit-core -> orbit-policy as
         # dev-only and crates/orbit-core/Cargo.toml declares it under
@@ -4529,8 +4610,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_orbit_web_lower_modules_do_not_name_api_or_serve(self):
         # [ORB-25492] state, projections, the leaves and their siblings sit
-        # below api and serve. lease may still name api::leases. A comment or
-        # a string is not an edge. A missing leaf fails closed.
+        # below api and serve. A comment or a string is not an edge. A missing leaf fails closed.
         web = self.root / "crates/orbit-web/src"
         self.check_rows([
             ("state/up.rs", source + "\n") for source in (
@@ -4538,16 +4618,11 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::{state::DashboardState, api::host_error_code};",
                 "fn probe() { crate::serve::build_state(); }",
             )
-        ] + [
-            ("lease/up.rs", "use crate::serve::shutdown_signal;\n"),
-            ("lease/up.rs", "fn probe() { crate::serve::build_app(); }\n"),
         ], rejected=True, base=web)
         self.check_rows([
             ("state/down.rs", "use crate::runtime_memo::RoutineMemoKey;\n"),
             ("state/down.rs", "// crate::api::host_error_code stays a comment\n"),
             ("state/down.rs", 'const NOTE: &str = "crate::serve::build_state";\n'),
-            ("lease/down.rs", "use crate::api::leases::{LeaseBackend, lease_router};\n"),
-            ("lease/down.rs", "use crate::shutdown::shutdown_signal;\n"),
         ], rejected=False, base=web)
         self.check_rejected_exact_rows(web, [
             ("projections.rs", "use crate::api::tasks::reads;\n", 1),

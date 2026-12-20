@@ -10,7 +10,9 @@ use orbit_engine::{
 use orbit_store::Store;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider, V2AuditEventKind};
 use serde_json::{Value, json};
+use std::ffi::CString;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -514,25 +516,112 @@ fn marked_shallow_inspection_checkout_refuses_before_the_provider_starts() {
     }
 
     let sandbox = tempfile::tempdir().unwrap();
+    let tmp = sandbox.path().join("tmp");
+    fs::create_dir(&tmp).unwrap();
+    // Point a scratch system config at a missing redirect for the fixture's
+    // local repository paths. Git ignores GIT_CONFIG_SYSTEM whenever
+    // GIT_CONFIG_NOSYSTEM=1, so injecting it at the Git boundary proves both
+    // fixture setup and engine native Git keep system configuration off.
+    let mut prefixes = vec![tmp.clone()];
+    if let Ok(canonical_tmp) = tmp.canonicalize()
+        && canonical_tmp != tmp
+    {
+        prefixes.push(canonical_tmp);
+    }
+    let missing_redirect = sandbox.path().join("missing-system-redirect");
+    let escape_config = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut system_config_body = format!(
+        "[url \"{}/\"]\n",
+        escape_config(&missing_redirect.display().to_string())
+    );
+    for prefix in prefixes {
+        system_config_body.push_str(&format!(
+            "\tinsteadOf = \"{}/\"\n",
+            escape_config(&prefix.display().to_string())
+        ));
+    }
+    let system_config = sandbox.path().join("system.gitconfig");
+    fs::write(&system_config, system_config_body).unwrap();
+    let system_config_literal = serde_json::to_string(&system_config).unwrap();
+
+    let host_git = real_git_path();
+    // Exercise a runnable Git found through a relative PATH element. The
+    // nested fixture changes cwd before invoking the wrapper, so the resolver
+    // must return a path that remains valid there.
+    let relative_git_bin = tempfile::tempdir_in(".").unwrap();
+    let current_dir = std::env::current_dir().unwrap();
+    let relative_git_bin_path = relative_git_bin
+        .path()
+        .strip_prefix(&current_dir)
+        .unwrap()
+        .to_path_buf();
+    let relative_git = relative_git_bin_path.join("git");
+    fs::copy(&host_git, &relative_git).unwrap();
+    assert!(!relative_git.is_absolute());
+
+    let shadow_bin = sandbox.path().join("shadow-bin");
+    fs::create_dir(&shadow_bin).unwrap();
+    let shadow_git = shadow_bin.join("git");
+    fs::copy(&host_git, &shadow_git).unwrap();
+    // The current owner has no execute permission, despite a group execute
+    // bit. Root can still run the copied Git because an execute bit is set.
+    fs::set_permissions(&shadow_git, fs::Permissions::from_mode(0o010)).unwrap();
+    let mut git_paths = vec![relative_git_bin_path, shadow_bin];
+    git_paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let resolved_git = real_git_path_in(&git_paths);
+    assert!(
+        resolved_git.is_absolute(),
+        "resolved Git path must survive cwd changes"
+    );
+    let real_git = serde_json::to_string(&resolved_git).unwrap();
+
     let bin = sandbox.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    let real_git = serde_json::to_string(&real_git_path()).unwrap();
     executable(
         &bin.join("git"),
         &format!(
-            "#!/usr/bin/env python3\nimport os, sys\nreal_git = {real_git}\nargs = sys.argv[1:]\nif 'fetch' in args:\n    args.insert(args.index('fetch') + 1, '--depth=1')\nos.execv(real_git, [real_git, *args])\n"
+            "#!/usr/bin/env python3\nimport os, sys\nreal_git = {real_git}\nassert os.environ.get('GIT_CONFIG_NOSYSTEM') == '1', os.environ.get('GIT_CONFIG_NOSYSTEM')\nos.environ['GIT_CONFIG_SYSTEM'] = {system_config_literal}\nargs = sys.argv[1:]\nif 'fetch' in args:\n    args.insert(args.index('fetch') + 1, '--depth=1')\nos.execv(real_git, [real_git, *args])\n"
         ),
     );
     let mut paths = vec![bin];
-    paths.extend(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    ));
+    paths.extend(git_paths);
 
+    // The child runs fixture and engine Git subprocesses, so host Git
+    // configuration must not reach it (STD-03 §R20). The parent removes
+    // inherited authority and every ORBIT_*, GIT_* and GH_* variable before
+    // it spawns the child. configure_child then sets GIT_ALLOW_PROTOCOL=file
+    // and GIT_CEILING_DIRECTORIES, and HOME is disposable with the controlled
+    // fixture .gitconfig. This fixture sets GIT_CONFIG_NOSYSTEM=1 itself.
+    // The engine's native Git runner drops only GIT_DIR, GIT_CONFIG, other
+    // GIT_CONFIG_* variables and LANGUAGE, so the protocol and ceiling
+    // settings reach its Git. It keeps GIT_CONFIG_NOSYSTEM only when the value
+    // is exactly "1"; any other value is dropped and system configuration
+    // applies again. The fixture's shim asserts that exact value.
+    let home_guard = crate::git_fixture::isolated_home(sandbox.path());
+    let home = home_guard.path().to_path_buf();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("ORBIT_") || name.starts_with("GIT_") || name.starts_with("GH_") {
+            command.env_remove(name.as_ref());
+        }
+    }
+    crate::git_fixture::configure_child(&mut command, &home, sandbox.path());
     command
         .args(["--exact", MARKED_SHALLOW_CHILD, "--nocapture"])
+        .current_dir(sandbox.path())
         .env(MARKED_SHALLOW_CHILD_ENV, "1")
-        .env("PATH", std::env::join_paths(paths).unwrap());
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("TMPDIR", &tmp)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
     let output =
         orbit_common::test_env::run_child_test(&mut command, MARKED_SHALLOW_CHILD, sandbox.path());
     orbit_common::test_env::assert_child_test_passed(
@@ -651,10 +740,33 @@ fn executable(path: &Path, body: &str) {
 }
 
 fn real_git_path() -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+    let paths: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    real_git_path_in(&paths)
+}
+
+fn real_git_path_in(paths: &[PathBuf]) -> PathBuf {
+    paths
+        .iter()
         .map(|dir| dir.join("git"))
-        .find(|candidate| candidate.is_file())
-        .expect("git on PATH")
+        // Match the effective identity that will invoke this path in Python.
+        .find_map(|candidate| {
+            let metadata = candidate.metadata().ok()?;
+            if !metadata.is_file() || !executable_by_invoking_user(&candidate) {
+                return None;
+            }
+            candidate.canonicalize().ok()
+        })
+        .expect("executable git on PATH")
+}
+
+fn executable_by_invoking_user(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is NUL-terminated and AT_EACCESS checks the effective
+    // credentials used by the Python wrapper's `os.execv` call.
+    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

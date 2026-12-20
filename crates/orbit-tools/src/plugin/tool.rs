@@ -19,6 +19,7 @@ use super::envelope::{
     CallSecrets, apply_secret_updates, exec_envelope, parse_response_json, response_output,
     validate_output,
 };
+use super::lifecycle::broker_backend;
 use super::mcp::McpBackend;
 use super::schema::CompiledSchema;
 use crate::{Tool, ToolContext, ToolExecutionKind};
@@ -88,8 +89,7 @@ impl PluginTool {
                         "brokered MCP calls require a host-owned session lifetime".to_string(),
                     )
                 })?;
-                call.sessions
-                    .backend(backend)
+                broker_backend(&call.sessions, backend)
                     .call_with_secrets(ctx, &self.name, &self.verb, input, secrets)?
             }
             PluginBackend::Mcp(backend) => {

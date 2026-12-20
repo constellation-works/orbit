@@ -199,7 +199,6 @@ impl TaskCommitBoundary {
             }
         })?;
 
-        let lease_notice = (self.checks.task_lease_notice)(self, &intent.envelope)?;
         let decided = match hold_step(DECIDE_STEP, || {
             self.store.commit_task_commit_journal_effects(
                 &journal_id,
@@ -217,10 +216,6 @@ impl TaskCommitBoundary {
                     Ok(rows)
                 },
                 effects,
-                lease_notice
-                    .as_ref()
-                    .map(|notice| notice.lease_overlap_event())
-                    .as_ref(),
             )
         }) {
             Ok(decided) => decided,
@@ -302,7 +297,6 @@ impl TaskCommitBoundary {
             )?;
         }
         self.apply_events(intent)?;
-        (self.checks.record_task_lease_overlaps)(self, &intent.envelope)?;
         (self.checks.apply_claim_evidence)(self, intent)?;
         self.bundle_store
             .rewrite_envelope(&intent.task_id, &intent.envelope)?;

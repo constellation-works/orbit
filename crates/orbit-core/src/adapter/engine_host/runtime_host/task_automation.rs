@@ -245,14 +245,35 @@ pub(super) fn apply_task_automation_update(
             }
             _ => None,
         };
+        // Only these single, typed host events cross the claim boundary.
+        // Never forward arbitrary history entries from a worker.
+        let pr_event = match update.append_history.as_slice() {
+            [entry]
+                if matches!(
+                    entry.decision,
+                    Some(
+                        orbit_types::task::TaskDecision::PrEvidenceFollowup(_)
+                            | orbit_types::task::TaskDecision::PrSectionGap(_)
+                    )
+                ) =>
+            {
+                Some(entry)
+            }
+            _ => None,
+        };
         let worker_update = orbit_store::contract::ClaimWorkerUpdate {
             status: update.status,
             plan: update.plan,
             context_files: update.context_files,
             external_refs: update.external_refs,
+            pr_history: pr_event
+                .and_then(|entry| entry.decision.clone())
+                .map(Box::new),
+            expected_status: pr_event.and(update.expected_status),
             status_note: update
                 .status_note
                 .as_deref()
+                .or_else(|| pr_event.and_then(|entry| entry.note.as_deref()))
                 .map(orbit_common::security::redaction::redact_all),
             candidate_resume,
             evidence: orbit_store::contract::ClaimEvidence {
@@ -260,7 +281,6 @@ pub(super) fn apply_task_automation_update(
                 comment,
                 ..Default::default()
             },
-            ..Default::default()
         };
         // The owner rejects artifacts inside `_worker_update`; send them
         // through the separately fenced artifact adapter so transport errors

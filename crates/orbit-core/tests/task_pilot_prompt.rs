@@ -91,6 +91,11 @@ fn stable_tier_hold_defers_to_the_workspace_guide() {
     // The hold applies only where the target workspace's guide defines the
     // rule; Orbit's ARCHITECTURE.md is never named unconditionally.
     assert!(rule.contains("only where the workspace guide defines a stable-tier sign-off rule"));
+    assert!(rule.contains(
+        "`stable-tier-breaking` tag is held deterministically at admission, not by the pilot"
+    ));
+    assert!(rule.contains("untagged tasks only"));
+    assert!(rule.contains("additive as an exclusion"));
     assert!(rule.contains("naming the guide's stable-tier sign-off rule"));
     assert!(rule.contains("`holds_promotion: true`"));
     assert!(!rule.contains("ARCHITECTURE.md"));

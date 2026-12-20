@@ -11,7 +11,7 @@ use super::entry::{
     DASHBOARD_EXPERIMENT_CREATE, DASHBOARD_EXPERIMENT_PAUSE, DASHBOARD_EXPERIMENT_RESUME,
     DASHBOARD_EXPERIMENT_START, DASHBOARD_EXPERIMENT_UPDATE, DASHBOARD_HANDOFF_APPROVE,
     DASHBOARD_HANDOFF_RETRY, DASHBOARD_HANDOFF_REVOKE, DASHBOARD_HOST_EDIT, DASHBOARD_HOST_FORWARD,
-    DASHBOARD_JOB_RUN, DASHBOARD_LEASE_WRITE, DASHBOARD_PLUGIN_DISABLE, DASHBOARD_PLUGIN_ENABLE,
+    DASHBOARD_JOB_RUN, DASHBOARD_PLUGIN_DISABLE, DASHBOARD_PLUGIN_ENABLE,
     DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_ROUTINE_BREAKER,
     DASHBOARD_ROUTINE_TOGGLE, DASHBOARD_ROUTINE_TRIGGER, DASHBOARD_SCRIPT_GRANT,
     DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
@@ -447,16 +447,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         allowed: &[McpCapability::Operator],
         rationale: "the decision digest raises approval requests for a human to answer, so only the operator — or the registered channel's own plugin callback, which the handler binds to the registration — may call it; an agent session never raises requests for a human",
     },
-    GovernedOperation {
-        id: crate::governance::decision::PLUGIN_RAISE_TOOL,
-        surface: OperationSurface::Tool,
-        consensus: ConsensusList::NoApproval,
-        allowed: &[McpCapability::Operator],
-        rationale: concat!(
-            "only an authenticated plugin callback can raise or withdraw a decision ",
-            "for an object that the plugin owns"
-        ),
-    },
     // Experiments: every write is the operator's; agents may show and list.
     GovernedOperation {
         id: "orbit.experiment.create",
@@ -682,7 +672,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     DASHBOARD_ROUTINE_TRIGGER,
     DASHBOARD_ROUTINE_BREAKER,
     DASHBOARD_JOB_RUN,
-    DASHBOARD_LEASE_WRITE,
     DASHBOARD_CLOCK_SERVICE,
     DASHBOARD_CLOCK_CADENCE,
     DASHBOARD_AUTO_TASK_CREATE,

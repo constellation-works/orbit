@@ -1090,14 +1090,29 @@ pub(super) fn published_completion_requeue_adopts_without_reimplementation() {
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     assert_eq!(resumed["reused_branch"], f.branch);
     assert_eq!(resumed["prior_pull_request"], "17");
+    let preserved_entries = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.event == orbit_types::workflow::PUBLISHED_OWNER_REQUEUED_EVENT)
+        .collect::<Vec<_>>();
+    assert_eq!(preserved_entries.len(), 1);
+    let preserved = &preserved_entries[0];
+    assert_eq!(preserved.by, "system");
+    let Some(orbit_types::task::TaskDecision::PreservedPublication(record)) = &preserved.decision
+    else {
+        panic!("expected typed PreservedPublication decision, got {preserved:?}");
+    };
+    assert_eq!(record.schema_version, 1);
+    assert_eq!(record.source_run_id, f.source.run_id);
+    assert!(!record.failure_handoff);
     assert_eq!(
-        task::get_task_history(f.runtime.stored(), &f.task)
-            .unwrap()
-            .iter()
-            .filter(|e| e.event == "published_owner_requeued")
-            .count(),
-        1
+        orbit_types::workflow::PreservedPublication::from_history_entry(preserved).unwrap(),
+        record.clone()
     );
+    let note_json: Value = serde_json::from_str(preserved.note.as_deref().unwrap()).unwrap();
+    assert_eq!(note_json["schema_version"], 1);
+    assert_eq!(note_json["source_run_id"], f.source.run_id);
+    assert!(note_json.get("failure_handoff").is_none());
     checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
     let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
     assert!(

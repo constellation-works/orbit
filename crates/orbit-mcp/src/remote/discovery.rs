@@ -10,7 +10,7 @@ use orbit_types::tool::{
     McpToolAnnotations, McpToolDefinition, McpToolDefinitionError, McpToolScope, ToolParam,
     ToolSchema, validate_mcp_tool_definitions,
 };
-use orbit_types::workspace::{Workspace, WorkspaceStatus, redact_git_remote};
+use orbit_types::workspace::WorkspaceStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -86,18 +86,11 @@ impl HostFacts {
         let mut envelope = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         envelope["machine_id"] = json!(self.machine_id);
         envelope["workspaces"] = json!(
-            rows.map(|row| workspace_for_discovery(row.workspace.clone()))
+            rows.map(WorkspaceListRow::discovery_workspace)
                 .collect::<Vec<_>>()
         );
         envelope
     }
-}
-
-/// Preserve the workspace wire shape while keeping stored remote credentials
-/// out of discovery, including records supplied by older destinations.
-pub(crate) fn workspace_for_discovery(mut workspace: Workspace) -> Workspace {
-    workspace.git_remote = workspace.git_remote.as_deref().map(redact_git_remote);
-    workspace
 }
 
 pub(super) fn discovery_tool_definitions() -> Result<Vec<McpToolDefinition>, McpToolDefinitionError>

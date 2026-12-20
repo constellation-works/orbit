@@ -262,6 +262,9 @@ jobs:
       # is a wheel inside the fixture; only the pinned uv binary is fetched.
       # Orchestration follows the workflow revision, not a candidate checkout.
       - name: Check out workflow CI helpers
+        id: workflow_ci_first
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -271,6 +274,28 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/ci-download-verified.sh
+
+      - name: Clean failed workflow CI helper checkout
+        if: ${{ steps.workflow_ci_first.outcome == 'failure' }}
+        run: python3 -c "import pathlib, shutil; p = pathlib.Path('.orbit/tmp/workflow-ci'); shutil.rmtree(p) if p.exists() else None"
+
+      - name: Retry workflow CI helpers
+        if: ${{ steps.workflow_ci_first.outcome == 'failure' }}
+        id: workflow_ci_retry
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: .orbit/tmp/workflow-ci
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/ci-download-verified.sh
+
+      - name: Clean failed retry
+        if: ${{ always() && steps.workflow_ci_retry.outcome == 'failure' }}
+        run: python3 -c "import pathlib, shutil; p = pathlib.Path('.orbit/tmp/workflow-ci'); shutil.rmtree(p) if p.exists() else None"
 
       - name: Install uv
         run: |

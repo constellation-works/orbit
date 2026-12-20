@@ -26,8 +26,7 @@ enabled definitions, fires the due ones, and mints a task from each template.
 Adding a new periodic chore is a new definition (`orbit auto-task add`), never
 new orbit code or a new routine.
 
-The scheduler pass is called directly by the host clock tick (`orbit clock tick`, alias
-`orbit sweep`) for every registered owner checkout. No routine, job, activity, or job run
+The scheduler pass is called directly by the host clock tick (`orbit clock tick`) for every registered owner checkout. No routine, job, activity, or job run
 mediates auto-task evaluation. See
 [Auto-task definitions are evaluated by the host tick, not fired by a routine](./4_decisions.md#auto-task-definitions-are-evaluated-by-the-host-tick-not-fired-by-a-routine).
 

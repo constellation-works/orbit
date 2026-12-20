@@ -73,9 +73,9 @@ crates/orbit-store/src/
   migrate/task/              gains import, restore and reindex
 ```
 
-The top-level units import only earlier ones:
+The top-level units import only earlier tiers, except `store`, `file_store` and `repository`, which form one tier and may import each other:
 
-`contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`
+`contract < driver < {store, file_store, repository} < boundary < claim < task < migrate`
 
 - **`repository/task_bundle/`** reads and writes a task's bundle files and its registry
   binding. It names neither the boundary nor a claim.
@@ -100,14 +100,13 @@ can enforce that order.
 | protocol to task store | `next_sequence`, `tags_changed_event`, `pending_done_resolves`, `make_creation_grant` (`commit.rs`) | moving the four helpers to `repository/task_bundle/`; they build bundle events |
 | claim rules to task store | `task_from_bundle`, `task_history_from_events`, `task_comment_from_row`, the two artifact-path helpers, `TaskIndexSelector`, `desktop::active_claim_reason` | moving the conversions to `repository/task_bundle/`; `active_claim_reason` moves to `claim/` |
 | bundle store to protocol | `lock_timeout_hook::applied` (`v2_bundle.rs`) | the hook moves down with the bundle store |
-| protocol to claim rules | `TaskCommitIntent` embeds `lifecycle::EvidenceIntent`; `commit.rs` calls `refuse_unscoped_claim_write` and `record_task_lease_overlaps` | the intent's type moves to `boundary/`, since the journal persists it; the two calls go through a port that `boundary/` declares and `claim/` supplies (STD-02 R42) |
+| protocol to claim rules | `TaskCommitIntent` embeds `lifecycle::EvidenceIntent`; `commit.rs` calls `refuse_unscoped_claim_write` | the intent's type moves to `boundary/`, since the journal persists it; the call goes through a port that `boundary/` declares and `claim/` supplies (STD-02 R42) |
 | claim rules to the protocol's private state | 116 uses of four private fields of `TaskCommitBoundary`, plus `Section`, `commit_locked_effects`, `recover_if_pending`, `flush_deferred_apply` and the row helpers | [slice 6](#slices) |
 | `repository` to `boundary` | the three forwarding repositories and `TaskReservationRepository` | they move to `task/`; the reservation's SQL files stay in `repository/task_reservation/` |
 
 The task store calling the protocol and the claim rules is with the order and stays:
 `enter_ordinary`, `recover_if_pending`, `guard_ordinary_footprint`,
-`refuse_unscoped_claim_write`, `protecting_claim_for_task`,
-`record_task_lease_overlaps` and `inspect_task_execution_claims`.
+`refuse_unscoped_claim_write`, `protecting_claim_for_task` and `inspect_task_execution_claims`.
 
 ## Slices
 
@@ -157,14 +156,14 @@ Each is an assumption this spec makes and did not verify.
   on sampled lines of each rule file.
 - **`TaskReservationRepository` can leave its SQL behind.** It holds the boundary and
   calls `enter_ordinary` and `frozen_claim_conflicts`; the protocol imports
-  `task_reservation::notices` and `reserve_files_in_tx`. Whether `mod.rs` (329 lines)
+  `reserve_files_in_tx`. Whether `mod.rs` (329 lines)
   splits cleanly along that line was not checked.
 - **The bundle repository has no upward call.** Slice 3 verified the conversions and
   selector use bundle data, contract types and registry operations.
 - **The port covers decision and replay.** The same claim rules guard ordinary
-  writes and commits. The decision also needs a lease notice inside its SQLite
-  transaction, evidence preparation and failure-receipt stamping. Recovery
-  uses the installed checks to record overlaps and apply persisted evidence.
+  writes and commits. The decision also needs evidence preparation and
+  failure-receipt stamping inside its SQLite transaction. Recovery
+  uses the installed checks to apply persisted evidence.
 - **Field visibility.** Slice 5 widened the boundary fields temporarily. Slice 6 made
   every field private and added record operations for the rules.
 - **Lock order and replay are untouched by a move.** The protocol takes the host lock
@@ -187,7 +186,6 @@ Each is an assumption this spec makes and did not verify.
 | branch observation | 7 |
 | handoff | 12 |
 | landing | 6 |
-| lease notices | 3 |
 | lifecycle | 25 |
 | owner wave | 9 |
 | perf lane | 6 |

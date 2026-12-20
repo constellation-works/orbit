@@ -546,7 +546,13 @@ Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
 
 - **Delivery.** The runs of one task sharing one `delivery_admitted_at`. Its
   series sums their minutes, each placed at its whole minutes since that
-  admission, and it is alive until its last run's `finished_at`. A delivery
+  admission, and it is alive until its last run's `finished_at`.
+  Per-delivery minute arrays (`cpu`, `memory`), `ProfileDelivery.minutes`,
+  and the profile's `series` are capped at `horizon_cap_minutes + 1` points
+  (`0..=horizon_cap_minutes`): only sample minutes beyond the cap (offset
+  greater than `horizon_cap_minutes`) are discarded, and `ran` is clamped
+  to `horizon_cap_minutes + 1` minutes, so `alive` remains accurate through
+  the capped horizon. A delivery
   with a resumed run, a live run, or a run whose `job_runs` row is gone is
   left out.
 - **Spread.** Each minute also keeps the standard deviation of CPU and memory
@@ -554,7 +560,9 @@ Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
   over the summed mean before the horizon, for CPU and memory: near 0 means
   the deliveries agree, near 1 or above that one minute's mean says little.
 - **Per-delivery peaks.** Each delivery's peak is its highest single minute
-  of cores and of memory, over its whole series. The profile reports the
+  of cores and of memory, over its whole series — itself capped at
+  `horizon_cap_minutes + 1` points (`0..=horizon_cap_minutes`), so minutes
+  beyond the cap contribute to no peak. The profile reports the
   nearest-rank p50 and p90 of those peaks as `delivery_peak_cpu` and
   `delivery_peak_memory_bytes` (`{p50, p90}`). Nearest rank is the
   `ceil(n · p)`-th smallest value, the same rule as a minute's memory

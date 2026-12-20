@@ -230,6 +230,30 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
     provenance: Option<String>,
     after_commit: impl FnOnce(),
 ) -> Result<DecisionRequest, OrbitError> {
+    answer_decision_request_as_human_admitted(
+        rt,
+        request_id,
+        answer_id,
+        note,
+        actor_label,
+        provenance,
+        (|_| Ok(()), after_commit),
+    )
+}
+
+pub(crate) fn answer_decision_request_as_human_admitted(
+    rt: &Run,
+    request_id: &str,
+    answer_id: &str,
+    note: Option<String>,
+    actor_label: String,
+    provenance: Option<String>,
+    hooks: (
+        impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+        impl FnOnce(),
+    ),
+) -> Result<DecisionRequest, OrbitError> {
+    let (admit, after_commit) = hooks;
     if let Err(error) = rt.stored().ensure_coordination_task_write_permitted() {
         // Replicas cannot inspect authoritative requests, so direct every answer
         // to the owner. A claimed worker can still identify plugin requests
@@ -287,7 +311,7 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
                 provenance,
                 allowed: None,
             },
-            (|_| Ok(()), after_commit),
+            (admit, after_commit),
         )
     })
 }
@@ -383,6 +407,9 @@ fn answer_decision_request_admitted(
     // the completion write takes the lock again after the merge.
     let (task_id, located) =
         find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
+    if provenance.as_deref() == Some("dashboard") {
+        admit(&located)?;
+    }
     // An answer derived from candidate, review or forge evidence is judged
     // eligible from fresh evidence now, with no lock held, whatever the
     // caller last saw; the lock below admits it only on unchanged inputs.
@@ -772,6 +799,10 @@ fn prepare_pilot_admission_comment(
             format!(
                 "`{answer_id}` does not resolve a stale pilot assessment, which needs a new pilot; nothing was applied"
             )
+        } else if matches!(hold, PilotAdmissionHold::StableTierBreaking(_)) {
+            format!(
+                "`{answer_id}` does not resolve a stable-tier-breaking hold; use `clear` or `approve_anyway` instead. Nothing was applied and the request stays open"
+            )
         } else {
             format!(
                 "`{answer_id}` does not resolve a duplicate, already-landed or unresolved-footprint pilot hold; nothing was applied and the request stays open"
@@ -977,28 +1008,13 @@ fn apply_decision_answer(
             )?;
             Ok(DecisionAnswerEffects::default())
         }
-        DecisionGate::ConsensusDecision => {
-            if orbit_types::identity::is_automation_actor(actor_label) {
-                return Err(OrbitError::decision_refused(
-                    DecisionRefusalCode::CallerNotAllowed,
-                    "this consensus decision requires the operator",
-                ));
-            }
-            if !request.awaits_operator() {
-                return Err(OrbitError::decision_refused(
-                    DecisionRefusalCode::AnswerNotApplicable,
-                    "this consensus decision still waits on its peers",
-                ));
-            }
-            Ok(DecisionAnswerEffects::default())
-        }
-        DecisionGate::ConsensusCall => {
-            crate::app::port::TaskResident(rt).apply_consensus_call_decision_answer(
-                request,
-                answer_id,
-                actor_label,
-            )?;
-            Ok(DecisionAnswerEffects::default())
+        // Resident consensus is gone: its requests stay readable, and
+        // nothing answers them.
+        DecisionGate::ConsensusDecision | DecisionGate::ConsensusCall => {
+            Err(OrbitError::decision_refused(
+                DecisionRefusalCode::AnswerNotApplicable,
+                "resident consensus has been removed, so this request takes no answer",
+            ))
         }
     }
 }

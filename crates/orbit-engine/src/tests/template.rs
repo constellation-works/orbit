@@ -14,16 +14,13 @@ fn item_without_bound_item_names_item_namespace_and_token() {
     for token in ["item", "item.x"] {
         let template = format!("{{{{{token}}}}}");
         let message = error_of(&template, &ctx);
-        assert!(
-            message.contains("item template namespace"),
-            "{token}: {message}"
-        );
+        assert!(message.contains("no item is bound"), "{token}: {message}");
         assert!(
             message.contains(&format!("'{token}'")),
             "{token}: {message}"
         );
         assert!(
-            !message.contains("input template namespace"),
+            !message.contains("requires an object input"),
             "{token}: {message}"
         );
     }
@@ -78,4 +75,10 @@ fn bound_item_and_step_values_still_render() {
     );
     assert_eq!(render("{{item.id}}", &ctx).unwrap(), "a");
     assert_eq!(render("{{steps.plan.output.x}}", &ctx).unwrap(), "done");
+
+    let scalar_ctx = TemplateContext {
+        item: Some(serde_json::json!("value")),
+        ..TemplateContext::default()
+    };
+    assert_eq!(render("{{item}}", &scalar_ctx).unwrap(), "value");
 }

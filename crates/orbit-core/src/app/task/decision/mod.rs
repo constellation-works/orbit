@@ -33,7 +33,6 @@ mod candidate_disposition;
 mod council;
 mod handoff_landing;
 mod listing;
-mod plugin_raise;
 mod precedent;
 mod query;
 pub(super) mod raise;
@@ -49,7 +48,8 @@ pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;
 pub(crate) use answering::{
-    answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+    answer_decision_request_as_human_admitted, answer_decision_request_as_human_with_commit_hook,
+    answer_final_recovery_triage_as_resident,
 };
 pub(crate) use answering::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
 pub(crate) use approval::host_acts;
@@ -58,7 +58,7 @@ pub(crate) use council::{
 };
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
-pub(crate) use listing::{DecisionWakeReads, decision_request_json, find_decision_request};
+pub(crate) use listing::{decision_request_json, find_decision_request};
 pub use listing::{
     decision_request_shown, get_decision_request, list_decision_requests,
     list_decision_requests_projected, open_decisions_json,
@@ -67,7 +67,6 @@ pub(crate) use listing::{
     list_decision_requests_with_warnings, open_decision_summaries_json,
     open_decisions_compact_json, search_decision_history,
 };
-pub(crate) use plugin_raise::is_plugin_decision_holder;
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
 pub(crate) use query::{
@@ -77,9 +76,8 @@ pub(crate) use query::{
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,
-    decision_human_crew, normalize_decision_question,
+    decision_human_crew, has_open_plugin_decision, is_plugin_decision_holder,
 };
-pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;

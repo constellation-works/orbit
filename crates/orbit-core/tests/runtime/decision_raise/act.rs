@@ -286,11 +286,10 @@ fn a_dashboard_press_approves_only_with_the_operator_session() {
     let request_id = raised["id"].as_str().unwrap();
 
     let error = press(&fx, request_id, false).unwrap_err();
-    let OrbitError::DecisionRefused { code, message } = &error else {
+    let OrbitError::AuthorizationDenied(denial) = &error else {
         panic!("{error:?}");
     };
-    assert_eq!(*code, DecisionRefusalCode::CallerNotAllowed, "{message}");
-    assert!(message.contains("operator session"), "{message}");
+    assert_eq!(denial.operation.id, "decision.act_approve");
     assert_eq!(status(&fx, &target), TaskStatus::Backlog);
     let request = holder_request(&fx, &holder);
     assert_eq!(request.state, DecisionRequestState::Open);
@@ -350,6 +349,30 @@ fn a_raise_refuses_an_act_that_cannot_run_as_written() {
             "{case} raised a request"
         );
     }
+}
+
+/// The `consensus` envelope is refused before dispatch, in warn mode too:
+/// `orbit.friction.add` records nothing for it.
+fn retired_consensus_fields_are_refused_before_any_write() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let body = "Retired envelope friction";
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.friction.add",
+        json!({"body": body, "model": "codex", "consensus": {"reason": "r", "undo": "u"}}),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("unknown field 'consensus'"), "{refused}");
+    assert!(refused.contains("orbit.decision"), "{refused}");
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.friction.list",
+        json!({}),
+    )
+    .unwrap();
+    assert!(!listed.to_string().contains(body), "{listed}");
 }
 
 fn a_raise_rejects_hidden_transport_and_invalid_task_inputs() {
@@ -785,6 +808,7 @@ crate::scenario_table!(
     a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
     a_raise_rejects_hidden_transport_and_invalid_task_inputs,
+    retired_consensus_fields_are_refused_before_any_write,
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
     the_table_decides_who_approves_and_the_floor_stays_the_operators,

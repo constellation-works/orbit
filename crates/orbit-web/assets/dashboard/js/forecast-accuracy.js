@@ -98,22 +98,112 @@ function calibrationMeasure(label, hits) {
   ]);
 }
 
+const UNSCORABLE_REASON_LABELS = {
+  simulation_cut: "simulation cut short",
+  arrival_conflict_unknown: "arrival conflicts unknown",
+  no_tasks: "no tasks in snapshot",
+  all_tasks_unforecastable: "every task unforecastable",
+  regression_history_missing: "regression history missing",
+  risk_unestimated: "risk unestimated",
+  simulation_truncated: "simulation truncated",
+  not_drained_within_horizon: "did not drain within 90 days",
+  no_schedulable_quantiles: "no schedulable drain quantiles",
+  no_quantiles_stored: "no quantiles stored",
+};
+
+function unscorableReasonLabel(reason) {
+  return UNSCORABLE_REASON_LABELS[reason] || String(reason || "unknown reason").replaceAll("_", " ");
+}
+
+function unscorableReasonsText(reasons) {
+  return Object.entries(reasons || {})
+    .filter(([, count]) => num(count) > 0)
+    .map(([reason, count]) => `${count} ${unscorableReasonLabel(reason)}`)
+    .join(", ");
+}
+
+function hasDrainQuantiles(quantiles) {
+  return num(quantiles?.p50) != null && num(quantiles?.p90) != null;
+}
+
+function currentModelForecasts(calibration) {
+  const current = calibration.model_version;
+  return (calibration.forecasts || []).filter((row) => current == null || row.model_version === current);
+}
+
+function seriesDrainCounts(calibration) {
+  const rows = currentModelForecasts(calibration);
+  const reasons = { ...(calibration.unscorable_reasons || {}) };
+  let unscorable = num(calibration.unscorable_forecasts) ?? 0;
+  if (calibration.unscorable_forecasts == null) {
+    unscorable = 0;
+    for (const row of rows) {
+      if (row.unscorable_reason && !(row.scorable_series || []).length) {
+        unscorable += 1;
+        reasons[row.unscorable_reason] = (reasons[row.unscorable_reason] || 0) + 1;
+      }
+    }
+  }
+  return {
+    total: rows.length,
+    adjusted: rows.filter((row) => hasDrainQuantiles(row.forecast?.time_to_drain_hours)).length,
+    baseline: rows.filter((row) => hasDrainQuantiles(row.pre_regression_baseline?.time_to_drain_hours)).length,
+    subset: rows.filter((row) => hasDrainQuantiles(row.schedulable_subset?.time_to_drain_hours)).length,
+    baselineSubset: rows.filter((row) => hasDrainQuantiles(row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours)).length,
+    unscorable,
+    unscorableReasons: reasons,
+  };
+}
+
+function wholeDrainMissingMessage(calibration) {
+  const level = calibration.forecast_level || {};
+  const counts = seriesDrainCounts(calibration);
+  if (counts.adjusted > 0 || counts.total === 0) return null;
+  const subsetScored = level.schedulable_subset?.time_to_drain_hours?.n ?? 0;
+  const baselineSubsetScored = level.pre_regression_baseline_schedulable_subset?.time_to_drain_hours?.n ?? 0;
+  const baselineScored = level.pre_regression_baseline?.time_to_drain_hours?.n ?? 0;
+  if (counts.subset > 0) {
+    return `Whole-backlog drain time has no prediction to settle: unforecastable tasks withheld full totals. Schedulable subset drain time: ${subsetScored} scored across ${counts.subset} snapshot${counts.subset === 1 ? "" : "s"}.`;
+  }
+  if (counts.baselineSubset > 0) {
+    return `Whole-backlog drain time has no prediction to settle: unforecastable tasks and withheld regression follow-up prevented full totals. Subset baseline drain time: ${baselineSubsetScored} scored across ${counts.baselineSubset} snapshot${counts.baselineSubset === 1 ? "" : "s"}.`;
+  }
+  if (counts.baseline > 0) {
+    return `Adjusted whole-backlog drain time has no prediction to settle: regression follow-up was withheld. Pre-regression baseline: ${baselineScored} scored.`;
+  }
+  if (counts.unscorable > 0) {
+    const why = unscorableReasonsText(counts.unscorableReasons);
+    return `Whole-backlog drain time has no prediction to settle: ${counts.unscorable} stored snapshot${counts.unscorable === 1 ? "" : "s"} unscorable${why ? ` (${why})` : ""}.`;
+  }
+  return "Whole-backlog drain time has no prediction to settle in the stored forecasts.";
+}
+
 function settlementLine(calibration) {
   const level = calibration.forecast_level || {};
+  const counts = seriesDrainCounts(calibration);
   const parts = [];
-  for (const [label, scores] of [
-    ["Adjusted", level.adjusted || level],
-    ["Baseline", level.pre_regression_baseline],
+  for (const [label, scores, available] of [
+    ["Adjusted", level.adjusted || level, counts.adjusted],
+    ["Baseline", level.pre_regression_baseline, counts.baseline],
+    ["Schedulable subset", level.schedulable_subset, counts.subset],
+    ["Subset baseline", level.pre_regression_baseline_schedulable_subset, counts.baselineSubset],
   ]) {
     if (!scores) continue;
     const drain = scores.time_to_drain_hours || {};
     if (drain.n) {
-      parts.push(`${label} whole-backlog totals: ${drain.n} scored, ${fmtShare(drain.under_p50)} under p50 · ${fmtShare(drain.under_p90)} under p90 on time to drain`);
+      parts.push(`${label}: ${drain.n} scored, ${fmtShare(drain.under_p50)} under p50 · ${fmtShare(drain.under_p90)} under p90 on time to drain`);
+    } else if (available > 0) {
+      parts.push(`${label} drain time: none scored yet (${available} scorable snapshot${available === 1 ? "" : "s"})`);
     } else {
-      parts.push(`${label} whole-backlog drain time: none scored yet`);
+      parts.push(`${label} drain time: no scorable snapshots`);
     }
   }
-  if (num(level.settled)) parts.push(`${level.settled} settled${num(level.not_drained) ? `, ${level.not_drained} not drained` : ""}`);
+  if (num(level.settled)) parts.push(`${level.settled} whole settled${num(level.not_drained) ? `, ${level.not_drained} not drained` : ""}`);
+  if (num(level.subset_settled)) parts.push(`${level.subset_settled} subset settled${num(level.subset_not_drained) ? `, ${level.subset_not_drained} not drained` : ""}`);
+  if (counts.unscorable > 0) {
+    const why = unscorableReasonsText(counts.unscorableReasons);
+    parts.push(`${counts.unscorable} unscorable${why ? ` (${why})` : ""}`);
+  }
   return el("p", { class: "fc-line fc-settlement", text: `${parts.join(". ")}.` });
 }
 
@@ -147,37 +237,65 @@ function calibrationCard() {
   const calibration = forecastView.payload.calibration || {};
   const current = calibration.model_version;
   const noForecasts = !(calibration.forecasts || []).length;
+  const level = calibration.forecast_level || {};
+  const counts = seriesDrainCounts(calibration);
+  const subsetDrain = level.schedulable_subset?.time_to_drain_hours;
+  const baselineSubsetDrain = level.pre_regression_baseline_schedulable_subset?.time_to_drain_hours;
+  const rows = [
+    calibrationRow("Task hours", calibration.task_level?.hours),
+    calibrationRow("Task cost", calibration.task_level?.usd),
+    calibrationRow("Task tokens", calibration.task_level?.tokens),
+    calibrationRow("Whole backlog", (level.adjusted || level)?.time_to_drain_hours),
+  ];
+  if (num(subsetDrain?.n) > 0 || counts.subset > 0) {
+    rows.push(calibrationRow("Schedulable subset", subsetDrain));
+  }
+  if (num(baselineSubsetDrain?.n) > 0 || (counts.baselineSubset > 0 && counts.subset === 0)) {
+    rows.push(calibrationRow("Subset baseline", baselineSubsetDrain));
+  }
   const about = current != null ? `Model v${current}, the current model. Each version is scored on its own forecasts. A well-calibrated forecast has about 50% of actuals under p50 and 90% under p90; a share more than five points off is marked.` : "A well-calibrated forecast has about 50% of actuals under p50 and 90% under p90; a share more than five points off is marked.";
   const node = forecastCard("Calibration", "Target: 50% under p50, 90% under p90.", noForecasts ? [el("div", { class: "mx-empty" }, [
     el("div", { class: "mx-empty-title", text: "No stored forecasts to score yet" }),
     el("div", { class: "mx-empty-detail", text: "Calibration appears once a stored forecast's tasks start finishing." }),
   ])] : [
-    forecastTable("Calibration", [["Measure"], ["Under p50", true], ["Under p90", true], ["Scored", true]], [
-      calibrationRow("Task hours", calibration.task_level?.hours),
-      calibrationRow("Task cost", calibration.task_level?.usd),
-      calibrationRow("Task tokens", calibration.task_level?.tokens),
-      calibrationRow("Whole backlog", (calibration.forecast_level?.adjusted || calibration.forecast_level)?.time_to_drain_hours),
-    ]),
+    forecastTable("Calibration", [["Measure"], ["Under p50", true], ["Under p90", true], ["Scored", true]], rows),
     previousModelLine(calibration),
   ], "fc-calibration");
   node.querySelector(".mx-card-title")?.append(pinnedInfoHint(about));
   return node;
 }
 
-// Behind the table: the same scores by complexity and for the whole backlog.
+// Behind the table: the same scores by complexity, whole backlog and subsets.
 function calibrationDetailSection() {
   const calibration = forecastView.payload.calibration || {};
   if (!(calibration.forecasts || []).length) return null;
-  return forecastMoreSection("calibration", "Calibration detail", "by complexity, whole backlog", [
+  const level = calibration.forecast_level || {};
+  const counts = seriesDrainCounts(calibration);
+  const items = [
     populationLine(calibration),
     complexityHits(calibration),
     el("h3", { class: "fc-sub-title", text: "Adjusted whole-backlog totals" }),
-    forecastCalibrationMeasures("Adjusted", calibration.forecast_level?.adjusted || calibration.forecast_level),
+    forecastCalibrationMeasures("Adjusted", level.adjusted || level),
     el("h3", { class: "fc-sub-title", text: "Pre-regression baseline" }),
-    el("p", { class: "fc-line", text: "Baseline predictions exclude unsupported regression work. They are scored separately against the same observed totals, including regression follow-ups. Missing adjusted predictions remain unscored. Whole-backlog scores settle under each model's rule, up to 90 days after the forecast." }),
-    forecastCalibrationMeasures("Baseline", calibration.forecast_level?.pre_regression_baseline),
-    settlementLine(calibration),
-  ]);
+    el("p", { class: "fc-line", text: "Baseline predictions exclude unsupported regression work. They are scored separately against the same observed totals, including regression follow-ups. Missing adjusted predictions remain unscored. Stored snapshots with a prediction settle under each model's rule, up to 90 days after the forecast." }),
+    forecastCalibrationMeasures("Baseline", level.pre_regression_baseline),
+  ];
+  if (level.schedulable_subset || counts.subset > 0) {
+    items.push(
+      el("h3", { class: "fc-sub-title", text: "Schedulable subset" }),
+      el("p", { class: "fc-line", text: "Scored over only the schedulable tasks and their filed regression fixes when unforecastable tasks withheld full totals. Unforecastable tasks are never counted as drained." }),
+      forecastCalibrationMeasures("Subset", level.schedulable_subset),
+    );
+  }
+  if (level.pre_regression_baseline_schedulable_subset || counts.baselineSubset > 0) {
+    items.push(
+      el("h3", { class: "fc-sub-title", text: "Pre-regression baseline (schedulable subset)" }),
+      el("p", { class: "fc-line", text: "Baseline subset predictions without simulated regression follow-up, scored separately against the same subset outcome without substituting for adjusted subset totals." }),
+      forecastCalibrationMeasures("Subset baseline", level.pre_regression_baseline_schedulable_subset),
+    );
+  }
+  items.push(settlementLine(calibration));
+  return forecastMoreSection("calibration", "Calibration detail", "by complexity, whole backlog, subset", items);
 }
 
 function forecastCalibrationMeasures(label, level) {
@@ -212,9 +330,22 @@ function complexityHits(calibration) {
 // ---- residuals -------------------------------------------------------------
 
 const RESIDUAL_METRICS = [["hours", "Work hours"], ["usd", "Cost"], ["tokens", "Tokens"]];
-// The chart spans at least ±ln 2 (half to double the p50), and the largest
-// residual when that is further, so a calm run is not stretched to the edges.
+// The chart spans at least ±ln 2 (half to double the p50), and otherwise the
+// 95th percentile of |residual|, so one extreme forecast cannot flatten the
+// bars the bulk of the history makes. Bars farther than the span are drawn
+// clipped at the axis end; their true ratio stays in the heading and title.
 const RESIDUAL_MIN_SPAN = Math.LN2;
+const RESIDUAL_SPAN_PERCENTILE = 95;
+// A median over fewer finished tasks than this is one noisy task away from
+// any value, so its bar is hollow: the same low-count mark the other
+// dashboard charts use, stated here because a median needs more than a point.
+const RESIDUAL_MIN_TASKS = 5;
+
+function residualSpan(rows) {
+  const magnitudes = rows.map((row) => Math.abs(row.value)).sort((a, b) => a - b);
+  const rank = Math.ceil((RESIDUAL_SPAN_PERCENTILE / 100) * magnitudes.length);
+  return Math.max(RESIDUAL_MIN_SPAN, magnitudes[rank - 1] ?? RESIDUAL_MIN_SPAN);
+}
 
 // "1.8× p50" for a log residual: the actual as a multiple of the forecast's p50.
 function residualRatio(value, suffix = " p50") {
@@ -223,21 +354,28 @@ function residualRatio(value, suffix = " p50") {
 }
 
 // One bar per scored forecast, oldest first, from `rows` carrying
-// `{ at, version, value, detail }`. Bars above the zero line are work that
+// `{ at, version, value, detail, n? }`. Bars above the zero line are work that
 // ran over the forecast's p50 (under-predicted); bars below came in under it
 // (over-predicted). Earlier model versions are muted, and a version change
-// starts a labelled segment, since their quantiles are not comparable.
+// starts a labelled segment, since their quantiles are not comparable. Bars
+// beyond the robust span are striped and clipped at the axis end; bars whose
+// median rests on fewer than RESIDUAL_MIN_TASKS finished tasks are hollow.
 function residualChart(label, rows, current) {
-  const span = Math.max(RESIDUAL_MIN_SPAN, ...rows.map((row) => Math.abs(row.value)));
+  const span = residualSpan(rows);
+  const clipped = rows.filter((row) => Math.abs(row.value) > span);
+  const largestClipped = clipped.reduce((best, row) => (Math.abs(row.value) > Math.abs(best) ? row.value : best), clipped[0]?.value);
+  const lowCount = rows.filter((row) => row.n != null && row.n < RESIDUAL_MIN_TASKS);
   const bars = [];
   const labels = [];
   let version = null;
   rows.forEach((row, index) => {
     const share = Math.min(1, Math.abs(row.value) / span) * 50;
     const over = row.value >= 0;
+    const isClipped = Math.abs(row.value) > span;
+    const isLow = row.n != null && row.n < RESIDUAL_MIN_TASKS;
     const bar = el("span", {
-      class: `fc-res-bar ${over ? "fc-res-under" : "fc-res-over"}${row.version === current ? "" : " fc-res-old"}${row.version !== version && index ? " fc-res-split" : ""}`,
-      title: `${formatDateTime(row.at)} · model v${row.version} · ${residualRatio(row.value)} (${over ? "ran over" : "came in under"} the forecast)${row.detail ? ` · ${row.detail}` : ""}`,
+      class: `fc-res-bar ${over ? "fc-res-under" : "fc-res-over"}${row.version === current ? "" : " fc-res-old"}${row.version !== version && index ? " fc-res-split" : ""}${isClipped ? " fc-res-clipped" : ""}${isLow ? " fc-res-low" : ""}`,
+      title: `${formatDateTime(row.at)} · model v${row.version} · ${residualRatio(row.value)} (${over ? "ran over" : "came in under"} the forecast)${isClipped ? ` · clipped at the axis end (${residualRatio(over ? span : -span, "")} of p50)` : ""}${isLow ? ` · fewer than ${RESIDUAL_MIN_TASKS} tasks` : ""}${row.detail ? ` · ${row.detail}` : ""}`,
     }, [el("span", { class: "fc-res-fill", style: { height: `${share}%`, [over ? "bottom" : "top"]: "50%" } })]);
     bars.push(bar);
     if (row.version !== version) {
@@ -248,14 +386,17 @@ function residualChart(label, rows, current) {
   const higher = residualRatio(span, "");
   const lower = residualRatio(-span, "");
   const newest = rows[rows.length - 1];
-  const summary = `${label}: ${rows.length} scored forecast${rows.length === 1 ? "" : "s"}, newest ${residualRatio(newest.value)}. Range ${lower} to ${higher} of p50.`;
+  const clippedNote = clipped.length ? ` ${clipped.length} bar${clipped.length === 1 ? "" : "s"} clipped at the axis end, largest ${residualRatio(largestClipped)}.` : "";
+  const lowNote = lowCount.length ? ` ${lowCount.length} hollow bar${lowCount.length === 1 ? "" : "s"} rest${lowCount.length === 1 ? "s" : ""} on fewer than ${RESIDUAL_MIN_TASKS} finished tasks.` : "";
+  const summary = `${label}: ${rows.length} scored forecast${rows.length === 1 ? "" : "s"}, newest ${residualRatio(newest.value)}. Range ${lower} to ${higher} of p50, set by the ${RESIDUAL_SPAN_PERCENTILE}th percentile of |residual| so the bulk of the bars sets the scale.${clippedNote}${lowNote}`;
+  const headNote = `${rows.length} scored${clipped.length ? ` · ${clipped.length} clipped, largest ${residualRatio(largestClipped)}` : ""}${lowCount.length ? ` · ${lowCount.length} under ${RESIDUAL_MIN_TASKS} tasks` : ""}`;
   const plot = el("div", { class: "fc-res-plot", role: "img", "aria-label": summary }, [
     el("div", { class: "fc-res-bars", style: { gridTemplateColumns: `repeat(${rows.length}, minmax(3px, 14px))` } }, [
       el("div", { class: "fc-res-zero", "aria-hidden": "true" }), ...bars, ...labels,
     ]),
   ]);
   return el("div", { class: "fc-res" }, [
-    el("div", { class: "fc-res-head" }, [el("span", { text: label }), el("span", { class: "fc-res-n", text: `${rows.length} scored` })]),
+    el("div", { class: "fc-res-head" }, [el("span", { text: label }), el("span", { class: "fc-res-n", text: headNote })]),
     el("div", { class: "fc-res-body" }, [
       el("div", { class: "fc-res-axis", "aria-hidden": "true" }, [
         el("span", { text: `${higher} · over` }),
@@ -274,14 +415,19 @@ function residualsCard() {
   const scored = [...(calibration.forecasts || [])].reverse();
   const taskRows = scored
     .filter((row) => num(row.residual?.[metric[0]]?.median) != null)
-    .map((row) => ({ at: row.forecast_at, version: row.model_version, value: row.residual[metric[0]].median, detail: `median of ${row.residual[metric[0]].n} task${row.residual[metric[0]].n === 1 ? "" : "s"}` }));
+    .map((row) => ({ at: row.forecast_at, version: row.model_version, value: row.residual[metric[0]].median, n: num(row.residual[metric[0]].n), detail: `median of ${row.residual[metric[0]].n} task${row.residual[metric[0]].n === 1 ? "" : "s"}` }));
   const drainRows = scored
     .filter((row) => num(row.residual?.time_to_drain_hours) != null)
     .map((row) => ({ at: row.forecast_at, version: row.model_version, value: row.residual.time_to_drain_hours, detail: `drain ${formatForecastHours(row.actual?.time_to_drain_hours)} vs p50 ${formatForecastHours(row.forecast?.time_to_drain_hours?.p50)}` }));
-  if (!taskRows.length && !drainRows.length && forecastView.residualMetric === "hours") {
+  const subsetDrainRows = scored
+    .filter((row) => num(row.residual?.schedulable_subset_time_to_drain_hours) != null)
+    .map((row) => ({ at: row.forecast_at, version: row.model_version, value: row.residual.schedulable_subset_time_to_drain_hours, detail: `subset drain ${formatForecastHours(row.subset_actual?.time_to_drain_hours)} vs p50 ${formatForecastHours(row.schedulable_subset?.time_to_drain_hours?.p50)}` }));
+  const missingWholeDrain = drainRows.length ? null : wholeDrainMissingMessage(calibration);
+  if (!taskRows.length && !drainRows.length && !subsetDrainRows.length && forecastView.residualMetric === "hours") {
+    const drainDetail = missingWholeDrain || "Whole-backlog drain time follows when a forecast settles, up to 90 days later.";
     return forecastCard("Actual vs forecast", null, [el("div", { class: "mx-empty" }, [
       el("div", { class: "mx-empty-title", text: "No scored residuals yet" }),
-      el("div", { class: "mx-empty-detail", text: "A bar appears for each stored forecast once one of its tasks finishes: the median over its finished tasks of how far the actual ran from the forecast's p50. Whole-backlog drain time follows when a forecast settles, up to 90 days later." }),
+      el("div", { class: "mx-empty-detail", text: `A bar appears for each stored forecast once one of its tasks finishes: the median over its finished tasks of how far the actual ran from the forecast's p50. ${drainDetail}` }),
     ])], "fc-residuals");
   }
   const picker = el("div", { class: "mx-seg", role: "group", "aria-label": "Residual measure" }, RESIDUAL_METRICS.map(([key, text]) => {
@@ -294,14 +440,19 @@ function residualsCard() {
     });
     return button;
   }));
-  const about = pinnedInfoHint(`One bar per stored forecast, oldest first: the median across its finished tasks of ln(actual ÷ forecast p50) for task ${metric[1].toLowerCase()}, so tasks of different size compare. Zero is a hit on the p50; +0.69 means twice the forecast, −0.69 half. Earlier model versions are muted and split off, since their quantiles differ.`);
+  const about = pinnedInfoHint(`One bar per stored forecast, oldest first: the median across its finished tasks of ln(actual ÷ forecast p50) for task ${metric[1].toLowerCase()}, so tasks of different size compare. Zero is a hit on the p50; +0.69 means twice the forecast, −0.69 half. The axis end is the ${RESIDUAL_SPAN_PERCENTILE}th percentile of |residual| (at least half to double the p50), so the bulk of the bars sets the scale; striped bars run past it and are clipped at the end, with their true ratio in the heading and on hover. Hollow bars rest on fewer than ${RESIDUAL_MIN_TASKS} finished tasks. Earlier model versions are muted and split off, since their quantiles differ.`);
   const charts = [
     taskRows.length ? residualChart(`Task ${metric[1].toLowerCase()}`, taskRows, current) : el("div", { class: "mx-empty-note", text: `No task ${metric[1].toLowerCase()} residuals scored yet.` }),
-    drainRows.length ? residualChart("Whole-backlog time to drain", drainRows, current) : el("div", { class: "mx-empty-note", text: "No whole-backlog drain time scored yet; it settles up to 90 days after a forecast." }),
+    drainRows.length ? residualChart("Whole-backlog time to drain", drainRows, current) : el("div", { class: "mx-empty-note", text: missingWholeDrain || "No whole-backlog drain time scored yet; it settles up to 90 days after a forecast." }),
   ];
+  if (subsetDrainRows.length) {
+    charts.push(residualChart("Schedulable-subset time to drain", subsetDrainRows, current));
+  }
   const node = forecastCard("Actual vs forecast", null, [picker, el("div", { class: "fc-ress" }, charts), el("div", { class: "fc-res-legend", "aria-hidden": "true" }, [
     el("span", { class: "fc-res-key fc-res-under", text: "Ran over" }),
     el("span", { class: "fc-res-key fc-res-over", text: "Came in under" }),
+    el("span", { class: "fc-res-key fc-res-key-clipped", text: "Clipped at axis end" }),
+    el("span", { class: "fc-res-key fc-res-key-low", text: `Hollow: fewer than ${RESIDUAL_MIN_TASKS} tasks` }),
   ])], "fc-residuals");
   node.querySelector(".mx-card-title")?.append(about);
   return node;
@@ -333,11 +484,30 @@ function versus(forecast, actual, fmt) {
 
 // A forecast with nothing pending and not yet settled is waiting for its
 // observation cutoff, so name the cutoff rather than reading "0 pending".
+// An unscorable snapshot names its reason instead of promising settlement.
 function storedStateText(row) {
+  if (row.unscorable_reason && !(row.scorable_series || []).length) {
+    return `unscorable: ${unscorableReasonLabel(row.unscorable_reason)}`;
+  }
+  if (row.scored_whole && hasDrainQuantiles(row.forecast?.time_to_drain_hours)) return "scored";
+  if (row.scored_subset) return "subset scored";
   if (row.scored_whole) return "scored";
   if (row.settled) return "settled, not scored";
   if (row.pending > 0) return `${row.pending} pending`;
   return row.observation_cutoff ? `settles ${formatDate(row.observation_cutoff)}` : "awaiting settlement";
+}
+
+function drainHistoryText(row) {
+  if (hasDrainQuantiles(row.forecast?.time_to_drain_hours) || row.actual?.time_to_drain_hours != null) {
+    return versus(row.forecast?.time_to_drain_hours, row.actual?.time_to_drain_hours, formatForecastHours);
+  }
+  if (hasDrainQuantiles(row.schedulable_subset?.time_to_drain_hours)) {
+    return `subset ${versus(row.schedulable_subset.time_to_drain_hours, row.subset_actual?.time_to_drain_hours, formatForecastHours)}`;
+  }
+  if (hasDrainQuantiles(row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours)) {
+    return `subset base ${versus(row.pre_regression_baseline_schedulable_subset.time_to_drain_hours, row.subset_actual?.time_to_drain_hours, formatForecastHours)}`;
+  }
+  return versus(row.forecast?.time_to_drain_hours, row.actual?.time_to_drain_hours, formatForecastHours);
 }
 
 function storedSection() {
@@ -367,7 +537,7 @@ function storedSection() {
     el("td", { class: "num", text: row.model_version != null ? `v${row.model_version}` : "—" }),
     el("td", { class: "num", text: `${row.done}/${row.tasks}` }),
     el("td", { class: "fc-exclusions", text: excludedText(row.excluded) }),
-    el("td", { class: "num", text: versus(row.forecast?.time_to_drain_hours, row.actual?.time_to_drain_hours, formatForecastHours) }),
+    el("td", { class: "num", text: drainHistoryText(row) }),
     el("td", { class: "num", text: versus(row.forecast?.usd, row.actual?.usd, formatForecastUsd) }),
     el("td", { class: "num", text: versus(row.forecast?.tokens, row.actual?.tokens, formatForecastTokens) }),
     el("td", { class: "fc-state", text: storedStateText(row) }),

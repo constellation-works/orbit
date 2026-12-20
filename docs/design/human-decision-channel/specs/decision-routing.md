@@ -52,7 +52,7 @@ host `resident.seats` is `{}`, `resident.default_rights` is `[]`, `resident.keep
 | Built path | Covers | Misses |
 |---|---|---|
 | `answer_triage` right ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)) | A final-recovery `block_triage` request with no human action, low tiers, the recommended answer only | Every "Done — requeue" request (they carry a human action), every `agent_request`, any other answer. At most 12 of the 66 |
-| Consensus lists ([resident-consensus](../../resident-consensus/2_design.md#7-decisions-and-tags)) | A call or a decision a seat itself raises (`consensus_call`, `consensus_decision`) | Every request a run raises. 182 of the 200 were `block_triage` or `agent_request` |
+| Consensus lists ([resident-consensus](../../_archived/resident-consensus/2_design.md#7-decisions-and-tags)) | A call or a decision a seat itself raises (`consensus_call`, `consensus_decision`) | Every request a run raises. 182 of the 200 were `block_triage` or `agent_request` |
 
 **The record does not say who decided.** 33 of the 92 answers are recorded as `operator` through
 the CLI. Some were agent sessions using the operator override on the operator's word. The
@@ -368,7 +368,7 @@ already writes. The caller's provenance is known at the call (`CallerProvenance`
 | `answer_triage` ([mandate-and-authority](../../resident-orchestrator/specs/mandate-and-authority.md)) | A resident answers only a final-recovery triage with no human action, with the recommended answer | `answer`: any option at or below the seat's list, on any routed gate |
 | [§11.1](../2_design.md#111-request-options-risk-tier-and-category) | Five tiers and `unknown`; only `routine` and `reversible` could be answered without a human | Three more kinds; who answers is the list of the kind |
 | Final recovery | A wait is an escalation with a human action | A wait is a requeue under a hold |
-| [The manager is a relay, not a delegate](../../resident-consensus/2_design.md#13-recorded-decisions-this-changes) | A seat may answer another seat's request | A seat may also answer a run's request in its own workspace |
+| [The manager is a relay, not a delegate](../../_archived/resident-consensus/2_design.md#13-recorded-decisions-this-changes) | A seat may answer another seat's request | A seat may also answer a run's request in its own workspace |
 | Unchanged | The consensus floor; plugin-raised requests are human-only; a surface that shows past answers gives them no authority; narrowing is free and widening needs the human | — |
 
 ## 9. Delivery

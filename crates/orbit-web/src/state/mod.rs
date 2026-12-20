@@ -119,8 +119,14 @@ pub(crate) struct WsEntry {
     pub(crate) checkout_role: Option<WorkspaceCheckoutRole>,
     /// Registered owner machine of the logical workspace, if recorded.
     pub(crate) owner_machine_id: Option<String>,
-    /// The workspace's registered source remote, kept only when it carries no
-    /// credential; a replica's registration matches its checkout against it.
+    /// The workspace's registered source remote, redacted via the shared
+    /// listing projection: credentials become `***` userinfo, a local path
+    /// becomes `<local-path>`, and an ambiguous credential may be the
+    /// placeholder `***` or another unusable redacted string. A replica
+    /// registration matches its checkout only against a redacted value that is
+    /// still a Git remote. A placeholder or other unusable value is refused
+    /// as invalid input; the dashboard tells the operator to register from a
+    /// terminal.
     pub(crate) git_remote: Option<String>,
 }
 

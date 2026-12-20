@@ -28,7 +28,9 @@ use crate::executor::automation::vcs::required::command::{
     VALIDATION_TIMEOUT_MS, run_required_command,
 };
 #[cfg(unix)]
-use crate::review_gate::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
+use crate::review_gate::{
+    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
+};
 #[cfg(unix)]
 use crate::test_support::impl_test_host;
 
@@ -1459,4 +1461,162 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     );
     assert!(!message.contains(advisory_warning), "{message}");
     assert!(!message.contains(advisory_notice), "{message}");
+}
+
+/// Findings large enough that the stored validation log keeps only a head and
+/// a tail. The path contains `failed`, which the guardrail mirrors onto stderr.
+#[cfg(unix)]
+fn oversized_check_findings() -> String {
+    let path = "crates/orbit-engine/src/executor/automation/vcs/operations/failed_workflow.rs";
+    let mut findings = String::new();
+    let mut row = 1u32;
+    while findings.len() <= 140 * 1024 {
+        let line = format!("STD-12 §R13 {path}:{row}: 120 characters, over 100");
+        findings.push_str(&line);
+        findings.push('\n');
+        row += 1;
+    }
+    findings
+}
+
+/// Run `make ci-guards` whose `check.sh` prints the supplied streams.
+#[cfg(unix)]
+fn compare_guard_streams(
+    base_stdout: &str,
+    base_stderr: &str,
+    candidate_stdout: &str,
+    candidate_stderr: &str,
+) -> BaseFailureCheck {
+    let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    fs::write(repo.join("base.out"), base_stdout).unwrap();
+    fs::write(repo.join("base.err"), base_stderr).unwrap();
+    fs::write(repo.join("candidate.out"), candidate_stdout).unwrap();
+    fs::write(repo.join("candidate.err"), candidate_stderr).unwrap();
+    let script = r##"#!/bin/sh
+if [ -f candidate.txt ]; then
+  cat candidate.out
+  cat candidate.err >&2
+else
+  cat base.out
+  cat base.err >&2
+fi
+exit 1
+"##;
+    fs::write(repo.join("check.sh"), script).unwrap();
+    fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(&repo, &["commit", "-q", "-m", "base"]);
+    let base = String::from_utf8(
+        crate::git_test_support::command()
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    fs::write(repo.join("candidate.txt"), "candidate\n").unwrap();
+    git_ok(&repo, &["add", "candidate.txt"]);
+    git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+    verify_base_failure(
+        &Host,
+        &repo,
+        base.trim(),
+        "make ci-guards",
+        &[],
+        "jrun-guard-fixture",
+        ReplayBudget::new(COMPARISON_WINDOW),
+    )
+    .unwrap()
+}
+
+// A check.sh failure larger than the validation log's per-stream budget still
+// has a fingerprint when both sides emit the same findings. A finding only the
+// candidate emits does not match. An error line that the guardrail did not
+// mirror stays fail-closed even when display truncation omits it.
+#[test]
+#[cfg(unix)]
+fn oversized_named_guard_failure_fingerprints_across_the_capture_budget() {
+    let findings = oversized_check_findings();
+    assert!(
+        findings.len() > 128 * 1024,
+        "the fixture must exceed the 128 KiB display share"
+    );
+    let base_stderr = guard_stderr(&[("check.sh", &findings, "0.222", true)]);
+    let candidate_stderr = guard_stderr(&[("check.sh", &findings, "9.876", true)]);
+    let matched = compare_guard_streams(&findings, &base_stderr, &findings, &candidate_stderr);
+    let matched_output = matched.candidate_log["output"].as_str().unwrap();
+    assert!(
+        matched_output.contains("[stdout truncated:"),
+        "the stored log must show that stdout was display-truncated"
+    );
+    assert!(
+        matched_output.contains("[stderr truncated:"),
+        "the stored log must show that stderr was display-truncated"
+    );
+    let fingerprint = matched.candidate_log["diagnostic_fingerprint"]
+        .as_str()
+        .expect("matching oversized guards have a fingerprint");
+    assert!(fingerprint.starts_with("diagnostic fingerprint sha256:"));
+    assert_eq!(
+        matched.candidate_log["diagnostic_fingerprint"],
+        matched.base_log["diagnostic_fingerprint"]
+    );
+    assert!(
+        matches!(matched.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "identical oversized findings reproduce: {:?}",
+        matched.verdict
+    );
+
+    let added = "STD-12 §R13 crates/added.rs:1: 101 characters, over 100\n";
+    let mut candidate_findings = findings.clone();
+    candidate_findings.push_str(added);
+    let added_stderr = guard_stderr(&[("check.sh", &candidate_findings, "9.876", true)]);
+    let added_case =
+        compare_guard_streams(&findings, &base_stderr, &candidate_findings, &added_stderr);
+    assert!(
+        added_case.candidate_log["diagnostic_fingerprint"].is_string(),
+        "a candidate-only finding still has a fingerprint"
+    );
+    assert_ne!(
+        added_case.candidate_log["diagnostic_fingerprint"],
+        added_case.base_log["diagnostic_fingerprint"]
+    );
+    assert!(
+        !matches!(added_case.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "an added finding is not base-red: {:?}",
+        added_case.verdict
+    );
+
+    let marker = "error: only on stdout, absent from the guard mirror";
+    let mut hidden = String::new();
+    let mut rest = findings.as_str();
+    while hidden.len() < 70 * 1024 {
+        let Some((line, tail)) = rest.split_once('\n') else {
+            break;
+        };
+        hidden.push_str(line);
+        hidden.push('\n');
+        rest = tail;
+    }
+    hidden.push_str(marker);
+    hidden.push('\n');
+    hidden.push_str(rest);
+    let hidden_case = compare_guard_streams(&hidden, &base_stderr, &hidden, &base_stderr);
+    let hidden_output = hidden_case.candidate_log["output"].as_str().unwrap();
+    assert!(
+        !hidden_output.contains(marker),
+        "the unattributable line must sit in the omitted middle of the log"
+    );
+    assert!(hidden_case.candidate_log["diagnostic_fingerprint"].is_null());
+    assert!(hidden_case.base_log["diagnostic_fingerprint"].is_null());
+    assert!(
+        !matches!(hidden_case.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "an unattributable stdout error is not base-red: {:?}",
+        hidden_case.verdict
+    );
 }

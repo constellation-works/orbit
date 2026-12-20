@@ -159,7 +159,7 @@ fn floor_calls_stay_operator_only_and_a_weaker_listing_warns() {
     let table = ConsensusTable::new(&weaker);
     for (operation, call) in [
         ("orbit.resident.grant", inputs(&[])),
-        ("config.set", inputs(&[("key", "consensus.quorum")])),
+        ("config.set", inputs(&[("key", "acts.machine_approval")])),
         (
             "orbit.decision.answer",
             inputs(&[("gate", "resident_authority")]),

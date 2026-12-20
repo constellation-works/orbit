@@ -74,20 +74,6 @@ mod incident_lists;
 mod job_failure_streaks;
 #[path = "http_api/job_run_lists.rs"]
 mod job_run_lists;
-#[path = "http_api/lease_listener.rs"]
-#[cfg(unix)]
-mod lease_listener;
-#[path = "http_api/lease_listener_limits.rs"]
-#[cfg(unix)]
-mod lease_listener_limits;
-#[path = "http_api/lease_listener_notices.rs"]
-#[cfg(unix)]
-mod lease_listener_notices;
-#[path = "http_api/lease_listener_tls.rs"]
-#[cfg(unix)]
-mod lease_listener_tls;
-#[path = "http_api/leases.rs"]
-mod leases;
 #[path = "http_api/log.rs"]
 mod log;
 #[path = "http_api/log_render.rs"]

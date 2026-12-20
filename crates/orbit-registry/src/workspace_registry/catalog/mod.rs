@@ -5,12 +5,15 @@ mod lookup;
 mod mutations;
 mod validation;
 
-pub use listing::{WorkspaceListRow, WorkspaceListSelection, workspace_list_rows};
+pub use listing::{
+    WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
+    project_workspace_for_discovery, workspace_list_rows,
+};
 pub use lookup::{
-    ResolvedLogicalWorkspace, find_checkout_by_id, find_checkout_by_path, find_workspace,
-    find_workspace_by_id, find_workspace_by_path, find_workspace_for_selector,
-    find_workspace_with_forward, local_workspaces, resolve_logical_workspace,
-    resolve_logical_workspace_with_forward, workspace_forward_warning,
+    ResolvedLogicalWorkspace, WorkspaceSelectorMatch, find_checkout_by_id, find_checkout_by_path,
+    find_workspace, find_workspace_by_id, find_workspace_by_path, find_workspace_for_selector,
+    find_workspace_with_forward, local_workspaces, match_workspace_selector,
+    resolve_logical_workspace, resolve_logical_workspace_with_forward, workspace_forward_warning,
 };
 pub use mutations::{
     WorkspaceRename, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind, assign_checkout_role,

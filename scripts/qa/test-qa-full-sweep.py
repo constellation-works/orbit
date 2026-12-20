@@ -1404,10 +1404,7 @@ def source_contracts(repo: Path):
     }
     mcp_snapshot = json.loads((repo / "crates/orbit-cli/tests/snapshots/mcp_tools_list.json").read_text())
     mcp = {entry["name"] for entry in mcp_snapshot}
-    # `route.rs` merges `lease_router`, which declares the lease routes in
-    # `leases.rs` so the lease listener serves the same ones.
     api_source = (repo / "crates/orbit-web/src/api/route.rs").read_text()
-    api_source += (repo / "crates/orbit-web/src/api/leases.rs").read_text()
     api = set(re.findall(r'\.route\(\s*"([^"]+)"', api_source))
     web_source = (repo / "crates/orbit-web/src/serve.rs").read_text()
     web_source += (repo / "crates/orbit-web/src/assets.rs").read_text()
@@ -2953,8 +2950,7 @@ updated_at: 2026-01-01T00:00:00Z
             work, ["doctor-reports-isolated-workspace-health"], lambda evidence: parse_json(evidence, "doctor"))
 
     for command, assertion in ((["tool", "list", "--format", "json"], "tool-definitions-are-structured"),
-                               (["plugin", "list", "--format", "json"], "plugin-inventory-is-structured"),
-                               (["skill", "list", "--format", "json"], "skill-definitions-are-structured")):
+                               (["plugin", "list", "--format", "json"], "plugin-inventory-is-structured")):
         checked("definition-policy-boundary",
                 [orbit_bin, "--root", str(root), "--workspace", str(work), *command], work,
                 [assertion], lambda evidence, assertion=assertion: parse_json(evidence, assertion))

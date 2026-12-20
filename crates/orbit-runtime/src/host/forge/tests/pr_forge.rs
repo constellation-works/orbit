@@ -7,7 +7,7 @@ use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaS
 use tempfile::TempDir;
 
 use crate::host::forge::task_forge_gh_request;
-use crate::host::forge::{GhTaskPrForge, ReviewDelivery, TaskPrForge};
+use crate::host::forge::{GhTaskPrForge, PullRequestMergeOutcome, ReviewDelivery, TaskPrForge};
 
 #[test]
 fn held_forge_read_is_refused_typed_and_runs_nothing() {
@@ -127,5 +127,373 @@ fn forge_gh_children_get_only_the_gh_environment() {
     assert_eq!(
         gh.last_environment_outside_gh_allowlist(),
         Vec::<String>::new()
+    );
+}
+
+/// Drive `merge_pull_request` against a fake `gh` whose merge call fails
+/// with `stderr` (the pattern in orbit-core's resident-cycle landing test).
+/// Private fixture, public forge behavior.
+#[cfg(unix)]
+fn merge_with_fake_gh(
+    scratch: &std::path::Path,
+    stderr: &str,
+) -> Result<PullRequestMergeOutcome, orbit_common::OrbitError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let answer = scratch.join("answer");
+    std::fs::write(&answer, format!("printf '%s\\n' '{stderr}' >&2; exit 1")).unwrap();
+    let gh = scratch.join("gh");
+    let mut script = String::from("#!/bin/sh\ncase \"$1 $2\" in\n");
+    script.push_str(" 'repo view') echo '{\"squashMergeAllowed\":true,");
+    script.push_str("\"rebaseMergeAllowed\":false,\"mergeCommitAllowed\":false}';;\n");
+    script.push_str(&format!(" 'api '*) . '{}';;\n", answer.display()));
+    script.push_str(" *) exit 99;;\nesac\n");
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.display()),
+        ),
+        ("HOME".to_string(), scratch.display().to_string()),
+        ("GH_TOKEN".to_string(), "test-token".to_string()),
+    ]);
+    let forge = GhTaskPrForge::new(&env);
+    forge.merge_pull_request(
+        scratch,
+        7,
+        &"a".repeat(40),
+        &orbit_types::workflow::MergeMessage {
+            title: "fix: land the reviewed head (#7)".to_string(),
+            body: "Orbit-Task: ORB-1".to_string(),
+        },
+    )
+}
+
+/// GitHub reports primary and secondary rate limits as HTTP 403 (and plain
+/// throttles as 429): a transient throttle leaves the merge outcome unknown,
+/// so it must propagate as an error the caller retries — never as the
+/// permanent `Refused` that stops auto-landing.
+#[test]
+fn merge_rate_limits_are_unknown_outcomes_not_refusals() {
+    let scratch = TempDir::new().unwrap();
+    for stderr in [
+        "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)",
+        "gh: You have exceeded a secondary rate limit. (HTTP 403)",
+        "gh: API rate limit exceeded for user ID 270255973. (HTTP 429)",
+    ] {
+        let outcome = merge_with_fake_gh(scratch.path(), stderr);
+        match &outcome {
+            Err(orbit_common::OrbitError::Execution(message)) => {
+                assert!(message.contains("gh api merge"), "{stderr}: {message}");
+            }
+            other => panic!("{stderr}: {other:?}"),
+        }
+    }
+}
+
+/// A genuine HTTP 403 permission refusal is permanent and stays `Refused`.
+#[test]
+fn merge_permission_refusal_stays_refused() {
+    let scratch = TempDir::new().unwrap();
+    let outcome = merge_with_fake_gh(
+        scratch.path(),
+        "gh: Resource not accessible by integration (HTTP 403)",
+    )
+    .expect("a permission refusal is an outcome, not an error");
+    match &outcome {
+        PullRequestMergeOutcome::Refused { reason } => {
+            assert!(
+                reason.contains("Resource not accessible by integration"),
+                "{reason}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Drive `base_branch_checks` against a fake `gh` for a base branch with no
+/// classic protection and no rulesets, so it requires no checks. `nodes` is
+/// the tip commit's rollup contexts, or `null` for no rollup.
+#[cfg(unix)]
+fn base_checks_with_fake_gh(
+    scratch: &std::path::Path,
+    nodes: &str,
+) -> Option<crate::host::forge::BaseBranchChecks> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tip = "b".repeat(40);
+    let rollup = if nodes == "null" {
+        "null".to_string()
+    } else {
+        format!("{{\"contexts\":{{\"pageInfo\":{{\"hasNextPage\":false}},\"nodes\":{nodes}}}}}")
+    };
+    let graphql = format!(
+        "{{\"data\":{{\"repository\":{{\"ref\":{{\"branchProtectionRule\":null,\
+         \"target\":{{\"oid\":\"{tip}\",\"statusCheckRollup\":{rollup}}}}}}}}}}}"
+    );
+    std::fs::write(scratch.join("graphql.json"), graphql).unwrap();
+    let gh = scratch.join("gh");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1 $2\" in\n 'api graphql') cat '{dir}/graphql.json';;\n \
+         'api repos/'*) echo '[]';;\n *) exit 99;;\nesac\n",
+        dir = scratch.display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.display()),
+        ),
+        ("HOME".to_string(), scratch.display().to_string()),
+        ("GH_TOKEN".to_string(), "test-token".to_string()),
+    ]);
+    GhTaskPrForge::new(&env)
+        .base_branch_checks(
+            scratch,
+            "agent-main",
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
+        .unwrap()
+}
+
+/// A base branch that requires no checks is green only when it reports
+/// checks and every one passed — never vacuously [ORB-39377].
+#[cfg(unix)]
+#[test]
+fn base_without_required_checks_is_green_only_when_reported_checks_pass() {
+    let pass =
+        r#"{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"}"#;
+    let fail =
+        r#"{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}"#;
+    for (nodes, green) in [
+        (format!("[{pass},{fail}]"), false),
+        ("[]".to_string(), false),
+        ("null".to_string(), false),
+        (format!("[{pass}]"), true),
+    ] {
+        let scratch = TempDir::new().unwrap();
+        let answer = base_checks_with_fake_gh(scratch.path(), &nodes).expect("a readable base");
+        assert_eq!(answer.tip_sha, "b".repeat(40), "{nodes}");
+        assert_eq!(answer.green, green, "{nodes}");
+    }
+}
+
+/// Regression test [ORB-39378]: `forge::refresh` git children (both local
+/// `inspect_base_merge` and network `update_pull_request_branch`) never
+/// inherit ambient host secrets or `GIT_*` overrides (whether live in the
+/// process environment or inside the captured `Env` snapshot), and always
+/// receive `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`.
+#[cfg(unix)]
+#[test]
+fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides() {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHILD_DIR_VAR: &str = "ORBIT_TEST_REFRESH_GIT_ENV_DIR";
+    const TEST_NAME: &str =
+        "refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides";
+
+    if let Some(dir) = std::env::var_os(CHILD_DIR_VAR) {
+        let scratch = std::path::Path::new(&dir);
+        let head = "a".repeat(40);
+        let base = "b".repeat(40);
+        let captured = orbit_common::Env::capture();
+        let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = captured
+            .vars()
+            .filter(|(k, _)| *k != "PATH" && *k != "GIT_CONFIG_NOSYSTEM")
+            .map(|(k, v)| (k.to_os_string(), v.to_os_string()))
+            .collect();
+        vars.push((
+            std::ffi::OsString::from("PATH"),
+            std::ffi::OsString::from(format!("{}:/usr/bin:/bin", scratch.display())),
+        ));
+        vars.push((
+            std::ffi::OsString::from("GIT_CONFIG_NOSYSTEM"),
+            std::ffi::OsString::from("1"),
+        ));
+        let env = orbit_common::Env::from_vars(vars);
+
+        let inspected =
+            crate::host::forge::inspect_base_merge(&env, scratch, &head, &base).unwrap();
+        assert_eq!(
+            inspected,
+            crate::host::forge::BaseMergeInspection::Clean {
+                merged_tree: "c".repeat(40),
+            }
+        );
+
+        let outcome = GhTaskPrForge::new(&env)
+            .update_pull_request_branch(scratch, 7, "feat", "agent-main", &head)
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::host::forge::PullRequestRefreshOutcome::Refused { .. }
+        ));
+
+        let direct = orbit_common::fs::git::run_git_within(
+            &env,
+            scratch,
+            &["rev-parse", "--verify", "HEAD"],
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(direct.success, "direct rev-parse failed: {}", direct.stderr);
+
+        let calls = std::fs::read_to_string(scratch.join("calls.log")).unwrap();
+        let call_lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            call_lines.len(),
+            5,
+            "expected is-ancestor, merge-base, merge-tree, ls-remote, rev-parse: {call_lines:?}"
+        );
+        assert!(call_lines[0].starts_with("merge-base --is-ancestor"));
+        assert!(call_lines[1].starts_with("merge-base --end-of-options"));
+        assert!(call_lines[2].starts_with("merge-tree --write-tree"));
+        assert!(call_lines[3].starts_with("ls-remote --heads origin refs/heads/feat"));
+        assert!(call_lines[4].starts_with("rev-parse --verify HEAD"));
+
+        let git_overrides = [
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+            "GIT_CONFIG",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "LANGUAGE",
+        ];
+        let secret_vars = [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "ORBIT_OPERATOR",
+            "ORBIT_WORKSPACE_CLAIM_TOKEN",
+            "ORBIT_TASK_ID",
+            CHILD_DIR_VAR,
+        ];
+        for (idx, line) in call_lines.iter().enumerate() {
+            let env_text =
+                std::fs::read_to_string(scratch.join(format!("call-{}.env", idx + 1))).unwrap();
+            let child_env: BTreeMap<&str, &str> = env_text
+                .lines()
+                .filter_map(|entry| entry.split_once('='))
+                .collect();
+            for key in git_overrides {
+                assert!(
+                    !child_env.contains_key(key),
+                    "call {idx} ({line}) leaked {key}"
+                );
+            }
+            if idx < 4 {
+                for key in secret_vars {
+                    assert!(
+                        !child_env.contains_key(key),
+                        "call {idx} ({line}) leaked {key}"
+                    );
+                }
+            }
+            assert_eq!(
+                child_env.get("GIT_TERMINAL_PROMPT").copied(),
+                Some("0"),
+                "call {idx} ({line})"
+            );
+            assert_eq!(
+                child_env.get("LC_ALL").copied(),
+                Some("C"),
+                "call {idx} ({line})"
+            );
+            assert_eq!(
+                child_env.get("GIT_CONFIG_NOSYSTEM").copied(),
+                Some("1"),
+                "call {idx} ({line})"
+            );
+            if idx < 3 {
+                assert!(
+                    !child_env.contains_key("GH_TOKEN"),
+                    "local call {idx} ({line}) leaked GH_TOKEN"
+                );
+                assert!(
+                    !child_env.contains_key("SSH_AUTH_SOCK"),
+                    "local call {idx} ({line}) leaked SSH_AUTH_SOCK"
+                );
+            } else if idx == 3 {
+                assert_eq!(
+                    child_env.get("GH_TOKEN").copied(),
+                    Some("operator-token"),
+                    "network call {idx} ({line}) missing GH_TOKEN"
+                );
+                assert_eq!(
+                    child_env.get("SSH_AUTH_SOCK").copied(),
+                    Some("/fixture/ssh.sock"),
+                    "network call {idx} ({line}) missing SSH_AUTH_SOCK"
+                );
+            }
+        }
+        return;
+    }
+
+    let scratch = TempDir::new().unwrap();
+    let fake_git = scratch.path().join("git");
+    let script = format!(
+        "#!/bin/sh\n\
+         count_file='{dir}/count'\n\
+         n=0\n\
+         if [ -f \"$count_file\" ]; then n=$(cat \"$count_file\"); fi\n\
+         n=$((n + 1))\n\
+         printf '%s' \"$n\" > \"$count_file\"\n\
+         printf '%s\\n' \"$*\" >> '{dir}/calls.log'\n\
+         env > '{dir}/call-'\"$n\"'.env'\n\
+         case \"$1 $2\" in\n\
+           'merge-base --is-ancestor') exit 1 ;;\n\
+           'merge-base --end-of-options') printf '%s\\n' '{base}' ;;\n\
+           'merge-tree --write-tree') printf '%s\\0' '{tree}' ;;\n\
+           'ls-remote --heads') printf '%s\\trefs/heads/feat\\n' '{other}' ;;\n\
+           'rev-parse --verify') printf '%s\\n' '{base}' ;;\n\
+           *) exit 99 ;;\n\
+         esac\n",
+        dir = scratch.path().display(),
+        base = "b".repeat(40),
+        tree = "c".repeat(40),
+        other = "d".repeat(40),
+    );
+    std::fs::write(&fake_git, script).unwrap();
+    std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output_dir = TempDir::new().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            &format!("host::forge::tests::pr_forge::{TEST_NAME}"),
+            "--nocapture",
+        ])
+        .env(CHILD_DIR_VAR, scratch.path())
+        .env("ANTHROPIC_API_KEY", "ambient-anthropic-secret")
+        .env("OPENAI_API_KEY", "ambient-openai-secret")
+        .env("ORBIT_OPERATOR", "ambient-operator")
+        .env("ORBIT_WORKSPACE_CLAIM_TOKEN", "ambient-claim-token")
+        .env("ORBIT_TASK_ID", "ORB-999")
+        .env("GH_TOKEN", "operator-token")
+        .env("SSH_AUTH_SOCK", "/fixture/ssh.sock")
+        .env("GIT_DIR", "/ambient/git-dir")
+        .env("GIT_COMMON_DIR", "/ambient/git-common-dir")
+        .env("GIT_WORK_TREE", "/ambient/git-work-tree")
+        .env("GIT_CONFIG", "/ambient/git-config")
+        .env("GIT_CONFIG_GLOBAL", "/ambient/git-config-global")
+        .env("GIT_CONFIG_SYSTEM", "/ambient/git-config-system")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=true'")
+        .env("GIT_CONFIG_NOSYSTEM", "0")
+        .env("LANGUAGE", "fr")
+        .env("LC_ALL", "fr_FR.UTF-8")
+        .env("GIT_TERMINAL_PROMPT", "1");
+    let output = orbit_common::test_env::run_child_test(&mut command, TEST_NAME, output_dir.path());
+    orbit_common::test_env::assert_child_test_passed(
+        TEST_NAME,
+        output.status,
+        &output.stdout,
+        &output.stderr,
     );
 }

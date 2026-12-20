@@ -25,7 +25,7 @@ use super::prepared::PreparedGrant;
 use crate::base::Base;
 use crate::stored::Stored;
 
-/// A reservation's or lease's lifetime when the request names none.
+/// A reservation's lifetime when the request names none.
 const DEFAULT_TASK_RESERVATION_TTL_SECONDS: u32 = 1800;
 
 const MAX_TASK_RESERVATION_TTL_SECONDS: u32 = 86400;
@@ -119,7 +119,7 @@ enum TaskLockReservationScope {
 }
 
 /// `ttl_seconds` from tool input, defaulted and held to the reservation
-/// bounds that reservations and leases share.
+/// bounds.
 pub(super) fn parse_ttl_seconds(input: &Value) -> Result<u32, OrbitError> {
     let ttl_seconds = optional_u32_alias(input, &["ttl_seconds", "ttlSeconds", "ttl-seconds"])?
         .unwrap_or(DEFAULT_TASK_RESERVATION_TTL_SECONDS);
@@ -149,22 +149,10 @@ pub fn list(runtime: &Stored) -> Result<Value, OrbitError> {
     let repo_root = runtime.base().paths().repo_root.as_path();
     let locked_surfaces = TaskLockIndex::load(runtime, &[])?.into_active_lock_surfaces(repo_root);
 
-    let leases = runtime.stores().task_reservations().list_active_leases(
-        &workspace_orbit_dir(runtime.base()),
-        workspace_id.as_deref(),
-    )?;
-    super::audit::emit_expired_lease_events(runtime, "orbit.task.locks", &leases.expired_leases)?;
-    let mut listing =
-        super::projection::lock_listing_json(&locked_surfaces, &reservation_result.reservations);
-    // A queued request holds nothing, so it is not a lock holder.
-    let holding = leases
-        .leases
-        .iter()
-        .filter(|lease| lease.queue_kind != Some(orbit_store::contract::LeaseQueueKind::Request))
-        .collect::<Vec<_>>();
-    listing["by_lease"] = json!(holding);
-    listing["total_leases"] = json!(holding.len());
-    Ok(listing)
+    Ok(super::projection::lock_listing_json(
+        &locked_surfaces,
+        &reservation_result.reservations,
+    ))
 }
 
 pub fn release(

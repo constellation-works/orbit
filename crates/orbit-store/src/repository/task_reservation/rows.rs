@@ -5,12 +5,9 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, params};
-use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::notices::{self, LeaseOverlapNotice};
-use crate::contract::TaskReservationKind;
 use crate::store::Tx;
 use crate::{
     ActiveTaskReservation, ExpiredTaskReservation, ReleasedTaskReservation, Store,
@@ -20,18 +17,9 @@ use crate::{
 
 static ROW_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// `files`-scope rows that hold their paths: every task reservation and every
-/// granted hard lease. An advisory lease blocks nothing and a queued lease
-/// request holds nothing, so no overlap reader or listing sees either.
-/// Written as "not advisory" so a mode this binary does not know still blocks.
-pub(super) const HOLDS_PATHS: &str =
-    "mode != 'advisory' AND (queue_kind IS NULL OR queue_kind != 'request')";
-
-/// `files`-scope rows taken for tasks, as opposed to path leases.
+/// `files`-scope rows taken for tasks. A row a removed path lease left
+/// behind has another `kind`, and no reader or writer here sees it.
 pub(super) const TASK_RESERVATION_ROWS: &str = "kind = 'task_reservation'";
-
-/// `files`-scope rows held by a lease principal.
-pub(super) const LEASE_ROWS: &str = "kind = 'lease'";
 
 #[derive(Debug, Clone)]
 pub(super) struct ReservationRow {
@@ -45,14 +33,12 @@ pub(super) struct ReservationRow {
     pub(super) released_at: Option<String>,
     owner_run_id: Option<String>,
     owner_metadata_json: Option<String>,
-    kind: String,
 }
 
 impl ReservationRow {
     pub(super) fn into_active(self) -> Result<ActiveTaskReservation, OrbitError> {
         Ok(ActiveTaskReservation {
             reservation_id: self.reservation_id,
-            kind: TaskReservationKind::parse(&self.kind),
             workspace_id: self.workspace_id,
             task_ids: parse_string_list(&self.task_ids_json)?,
             files: parse_string_list(&self.files_json)?,
@@ -195,19 +181,6 @@ pub(crate) fn reserve_files_in_tx(
         )
         .map_err(sqlite_store_error)?;
 
-    notices::append_lease_overlaps(
-        tx,
-        &LeaseOverlapNotice {
-            orbit_dir: &params.workspace_orbit_dir,
-            workspace_id: params.workspace_id.as_deref(),
-            holder: &reservation_id,
-            paths: &params.stored_files,
-            kind: "overlap",
-            payload: json!({"reservation_id": reservation_id, "task_ids": params.task_ids, "owner_run_id": params.owner_run_id}),
-            event_key: &format!("reservation:{reservation_id}"),
-            landing: None,
-        },
-    )?;
     Ok(TaskReservationReserveResult {
         reserved: true,
         reservation_id: Some(reservation_id),
@@ -223,8 +196,7 @@ pub(crate) fn reserve_files_in_tx(
 /// [ORB-10709] Expiry is per-dimension so a file-reservation call never reports
 /// an expired workspace claim as one of *its* expirations: the two dimensions
 /// have separate audit vocabularies, and a caller emits events for whatever
-/// this returns. For the same reason a `files` call expires task reservations
-/// only; leases expire through [`expire_leases`].
+/// this returns.
 pub(super) fn expire_reservations_in_scope(
     tx: &Tx<'_>,
     workspace_orbit_dir: &str,
@@ -240,30 +212,6 @@ pub(super) fn expire_reservations_in_scope(
         TaskReservationScope::WorkspaceClaim => reservation_scope_clause(scope, workspace_id),
     };
     expire_rows(tx, workspace_orbit_dir, workspace_id, now, &filter)
-}
-
-/// Mark every TTL-expired lease released, returning what was expired.
-pub(super) fn expire_leases(
-    tx: &Tx<'_>,
-    workspace_orbit_dir: &str,
-    workspace_id: Option<&str>,
-    now: &str,
-) -> Result<Vec<ExpiredTaskReservation>, OrbitError> {
-    let filter = format!(
-        "{} AND {LEASE_ROWS}",
-        reservation_scope_clause(TaskReservationScope::Files, workspace_id)
-    );
-    let expired = expire_rows(tx, workspace_orbit_dir, workspace_id, now, &filter)?;
-    for lease in &expired {
-        notices::append_lease_notice(
-            tx,
-            &lease.reservation_id,
-            "expired",
-            &json!({"expired_at": lease.expired_at}),
-            "expired",
-        )?;
-    }
-    Ok(expired)
 }
 
 /// `filter` binds ?1 and ?2 as [`reservation_scope_clause`] does.
@@ -320,8 +268,7 @@ fn expire_rows(
     Ok(expired_reservations)
 }
 
-/// The task reservations and hard leases whose paths block `requested_files`.
-/// Advisory leases never conflict.
+/// The task reservations whose paths block `requested_files`.
 pub(super) fn find_reservation_conflicts(
     tx: &Tx<'_>,
     workspace_orbit_dir: &str,
@@ -346,9 +293,8 @@ pub(super) fn find_reservation_conflicts(
     Ok(conflicts)
 }
 
-/// Hand each task reservation and hard lease blocking `requested_files` to
-/// `visit`, oldest holder first, without collecting them: a lease answer keeps
-/// only the prefix it can show.
+/// Hand each task reservation blocking `requested_files` to `visit`, oldest
+/// holder first.
 pub(super) fn visit_reservation_conflicts(
     tx: &Tx<'_>,
     workspace_orbit_dir: &str,
@@ -363,10 +309,10 @@ pub(super) fn visit_reservation_conflicts(
     }
 
     let sql = format!(
-        "SELECT reservation_id, files_json, kind
+        "SELECT reservation_id, files_json
          FROM task_reservations
          WHERE {}
-           AND {HOLDS_PATHS}
+           AND {TASK_RESERVATION_ROWS}
            AND released_at IS NULL
            AND expires_at > ?3
          ORDER BY created_at ASC, reservation_id ASC",
@@ -376,20 +322,12 @@ pub(super) fn visit_reservation_conflicts(
     let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(params![workspace_id, workspace_orbit_dir, now], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(sqlite_store_error)?;
 
     for row in rows {
-        let (reservation_id, files_json, kind) = row.map_err(sqlite_store_error)?;
-        let held_by = match TaskReservationKind::parse(&kind) {
-            TaskReservationKind::TaskReservation => TaskLockHolder::Reservation,
-            TaskReservationKind::Lease => TaskLockHolder::Lease,
-        };
+        let (reservation_id, files_json) = row.map_err(sqlite_store_error)?;
         let reserved_files = parse_string_list(&files_json)?;
         for requested_file in &requested_files {
             if reserved_files
@@ -398,7 +336,7 @@ pub(super) fn visit_reservation_conflicts(
             {
                 visit(TaskLockConflict {
                     file: requested_file.clone(),
-                    held_by,
+                    held_by: TaskLockHolder::Reservation,
                     held_by_id: reservation_id.clone(),
                 });
             }
@@ -441,7 +379,7 @@ pub(super) fn reservation_scope_clause(
 
 pub(super) fn select_reservation_columns() -> &'static str {
     "reservation_id, workspace_id, task_ids_json, files_json, actor, created_at, expires_at,
-     released_at, owner_run_id, owner_metadata_json, kind"
+     released_at, owner_run_id, owner_metadata_json"
 }
 
 pub(super) fn reservation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReservationRow> {
@@ -456,7 +394,6 @@ pub(super) fn reservation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reser
         released_at: row.get(7)?,
         owner_run_id: row.get(8)?,
         owner_metadata_json: row.get(9)?,
-        kind: row.get(10)?,
     })
 }
 
@@ -495,6 +432,7 @@ pub(super) fn load_active_reservations_by_owner(
         "SELECT {}
          FROM task_reservations
          WHERE {}
+           AND {TASK_RESERVATION_ROWS}
            AND owner_run_id = ?3
            AND released_at IS NULL
          ORDER BY created_at ASC, reservation_id ASC",
@@ -529,6 +467,7 @@ pub(super) fn find_owned_reservation_conflicts(
         "SELECT {}
          FROM task_reservations
          WHERE {}
+           AND {TASK_RESERVATION_ROWS}
            AND released_at IS NULL
            AND expires_at > ?3
            AND owner_run_id IS NOT NULL

@@ -43,7 +43,6 @@ pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError
         "unknown: the cycle ended without a valid checkpoint",
         None,
     )?;
-    crate::app::resident::ConsensusLeader(rt).cycle_finished(&task_id, &live.cycle)?;
     crate::app::resident::cycle::clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
     // observe saw, so the cycle's own actions may wake it once more.
@@ -279,8 +278,7 @@ pub(crate) fn synthesize_resident_checkpoint(
                 },
                 actions,
                 decisions: Vec::new(),
-                consensus_decisions: crate::app::resident::ConsensusReader(rt)
-                    .decisions_for_checkpoint(task_id, &cycle.cycle)?,
+                consensus_decisions: Vec::new(),
                 requests: Vec::new(),
                 costs: Vec::new(),
                 notes: String::new(),

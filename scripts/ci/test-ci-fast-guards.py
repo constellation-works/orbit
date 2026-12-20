@@ -517,7 +517,7 @@ exec {shlex.quote(sys.executable)} "$@"
             "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
             ".config/nextest.toml",
             "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
-            "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
+            "install.sh", "RELEASING.md",
             "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
             "crates/orbit-core/assets/activities/task_pilot.yaml",
             "docs/design/task-pilot/specs/instruction-core.md",
@@ -654,6 +654,45 @@ done
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True, "--guards-core")
 
+    def test_unit_test_baseline_alone_selects_no_self_test_and_keeps_its_guard(self):
+        """On the hosted core and QA routes, a change to the unit-test baseline
+        (with Rust files) runs the always-run inventory check and no self-test;
+        the QA fixture runs its inventory check only. Any other self-test input
+        in the same change restores the full selection, and unsplit --guards
+        keeps the conservative route for the baseline alone."""
+        self.prepare_ci()
+        self.init_ci_git()
+        (self.scripts / "test-guards/unit-test-baseline.json").write_text("{}\n")
+        crate = self.root / "crates/example/src/lib.rs"
+        crate.parent.mkdir(parents=True, exist_ok=True)
+        crate.write_text("// crate-only change\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-core")
+        inventory = (self.guard_calls / "unit-test-inventory.py").read_text().split()
+        self.assertEqual(inventory[0], "--check")
+        self.assertTrue(inventory[1].endswith("scripts/test-guards/unit-test-baseline.json"), inventory)
+        result = self.run_guard("ci-guardrails.sh", "--guards-qa", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(False, "--guards-qa")
+        result = self.run_guard("ci-guardrails.sh", "--guards", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards")
+        self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").read_text().split(), ["--check"])
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--fast")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        # Another self-test input in the same change keeps the full selection.
+        (self.scripts / "other-input").touch()
+        for mode in ("--guards-core", "--guards-qa"):
+            with self.subTest(mode=mode, mixed=True):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_self_tests(True, mode)
+
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
         """PR-mode runs the self-tests that read these two inputs.
 
@@ -680,32 +719,6 @@ done
                         self.assertTrue(
                             (self.guard_calls / "test-release-readiness-adapter.py").exists())
             target.unlink()
-
-    def test_listener_sudo_recipe_selects_self_tests_and_ordinary_docs_do_not(self):
-        """A recipe-only edit runs the executable fixture. Ordinary Markdown does not."""
-        self.prepare_ci()
-        self.init_ci_git()
-        # The crate commit is the base, so the only candidate input is the file below.
-        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
-        ordinary = self.root / "docs/guide.md"
-        ordinary.parent.mkdir(parents=True, exist_ok=True)
-        ordinary.write_text("# guide\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path="docs/guide.md", flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(False)
-                self.assertFalse((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
-        ordinary.unlink()
-        recipe = self.root / "docs/agents/records/qa/path-leases-listener-sudo.md"
-        recipe.parent.mkdir(parents=True, exist_ok=True)
-        recipe.write_text("# recipe\n")
-        for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
-            with self.subTest(path=recipe.name, flag=flag):
-                result = self.run_guard("ci-guardrails.sh", flag, env_overrides=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True)
-                self.assertTrue((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
 
     def test_vendored_standards_inputs_select_self_tests_and_ordinary_docs_do_not(self):
         """A docs/standards, AGENTS.md or CLAUDE.md-only edit runs the self-tests."""
@@ -3070,8 +3083,6 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("install.sh", {"release/test-installer-security.sh"}, ()),
         ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
-        ("docs/agents/records/qa/path-leases-listener-sudo.md",
-         {"qa/test-path-leases-listener-sudo.py"}, ()),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
         ("docs/design/task-pilot/specs/instruction-core.md",

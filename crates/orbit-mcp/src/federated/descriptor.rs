@@ -9,12 +9,12 @@
 //! `include: ["crews"]` adds the destination's own `crews` (or `crews_error`)
 //! to each row it reported.
 
+use orbit_registry::workspace_registry::project_workspace_for_discovery;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::config::{Destination, MachineQualifiedSelector};
-use crate::remote::workspace_for_discovery;
 
 /// Whether the configured destination answered this call's live probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -89,7 +89,7 @@ impl WorkspaceDescriptor {
         );
         let selector = selector_for(&destination.machine_id, &workspace.id);
         Self {
-            workspace: Some(workspace_for_discovery(workspace)),
+            workspace: Some(project_workspace_for_discovery(workspace)),
             selector,
             machine_name: destination.machine_name_display().to_string(),
             machine_id: destination.machine_id.clone(),

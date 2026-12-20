@@ -46,10 +46,8 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
             &["orbit.task.recover", "orbit.workflow"],
         ),
         (&["promote"], &[]),
-        (
-            &["auto_task"],
-            &["orbit.auto_task.add", "orbit.auto_task.update"],
-        ),
+        // The retired rights reach no tool.
+        (&["auto_task", "config"], &[]),
     ];
     for (rights, expected) in cases {
         let mandate = fx.mandate(&task);
@@ -74,13 +72,12 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
                 .any(|tool| tool == "orbit.task.recover:review_reset"),
             "review_reset stays denied for {rights:?}"
         );
-        // Only the `auto_task` right lifts the two writes it reaches; every
-        // other auto-task write stays denied.
-        let lifts_auto_task = rights.contains(&"auto_task");
+        // An auto-task add or update reaches the cycle guard whatever the
+        // rights, which refuses it naming the act route; every other
+        // auto-task write stays denied.
         for write in ["orbit.auto_task:add", "orbit.auto_task:update"] {
-            assert_eq!(
+            assert!(
                 effective.iter().any(|tool| tool == write),
-                lifts_auto_task,
                 "{write} for {rights:?}"
             );
         }

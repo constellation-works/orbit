@@ -186,13 +186,39 @@ fn apply(
             note,
             author,
         } => super::decision::as_dashboard_press(operator_session, || {
-            super::answer_decision_request_as_human(
+            super::decision::answer_decision_request_as_human_admitted(
                 runtime,
                 &id,
                 &answer,
                 note,
                 author,
                 Some("dashboard".to_string()),
+                (
+                    |request| {
+                        super::audit::note_target_id(&request.task_id);
+                        use orbit_common::governance::authorization::{
+                            DASHBOARD_ACT_APPROVE, DASHBOARD_PLUGIN_PAGE_ACTION,
+                            DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
+                        };
+                        use orbit_types::task::DecisionGate;
+                        let governed = match request.gate {
+                            DecisionGate::ScriptGrant => Some(&DASHBOARD_SCRIPT_GRANT),
+                            DecisionGate::ResidentAuthority
+                            | DecisionGate::ConsensusCall
+                            | DecisionGate::ConsensusDecision => Some(&DASHBOARD_RESIDENT_WRITE),
+                            DecisionGate::PluginRequest => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
+                            DecisionGate::ActRequest => Some(&DASHBOARD_ACT_APPROVE),
+                            _ => None,
+                        };
+                        if let Some(operation) = governed {
+                            crate::app::dashboard_access(operation, operator_session).map_err(
+                                |denial| OrbitError::AuthorizationDenied(Box::new(denial)),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                    || {},
+                ),
             )
         })
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),

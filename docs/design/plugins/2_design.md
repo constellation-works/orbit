@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-12
+updated_date: 2026-12-18
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -430,9 +430,9 @@ is the write boundary: `orbit_tools` makes `orbit.db` writable but never `plugin
 `fs` grant may write beneath the global root only inside the plugin's `{{plugin_state}}`
 (§4.3) [ORB-12778].
 
-- A row with non-empty grants and no witness is refused. Witnesses are not back-filled from
-  existing rows, so hosts upgrading past this change re-run
-  `orbit plugin enable <ns> --grant …` once per granted plugin.
+- An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
+  from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
+  a legacy installation. A new disabled install records a disabled, empty-grant witness.
 - When a manifest's request widens without re-consent, the installer first writes a disabled,
   empty-grant witness, so the old witness cannot be replayed against the new manifest.
 - The witness also records the path each `requires.programs` entry resolved to at that
@@ -1100,7 +1100,10 @@ own session record and own grant witness (single files), and its
 own `state/plugins/<ns>` (`{{plugin_state}}`, a whole tree); nothing in the secret store is
 granted back (§3). So another plugin's token, witness or state is
 unreachable: a confined child loading another plugin's row registers it inactive, and a
-credential a plugin keeps in `{{plugin_state}}` is readable by that plugin alone. A manifest
+credential a plugin keeps in `{{plugin_state}}` is readable by that plugin alone. On macOS each
+denied tree also denies `file-write-unlink`, so where a write rule or host scratch covers it, an
+entry in it cannot be renamed, moved out or swapped and then read; the plugin's own state tree is
+left out of that deny, so it stays deletable where the plugin may write it. A manifest
 `fs.read` root that resolves inside one of these trees, outside the plugin's own state, is
 dropped from the profile with a warning; no grant re-allows it. Writing `{{plugin_state}}`
 still needs an `fs.write` root there and the `fs` grant (§4.1 admission is unchanged). This is the inventory the agent sandbox grants a nested Orbit
@@ -1324,13 +1327,12 @@ removed. A typed task field would do the same job as the tag but change the pers
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
   full description is in `--help` and `orbit plugin show`.
 - The tree is built at startup from the enabled `plugins` rows (SQLite opened read-only; no
-  enabled row, no manifest read). Manifests are cached per process and shared by CLI, runtime
-  and host-global MCP discovery; a changed `plugin.yaml` stamp re-checks the digest before the
-  symlink walk and schema resolution are repeated. Definition patterns are re-expanded
-  on each load; changed membership reloads the plugin even with an unchanged manifest.
+  enabled row, no manifest read). Each load revalidates the plugin tree and resolves its
+  schemas and definition patterns, including when `plugin.yaml` is unchanged. Parsed
+  definitions are reused only while their file stamps and contents match.
 - A running MCP server also caches the host plugin tool surface. It retains global config
-  and a read-only store handle, compares plugin rows and file stamps for config, manifests
-  and admission witnesses, plus resolved definition paths and readable content digests.
+  and a read-only store handle, compares plugin rows, freshly loaded plugin data and file
+  stamps for config, manifests and admission witnesses, plus definition paths and digests.
   Definition edits, read failures, wildcard additions/removals and literal-path repairs
   refresh admission on the next request, including plugins previously refused for invalid
   definitions. The server rebuilds only when those inputs change. Audit writes alone

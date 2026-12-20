@@ -459,19 +459,6 @@ pub(crate) fn resident_due(
         ResidentWakeItemKey::Assignment,
         settled_decisions(&task::get_task_decision_requests(rt, &task.id)?),
     );
-    if let Some(seat) = &mandate.seat {
-        let addressed = super::ConsensusReader(rt).addressed(seat, now)?;
-        if !addressed.is_empty() {
-            let requests: Vec<_> = addressed
-                .iter()
-                .map(|item| (&item.request.id, item.term))
-                .collect();
-            wake_observation.insert(
-                ResidentWakeItemKey::AddressedDecisions(seat.clone()),
-                digest_of(&json!(requests)),
-            );
-        }
-    }
     if let (Some(seat), Some(previous)) = (&mandate.seat, previous) {
         let answers: Vec<_> = previous
             .requests

@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::approve::{
-    DRAIN_JOB, ExplicitAssessmentReuse, PromotionPolicy, approve_as_drain, classify_promotion,
-    live_execution_claim_tasks,
+    DRAIN_JOB, ExplicitAssessmentReuse, PromotionClassification, PromotionPolicy, approve_as_drain,
+    classify_promotion, live_execution_claim_tasks,
 };
 use crate::app::task;
 use crate::app::task::pilot::apply::admission::{
@@ -16,6 +16,10 @@ use crate::app::task::pilot::apply::admission::{
 };
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
 use crate::app::task::pilot::promotion::{DECISION_PENDING, promotion_findings};
+use crate::app::task::pilot::{
+    PilotAdmissionHold, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold,
+    stable_tier_breaking_hold,
+};
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -243,26 +247,33 @@ pub(in crate::app::task::pilot) fn classify_reuse(
             detail: Some(format!("{reason}: {detail}")),
         });
     }
-    if promotion_policy == PromotionPolicy::ResidentHeld
-        && matches!(
-            crate::app::task::pilot::pilot_admission_hold_with_audit(
-                runtime.host(),
-                task,
-                &comments,
-                &history,
-                &|_| { Ok(audit.clone()) }
-            )?,
+    let stable_tier_hold = stable_tier_breaking_hold(runtime.host(), task, &history)?;
+    if promotion_policy == PromotionPolicy::ResidentHeld {
+        match crate::app::task::pilot::pilot_admission_hold_with_audit(
+            runtime.host(),
+            task,
+            &comments,
+            &history,
+            &|_| Ok(audit.clone()),
+        )? {
+            Some(PilotAdmissionHold::StableTierBreaking(hold)) => {
+                return Ok(ExplicitAssessmentReuse::Hold {
+                    reason: STABLE_TIER_BREAKING_HOLD,
+                    detail: Some(hold.detail()),
+                });
+            }
             Some(
-                crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(_)
-                    | crate::app::task::pilot::PilotAdmissionHold::HostOperational(_)
-                    | crate::app::task::pilot::PilotAdmissionHold::NativeOs(_)
-            )
-        )
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "pilot_admission_hold",
-            detail: None,
-        });
+                PilotAdmissionHold::OperatorValidation(_)
+                | PilotAdmissionHold::HostOperational(_)
+                | PilotAdmissionHold::NativeOs(_),
+            ) => {
+                return Ok(ExplicitAssessmentReuse::Hold {
+                    reason: "pilot_admission_hold",
+                    detail: None,
+                });
+            }
+            _ => {}
+        }
     }
     // Resident `promote_held` requires a current pilot free of unresolved
     // holds, while ordinary dispatch honors the operator's `no-pilot` skip.
@@ -294,6 +305,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
         assessment,
         operation_id,
         promotion_policy,
+        stable_tier_hold.as_ref(),
     )
 }
 
@@ -366,6 +378,7 @@ fn promotable_reuse(
     assessment: &Value,
     operation_id: &str,
     policy: PromotionPolicy,
+    stable_tier_hold: Option<&StableTierBreakingHold>,
 ) -> Result<ExplicitAssessmentReuse, OrbitError> {
     let graph =
         crate::app::task::pilot::discover_pilot_dependency_graph(runtime, task, &BTreeSet::new())?;
@@ -386,15 +399,16 @@ fn promotable_reuse(
         }
     };
     Ok(
-        match classify_promotion(
+        match classify_promotion(&PromotionClassification {
             snapshot,
-            task,
+            current: task,
             assessment,
-            &findings,
-            &task.context_files,
-            task.complexity,
+            findings: &findings,
+            selectors: &task.context_files,
+            complexity: task.complexity,
             policy,
-        ) {
+            stable_tier_hold,
+        }) {
             Some(hold) => ExplicitAssessmentReuse::Hold {
                 reason: hold.classification,
                 detail: hold.detail,

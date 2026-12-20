@@ -37,7 +37,6 @@ thread_local! {
 const NON_IMPLEMENTER_ACTIVITIES: &[&str] = &[
     "agent_review_repair",
     "final_recovery",
-    "image_input_probe",
     "pr_conflict_recovery",
     "resident_cycle",
     "review_reconciliation_review",

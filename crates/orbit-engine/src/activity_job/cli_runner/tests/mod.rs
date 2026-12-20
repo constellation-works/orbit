@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 
+mod argv;
 // Everything but `stdout_preview` drives `#!/bin/sh` fake agents.
 #[cfg(unix)]
 mod inspection;

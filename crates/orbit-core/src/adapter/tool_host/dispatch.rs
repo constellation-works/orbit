@@ -193,16 +193,8 @@ pub(super) fn execute(
     let requested_field = matches!(action, OrbitBuiltinAction::Task(TaskVerb::Show))
         .then(|| task::singular_field(&input))
         .flatten();
-    let (mut input, mut redaction_report) =
+    let (input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
-    let resident_response = super::artifact_redaction::ResidentResponse::for_call(
-        resident::BlindSeats(runtime.host()),
-        task_scope.run_id.as_deref(),
-        brokered_resident,
-        action,
-        &mut input,
-    )?;
-    let consensus_input = resident::take_consensus_input(&mut input);
     let ticket = match resident::admit_resident_cycle_call(
         runtime,
         task_scope.run_id.as_deref(),
@@ -210,7 +202,6 @@ pub(super) fn execute(
         action.tool_name(),
         super::resident_guard::resident_guard_class(action, &input),
         &input,
-        consensus_input.as_ref(),
     )? {
         ResidentCallAdmission::Proceed => None,
         ResidentCallAdmission::Ledgered(ticket) => Some(ticket),
@@ -255,9 +246,6 @@ pub(super) fn execute(
     });
     if let Some(ticket) = ticket {
         resident::close_resident_action(runtime, ticket, &mut result)?;
-    }
-    if let (Some(projection), Ok(response)) = (resident_response, &mut result) {
-        projection.project(action, response)?;
     }
     // A council member reads blind: no ballot of its council, and no crew,
     // model or provider on any record. The run is the host's binding, or
@@ -436,10 +424,8 @@ fn execute_admitted(
         )
         .map(automation::Outcome::into_value),
         OrbitBuiltinAction::Decision(verb) => {
-            if matches!(
-                verb,
-                DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-            ) && let Some(run_id) = task_scope.run_id.as_deref()
+            if matches!(verb, DecisionVerb::Submit | DecisionVerb::Raise)
+                && let Some(run_id) = task_scope.run_id.as_deref()
             {
                 run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
@@ -447,14 +433,9 @@ fn execute_admitted(
                 core,
                 session_context,
                 (agent_for_audit.as_deref(), model_for_audit.as_deref()),
-                matches!(
-                    verb,
-                    DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-                )
-                .then(|| MutationAudit {
+                matches!(verb, DecisionVerb::Submit | DecisionVerb::Raise).then(|| MutationAudit {
                     verb: match verb {
                         DecisionVerb::Submit => "decision_submit",
-                        DecisionVerb::PluginRaise => "decision_plugin_raise",
                         _ => "decision_raise",
                     },
                     detail: json!({"tool": "orbit.decision"}),

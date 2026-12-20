@@ -455,88 +455,6 @@ fn relay_reverses_an_action_and_a_decision_without_a_status_write() {
     );
 }
 
-fn consensus_decisions_count_in_public_reversal_metrics() {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let runtime = runtime_at(root.path());
-    let (id, watched) = mandate_with_watched(&runtime);
-    let at = Utc::now();
-    let checkpoint = |cycle: &str, decisions: Value, actions: Value| {
-        json!({
-            "kind": "resident.checkpoint", "schema": 1, "mandate": id,
-            "cycle": cycle, "run_id": format!("jrun-{cycle}"), "crew": "sol", "recovery_of": null,
-            "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
-            "authority": {"rights": ["promote"], "observe_only": false, "narrowed_by": null},
-            "actions": actions, "decisions": decisions, "requests": [], "notes": "",
-            "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
-            "continuity": "off", "outcome": "progress", "probe": false
-        })
-    };
-    let consensus = |id| {
-        json!({"id": id, "summary": "Choose a route", "tags": [],
-        "answer": "proceed", "class": "routine"})
-    };
-    let answer = |subject: &str, when: DateTime<Utc>| {
-        let record = json!({"kind": "resident.answer", "schema": 1, "mandate": id,
-            "request_id": null, "reverses": subject, "quote": "undo that",
-            "source": {"human": "daniel", "via": "cli", "session": null,
-                       "said_at": when.to_rfc3339()}, "relayed_by": null});
-        seed_comment(&runtime, &id, when, "human:daniel", &record.to_string());
-    };
-    let mut single = checkpoint("rcy-single", json!([]), json!([]));
-    single["consensus_decisions"] = json!([consensus("c1")]);
-    seed_comment(&runtime, &id, at, "system", &single.to_string());
-    answer("c1", at + Duration::days(1));
-    answer("c1", at + Duration::days(2));
-    let report = metrics(&runtime, json!({"mandate": id}));
-    for section in [&report["mandates"][0], &report["totals"]] {
-        assert_eq!(section["reversals"]["total"], 1, "{report}");
-        assert_eq!(section["reversals"]["reversed"], 1, "{report}");
-        assert_eq!(
-            section["reversals"]["reversed_subjects"],
-            json!(["c1"]),
-            "{report}"
-        );
-    }
-
-    let key = format!("resident:{id}:rcy-mixed:1");
-    let mut mixed = checkpoint(
-        "rcy-mixed",
-        json!([{"id": "d1", "summary": "Ordinary decision",
-        "class": "routine", "reversible": true, "p_wrong": "low", "rework_units": 1,
-        "precedent": null}]),
-        json!([{"key": key, "kind": "promote", "subject": watched,
-        "result": "ok", "ref": null}]),
-    );
-    // The same authoritative ID can appear in both arrays on a valid
-    // checkpoint. `late` is distinct and deliberately remains unreversed.
-    mixed["consensus_decisions"] =
-        json!([consensus("d1"), consensus("late"), consensus("boundary")]);
-    seed_comment(&runtime, &id, at, "system", &mixed.to_string());
-    // Older checkpoint format omits the consensus field entirely.
-    let legacy = checkpoint("rcy-legacy", json!([]), json!([]));
-    seed_comment(&runtime, &id, at, "system", &legacy.to_string());
-    answer("late", at + Duration::days(7) + Duration::seconds(1));
-    answer("boundary", at + Duration::days(7));
-    answer("d1", at + Duration::days(1));
-    answer(&key, at + Duration::days(1));
-    let report = metrics(&runtime, json!({"mandate": id}));
-    for section in [&report["mandates"][0], &report["totals"]] {
-        let reversals = &section["reversals"];
-        assert_eq!(reversals["total"], 5, "{report}");
-        assert_eq!(reversals["reversed"], 4, "{report}");
-        assert_eq!(reversals["rate"], 0.8, "{report}");
-        let subjects = reversals["reversed_subjects"].as_array().unwrap();
-        for subject in ["c1", "boundary", "d1", key.as_str()] {
-            assert_eq!(
-                subjects.iter().filter(|item| *item == subject).count(),
-                1,
-                "{report}"
-            );
-        }
-        assert!(!subjects.iter().any(|item| item == "late"), "{report}");
-    }
-}
-
 fn baseline_marks_underivable_measures_not_derivable() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -2499,7 +2417,6 @@ crate::scenario_table!(
     recovery_repeats_respect_report_window_and_ledger_evidence,
     human_write_undoes_checkpoint_action_once,
     relay_reverses_an_action_and_a_decision_without_a_status_write,
-    consensus_decisions_count_in_public_reversal_metrics,
     baseline_marks_underivable_measures_not_derivable,
     closed_interactive_baseline_bounds_related_task_events_to_active_span,
     task_creation_is_not_an_intervention_but_later_status_changes_are,

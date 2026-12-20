@@ -287,3 +287,92 @@ pub(crate) fn mark_tool_audit_recorded() {
 pub fn take_tool_audit_recorded() -> bool {
     TOOL_AUDIT_RECORDED.with(|cell| cell.replace(false))
 }
+
+/// Persist an audit row for a CLI command that failed before runtime
+/// composition completed (for example, a config refusal during
+/// `ResolvedConfig::load`), when the global audit database already exists.
+///
+/// Derives the database path from `global_root` directly rather than loading
+/// `config.toml`, so a config refusal never suppresses its own refusal text.
+/// Best-effort: write errors are logged at debug level and never mask the
+/// original refusal.
+pub fn record_bootstrap_failure_audit(
+    env: &orbit_common::Env,
+    global_root: &std::path::Path,
+    meta: &CommandMeta,
+    error: &Error,
+) {
+    let audit_db =
+        orbit_config::PersistenceConfig::default_for_roots(global_root, global_root).audit_db;
+    if !audit_db.exists() {
+        return;
+    }
+    let env_text = |value: Option<&OsStr>| {
+        value
+            .and_then(OsStr::to_str)
+            .filter(|text| !text.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let (status, message) = match super::cli_refusal_message(error) {
+        Some(message) => (AuditEventStatus::Denied, message),
+        None => (AuditEventStatus::Failure, error.to_string()),
+    };
+    let row = AuditEventInsertParams {
+        execution_id: audit_execution_id("exec"),
+        command: meta.command.clone(),
+        subcommand: meta.subcommand.clone(),
+        tool_name: meta.tool_name.clone(),
+        target_type: meta.target_type.clone(),
+        target_id: meta.target_id.clone(),
+        role: meta.role.clone(),
+        status,
+        exit_code: 1,
+        duration_ms: 0,
+        working_directory: std::env::current_dir()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_else(|_| ".".to_string()),
+        arguments_json: meta.arguments_json.clone(),
+        stdout_truncated: None,
+        stderr_truncated: None,
+        error_message: Some(redact_sensitive_env_text(&message)),
+        host: env
+            .hostname()
+            .and_then(OsStr::to_str)
+            .map(ToOwned::to_owned),
+        pid: std::process::id(),
+        session_id: None,
+        workspace_id: None,
+        caller_machine_id: None,
+        caller_machine_name: None,
+        process_machine_id: None,
+        process_machine_name: None,
+        transport: None,
+        effective_capabilities: Default::default(),
+        origin_session_id: None,
+        mcp_call_id: None,
+        lease_id: None,
+        task_id: env_text(env.orbit_task_id()),
+        job_run_id: meta
+            .job_run_id
+            .clone()
+            .or_else(|| env_text(env.orbit_run_id())),
+        activity_id: env_text(env.orbit_activity_id()),
+        step_index: env
+            .orbit_step_index()
+            .and_then(OsStr::to_str)
+            .and_then(|text| text.parse().ok()),
+    };
+    if let Err(write_error) = orbit_store::Store::append_audit_event_at_path(
+        &audit_db,
+        &row,
+        orbit_store::contract::AuditInvocationFields::default(),
+    ) {
+        tracing::debug!(
+            command = %meta.command,
+            subcommand = ?meta.subcommand,
+            tool_name = ?meta.tool_name,
+            error = %write_error,
+            "failed to persist bootstrap-failure audit event"
+        );
+    }
+}

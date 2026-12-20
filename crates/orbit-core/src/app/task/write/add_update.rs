@@ -339,6 +339,25 @@ pub(in crate::app::task) fn update(
         let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
         return task::with_task_write_locked(runtime.stored(), &id, || {
             let current = task::get_task(runtime.stored(), &id)?;
+            if let Some(hold) =
+                task::pilot::stable_tier_breaking_hold(runtime.host(), &current, &|| {
+                    task::get_task_history(runtime.stored(), &id)
+                })?
+            {
+                let removing_tag = tags.as_deref().is_some_and(|requested| {
+                    !requested
+                        .iter()
+                        .any(|tag| tag.trim() == task::pilot::STABLE_TIER_BREAKING_TAG)
+                });
+                if matches!(status, Some(TaskStatus::Backlog | TaskStatus::InProgress))
+                    || removing_tag
+                {
+                    return Err(OrbitError::PolicyDenied(format!(
+                        "resident_held_promotion_refused: {}",
+                        hold.detail()
+                    )));
+                }
+            }
             let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
                 task::pilot::resident_promotion_assessment(runtime, task)
             })?;

@@ -1,9 +1,8 @@
-//! Task reservation, file-lock and path-lease operations.
+//! Task reservation and file-lock operations.
 
 mod audit;
 mod command;
 mod index;
-pub mod lease;
 mod prepared;
 mod projection;
 

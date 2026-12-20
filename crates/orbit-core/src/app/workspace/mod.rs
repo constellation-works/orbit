@@ -50,7 +50,8 @@ use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
 pub use self::listing::{
-    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
+    HostWorkspaceListing, WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
+    list_host_workspaces,
 };
 pub use self::migrate::MigrateStatus;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.

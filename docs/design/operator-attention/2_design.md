@@ -25,7 +25,7 @@ The task-level feed, local scopes, filters, cursor and shared configuration are 
 [attention-federation](./specs/attention-federation.md). Later sources added
 `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
 `drain_breaker_open`, `held_ready` and `provider_limit_wait`; §3 maps their modules. Acknowledge and snooze now have an
-accepted follow-up scope in [signal-acknowledgement](../signal-acknowledgement/1_overview.md),
+accepted follow-up scope in [signal-acknowledgement](../_archived/signal-acknowledgement/1_overview.md),
 but its implementation is parked in `someday`; the dashboard reading the same
 feed, notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
 

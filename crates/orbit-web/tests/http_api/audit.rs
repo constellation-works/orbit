@@ -1062,3 +1062,81 @@ fn audit_summary_limits_distinct_cached_windows() {
         },
     );
 }
+
+#[test]
+fn audit_list_normalizes_family_action_tool_filter() {
+    isolated(
+        "audit::audit_list_normalizes_family_action_tool_filter",
+        || {
+            let fixture = Fixture::new();
+            use AuditEventStatus::{Denied, Success};
+            for (id, tool, status) in [
+                ("friction-add-1", "orbit.friction.add", Success),
+                ("friction-add-2", "orbit.friction.add", Denied),
+                ("friction-list-1", "orbit.friction.list", Success),
+                ("task-show-1", "orbit.task.show", Success),
+            ] {
+                orbit_core::app::audit::record_audit_event(
+                    fixture.runtime.stored(),
+                    &row(id, Some(tool), status),
+                )
+                .unwrap();
+            }
+            let server = fixture.server(false);
+            let by_family = json_ok(
+                server
+                    .request("GET", "/api/audit")
+                    .query(&[
+                        ("workspace", "ws_http_fixture"),
+                        ("tool", "orbit.friction:add"),
+                    ])
+                    .send()
+                    .unwrap(),
+            );
+            let by_operation = json_ok(
+                server
+                    .request("GET", "/api/audit")
+                    .query(&[
+                        ("workspace", "ws_http_fixture"),
+                        ("tool", "orbit.friction.add"),
+                    ])
+                    .send()
+                    .unwrap(),
+            );
+            assert_eq!(by_family, by_operation);
+            let rows = by_family.as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(
+                rows.iter()
+                    .all(|event| event["tool_name"] == "orbit.friction.add")
+            );
+            let execution_ids: Vec<&str> = rows
+                .iter()
+                .map(|event| event["execution_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(execution_ids, ["friction-add-2", "friction-add-1"]);
+
+            // An empty `?tool=` query parameter remains unfiltered.
+            let empty_tool = json_ok(
+                server
+                    .request("GET", "/api/audit")
+                    .query(&[("workspace", "ws_http_fixture"), ("tool", "")])
+                    .send()
+                    .unwrap(),
+            );
+            assert_eq!(empty_tool.as_array().unwrap().len(), 4);
+
+            let unknown = json_ok(
+                server
+                    .request("GET", "/api/audit")
+                    .query(&[
+                        ("workspace", "ws_http_fixture"),
+                        ("tool", "orbit.friction:nonexistent"),
+                    ])
+                    .send()
+                    .unwrap(),
+            );
+            assert_eq!(unknown.as_array().unwrap().len(), 0);
+        },
+    );
+}

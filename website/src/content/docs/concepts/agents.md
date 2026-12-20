@@ -193,7 +193,8 @@ To tune the draws, see [Configuration](/reference/config/#crews):
   work its own pool per tier.
 
 Compare how crews do with `orbit agents scorecard --role implementers --by-type`,
-or rank implementer models with `orbit agents rank`.
+or view implementer model rankings in the [dashboard](/how-to/dashboard/analytics/#agents)
+(`GET /api/agents/rank`).
 
 ### Effort
 

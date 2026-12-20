@@ -80,7 +80,7 @@ Fixture self-tests run only when one of their inputs changes:
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
-- `docs/agents/records/qa/path-leases-listener-sudo.md` and `docs/standards/`;
+- `docs/standards/`;
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;
@@ -104,13 +104,17 @@ On a pull request, `--guards-core` passes the changed self-test inputs to `self_
 
 `check-self-test-registration.py` in `make ci-guards` fails when a guarded suite has no declaration, an empty or malformed one, or one whose globs do not match its own path. It also fails on a declaration with no suite. When a self-test starts reading a new path, add that path to its declaration in the same change.
 
-`--guards-qa`, `make ci-fast`, local `--guards` and full `make ci` keep their selection. A push runs every self-test.
+`make ci-fast`, local `--guards` and full `make ci` keep their selection, and so does `--guards-qa` apart from the baseline-only change below. A push runs every self-test.
 
 #### A change to the removed-labels allowlist alone
 
 A pull request may change only `scripts/docs/removed-dashboard-labels-allowlist.json` among the self-test inputs. Then the core guardrails (`--guards-core`) run its live guard and the `test-ci-fast-guards.py` fixture suite that owns its cases, not every fixture suite.
 
 With other changed self-test inputs, the core guardrails add that suite to the suites their declarations select. In `make ci-fast` and full `make ci` the allowlist selects all suites. QA and full push selection are unchanged.
+
+#### A change to the unit-test baseline alone
+
+A pull request may change only `scripts/test-guards/unit-test-baseline.json` among the self-test inputs (Rust files may change alongside it). Then `--guards-core` and `--guards-qa` run no self-test: only the always-run `unit-test-inventory.py --check` guard reads the baseline, so it still runs in `--guards-core`, and the QA sweep runs its inventory check with `--static`. Other changed self-test inputs select as usual for that route. Unsplit `--guards`, `make ci-fast` and pushes run every self-test for it.
 
 ### Self-tests that run alone
 
@@ -164,10 +168,29 @@ Action-pin fixtures record interleaved curl attempts and exact sleep requests, i
 |---|---|
 | R12, R16, R21, R26 and R27 | Every finding in the current checkout |
 | R1, R13, R19 and R22 | A new finding against the merge base: `CI_TEST_BASE`, else `origin/agent-main` |
+| Inline `crate::` path | An added line names an item as `crate::a::b::Item` (three or more segments after `crate`) |
 
 Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
 
 Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
+
+### Inline crate paths
+
+An added line that names an item through `crate::` followed by three or more segments (`crate::a::b::Item`) fails the gate. Import the item with `use`, or reach a sibling module through `super::`. A `crate::module::Item` path, two segments after `crate`, is left alone. Lines already at the merge base are not reported, including when the file is renamed and that line is unchanged.
+
+The finding cites this repository's style guard. It will cite the STD-12 rule once the canon adopts one.
+
+These are not findings:
+
+- a `use` item, including `pub use` and `pub(crate) use`, even when the path continues on the next line;
+- a visibility restriction, `pub(in crate::…)`;
+- a doc comment, an intra-doc link, any other comment, and a string literal;
+- a path inside `macro_rules!`, and a macro invocation written `crate::a::b::mac!(…)`, `mac! {…}` or `mac![…]`;
+- a same-line comment `style-guard: inline-crate-path:` whose reason is at least two words, for a real disambiguation where two imported names would collide. A doc comment does not count. One word, or no reason, does not suppress the line.
+
+```rust
+let deadline = crate::a::b::Item; // style-guard: inline-crate-path: the two Item names collide
+```
 
 ### How it compares with the base
 

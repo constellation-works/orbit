@@ -407,8 +407,14 @@ pub(super) fn view_pull_request(
 /// Whether a failed `gh api` call's stderr is the forge's own rejection of the
 /// request: an HTTP 4xx, which `gh` reports as `gh: <reason> (HTTP 405)`. A
 /// timed-out request or rate limit, a server error and a transport failure
-/// leave the outcome unknown or say nothing about the request.
+/// leave the outcome unknown or say nothing about the request. GitHub reports
+/// primary and secondary rate limits as HTTP 403 as well as 429, so a
+/// diagnostic [`orbit_tools::gh_request::read_throttle`] types as a throttle
+/// is never a refusal, whatever its status.
 pub(super) fn forge_refused_request(stderr: &str) -> bool {
+    if orbit_tools::gh_request::read_throttle(stderr).is_some() {
+        return false;
+    }
     stderr
         .rsplit_once("(HTTP ")
         .and_then(|(_, status)| status.split_once(')'))

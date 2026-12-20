@@ -685,7 +685,10 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
         forecast_at: mature_at,
         model_version: result["model_version"].as_u64().unwrap() as u32,
         inputs_json: "{}".into(),
-        result_json: "{}".into(),
+        result_json: json!({
+            "time_to_drain_hours": {"p50": 24.0, "p90": 72.0}
+        })
+        .to_string(),
         tasks_json: json!([
             {"id": delivered[0], "complexity": "medium", "forecast": {}},
             {"id": scheduled, "complexity": "medium", "drain_hold": prediction(&scheduled)["drain_hold"]},

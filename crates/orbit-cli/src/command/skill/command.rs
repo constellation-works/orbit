@@ -1,15 +1,12 @@
 use clap::{Args, Subcommand};
 use orbit_core::Core;
 
-use super::doctor::SkillDoctorArgs;
 use super::link::SkillLinkArgs;
-use super::list::SkillListArgs;
-use super::show::SkillShowArgs;
 use super::unlink::SkillUnlinkArgs;
 use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
-#[command(about = "Manage agent skill definitions")]
+#[command(about = "Manage core agent skill symlinks")]
 pub struct SkillCommand {
     #[command(subcommand)]
     pub command: SkillSubcommand,
@@ -23,12 +20,6 @@ impl ExecuteCore for SkillCommand {
 
 #[derive(Subcommand)]
 pub enum SkillSubcommand {
-    /// List all available skills
-    List(SkillListArgs),
-    /// Show detailed information about a skill
-    Show(SkillShowArgs),
-    /// Validate skill health and configuration
-    Doctor(SkillDoctorArgs),
     /// Re-create skill symlinks in ~/.agents/skills/ and ~/.claude/skills/
     Link(SkillLinkArgs),
     /// Remove skill symlinks from ~/.agents/skills/ and ~/.claude/skills/
@@ -38,9 +29,6 @@ pub enum SkillSubcommand {
 impl ExecuteCore for SkillSubcommand {
     fn execute(self, core: &Core) -> CommandOut {
         match self {
-            SkillSubcommand::List(args) => args.execute(core),
-            SkillSubcommand::Show(args) => args.execute(core),
-            SkillSubcommand::Doctor(args) => args.execute(core),
             SkillSubcommand::Link(args) => args.execute(core),
             SkillSubcommand::Unlink(args) => args.execute(core),
         }

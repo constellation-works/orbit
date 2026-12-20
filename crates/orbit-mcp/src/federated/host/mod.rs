@@ -31,6 +31,7 @@ use surface::{
     federated_workspace_list_definition, listed_workspaces, rewrite_decision_raise_host,
 };
 
+pub use routing::HostWorkspaceSelector;
 pub(super) use surface::{confirm_pinned_identity, tool_on_surface, workspace_selector};
 
 /// Federated discovery stays session-unbound and is answered by the mux.

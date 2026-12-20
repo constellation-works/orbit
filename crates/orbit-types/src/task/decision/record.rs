@@ -16,7 +16,8 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    PostDeployOwed, PostDeployResult, TransientInfraBlock, TransientInfraRequeue,
+    PostDeployOwed, PostDeployResult, PreservedPublication, SourceRepairAdmission,
+    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
 /// History event the final-recovery applier records its decision on.
@@ -154,6 +155,8 @@ pub enum TaskDecision {
     /// The required pull request sections a delivery had no content for,
     /// recorded on `pr_section_gap`.
     PrSectionGap(crate::workflow::PrSectionGap),
+    /// A reserved implementer follow-up or its checked evidence.
+    PrEvidenceFollowup(crate::workflow::PrEvidenceFollowup),
     /// The reason a reused PR stayed draft or became ready for review.
     PrDraftRecovery(crate::workflow::PrDraftRecovery),
     /// One bounded wait for a throttled pull-request log read, recorded on
@@ -274,6 +277,28 @@ pub enum TaskDecision {
     /// `candidate_resume` when a run actually evaluates or resumes a kept
     /// candidate, or when claim admission refuses one as `fresh`.
     CandidateResume(CandidateResumeDecision),
+    /// A stopped run's publication preserved across a requeue, recorded on
+    /// [`PUBLISHED_OWNER_REQUEUED_EVENT`](crate::workflow::PUBLISHED_OWNER_REQUEUED_EVENT).
+    /// Read it through
+    /// [`PreservedPublication::from_history_entry`], which decodes legacy
+    /// notes only when no decision is recorded.
+    PreservedPublication(PreservedPublication),
+    /// Durable operator or resident reservation of a source-repair attempt,
+    /// recorded on
+    /// [`SOURCE_REPAIR_RESERVED`](crate::workflow::SOURCE_REPAIR_RESERVED).
+    /// Read it through
+    /// [`source_repair_reservations`](crate::workflow::source_repair_reservations)
+    /// or
+    /// [`source_repair_authorizations`](crate::workflow::source_repair_authorizations),
+    /// which decode legacy notes only when no decision is recorded.
+    SourceRepairReserved(Box<SourceRepairAdmission>),
+    /// Fresh authorization reconciling an unbound source-repair reservation
+    /// after a plan correction, recorded on
+    /// [`SOURCE_REPAIR_RECONCILED`](crate::workflow::SOURCE_REPAIR_RECONCILED).
+    /// Read it through
+    /// [`source_repair_authorizations`](crate::workflow::source_repair_authorizations),
+    /// which decodes legacy notes only when no decision is recorded.
+    SourceRepairReconciled(Box<SourceRepairReconciliation>),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

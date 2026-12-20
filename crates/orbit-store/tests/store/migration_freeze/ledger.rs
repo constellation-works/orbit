@@ -886,6 +886,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0114".to_string(),
                 "job_run_step_held_cause".to_string()
             ),
+            (
+                "migration.v0115".to_string(),
+                "remove_path_leases".to_string()
+            ),
         ]
     );
 }

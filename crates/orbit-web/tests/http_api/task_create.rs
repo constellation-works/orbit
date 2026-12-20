@@ -11,21 +11,85 @@ use super::support::{Fixture, Server, error_code, isolated, json_ok};
 const ACTION: &str = "/api/tasks/create?workspace=ws_http_fixture";
 
 #[test]
-fn workspace_listing_omits_source_remote_even_for_legacy_credentials() {
+fn workspace_listing_redacts_source_remote_credentials_and_local_paths() {
     isolated(
-        "task_create::workspace_listing_omits_source_remote_even_for_legacy_credentials",
+        "task_create::workspace_listing_redacts_source_remote_credentials_and_local_paths",
         || {
             let fixture = Fixture::new();
+            let server = fixture.server(true);
+
+            // Legacy credentialed URL: userinfo is stripped through the shared
+            // listing projection rather than leaked or silently dropped.
             edit_registry(&fixture, |registry| {
                 registry.workspaces[0].git_remote =
                     Some("https://operator:fixture-secret@github.com/example/orbit.git".into());
             });
-            let server = fixture.server(true);
             let workspaces = json_ok(server.get("/api/workspaces"));
             let rows = workspaces.as_array().unwrap();
             assert_eq!(rows.len(), 1);
-            assert!(rows[0].get("git_remote").is_none());
+            assert_eq!(
+                rows[0]["git_remote"],
+                "https://***@github.com/example/orbit.git"
+            );
             assert!(!workspaces.to_string().contains("fixture-secret"));
+
+            // Local filesystem path: redacted to `<local-path>` instead of
+            // exposing host paths on the HTTP API.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = Some("/Users/operator/private-repo".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(workspaces[0]["git_remote"], "<local-path>");
+            assert!(!workspaces.to_string().contains("private-repo"));
+
+            // Ambiguous or delimiter-bearing credentials stay on the wire as
+            // the shared placeholder, with no credential text.
+            for (remote, leaked) in [
+                (
+                    "https://deploy:abc/def@github.com/example/tasks.git",
+                    "abc/def",
+                ),
+                ("https://deploy:ab?cd@host/repo", "ab?cd"),
+                ("deploy:p@ss:word@github.com:example/tasks.git", "p@ss:word"),
+            ] {
+                edit_registry(&fixture, |registry| {
+                    registry.workspaces[0].git_remote = Some(remote.into());
+                });
+                let workspaces = json_ok(server.get("/api/workspaces"));
+                assert_eq!(workspaces[0]["git_remote"], "***", "{remote}");
+                assert!(
+                    !workspaces.to_string().contains(leaked),
+                    "{remote} leaked {leaked} in {workspaces}"
+                );
+            }
+
+            // A malformed scp credential keeps the redacted fragment and drops
+            // the password. The field stays present so callers can tell a
+            // redacted remote from an omitted one.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = Some("deploy:hunter2@github.com:".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(workspaces[0]["git_remote"], "***@github.com:");
+            assert!(!workspaces.to_string().contains("hunter2"));
+
+            // Credential-free portable remote is preserved verbatim.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote =
+                    Some("https://github.com/example/orbit.git".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(
+                workspaces[0]["git_remote"],
+                "https://github.com/example/orbit.git"
+            );
+
+            // Absent remote omits the `git_remote` field.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = None;
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert!(workspaces[0].get("git_remote").is_none());
         },
     );
 }
@@ -137,7 +201,6 @@ fn workspace_listing_keeps_bindings_and_never_migrates_the_registry() {
                     "creation_binding",
                     "id",
                     "is_default",
-                    "lease_enabled",
                     "name",
                     "orbit_dir",
                     "owner_machine_id",

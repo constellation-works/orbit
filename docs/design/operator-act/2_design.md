@@ -239,7 +239,7 @@ With it on, `single` is the starting value, the lowest of the three kinds: the b
 they may reach are already the operator's, and only the input is new. A caller that should run
 a granted script with nobody approving needs a right, not an act: the `jobs` right lets a
 resident start a catalogue job, and a job may contain a granted script step
-([resident-consensus §12](../resident-consensus/2_design.md#12-reach-four-new-rights)).
+([resident-consensus §12](../_archived/resident-consensus/2_design.md#12-reach-four-new-rights)).
 
 **What runs.** The script step, unchanged: the snapshot of the bytes, the digest check, the
 script profile, the JSON on stdin and stdout, the capped log, and the `script_execution` entry
@@ -499,7 +499,7 @@ shows the commit.
 | | Seat consensus, as built | A council |
 |---|---|---|
 | Voters | Standing residents, one seat per workspace | One run on each crew the operator lists |
-| Has voters when | Another seat is live; a panel needs three seats (`crates/orbit-core/src/app/resident/reader.rs`) | The host can start a run |
+| Has voters when | Another seat is live; a panel needed three seats (the resident reader module, since removed) | The host can start a run |
 | Woken | At the seat's next cycle. One hour for a reader and two for a panel before the operator gets it | By a state trigger on the open request, at the next clock tick |
 | Brings | The seat's workspace context | Only what the request cites and what its read tools return |
 | Independence | Seats share a host and often a model family. Hidden behind seat names | Crews chosen for difference. Hidden behind member letters |
@@ -631,7 +631,7 @@ apply state when it next looks. Nothing wakes an interactive session.
 | `plugin_request` and its apply | Unchanged. It is the pattern this design copies |
 | `script_grant` | Unchanged. It grants; an act runs. A `script` act on a script with no current grant carries the same diff and writes the grant through the same function (§4.1) |
 | `consensus_call` | Unchanged. It holds a resident's own call, inside its rights |
-| The seat command form in [operator-command-form](../operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
+| The seat command form in [operator-command-form](../_archived/operator-command-form/1_overview.md) | A different route to the same wait: a seat with a grant makes the call itself. Acts need no grant and no binding. Which calls deserve a standing grant is easier to see once acts show which are raised most |
 
 ## 9. Delivery
 

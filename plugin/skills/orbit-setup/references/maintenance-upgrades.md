@@ -14,8 +14,7 @@ orbit workspace sync --check --json   # no writes; exit 3 means pending changes
 orbit workspace sync --json           # converge managed defaults
 orbit workspace sync --all --json     # every workspace registered on this host
 orbit workspace sync --check --all    # preview all; writes nothing, exit 3 = pending
-orbit skill list
-orbit skill doctor
+orbit doctor                          # verify artifacts-skills health and dangling links
 orbit skill link                      # repair supported user skill symlinks
 ```
 

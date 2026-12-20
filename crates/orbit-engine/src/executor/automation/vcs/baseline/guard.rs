@@ -6,10 +6,14 @@
 //! guard's timing line (`ci-guardrails: <guard> <seconds> s`), then, for a
 //! failing guard, `ci-guardrails: FAILED <guard> (exit N)`. Guards are printed
 //! one after another, so the stderr lines before a guard's timing line are
-//! that guard's own output. Stdout itself carries no guard markers.
+//! that guard's own output. Stdout itself carries no guard markers. A failed
+//! guard's stdout is mirrored there before the timing line, so those lines
+//! are that guard's diagnostics. An `error:` or `failed` line that no failed
+//! guard owns stays unattributable.
 
 use orbit_common::security::release::sha256_hex;
 use regex::Regex;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -52,14 +56,13 @@ impl GuardReport {
         if command.trim() != COMMAND {
             return None;
         }
+        // A truncation marker here means these streams already dropped bytes.
+        // The validation log's own markers are inserted later, after the
+        // fingerprint is taken from the complete streams.
         let mut complete = !stdout
             .lines()
             .chain(stderr.lines())
-            .any(is_stream_truncation_marker)
-            && !stdout.lines().any(|line| {
-                let lower = line.to_ascii_lowercase();
-                lower.contains("error:") || lower.contains("failed")
-            });
+            .any(is_stream_truncation_marker);
         let mut failed: Vec<FailedGuard> = Vec::new();
         // Lines since the last guard boundary, and the guard that boundary
         // closed with its lines, until its FAILED line (if any) arrives.
@@ -97,7 +100,7 @@ impl GuardReport {
             }
         }
         // Lines after the last boundary belong to no complete guard record.
-        if !pending.is_empty() {
+        if !pending.is_empty() || stdout_names_unattributed_failure(stdout, &failed) {
             complete = false;
         }
         if failed.is_empty() {
@@ -180,6 +183,25 @@ impl GuardReport {
         }
         format!("failed guards: {}", parts.join("; "))
     }
+}
+
+/// Stdout has no guard boundary. `ci-guardrails.sh` mirrors a failed guard's
+/// stdout onto stderr before its timing line, so a line that already belongs
+/// to that guard is attributed. Any other stdout line that names an error is
+/// evidence the fingerprint would drop, and the report stays incomplete.
+fn stdout_names_unattributed_failure(stdout: &str, failed: &[FailedGuard]) -> bool {
+    let capacity = failed.iter().map(|guard| guard.lines.len()).sum();
+    let mut attributed = HashSet::with_capacity(capacity);
+    for guard in failed {
+        attributed.extend(guard.lines.iter().map(String::as_str));
+    }
+    stdout.lines().map(str::trim).any(|line| {
+        if line.is_empty() {
+            return false;
+        }
+        let lower = line.to_ascii_lowercase();
+        (lower.contains("error:") || lower.contains("failed")) && !attributed.contains(line)
+    })
 }
 
 /// Advisory diagnostics carry no failure: a leading `warning:` or

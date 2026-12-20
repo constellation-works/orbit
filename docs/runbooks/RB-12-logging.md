@@ -150,7 +150,7 @@ The Tasks dock's **Log** view (`#tasks?dock=log`) and the bottom status bar put 
 
 Rotation is size-based and implemented in `crates/orbit-common/src/observability/log_rotation.rs`.
 
-- Long-lived commands (`mcp serve`, `mcp listen`, `web serve`, `sweep` and `clock tick`) rotate at startup.
+- Long-lived commands (`mcp serve`, `mcp listen`, `web serve` and `clock tick`) rotate at startup. A legacy unit that invokes the hidden `orbit sweep` compatibility alias instead of the canonical `orbit clock tick` rotates the same way at startup.
 - Short-lived commands check the active file on their first JSONL write and rotate it only if it exceeds the per-file cap.
 - Writers recheck size and reopen after each MiB written, so long-lived producers also enforce the cap.
 - The active file is renamed to `orbit.jsonl.<UTC-timestamp>` or `orbit-agent.jsonl.<UTC-timestamp>`.
@@ -186,7 +186,7 @@ Clients needing rotation-safe resume must use the opaque snapshot cursor, URL-en
 
 ## Check routine sweep logs on macOS and Linux
 
-On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init --install-clock` redirects `orbit sweep` stdout and stderr to a separate file, not the JSONL sink:
+On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init --install-clock` redirects `orbit clock tick` stdout and stderr to a separate file, not the JSONL sink:
 
 ```text
 ~/.orbit/logs/sweep.log
@@ -194,7 +194,7 @@ On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init -
 
 Four behaviors keep it bounded on an always-on host ([ORB-00423]):
 
-- `orbit sweep` prints only fires, retries, baselines, errors and a one-line heartbeat when nothing was due; `--verbose` restores one row per routine.
+- `orbit clock tick` is quiet by default: it prints only noteworthy routine rows (fires, retries, baselines and errors) and noteworthy auto-task rows (baselined rows, mints and errors), any delivery settlement rows (`<task> (<source>): settled — PR #<number>`), and separate deadline-exceeded or lock-held notices when they occur. Settlement rows appear even when no routine was due and without `--verbose`; they are the reason a tick with no due schedules can still print a successful delivery settlement. Workspace load diagnostics are separate from those scheduler report rows and go to stderr (so they reach `sweep.log` together with stdout): a partial failure prints one `load error [<source-workspace>] …: <message>` line per failed load (with the failing path in parentheses when known), while a sweep that discovers workspaces but loads none prints the single aggregate `sweep.no_workspace_loaded: orbit <version> loaded 0/<n> workspaces; first error [<workspace>]: <message>` instead and exits nonzero. Load errors also suppress the idle heartbeats: when any load error is present, a tick prints neither heartbeat below, so one healthy idle workspace beside one failed checkout shows only the load-error line(s) and no heartbeat. When nothing else would print and there are no load errors, an empty sweep prints `clock tick[<machine>]: no schedules configured`; if only non-noteworthy rows remain, it prints the count-based `clock tick[<machine>]: <n> routine(s), <n> auto-task(s), nothing due` heartbeat. A visible auto-task baseline row is noteworthy and therefore takes the place of the idle heartbeat. For example, retired routine rows are suppressed and excluded from the routine count, so a tick with only retired routines prints `0 routine(s), 0 auto-task(s), nothing due`. `--verbose` instead prints every routine and auto-task row, including skipped or not-due ones (`--dry-run` does the same); settlement, deadline and lock-held notices are not verbose-only.
 - Each pass rolls and prunes `sweep.log` using the same rotation machinery and fixed operational caps (100 MiB per file, 500 MiB of archives, 7 days) as `orbit.jsonl`. Archives are named `sweep.log.<UTC-timestamp>`.
 - Consecutive clock ticks refused by an older executable generation log one summary line when that generation releases its pin. The line gives UTC start, end, last refusal, refused tick count, and that the executable changed under live Orbit processes. `~/.orbit/.generation-clock-hold.json` holds the active record across tick processes.
 - A tick refused outright because a breaking migration cannot run beside live processes is not quiet. Each logs `clock tick refused by upgrade admission` with the run of refused ticks and the refusal. The same hold record keeps the latest refusal for `orbit doctor`'s `clock-unit` row.
@@ -207,7 +207,7 @@ On Linux, the sweep unit logs to the journal, which rotates independently.
 
 1. Confirm that the effective active log path exists and receives a new expected event.
 2. Compare the active file and archives against the fixed per-file, total-size and age caps.
-3. Check rotation triggers: global JSONL rotation walks archives from long-lived processes (`mcp serve`, `mcp listen`, `sweep` / `clock tick`, `web serve`) and on first write when the active file is over budget. Sweep-log rotation runs opportunistically on each pass.
+3. Check rotation triggers: global JSONL rotation walks archives from long-lived processes (`mcp serve`, `mcp listen`, `clock tick`, `web serve`) and on first write when the active file is over budget. A legacy unit invoking the hidden `orbit sweep` alias triggers the same startup archive rotation as the canonical `orbit clock tick`. Sweep-log rotation runs opportunistically on each pass.
 4. Do not expect short-lived commands that never log, including `orbit --help`, to open the JSONL file.
 
 ## Related references

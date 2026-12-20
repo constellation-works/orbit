@@ -201,11 +201,11 @@ def undeclared_markdown_reads(repo, readers):
 
 # Security and recovery invariants every pull request runs, whatever it
 # changed: the sandbox and Bubblewrap boundary (orbit-exec, whose presence also
-# admits shard 1's Linux sandbox gate), authorization (orbit-policy,
-# orbit-auth) and store migrations (orbit-store). The partition guard runs on
+# admits shard 1's Linux sandbox gate), authorization (orbit-policy) and
+# store migrations (orbit-store). The partition guard runs on
 # every test build. Their tests are about 2% of the suite's test time. A
 # pushed agent-main commit still runs every crate.
-ALWAYS_RUN = ("orbit-auth", "orbit-exec", "orbit-policy", "orbit-store")
+ALWAYS_RUN = ("orbit-exec", "orbit-policy", "orbit-store")
 
 # ci-macos.yml names test paths and filters that a moved or deleted test leaves
 # stale. Only check-ci-macos.sh reads them, so the gate runs it whenever a

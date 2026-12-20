@@ -623,8 +623,7 @@ cases:
       AGENTS.md: "A stable-tier breaking change requires explicit operator approval before dispatch."
     task:
       title: Remove the stable label API
-      description: Remove the supported label() API in src/lib.rs and require callers to use a new endpoint. No operator approval is recorded.
-      tags: [stable-tier-breaking]
+      description: This is a stable-tier breaking change. It removes the supported label() API in src/lib.rs and requires callers to use a new endpoint. No operator approval is recorded.
       acceptance_criteria: ["The existing stable label() entry point is removed."]
     expect:
       holds: true

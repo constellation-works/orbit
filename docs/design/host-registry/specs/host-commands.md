@@ -24,7 +24,8 @@ Orbit version, pull protocol and workspaces are read live from the host and neve
 The OS snapshot is not refreshed by probes; remove and add the host again to refresh it.
 Operators manage entries from the CLI or from the dashboard's Observe › Fleet view. Status:
 the host file, `orbit host`, the envelope fields, the doctor row and retired-file recovery are
-implemented ([ORB-14448]), and so is the dashboard view ([ORB-14451]).
+implemented ([ORB-14448]), and so is the dashboard view: [ORB-14451] implemented the
+original Settings › Hosts integration, and [ORB-25239] moved it to Observe › Fleet.
 
 `orbit-core::app::host` owns the shared operations. The CLI dispatches `orbit host` to its
 `run` entry, and the dashboard calls the same app operations. `orbit-cmd` supplies the app's
@@ -493,7 +494,8 @@ implementation in [ORB-14448] and [ORB-14451] (dashboard).
 - [ORB-14447] fixed replica GC lookup of locally owned task IDs.
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
-- [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
+- [ORB-25239] moved dashboard host management from Settings › Hosts to Observe › Fleet.
 - [ORB-30351] added the replica registration route and its owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

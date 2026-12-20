@@ -40,6 +40,12 @@ fn admit(
                 Ok(Some(target)) if target.status == TaskStatus::Done
             )
     };
+    let stable_tier_hold = crate::app::task::pilot::stable_tier_breaking_hold(
+        context.runtime.host(),
+        current,
+        &|| task::get_task_history(context.runtime.stored(), task_id),
+    )
+    .map_err(refused(task_id, "apply_failed"))?;
     let admission = match context.authority {
         PromotionAuthority::CiSweep(filing, authorized) => {
             let mut admission_task = current.clone();
@@ -75,6 +81,9 @@ fn admit(
                     promotion_authorized: *authorized,
                     dependencies: &dependencies,
                     is_done: &is_done,
+                    stable_tier_hold: stable_tier_hold
+                        .as_ref()
+                        .map(crate::app::task::pilot::StableTierBreakingHold::detail),
                 })
                 .map(|outcome| match outcome {
                     CiSweepAdmission::Decision(decision) => {
@@ -95,6 +104,7 @@ fn admit(
                 dependencies: &dependencies,
                 is_done: &is_done,
                 no_diff_expected: assessed.no_diff_expected,
+                stable_tier_hold: stable_tier_hold.as_ref(),
             },
             drain,
         )

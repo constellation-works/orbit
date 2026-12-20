@@ -7,10 +7,9 @@ use orbit_common::fs::io::atomic_write_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    ACCEPT_FINDINGS_ANSWER_ID, ConsensusResolutionSource, DECISION_ANSWERED_EVENT,
-    DECISION_REOPENED_EVENT, DecisionGate, DecisionRequest, DecisionRequestState,
-    DecisionResolution, MODEL_ANSWER_ACTOR, PRECEDENT_ACTOR, PrecedentCitation, PrecedentSource,
-    TaskHistoryEntry, TaskStatus,
+    ACCEPT_FINDINGS_ANSWER_ID, DECISION_ANSWERED_EVENT, DECISION_REOPENED_EVENT, DecisionGate,
+    DecisionRequest, DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, PRECEDENT_ACTOR,
+    PrecedentCitation, PrecedentSource, TaskHistoryEntry, TaskStatus,
 };
 use serde_json::json;
 use std::fs;
@@ -220,59 +219,41 @@ pub(super) fn reopen_automation_answer(
     else {
         return Err(refuse("is not an openable automation answer"));
     };
-    // An election that closed short of a quorum keeps the incumbent by
-    // derivation, with no stored answer to re-open: a `decision_reopened`
-    // event would change nothing and the next read would answer it again.
-    // The operator replaces the leader by naming one [ORB-33606].
-    if resolution.consensus_resolution_source()
-        == Some(ConsensusResolutionSource::ElectionIncumbentKept)
-    {
-        return Err(refuse(
-            "kept the incumbent leader when its election closed without a winner, which is not \
-             an answer to re-open",
-        ));
-    }
-    let peer = resolution.answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR
-        && request
-            .consensus_route()
-            .is_some_and(|route| route.list != orbit_types::workflow::ConsensusList::NoApproval);
-    if !peer {
-        let (writer, previous, kind) = match resolution.answered_by.as_str() {
-            PRECEDENT_ACTOR => {
-                let Some(precedent) = resolution.precedent.as_ref() else {
-                    return Err(refuse("has no precedent record to reverse"));
-                };
-                if !precedent.operator_approved {
-                    return Err(refuse("was not approved by the operator"));
-                }
-                (PRECEDENT_ACTOR, precedent.previous_status, "Precedent")
+    let (writer, previous, kind) = match resolution.answered_by.as_str() {
+        PRECEDENT_ACTOR => {
+            let Some(precedent) = resolution.precedent.as_ref() else {
+                return Err(refuse("has no precedent record to reverse"));
+            };
+            if !precedent.operator_approved {
+                return Err(refuse("was not approved by the operator"));
             }
-            MODEL_ANSWER_ACTOR => {
-                let Some(model) = resolution.model.as_ref() else {
-                    return Err(refuse("has no model record to reverse"));
-                };
-                (MODEL_ANSWER_ACTOR, model.previous_status, "Model answer")
-            }
-            _ => return Err(refuse("is not an openable automation answer")),
-        };
-        let Some(previous) = previous else {
-            return Err(refuse("does not record the status to restore"));
-        };
-        let task = task::get_task(rt.stored(), task_id)?;
-        if task.status != previous {
-            let comment =
-                format!("{kind} reversed by {actor_label}: request {request_id} is open again.");
-            task::update_task_as_decision_automation(
-                rt,
-                task_id,
-                TaskUpdateParams {
-                    comment: Some(comment),
-                    status: Some(previous),
-                    ..Default::default()
-                },
-                writer,
-            )?;
+            (PRECEDENT_ACTOR, precedent.previous_status, "Precedent")
         }
+        MODEL_ANSWER_ACTOR => {
+            let Some(model) = resolution.model.as_ref() else {
+                return Err(refuse("has no model record to reverse"));
+            };
+            (MODEL_ANSWER_ACTOR, model.previous_status, "Model answer")
+        }
+        _ => return Err(refuse("is not an openable automation answer")),
+    };
+    let Some(previous) = previous else {
+        return Err(refuse("does not record the status to restore"));
+    };
+    let task = task::get_task(rt.stored(), task_id)?;
+    if task.status != previous {
+        let comment =
+            format!("{kind} reversed by {actor_label}: request {request_id} is open again.");
+        task::update_task_as_decision_automation(
+            rt,
+            task_id,
+            TaskUpdateParams {
+                comment: Some(comment),
+                status: Some(previous),
+                ..Default::default()
+            },
+            writer,
+        )?;
     }
 
     let entry = TaskHistoryEntry::new(

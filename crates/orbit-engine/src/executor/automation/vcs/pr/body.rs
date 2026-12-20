@@ -346,6 +346,15 @@ fn filled_content<'a>(filled: &'a BTreeMap<String, String>, section: &str) -> Op
 /// complete task artifacts as the durable source of execution detail.
 /// A generated delivery-identity comment stays intact at the end.
 pub(super) fn bound_pr_body(body: String, tasks: &[Task]) -> String {
+    bound_pr_body_preserving_tail(body, tasks, "")
+}
+
+/// Like [`bound_pr_body`], but `tail` is kept intact at the end of the
+/// bounded body: its bytes (and the delivery footer's) are reserved before
+/// the body prefix is truncated. Follow-up required-field lines are
+/// appended after an already-bounded body, so truncating from the end
+/// would otherwise cut them straight off and report them still missing.
+pub(super) fn bound_pr_body_preserving_tail(body: String, tasks: &[Task], tail: &str) -> String {
     let body = forge_text::neutralize_mentions(&body);
     let (body, footer) = detach_delivery_identity(body, tasks);
     let footer_suffix = if footer.is_empty() {
@@ -353,15 +362,41 @@ pub(super) fn bound_pr_body(body: String, tasks: &[Task]) -> String {
     } else {
         format!("\n\n{footer}")
     };
-    let limit = GITHUB_PR_BODY_BYTE_LIMIT.saturating_sub(footer_suffix.len());
-    let bounded = project_pr_body(body, tasks, limit);
-    if footer_suffix.is_empty() {
+    let tail = forge_text::neutralize_mentions(tail.trim());
+    let tail_block = if tail.is_empty() || body.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{tail}")
+    };
+    // An appended section carries a trailing newline unless the delivery
+    // footer follows it at the end of the body. Reserve the separator too,
+    // even when an empty body leaves it unused.
+    let trailing_newline = !tail.is_empty() && footer_suffix.is_empty();
+    let tail_reserved = if tail.is_empty() {
+        0
+    } else {
+        tail.len() + 2 + usize::from(trailing_newline)
+    };
+    let reserved = footer_suffix.len() + tail_reserved;
+    let available = GITHUB_PR_BODY_BYTE_LIMIT.saturating_sub(reserved);
+    let bounded = project_pr_body(body, tasks, available);
+    let assembled = if bounded.is_empty() && !tail.is_empty() {
+        format!("{tail}{footer_suffix}")
+    } else if bounded.is_empty() && footer_suffix.is_empty() {
         bounded
     } else if bounded.is_empty() {
         footer
     } else {
-        format!("{bounded}{footer_suffix}")
-    }
+        format!("{bounded}{tail_block}{footer_suffix}")
+    };
+    let assembled = if trailing_newline && !assembled.ends_with('\n') {
+        format!("{assembled}\n")
+    } else {
+        assembled
+    };
+    // Only a tail that alone exceeds the limit can still overflow; the
+    // projection above reserves every other suffix byte-for-byte.
+    truncate_utf8(&assembled, GITHUB_PR_BODY_BYTE_LIMIT).to_string()
 }
 
 fn project_pr_body(body: String, tasks: &[Task], limit: usize) -> String {

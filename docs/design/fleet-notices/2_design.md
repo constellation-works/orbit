@@ -2,7 +2,7 @@
 title: Fleet Notices — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-27
+updated_date: 2026-12-18
 last_validated: 2026-11-14
 status: Draft
 feature: fleet-notices
@@ -91,9 +91,7 @@ which notices are open.
 - **Goldens**: CLI help, MCP descriptions, the toolset list, the config key description and the
   store schema golden change in the slices that add them.
 
-Naming: a lease notice (`orbit.lease.notices`) is an event in one lease's stream
-([path-leases 2_design.md §5](../path-leases/2_design.md#5-notices)); a fleet notice is a posted
-record. The noun is `notice` because the operator chose `--toolset notice`; the glossary and both
+Naming: the noun is `notice` because the operator chose `--toolset notice`; the glossary and both
 tools' descriptions say which is which ([references/glossary.md](./references/glossary.md)).
 
 ## 4. Managed agents posting

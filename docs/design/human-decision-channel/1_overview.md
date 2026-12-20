@@ -2,24 +2,28 @@
 title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-19
+last_validated: 2026-12-19
 status: Accepted
 stage: shipped
 next: "File notification and full-routing implementation slices."
 feature: human-decision-channel
 doc_role: overview
 type: design
-summary: "The shipped decision channel and plugin_request raise, allowlist, apply and request-identity notification path; mail rendering and adoption remain"
+summary: "The shipped decision channel; persisted plugin_request records can still be answered and applied through the allowlist, but no live tool raises a new plugin_request; mail rendering and adoption remain"
 tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
 ---
 
 # Human Decision Channel — Overview
 
 Status: the committed human decision channel has landed and stays off until an operator
-enables it. [ORB-17979] authored this design. The §12 `plugin_request` gate is also
-implemented through request raising, operator allowlisting, one-time apply and the
-request-identity `DecisionRequested` notification trigger. Its `decision-mail`
+enables it. [ORB-17979] authored this design. Persisted §12 `plugin_request`
+records remain answerable: a human answer runs the operator-allowlisted apply
+tool once, with the request-identity `DecisionRequested` notification trigger.
+No live tool raises a fresh `plugin_request` — the callback writer that created
+these records was removed, and the current task decision raise creates an
+ordinary request instead ([2_design.md §12.10](./2_design.md#1210-current-plugin-boundary)).
+Its `decision-mail`
 rendering and first downstream plugin or distribution adopter remain to be
 delivered (§12.11 slices 5–6). The folder pairs this
 overview with [2_design.md](./2_design.md), which carries the mechanisms, and with
@@ -126,8 +130,8 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 - **Decision request.** The core record raised when work parks on a human decision: it names the task, the gate and the closed set of allowed answers.
 - **Delegated-human authority.** The channel path that records an authenticated reply as the human, with the channel's provenance attached, without reclassifying a plugin as human.
 - **Transport plugin.** The plugin that owns SMTP, IMAP and message formatting; core owns the request record, the authority and the apply step.
-- **Plugin-raised request (`plugin_request`).** The implemented core gate lets a [distribution](../distributions/1_overview.md) or Orbit-plane plugin raise a closed human question and run its operator-allowlisted apply tool once answered. `orbit attention`, the dashboard, CLI and request-identity `DecisionRequested` trigger surface requests; `decision-mail` rendering and first adopter remain in [2_design.md §12.11](./2_design.md#1211-implementation-slices).
-- **Closed answer set.** The feature-level gates in this overview use their named choices: blocked propose/report choices, pilot-hold verdicts, proposed approve/reject by digest and review approve. Section 12 lets plugins declare the closed answers for a `plugin_request`.
+- **Persisted plugin request (`plugin_request`).** Core still reads existing records and can run their operator-allowlisted apply tool when a human answers. The callback writer that created these records is no longer registered. The current task decision raise creates an ordinary request and does not create a `plugin_request`; see [2_design.md §12](./2_design.md#12-persisted-plugin-requests-and-their-apply-callback).
+- **Closed answer set.** The feature-level gates in this overview use their named choices: blocked propose/report choices, pilot-hold verdicts, proposed approve/reject by digest and review approve. Persisted `plugin_request` records carry their own closed answer set; no current route creates new records of that gate.
 - **Stale guard.** The check that a reply is still about the same hold, so a reply for a superseded episode changes nothing.
 
 ## 3. At a Glance
@@ -141,7 +145,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Stale guard and refusals | [2_design.md §5](./2_design.md#5-stale-guard-and-refusals) | [ORB-17979] |
 | Triggers, digest routine and noise control | [2_design.md §7–8](./2_design.md#7-triggers-and-the-digest-routine) | [ORB-17979] |
 | Precedent-answered decisions | [2_design.md §11](./2_design.md#11-precedent-answered-decisions) | [ORB-17979] |
-| Plugin-raised requests: shipped core path and remaining delivery slices | [2_design.md §12](./2_design.md#12-plugin-raised-decision-requests-with-an-apply-callback) | [ORB-22824] |
+| Persisted plugin requests: apply handling and remaining delivery slices | [2_design.md §12](./2_design.md#12-persisted-plugin-requests-and-their-apply-callback) | [ORB-22824] |
 | Standing `warn` notices: proposal [ORB-29992], trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806], [ORB-34717], [ORB-34718] |

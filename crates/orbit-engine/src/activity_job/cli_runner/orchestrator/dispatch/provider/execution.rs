@@ -135,7 +135,7 @@ fn stage_provider_argv(
     }
 
     // The audit argv reflects what actually runs. Under sandbox-exec the
-    // parent is `<trusted sandbox-exec> -p <profile> <program> <args...>`;
+    // parent is `<trusted sandbox-exec> -p <profile> -- <program> <args...>`;
     // under bare exec it's `<program> <args...>`. The redactor still scrubs
     // the child's program name + args so secrets in argv stay redacted.
     let audit_argv = try_audit_argv_for_dispatch(
@@ -279,6 +279,10 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     advertise_resident_tools(&mut activity_tools, tool_disallow_list.as_deref());
     let mut visible_tools = agent_visible_tools(&activity_tools.effective_tools);
     append_resident_visible_tools(&mut visible_tools, &activity_tools.resident_tools);
+    if activity_name == orbit_types::workflow::PR_EVIDENCE_ACTIVITY {
+        // The fail-closed sentinel is for the broker and legacy clients only.
+        visible_tools.clear();
+    }
     let envelope_json = cli_agent_envelope_json(
         &envelope_spec,
         run_id,
@@ -580,6 +584,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         task_ids: &task_ids,
     })?;
     if active_conversation_ref.is_some()
+        && activity_name != orbit_types::workflow::PR_EVIDENCE_ACTIVITY
         && !process_exit.timed_out
         && !process_exit.stalled
         && agent.resume_failed(
@@ -657,7 +662,12 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     {
         let _ = host.record_resident_conversation_ref(run_id, &reference);
     }
-    post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
+    let session = (activity_name == orbit_types::workflow::AGENT_IMPLEMENT_ACTIVITY
+        && !continuity_off
+        && agent.supports_continuity())
+    .then(|| agent.conversation_ref(process_exit.stdout.bytes()))
+    .flatten();
+    let mut outcome = post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
         started_at,
         context,
         provider,
@@ -679,7 +689,11 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         scratch_dir: scratch_dir.as_deref(),
         build_wait_directory: &build_wait_directory,
         process_exit,
-    })
+    })?;
+    if outcome.success {
+        outcome.implementer_session = session;
+    }
+    Ok(outcome)
 }
 
 fn forge_variable(name: &str) -> bool {

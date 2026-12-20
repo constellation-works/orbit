@@ -288,7 +288,7 @@ impl TaskV2Store {
             bundle.envelope.updated_at = now;
             bundle.envelope.context_creation_sealed_at = creation_sealed_at;
             self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
-            self.publish_task_index_and_lease_notices(&bundle.envelope, "task artifact update")?;
+            self.publish_task_index(&bundle.envelope, "task artifact update")?;
             Ok(())
         })
     }

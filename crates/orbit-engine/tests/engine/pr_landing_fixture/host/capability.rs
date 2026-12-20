@@ -34,6 +34,23 @@ use crate::pr_landing::{BASE, RUN_ID, TASK_ID, auto_fix, git};
 
 impl_test_host! {
     impl Dispatch for DeliveryHost {
+        fn resolve_cli_executor(
+            &self,
+            provider: &str,
+        ) -> Result<orbit_engine::ResolvedCliExecutor, DispatchError> {
+            let command = self.repo.with_file_name("claude");
+            if provider != "claude" || !command.is_file() {
+                return Err(DispatchError::JobExecution("no scripted provider".into()));
+            }
+            Ok(orbit_engine::ResolvedCliExecutor {
+                command: command.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                inspection_args: None,
+                image_input: None,
+            })
+        }
+
+
         /// An implementer lane that refuses the probed sandbox unless the test
         /// scripted another answer [ORB-15516].
         fn run_deferral_probe(

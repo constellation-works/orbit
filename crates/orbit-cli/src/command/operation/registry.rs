@@ -575,40 +575,6 @@ impl Commands {
                     AgentsSubcommand::Operation(invocation) => {
                         registry_operation(invocation, core_dispatch!(Agents))
                     }
-                    // The ranking reads the scan; calibration writes the
-                    // workspace's season file and audits as an admin action.
-                    AgentsSubcommand::Rank(args) => match &args.action {
-                        None => CommandOperation::new(
-                            RuntimeNeed::ReadOnly,
-                            None,
-                            None,
-                            core_dispatch!(Agents),
-                        ),
-                        Some(_) => CommandOperation::new(
-                            RuntimeNeed::Required,
-                            Some(admin_meta(
-                                "agents",
-                                Some("rank-calibrate"),
-                                Some("rank_season"),
-                                None,
-                            )),
-                            None,
-                            core_dispatch!(Agents),
-                        ),
-                    },
-                    // The probe submits one canary run per crew, so it opens
-                    // the full runtime and audits as an admin action.
-                    AgentsSubcommand::VisionProbe(_) => CommandOperation::new(
-                        RuntimeNeed::Required,
-                        Some(admin_meta(
-                            "agents",
-                            Some("vision-probe"),
-                            Some("crew"),
-                            None,
-                        )),
-                        None,
-                        core_dispatch!(Agents),
-                    ),
                 }
             }
             Commands::Log(_) => CommandOperation::new(
@@ -877,21 +843,13 @@ impl Commands {
             }
             Commands::Skill(command) => {
                 use crate::command::skill::SkillSubcommand;
-                let (subcommand, target_id) = match &command.command {
-                    SkillSubcommand::List(_) => ("list", None),
-                    SkillSubcommand::Show(args) => ("show", Some(args.name.as_str())),
-                    SkillSubcommand::Doctor(_) => ("doctor", None),
-                    SkillSubcommand::Link(_) => ("link", None),
-                    SkillSubcommand::Unlink(_) => ("unlink", None),
+                let subcommand = match &command.command {
+                    SkillSubcommand::Link(_) => "link",
+                    SkillSubcommand::Unlink(_) => "unlink",
                 };
                 CommandOperation::new(
                     RuntimeNeed::Required,
-                    Some(admin_meta(
-                        "skill",
-                        Some(subcommand),
-                        Some("skill"),
-                        target_id,
-                    )),
+                    Some(admin_meta("skill", Some(subcommand), Some("skill"), None)),
                     None,
                     core_dispatch!(Skill),
                 )

@@ -227,6 +227,14 @@ fn validate_job_checks_output_producer_guards() {
                     "{case}: diagnostic must name {name}: {message}"
                 );
             }
+            assert!(
+                message.contains("must not be skippable independently of the reader"),
+                "{case}: diagnostic must state the shared-guard rule: {message}"
+            );
+            assert!(
+                !message.contains("may only read the output of a step that always runs"),
+                "{case}: diagnostic must not state the absolute always-runs rule: {message}"
+            );
         }
     }
 }

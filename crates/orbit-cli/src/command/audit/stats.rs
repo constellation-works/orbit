@@ -20,7 +20,6 @@ pub struct AuditStatsArgs {
 impl ExecuteCore for AuditStatsArgs {
     fn execute(self, core: &Core) -> CommandOut {
         let since = self.since.map(|s| parse_since(&s)).transpose()?;
-        let tool = super::support::audit_tool_filter(self.tool);
         let Outcome::Stats {
             stats,
             policy_denials,
@@ -28,13 +27,12 @@ impl ExecuteCore for AuditStatsArgs {
             core,
             Command::Stats {
                 since,
-                tool: tool.clone(),
+                tool: self.tool,
             },
         )?
         else {
             unreachable!("audit stats returned an unrelated outcome");
         };
-        let denied_by_operation = scoped_to_tool(policy_denials.by_operation, tool.as_deref());
 
         let text = format!(
             "Total:             {}\nSuccess:           {}\nFailure:           {}\nDenied:            {}\nAvg duration (ms): {:.1}\nP95 duration (ms): {}\nMax duration (ms): {}{}",
@@ -45,27 +43,10 @@ impl ExecuteCore for AuditStatsArgs {
             stats.avg_duration_ms,
             stats.p95_duration_ms,
             stats.max_duration_ms,
-            denied_operations_section(&denied_by_operation),
+            denied_operations_section(&policy_denials.by_operation),
         );
-        Ok(Payload::detail(stats_to_json(&stats, &denied_by_operation), text).into())
+        Ok(Payload::detail(stats_to_json(&stats, &policy_denials.by_operation), text).into())
     }
-}
-
-/// Narrow the breakdown to the operation `--tool` selected, so the section
-/// describes the same population as the totals above it.
-///
-/// The authorization row names its operation in `target_id` on every surface,
-/// and a governed tool's operation ID *is* its tool name, so an exact match on
-/// the filter selects that operation's denials. Without the filter the whole
-/// store is in scope.
-fn scoped_to_tool(
-    mut denied_by_operation: Vec<(String, i64)>,
-    tool: Option<&str>,
-) -> Vec<(String, i64)> {
-    if let Some(tool) = tool {
-        denied_by_operation.retain(|(operation, _)| operation == tool);
-    }
-    denied_by_operation
 }
 
 /// The governed-operation denial breakdown, or an empty string when no

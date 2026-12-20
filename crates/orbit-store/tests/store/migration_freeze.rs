@@ -239,3 +239,197 @@ fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
     }
     drop(Store::open(&path).unwrap());
 }
+
+/// `(reservation id, kind, files, released at)` of every reservation row.
+fn path_lease_era_reservations(
+    conn: &Connection,
+) -> Vec<(String, String, String, Option<String>)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT reservation_id, kind, files_json, released_at
+             FROM task_reservations ORDER BY reservation_id",
+        )
+        .unwrap();
+    stmt.query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+/// A database that held a path lease and its notices: v115 drops the notice
+/// table and its indexes, leaves every reservation row as it was, and the
+/// row the lease left behind is no task reservation to a reader.
+#[test]
+fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
+    if !migration_freeze_isolated("path_lease_removal_drops_notices_and_leaves_reservation_rows") {
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    let path = root.join("leases.sqlite");
+    drop(Store::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "DELETE FROM schema_meta WHERE key = 'migration.v0115'",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "CREATE TABLE lease_notices (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             workspace_id TEXT,
+             workspace_orbit_dir TEXT NOT NULL,
+             lease_id TEXT NOT NULL REFERENCES task_reservations(reservation_id),
+             kind TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             event_key TEXT NOT NULL,
+             UNIQUE(lease_id, event_key)
+         );
+         CREATE INDEX lease_notices_workspace_seq ON lease_notices(workspace_id, seq);
+         CREATE INDEX lease_notices_dir_seq ON lease_notices(workspace_orbit_dir, seq);
+         INSERT INTO task_reservations(
+             reservation_id, workspace_orbit_dir, workspace_id, task_ids_json, files_json,
+             actor, created_at, expires_at, scope, kind, mode
+         ) VALUES
+             ('reservation-1', '/ws', 'ws', '[\"t\"]', '[\"src/a.rs\"]', 'actor',
+              '2026-01-01T00:00:01Z', '2099-01-01T00:00:00Z', 'files', 'task_reservation', 'hard'),
+             ('lease-1', '/ws', 'ws', '[]', '[\"src/b.rs\"]', 'actor',
+              '2026-01-01T00:00:02Z', '2099-01-01T00:00:00Z', 'files', 'lease', 'hard');
+         INSERT INTO lease_notices(
+             workspace_id, workspace_orbit_dir, lease_id, kind, payload_json, event_key
+         ) VALUES ('ws', '/ws', 'lease-1', 'overlap', '{}', 'reservation:reservation-1');",
+    )
+    .unwrap();
+    let before = path_lease_era_reservations(&conn);
+    drop(conn);
+
+    let store = Store::open(&path).unwrap();
+    let active = reservation_repository(&root, store)
+        .inspect_active_task_reservations("/ws", Some("ws"))
+        .unwrap();
+    assert_eq!(
+        active
+            .iter()
+            .map(|row| row.reservation_id.as_str())
+            .collect::<Vec<_>>(),
+        ["reservation-1"],
+        "a row a lease left behind is not a task reservation"
+    );
+
+    let conn = Connection::open(&path).unwrap();
+    let leftovers: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'lease_notices%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0, "the notice table and its indexes are gone");
+    assert_eq!(path_lease_era_reservations(&conn), before);
+    drop(conn);
+    // The step is recorded: reopening applies nothing further.
+    drop(Store::open(&path).unwrap());
+}
+
+/// A reservation row written before v61 added the lease columns reads back as
+/// an exclusive task reservation after the upgrade: the v61 `kind` default
+/// makes it a task reservation, and the public conflict check names it as the
+/// holder of its file. The schema and listing checks do not seed such a row.
+#[test]
+fn pre_lease_reservation_row_holds_its_file_after_upgrade() {
+    use orbit_store::contract::{TaskLockConflict, TaskLockHolder, TaskReservationCheckParams};
+    if !migration_freeze_isolated("pre_lease_reservation_row_holds_its_file_after_upgrade") {
+        return;
+    }
+    let root = std::env::current_dir().unwrap();
+    let path = root.join("pre-lease.sqlite");
+    drop(Store::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    // Rewind to the shape before v61 and drop every reservation column that
+    // v61, v65, v66 and v67 added, so the reopen replays v61 through v115 over
+    // a legacy row.
+    rewind(&conn, 61);
+    conn.execute_batch(
+        "DROP INDEX idx_task_reservations_kind_release;
+         ALTER TABLE task_reservations DROP COLUMN kind;
+         ALTER TABLE task_reservations DROP COLUMN mode;
+         ALTER TABLE task_reservations DROP COLUMN principal;
+         ALTER TABLE task_reservations DROP COLUMN principal_class;
+         ALTER TABLE task_reservations DROP COLUMN machine_id;
+         ALTER TABLE task_reservations DROP COLUMN priority;
+         ALTER TABLE task_reservations DROP COLUMN tags_json;
+         ALTER TABLE task_reservations DROP COLUMN base_branch;
+         ALTER TABLE task_reservations DROP COLUMN bound_branch;
+         ALTER TABLE task_reservations DROP COLUMN heartbeat_at;
+         ALTER TABLE task_reservations DROP COLUMN token_id;
+         ALTER TABLE task_reservations DROP COLUMN queued_files_json;
+         ALTER TABLE task_reservations DROP COLUMN queued_at;
+         ALTER TABLE task_reservations DROP COLUMN queue_kind;
+         ALTER TABLE task_reservations DROP COLUMN notice_cursor;
+         INSERT INTO task_reservations(
+             reservation_id, workspace_orbit_dir, workspace_id, task_ids_json, files_json,
+             actor, created_at, expires_at, scope
+         ) VALUES ('reservation-legacy', 'fixture', NULL, '[\"T-1\"]', '[\"file:shared.txt\"]',
+                   'operator', '2026-01-01T00:00:01Z', '2099-01-01T00:00:00Z', 'files');",
+    )
+    .unwrap();
+    let seeded: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('task_reservations')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        seeded,
+        [
+            "reservation_id",
+            "workspace_orbit_dir",
+            "workspace_id",
+            "task_ids_json",
+            "files_json",
+            "actor",
+            "created_at",
+            "expires_at",
+            "released_at",
+            "owner_run_id",
+            "owner_metadata_json",
+            "release_reason",
+            "release_metadata_json",
+            "scope",
+            "claim_token",
+        ],
+        "the seeded reservation has the pre-v61 columns, without the v65 notice cursor"
+    );
+    drop(conn);
+
+    let store = reservation_repository(&root, Store::open(&path).unwrap());
+    let active = store
+        .inspect_active_task_reservations("fixture", None)
+        .unwrap();
+    assert_eq!(
+        active
+            .iter()
+            .map(|row| row.reservation_id.as_str())
+            .collect::<Vec<_>>(),
+        ["reservation-legacy"],
+        "a pre-lease row reads back as an active task reservation"
+    );
+    let check = store
+        .check_task_reservation_conflicts(TaskReservationCheckParams {
+            workspace_orbit_dir: "fixture".into(),
+            workspace_id: None,
+            requested_files: vec!["file:shared.txt".into()],
+        })
+        .unwrap();
+    assert_eq!(
+        check.conflicts,
+        [TaskLockConflict {
+            file: "file:shared.txt".into(),
+            held_by: TaskLockHolder::Reservation,
+            held_by_id: "reservation-legacy".into(),
+        }],
+        "a pre-lease reservation stays an exclusive holder of its file"
+    );
+}

@@ -490,20 +490,3 @@ pub fn default_task_pr_forge(env: &orbit_common::Env) -> Arc<dyn TaskPrForge> {
         Arc::new(GhTaskPrForge::new(env))
     }
 }
-
-/// Run lease lifetime maintenance with this runtime's forge.
-pub fn sweep_lease_lifetimes(
-    runtime: &crate::Host,
-    deadline: std::time::Instant,
-) -> Result<(), OrbitError> {
-    crate::stored::locks::lease::sweep_lease_lifetimes(
-        runtime.stored(),
-        deadline,
-        &|repo, binding| {
-            runtime
-                .task_pr_forge()
-                .lease_pull_request(repo, binding)
-                .map(|pull| pull.map(|pull| (pull.merged, pull.base_branch, pull.number)))
-        },
-    )
-}

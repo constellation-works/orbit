@@ -390,6 +390,10 @@ pub struct ClaimWorkerUpdate {
     /// owner and recorded on `candidate_resume` task history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_resume: Option<Box<orbit_types::task::CandidateResumeDecision>>,
+    /// Host-only PR evidence turn or remaining gap. The owner verifies the
+    /// decision kind and the running claim's bound run before recording it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_history: Option<Box<orbit_types::task::TaskDecision>>,
 }
 
 /// Recovery disposition for a stopped landing attempt.

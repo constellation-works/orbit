@@ -54,7 +54,13 @@ instead appends configured sections under `## <heading>` headings. Empty
 optional sections keep the template text, or are omitted from the built-in
 body.
 
-When a checked required section has no content, it is rendered with a “Missing
+When the rendered body has gaps, the single-task PR pipeline asks the
+implementer once for missing evidence and checks the body again. The
+read-only follow-up returns plain `Key: value` lines in `result.fields`
+and heading content in `result.sections`. Supply only verified evidence.
+Task history records the turn and outcome under `pr_evidence_followup`.
+
+When a checked required section still has no content, it is rendered with a “Missing
 required section” note. Missing required sections and missing or
 placeholder-only `pr.required_fields` entries record a `pr_section_gap` event
 naming the gaps and follow `pr.missing_required_section` (`draft` or `refuse`).

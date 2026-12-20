@@ -149,7 +149,6 @@ impl Base {
         let crews = runtime_config.crews.clone();
         let default_crew = runtime_config.default_crew.clone();
         let operation = runtime_config.operation.clone();
-        let lease_policy = crate::base::config::lease_policy::LeasePolicy::admit(&paths.orbit_dir);
 
         let policy = OrbitPolicyContext::new(
             PolicyEngine::from_def(&active_policy)?,
@@ -202,7 +201,6 @@ impl Base {
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
-                consensus: runtime_config.consensus.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels
@@ -254,7 +252,6 @@ impl Base {
                     "workflow.non_reviewable_paths",
                     &runtime_config.snapshot.workflow_non_reviewable_paths,
                 )?,
-                lease_policy,
             },
         );
         let role = super::role::Role::resolve(binding.as_ref(), worker_invocation.map(Arc::new));

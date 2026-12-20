@@ -283,7 +283,6 @@ pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;
 pub use repository::job_run::JobRunRepository;
 pub use repository::landed_diff::LandedDiffRepository;
-pub use repository::lease_notice::LeaseNoticeRepository;
 pub use repository::local_pull::LocalPullRepository;
 pub use repository::notice::NoticeRepository;
 pub use repository::plugin::PluginRepository;

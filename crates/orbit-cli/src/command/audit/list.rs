@@ -73,7 +73,7 @@ impl ExecuteCore for AuditListArgs {
             Command::List {
                 columns: Box::new(AuditListingColumns {
                     since,
-                    tool_name: super::support::audit_tool_filter(self.tool),
+                    tool_name: self.tool,
                     status: self.status,
                     role: self.role,
                     // Only the explicit flag scopes this. The audit log is one

@@ -6,9 +6,49 @@ use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     PluginApply, TaskStatus,
 };
+use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated};
+
+fn assert_decision_answer_audit(
+    runtime: &orbit_core::runtime::Run,
+    decision_id: &str,
+    expected_task_id: Option<&str>,
+    expected_status: AuditEventStatus,
+) {
+    let audits = orbit_core::app::audit::list_audit_events(
+        runtime.stored(),
+        None,
+        Some("task.mutation".to_string()),
+        None,
+        None,
+        20,
+    )
+    .unwrap();
+    let row = audits
+        .iter()
+        .find(|row| {
+            row.subcommand.as_deref() == Some("decision_answer")
+                && row
+                    .arguments_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                    .and_then(|args| {
+                        args.get("decision_id")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .as_deref()
+                    == Some(decision_id)
+        })
+        .unwrap_or_else(|| {
+            panic!("missing decision_answer audit row for {decision_id}: {audits:?}")
+        });
+    assert_eq!(row.target_id.as_deref(), expected_task_id, "{row:?}");
+    assert_eq!(row.task_id.as_deref(), expected_task_id, "{row:?}");
+    assert_eq!(row.status, expected_status, "{row:?}");
+}
 
 #[test]
 fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
@@ -133,6 +173,12 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 404,
                 "request_not_found",
             );
+            assert_decision_answer_audit(
+                runtime,
+                "missing-request",
+                None,
+                AuditEventStatus::Failure,
+            );
             error_code(
                 server.send(
                     "POST",
@@ -141,6 +187,12 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 ),
                 400,
                 "answer_not_allowed",
+            );
+            assert_decision_answer_audit(
+                runtime,
+                &request.id,
+                Some(&task.id),
+                AuditEventStatus::Failure,
             );
             assert_eq!(
                 task::get_task(runtime.stored(), &task.id).unwrap().status,
@@ -329,6 +381,22 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
                 ),
                 json!({"answer": "dismiss"}),
             ));
+            let audits = orbit_core::app::audit::list_audit_events(
+                runtime.stored(),
+                None,
+                Some("task.mutation".to_string()),
+                None,
+                None,
+                20,
+            )
+            .unwrap();
+            assert!(
+                audits
+                    .iter()
+                    .any(|row| row.subcommand.as_deref() == Some("decision_answer")
+                        && row.target_id.as_deref() == Some(waiting.task_id.as_str())),
+                "{audits:?}"
+            );
             let open = list("");
             assert_eq!(listed_ids(&open), vec![raised.id.clone()], "{open}");
             let closed = list("&include_closed=true");
@@ -671,6 +739,96 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
                 "include_closed=true&include_closed=false",
                 "include_closed must appear once",
             );
+        },
+    );
+}
+
+#[test]
+fn governed_decision_answers_require_operator_and_missing_is_not_found() {
+    isolated(
+        "decisions::governed_decision_answers_require_operator_and_missing_is_not_found",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let server = fixture.server(false);
+            error_code(
+                server.send(
+                    "POST",
+                    "/api/decisions/missing-request/answer",
+                    json!({"answer":"accept"}),
+                ),
+                404,
+                "request_not_found",
+            );
+            assert_decision_answer_audit(
+                runtime,
+                "missing-request",
+                None,
+                AuditEventStatus::Failure,
+            );
+            for gate in [DecisionGate::ScriptGrant, DecisionGate::ResidentAuthority] {
+                let task = task::add_task(
+                    runtime,
+                    TaskAddParams {
+                        title: format!("Governed {gate:?}"),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let binding = match gate {
+                    DecisionGate::ScriptGrant => DecisionBinding::ScriptGrant {
+                        script: "fixture".into(),
+                        digest: "fixture".into(),
+                        capabilities: "fixture".into(),
+                    },
+                    _ => DecisionBinding::ResidentAuthority { revision: 0 },
+                };
+                let request = DecisionRequest::new(
+                    task.id.to_string(),
+                    gate,
+                    vec![DecisionAnswer {
+                        risk_tier: Default::default(),
+                        id: "accept".into(),
+                        label: "Accept".into(),
+                        consequence: "Accept".into(),
+                        option: None,
+                        acts: Vec::new(),
+                    }],
+                    binding,
+                    "fixture".into(),
+                    chrono::Utc::now(),
+                );
+                orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        &task.id,
+                        TaskAutomationUpdate {
+                            append_history: vec![request.history_entry("system")],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let before = task::get_task_decision_requests(runtime, &task.id).unwrap()[0].state;
+                assert_eq!(before, DecisionRequestState::Open);
+                error_code(
+                    server.send(
+                        "POST",
+                        &format!("/api/decisions/{}/answer", request.id),
+                        json!({"answer":"accept"}),
+                    ),
+                    403,
+                    "authorization_denied",
+                );
+                assert_decision_answer_audit(
+                    runtime,
+                    &request.id,
+                    Some(&task.id),
+                    AuditEventStatus::Denied,
+                );
+                assert_eq!(
+                    task::get_task_decision_requests(runtime, &task.id).unwrap()[0].state,
+                    before
+                );
+            }
         },
     );
 }

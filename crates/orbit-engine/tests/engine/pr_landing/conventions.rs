@@ -803,6 +803,8 @@ fn pr_open_checks_opt_in_fields_under_draft_and_refuse() {
     isolated(
         "conventions::pr_open_checks_opt_in_fields_under_draft_and_refuse",
         |sandbox| {
+            check_evidence_followup(sandbox);
+
             // Unconfigured workspace is unchanged: missing evidence fields still open ready.
             let (fx, host) = fx_host(sandbox);
             let opened = open_ok(&fx, &host);
@@ -1120,4 +1122,163 @@ fn only_required_evidence_failure_routes_to_source_repair() {
             }
         },
     );
+}
+
+// The implementer returned the evidence inline. Drive both the provider and
+// forge boundaries to distinguish a repaired publication from a manual ready.
+fn check_evidence_followup(sandbox: &Path) {
+    for case in ["filled", "missing", "refuse", "complete", "over_limit"] {
+        let (fx, host) = fx_host(sandbox);
+        let root = fx.repo.parent().unwrap();
+        let provider = root.join("claude");
+        let reply = if matches!(case, "filled" | "over_limit") {
+            json!({"fields":"Coverage: renderer\nCost: one fixture\nValidation: passed",
+                   "sections":{"Rollback":"Revert the patch."}})
+        } else {
+            json!({})
+        };
+        let first = json!({
+            "type":"result", "subtype":"success",
+            "session_id": if case == "missing" {None} else {Some("delivery-session")},
+            "structured_output":{"schemaVersion":1,"status":"success","result":{"summary":"done"}}
+        });
+        fs::write(
+            &provider,
+            format!(
+                r#"#!/bin/sh
+set -eu
+root=$(dirname "$0")
+echo "$*" >> "$root/calls"
+if test -f "$root/first"; then
+    cat > "$root/followup"
+    printf '%s\n' '{{"schemaVersion":1,"status":"success","result":{reply}}}'
+else
+    cat > "$root/first"
+    printf '%s\n' '{first}'
+fi
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o755)).unwrap();
+        host.set_conventions(DeliveryConventions {
+            required_fields: evidence_fields(),
+            required_sections: vec!["Rollback".into()],
+            missing_section: if case == "refuse" {
+                MissingSectionPolicy::Refuse
+            } else {
+                MissingSectionPolicy::Draft
+            },
+            ..DeliveryConventions::default()
+        });
+        locked(&host.tasks)
+            .get_mut(TASK_ID)
+            .unwrap()
+            .execution_summary = if case == "complete" {
+            host.put_artifact(
+                TASK_ID,
+                PR_SECTIONS_ARTIFACT,
+                r#"{"sections":{"Rollback":"Revert."}}"#,
+            );
+            completed_evidence_summary()
+        } else if case == "over_limit" {
+            // Past GitHub's 65,536-byte body limit: appending the follow-up
+            // fields after this summary must not truncate them away.
+            format!("Cases: one fixture\n\n{}", "x ".repeat(35_000))
+        } else {
+            "Cases: one fixture Coverage: renderer Cost: one fixture Validation: passed".into()
+        };
+        let mut job = job_asset(json!([
+            {"id":"implement_one","target":"activity:agent_implement",
+                "default_input":{"task_id":TASK_ID}},
+            {"id":"pr_open","target":"activity:pr_open",
+                "default_input":fx.open_input(&fx.candidate,&fx.base_sha)}
+        ]));
+        let mut catalog = activity_catalog(&["pr_open"]);
+        let mut activity = load_activity_asset(&asset_text(
+            "crates/orbit-core/assets/activities",
+            "agent_implement.yaml",
+        ))
+        .unwrap();
+        activity.spec.spec = ActivityV2Spec::AgentLoop(Default::default());
+        catalog.insert(activity.name, activity.spec);
+        resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+        if case == "refuse" {
+            let error = run_job(&host, &job).unwrap_err();
+            assert!(error.contains("pr_required_section_missing"), "{error}");
+            assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
+        } else {
+            run_job(&host, &job).unwrap();
+        }
+        if matches!(case, "filled" | "missing" | "over_limit") {
+            job.steps.remove(0);
+            run_job(&host, &job).unwrap();
+        }
+        let expected = if case == "complete" { 1 } else { 2 };
+        assert_eq!(
+            fs::read_to_string(root.join("calls"))
+                .unwrap()
+                .lines()
+                .count(),
+            expected,
+            "{case}"
+        );
+        let history = host.history(TASK_ID);
+        let events: Vec<_> = history
+            .iter()
+            .filter(|entry| entry.event == "pr_evidence_followup")
+            .collect();
+        assert_eq!(events.len(), if case == "complete" { 0 } else { 2 });
+        if case != "complete" {
+            assert_eq!(
+                fs::read_to_string(root.join("calls"))
+                    .unwrap()
+                    .contains("--resume delivery-session"),
+                case != "missing"
+            );
+            let prompt = fs::read_to_string(root.join("followup")).unwrap();
+            let envelope: Value =
+                serde_json::from_str(prompt.split_once("Execution envelope:\n").unwrap().1.trim())
+                    .unwrap();
+            assert_eq!(
+                envelope["input"]["missing_fields"],
+                json!(["Coverage", "Cost", "Validation"])
+            );
+            assert_eq!(envelope["input"]["missing_sections"], json!(["Rollback"]));
+            assert_eq!(envelope["input"]["field_format"][0], "Coverage: <value>");
+            assert_eq!(envelope["tools"], json!([]));
+            let Some(TaskDecision::PrEvidenceFollowup(record)) = &events[1].decision else {
+                panic!("missing evidence outcome");
+            };
+            assert_eq!(
+                record.outcome,
+                if matches!(case, "filled" | "over_limit") {
+                    orbit_types::workflow::PrEvidenceOutcome::Filled
+                } else {
+                    orbit_types::workflow::PrEvidenceOutcome::StillMissing
+                }
+            );
+        }
+        assert_eq!(
+            fx.forge_state("pr-draft").is_some(),
+            case == "missing",
+            "{history:?}"
+        );
+        assert_eq!(
+            gap_notes(&host).is_empty(),
+            matches!(case, "complete" | "filled" | "over_limit")
+        );
+        if case == "filled" {
+            let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            assert!(body.contains("## Rollback\n\nRevert the patch."), "{body}");
+            assert!(body.contains("\nCoverage: renderer\n"), "{body}");
+        }
+        if case == "over_limit" {
+            let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
+            assert!(body.len() <= 65_536, "{} bytes", body.len());
+            assert!(body.contains("\nCoverage: renderer\n"), "{body}");
+            assert!(body.contains("\nCost: one fixture\n"), "{body}");
+            assert!(body.contains("\nValidation: passed"), "{body}");
+        }
+    }
 }

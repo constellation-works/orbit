@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Most threads one object-store scan uses.
 const MAX_OBJECT_SCAN_THREADS: usize = 8;
@@ -280,13 +280,21 @@ fn protect_metadata_path(
     path: &Path,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<PathBuf, OrbitError> {
-    for ancestor in path.ancestors() {
+    // Walk components rather than `Path::ancestors()` so trailing `/` or `/.`
+    // cannot hide a symlink from `lstat`, and any symlink before `..` is
+    // rejected before traversal.
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir if !current.as_os_str().is_empty() => continue,
+            _ => current.push(component.as_os_str()),
+        }
         let metadata =
-            fs::symlink_metadata(ancestor).map_err(|error| metadata_error(ancestor, error))?;
+            fs::symlink_metadata(&current).map_err(|error| metadata_error(&current, error))?;
         if metadata.file_type().is_symlink() {
             return Err(OrbitError::PolicyDenied(format!(
                 "Git protection refuses symlink metadata path `{}`",
-                ancestor.display()
+                current.display()
             )));
         }
     }

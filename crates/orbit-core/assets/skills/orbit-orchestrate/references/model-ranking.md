@@ -8,10 +8,11 @@
 - [Eligibility, sparse evidence and board qualification](#eligibility-sparse-evidence-and-board-qualification)
 - [Tie bands, uncertainty and cost](#tie-bands-uncertainty-and-cost)
 - [Verify before quoting JSON](#verify-before-quoting-json)
-- [Calibration is a separate operator write](#calibration-is-a-separate-operator-write)
+- [Seasons](#seasons)
 - [Using a board to select a crew](#using-a-board-to-select-a-crew)
 
-`orbit agents rank` is evidence from past work about the implementer
+The model ranking (available in the dashboard's Analytics › Agents › Rank view
+and at `GET /api/agents/rank`) is evidence from past work about the implementer
 models behind crews you compare. It authorizes no change to
 crew configuration, task crew assignments, complexity mappings or
 dispatch policy; make those only under the operator's existing
@@ -24,7 +25,7 @@ other.
 
 |  | Model ranking | Agent scorecards |
 |---|---|---|
-| Command | `orbit agents rank` | `orbit agents scorecard --role <role>` |
+| Surface | Dashboard Rank view (`GET /api/agents/rank`) | `orbit agents scorecard --role <role>` |
 | One row per | Model, pooling every crew and recorded effort that ran it | Model and recorded effort, labelled `model @ effort` |
 | Population | Implementer work only | The selected role: `implementers`, `reviewers` or `pilots` |
 | Ordering | Tie bands on a qualified board, highest score first in each; cost then model name break exact ties | Ranked rows, then unranked below-support or unjudged rows |
@@ -32,42 +33,45 @@ other.
 A pooled row names its crews and, in JSON, an `effort_split` of
 completed implementation invocations by recorded effort — a description,
 not a split ranking. For one model at two efforts, or another role, use
-the scorecard.
+`orbit agents scorecard`.
 
-The dashboard serves the same payload at `GET /api/agents/rank`, taking
-the CLI's `window`, `until`, `settle_lag`, `execution` and `live`
-selections.
+Read the ranking from the dashboard Rank view or `GET /api/agents/rank`, which
+takes the query parameters below.
 
 ## Read the board
 
 Start settled; narrow only when the question needs it:
 
-```bash
-orbit agents rank
-orbit agents rank --json
-orbit agents rank --window 90d --json
-orbit agents rank --window 30d --until 7d --json
-orbit agents rank --window 30d --execution all --json
-orbit agents rank --live --json
-orbit agents rank --help
-orbit agents rank calibrate --help
+```text
+GET /api/agents/rank?workspace=<id>
+GET /api/agents/rank?workspace=<id>&window=90d
+GET /api/agents/rank?workspace=<id>&window=30d&until=7d
+GET /api/agents/rank?workspace=<id>&window=30d&execution=all
+GET /api/agents/rank?workspace=<id>&live=true
 ```
 
-| Selection | Default | Meaning |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `--window <WINDOW>` | `30d` | Ranked window length, such as `7d` or `30d`. Must be a time window; a count window such as `last500` is refused. |
-| `--until <WHEN>` | now | An RFC 3339 instant or a duration ago such as `7d`. Without `--live` the window is `[until - settle-lag - window, until - settle-lag)`. |
-| `--settle-lag <DURATION>` | `14d` | How far before `--until` the window ends, so late escaped regressions arrive. |
-| `--execution <SCOPE>` | `managed` | Derived-execution scope counted: `managed`, `all` (managed plus interactive) or `interactive`. Unclassified tasks count in none. |
-| `--live` | off | Rank the window ending at `--until`, not the settled cutoff; unsettled and provisional. |
+| `workspace` | host default | Registered workspace ID (such as `ws_...`) to query. Pass it to select the intended workspace whenever the host has another default or no default; omitting it (or passing an empty `workspace=`) on a host with no default returns HTTP 400. |
+| `window` | `30d` | Ranked window length, such as `7d` or `30d`. Must be a time window; a count window such as `last500` is refused. |
+| `until` | now | An RFC 3339 instant or a duration ago such as `7d`. Without `live=true` the window is `[until - settle_lag - window, until - settle_lag)`. |
+| `settle_lag` | `14d` | How far before `until` the window ends, so late escaped regressions arrive. |
+| `execution` | `managed` | Derived-execution scope counted: `managed`, `all` (managed plus interactive) or `interactive`. Unclassified tasks count in none. |
+| `live` | `false` | Rank the window ending at `until`, not the settled cutoff; unsettled and provisional. |
+
+The dashboard Rank view attaches the workspace selected in the UI. For direct
+API requests, pass `?workspace=<id>` whenever you want a specific workspace: a
+host's configured default may be a different workspace, and a registry host
+started outside registered workspaces without a selector has no default and
+returns HTTP 400 without `workspace`.
 
 Execution derives from a task's runs, never an agent. Quote `managed`
 for delivery work; widen to `all` only when interactive implementation
 is in question, and say so.
 
 Settled is the default because escaped regressions surface after
-landing. A `--live` board (JSON `"live": true`, `"provisional": true`) is
-an early look: never present it as settled or calibrate from it.
+landing. A `live=true` board (JSON `"live": true`, `"provisional": true`) is
+an early look: never present it as settled.
 
 ## What each row measures
 
@@ -75,7 +79,7 @@ Each measure compares a model's actual count with the fleet's on the
 same tiers, over the season's noise scale, weighted. `score` shrinks the
 composite toward the other eligible models (`K = 30`); unshrunk
 `raw_score` is 100 plus the measured contributions, give or take
-rounding. Measure columns and JSON `contribution` are pre-shrinkage
+rounding. Breakdown contributions and JSON `contribution` are pre-shrinkage
 points.
 
 | Measure | Weight | Units | Reading |
@@ -87,9 +91,9 @@ points.
 | Crew-caused rework | 5 | Implemented tasks | Crew-caused rework, excluding review verdicts. |
 | Tool-call errors | 5 | Tool calls | Tool calls in implementing activities classed expected or denied. |
 
-A measure not yet recorded is `unmeasured`: shown with its reason, no
-text-board column, null `contribution` in JSON, out of the weight
-denominator, so neutral. A recorded measure that never varied in the
+A measure not yet recorded is `unmeasured`: shown as `not yet` with its
+reason in the dashboard row breakdown, null `contribution` in JSON, and out of
+the weight denominator, so neutral. A recorded measure that never varied in the
 calibration sample is `no_scale` and also leaves the denominator.
 Boards with different `weights_measured` score different evidence;
 check before comparing. The measured set changes as recording lands:
@@ -122,8 +126,8 @@ A model is eligible only with all of:
 - at least one measure with units and a noise scale (a composite).
 
 An eligible model spanning exactly one assessed tier is flagged, not rescored:
-`single_tier` names the tier (`single tier: <tier>` in the text board
-and the dashboard Rank table; the tier or `null` in JSON).
+`single_tier` names the tier (`single tier: <tier>` in the dashboard Rank
+table; the tier or `null` in JSON).
 
 Tasks whose runs recorded no model are unattributed: counted in the
 fleet expectation and `unattributed`, never a row.
@@ -134,8 +138,9 @@ missing model as bad — it may have too few tasks, too narrow a tier
 spread, or only unattributed work.
 
 A board needs at least three eligible models to qualify. Otherwise JSON
-reports `"qualified": false` with the eligible count, the text board
-awards no bands or ranks, and scores are only descriptive.
+reports `"qualified": false` with the eligible count, the dashboard shows a
+warning banner and `—` instead of bands or ranks, and scores are only
+descriptive.
 
 ## Tie bands, uncertainty and cost
 
@@ -146,8 +151,9 @@ with expectations and scales fixed. Bands take dense ranks — `1`, `2`,
 `3` however many share one — and a shared band reads `=`, such as
 `2=`.
 
-An eligible row's `interval` is the bootstrap `p10`–`p90` score range,
-printed `P10-P90`; the paired probability, not overlap, decides bands.
+An eligible row's `interval` is the bootstrap `p10`–`p90` score range (shown
+as a `p10–p90` whisker in the dashboard Rank table and `interval.p10` /
+`interval.p90` in JSON); the paired probability, not overlap, decides bands.
 
 Within a band, rows sort by score; exact ties by known cost ratio,
 cheapest first, then name, with unknown costs after priced rows by name.
@@ -166,22 +172,18 @@ above.
 
 ## Verify before quoting JSON
 
-Run with `--json` and check the header before quoting any row:
-
-```bash
-orbit agents rank --json
-```
+Check the payload header from `GET /api/agents/rank?workspace=<id>` before quoting any row:
 
 - `since`, `until`, `requested_until`: the window served; `until` is the
-  settled cutoff (`--until` when live), `requested_until` the `--until`
+  settled cutoff (`until` when live), `requested_until` the `until`
   before the settle lag.
 - `settle_lag`, `live`, `provisional`: quote settled (`live` false)
   unless deliberately reporting live.
 - `execution`: the derived-execution scope counted.
 - `qualified`, `eligible_models`: whether ranks exist, and for how many.
-- `scales_source`, `season`: `season` with a number when a calibrated
-  season's scales apply, or `window_estimate` with a null `season` when
-  estimated from this window.
+- `scales_source`, `season`: `season` with the season object when a
+  compatible calibrated season's scales apply, or `window_estimate` with a null
+  `season` when estimated from this window.
 - `measures`: each measure's `status` (`measured`, `unmeasured` or
   `no_scale`), `weight`, `scale` and `reason`; then each row's
   `weights_measured`, per-measure `status`, `actual`, `expected`,
@@ -200,28 +202,13 @@ When a field contradicts the story (a rank from `"qualified": false`, a
 settled claim from `"provisional": true`, a comparison across different
 `weights_measured`), the payload is right.
 
-## Calibration is a separate operator write
+## Seasons
 
-```bash
-orbit agents rank calibrate
-orbit agents rank calibrate --window 90d --until 7d --json
-```
-
-`rank calibrate` freezes a new season's noise scales from the settled
-window into workspace state, appending, never editing or replacing.
-Later boards use the newest season under the current measure definition
-and report `"scales_source": "season"`.
-
-Reading never needs calibration: with no season, the ranking estimates
-scales from the window and says so. Calibrate only when an operator
-authorizes the persistent write, such as to hold scales steady across
-compared boards. It refuses `--live` and a
-window with no implemented work; widen `--window` or move `--until` and
-retry only under the same authorization.
-
-There is no `rank --freeze` or snapshot command: `calibrate` is the only
-ranking write, and settled/`--live` chooses the window. Teach and script
-no other spelling.
+When a workspace has stored calibrated noise scales for the current measure
+definition in its state file, the ranking reads the newest compatible season
+and reports `"scales_source": "season"`. With no compatible season on file
+(none stored, or only older measure definitions), the ranking estimates scales
+from the ranked window and reports `"scales_source": "window_estimate"`.
 
 ## Using a board to select a crew
 

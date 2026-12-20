@@ -69,6 +69,15 @@ impl ResidentComment {
             }
             // Core alone writes the heartbeat skip, through `parse`; an agent
             // observation carrying it would be hidden from later briefs.
+            // Stored checkpoints keep the consensus decisions they recorded;
+            // resident consensus is gone, so a new one records none.
+            if !checkpoint.consensus_decisions.is_empty() {
+                return Err(invalid_field(
+                    "consensus_decisions",
+                    "resident consensus has been removed, so a checkpoint records no consensus \
+                     decisions",
+                ));
+            }
             if checkpoint.outcome == HEARTBEAT_SKIP_OUTCOME {
                 return Err(invalid_field(
                     "outcome",

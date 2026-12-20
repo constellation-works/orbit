@@ -184,15 +184,13 @@ pub use decision::DecisionListQuery;
 pub(crate) use decision::host_acts;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
-pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
     ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };
 pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
-    DecisionHistoryMatches, DecisionRaiseInput, DecisionWakeReads,
-    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
-    decision_request_json, is_plugin_decision_holder, normalize_decision_question,
+    DecisionHistoryMatches, DecisionRaiseInput, archive_ended_act_request_holders,
+    decision_holder_params, decision_human_crew, decision_request_json, is_plugin_decision_holder,
     resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
@@ -206,8 +204,8 @@ pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
     find_decision_request, has_open_plugin_decision, list_decision_requests_with_warnings,
     local_task_decision_requests, observe_local_task_decision_requests_in,
-    open_decision_summaries_json, open_decisions_compact_json, raise_plugin_decision,
-    search_decision_history, task_decision_requests_in,
+    open_decision_summaries_json, open_decisions_compact_json, search_decision_history,
+    task_decision_requests_in,
 };
 pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,

@@ -98,7 +98,6 @@
 mod act_allow;
 mod alias;
 mod completion_hold;
-mod consensus_policy;
 mod crew;
 mod crew_defaults;
 mod document;
@@ -138,7 +137,6 @@ pub use act_allow::{
     AllowBy, NotPlain, read_plain_words, read_shell_words,
 };
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
-pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,
@@ -237,17 +235,18 @@ pub fn load_machine_web_settings(global_root: &Path) -> Result<MachineWebSetting
     }
 }
 
-/// Validate the effective (workspace-over-global) `config.toml` without
-/// exposing the internal [`ResolvedConfig`] shape. Used by the workspace
-/// doctor in `orbit-cmd` [ORB-10016].
-/// Store-database path resolved from the layered config. Used by the
-/// runtime-less `orbit migrate --dry-run` inspection in `orbit-cmd`
-/// [ORB-10016].
+/// Global audit-store database path derived from the roots without loading or
+/// validating `config.toml`, so callers recording config refusals or running
+/// runtime-less inspection (`orbit migrate --dry-run`) still reach `orbit.db`
+/// when configuration fails admission [ORB-10016]. The retired `ORBIT_BACKEND`
+/// override is still refused from `env`, as `ResolvedConfig::load` refuses it.
 pub fn resolved_audit_db_path(
     env: &orbit_common::Env,
     roots: &ConfigRoots,
 ) -> Result<PathBuf, OrbitError> {
-    Ok(ResolvedConfig::load(env, roots)?.persistence.audit_db)
+    let backend = env.orbit_backend().and_then(std::ffi::OsStr::to_str);
+    resolved::reject_retired_env_backend(backend)?;
+    Ok(PersistenceConfig::default_for_roots(roots.global(), roots.workspace()).audit_db)
 }
 
 #[cfg(test)]

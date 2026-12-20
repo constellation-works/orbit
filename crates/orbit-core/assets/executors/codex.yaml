@@ -17,9 +17,8 @@ spec:
     - --config
     - features.unified_exec=true
   # `codex exec --image <FILE>` attaches each staged image to the initial
-  # prompt. Declared because the canary probe (`orbit agents vision-probe`)
-  # passed on this lane; the probe also reports models that misread it, which
-  # a crew opts out with `vision = false`.
+  # prompt. Supports PNG, JPEG and WebP; crews whose model cannot read images
+  # opt out with `vision = false`.
   image_input:
     mode: attach_args
     formats: [png, jpeg, webp]

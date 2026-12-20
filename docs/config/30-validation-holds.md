@@ -265,11 +265,15 @@ Leading `warning:` and `canon check: notice:` lines are skipped (case-insensitiv
 
 The comparison stays conservative: a candidate that fails an additional or a different guard, or the same guard with a different diagnostic line, does not match.
 
-A repeated guard name, a failed guard with no diagnostic line, a malformed `FAILED` record or one that does not match its preceding timing boundary, stderr lines left unattributed after the last timing boundary, raw stdout containing `error:` or `failed` (case-insensitive), and either stream containing a stream truncation marker have no fingerprint, so they cannot establish a hold by fingerprint-based comparison.
+A repeated guard name, a failed guard with no diagnostic line, a malformed `FAILED` record or one that does not match its preceding timing boundary, and stderr lines left unattributed after the last timing boundary have no fingerprint, so they cannot establish a hold by fingerprint-based comparison.
+
+Raw stdout is judged by attribution, not by its wording alone. A stdout line containing `error:` or `failed` (case-insensitive) disqualifies the fingerprint only when that trimmed line is absent from every failed guard's captured diagnostics. Lines the wrapper mirrored from a failed guard's stdout onto stderr before its timing boundary are already present in that guard's diagnostics, so they are attributed and can contribute to the fingerprint. A failure-looking stdout line with no counterpart in the failed guards' diagnostics is unattributed evidence the fingerprint would drop, so it remains disqualifying even when the bounded log's display cap omits it.
+
+Stream markers are judged by when they appear, not by how they look in the stored log. A truncation marker (below) already present in the complete stdout or stderr means bytes were lost before the fingerprint was calculated, so it disqualifies. The display cap runs after the fingerprint is calculated from those complete streams and inserts its own truncation markers into the bounded stored log; those display markers alone do not disqualify, so an oversized run whose stored log shows `[stdout truncated: …]` and `[stderr truncated: …]` can still carry a fingerprint.
 
 That refusal covers fingerprint-based comparison only: parsed failure identities are collected independently, and matching candidate and base identities still follow the ordinary red-base rules above (a comparable completed failure with the same exit status and every candidate identity confirmed on the base).
 
-A marker is a whole line, ignoring surrounding whitespace, in one of three shapes: `[stdout|stderr truncated: kept <h>+<t> of <total> bytes, <omitted> omitted]`, `[stdout|stderr truncated: selected <n> of <m> nextest failure blocks]`, or `[stdout|stderr truncated: <n> bytes omitted]`.
+A genuine stream-loss marker in the complete streams is a whole line, ignoring surrounding whitespace, in one of three shapes: `[stdout|stderr truncated: kept <h>+<t> of <total> bytes, <omitted> omitted]`, `[stdout|stderr truncated: selected <n> of <m> nextest failure blocks]`, or `[stdout|stderr truncated: <n> bytes omitted]`.
 
 Other `truncated` text, including in complete output, keeps its fingerprint. Other commands keep the whole-output fingerprint below. Cached base results from an older cache version or another base commit are never reused.
 

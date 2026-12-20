@@ -192,6 +192,9 @@ jobs:
       # Orchestration follows the workflow revision; candidate checks stay at the PR head.
       - &workflow-ci
         name: Check out workflow CI helpers
+        id: workflow_ci_first
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -206,6 +209,36 @@ jobs:
             /scripts/ci/ci-probe-bubblewrap.sh
             /scripts/ci/ci-rust-dependency-cache-key.py
             /scripts/ci/ci-workspace-cache.py
+
+      - &workflow-ci-clean
+        name: Clean failed workflow CI helper checkout
+        if: ${{ steps.workflow_ci_first.outcome == 'failure' }}
+        run: python3 -c "import pathlib, shutil; p = pathlib.Path('.orbit/tmp/workflow-ci'); shutil.rmtree(p) if p.exists() else None"
+
+      - &workflow-ci-retry
+        name: Retry workflow CI helpers
+        if: ${{ steps.workflow_ci_first.outcome == 'failure' }}
+        id: workflow_ci_retry
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: .orbit/tmp/workflow-ci
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/ci-bubblewrap-coverage.py
+            /scripts/ci/ci-download-verified.sh
+            /scripts/ci/ci-repack-nextest.py
+            /scripts/ci/ci-probe-bubblewrap.sh
+            /scripts/ci/ci-rust-dependency-cache-key.py
+            /scripts/ci/ci-workspace-cache.py
+
+      - &workflow-ci-final-clean
+        name: Clean failed retry
+        if: ${{ always() && steps.workflow_ci_retry.outcome == 'failure' }}
+        run: python3 -c "import pathlib, shutil; p = pathlib.Path('.orbit/tmp/workflow-ci'); shutil.rmtree(p) if p.exists() else None"
 
       - &release-notes-preflight
         name: Validate release preparation notes
@@ -331,6 +364,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - *workflow-ci
+      - *workflow-ci-clean
+      - *workflow-ci-retry
+      - *workflow-ci-final-clean
 
       # Capture trusted source before any candidate command can persist
       # executable/import search paths for a later action checkout.
@@ -595,6 +631,9 @@ jobs:
           fetch-depth: 0
 
       - *workflow-ci
+      - *workflow-ci-clean
+      - *workflow-ci-retry
+      - *workflow-ci-final-clean
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
         with:
@@ -869,6 +908,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - *workflow-ci
+      - *workflow-ci-clean
+      - *workflow-ci-retry
+      - *workflow-ci-final-clean
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
         with:
@@ -1203,6 +1245,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - *workflow-ci
+      - *workflow-ci-clean
+      - *workflow-ci-retry
+      - *workflow-ci-final-clean
 
       # Attempt 1 downloads all four archive parts concurrently through one
       # `actions/download-artifact` pattern invocation (median 5.6 s across 285

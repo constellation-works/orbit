@@ -952,7 +952,7 @@
   },
   {
     "name": "orbit.config.set",
-    "description": "Set one configuration key in a workspace's config file. Needs an operator or a resident with the config right. `old_value` binds the call: it is refused as lapsed when the key changed. Residents never set consensus, seat, default-right, keeper or credential keys.",
+    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act. `old_value` binds the call: it is refused as lapsed when the key changed. Act, resident and credential keys stay the operator's.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1018,7 +1018,7 @@
       },
       {
         "name": "gate",
-        "description": "list: Filter by gate; raise: Gate (consensus_decision for a seated cycle).",
+        "description": "list: Filter by gate.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -1089,12 +1089,6 @@
         "required": false
       },
       {
-        "name": "tags",
-        "description": "raise: Decision tags ([] = leader).",
-        "param_type": "string_list",
-        "required": false
-      },
-      {
         "name": "host",
         "description": "raise: Host name or machine_id.",
         "param_type": "string",
@@ -1131,59 +1125,6 @@
       }
     ],
     "mcp_toolset": "decision-channel"
-  },
-  {
-    "name": "orbit.decision.plugin_raise",
-    "description": "Raise or withdraw a human decision request for a plugin object. Requires an authenticated callback from the owning plugin.",
-    "enabled": true,
-    "active": true,
-    "status": "active",
-    "builtin": true,
-    "parameters": [
-      {
-        "name": "task_id",
-        "description": "The task to attach the request to. Omit for a plugin holder task.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "subject",
-        "description": "The plugin's stable object identifier.",
-        "param_type": "string",
-        "required": true
-      },
-      {
-        "name": "summary",
-        "description": "The question the operator should answer.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "answers",
-        "description": "Two to four answer objects with id, label and consequence.",
-        "param_type": "object_array",
-        "required": false
-      },
-      {
-        "name": "recommended",
-        "description": "The id of the recommended answer.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "apply",
-        "description": "The plugin's tool, pinned input and object revision.",
-        "param_type": "object",
-        "required": false
-      },
-      {
-        "name": "withdraw",
-        "description": "Supersede the open request for the subject.",
-        "param_type": "boolean",
-        "required": false
-      }
-    ],
-    "mcp_toolset": "local"
   },
   {
     "name": "orbit.decision.submit",

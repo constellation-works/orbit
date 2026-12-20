@@ -183,10 +183,17 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         "explicit denied status remains higher priority than a hold-shaped message"
     );
 
+    // [ORB-39178] `OrbitError::CapabilityRefused` renders `destination capability
+    // refused: ...`; recorded with failure status it is a denial, not a fault.
+    // [ORB-39216] It must lead the primary error (past dispatch/refusal
+    // wrappers) so paths or quoted errors stay unexpected.
+    let capability_refusal =
+        "destination capability refused: viewing shadow agreement requires the operator";
     for message in [
         "policy denied: operation is not permitted",
         "capability denied: required capability is missing",
         "permission denied: access is restricted",
+        capability_refusal,
     ] {
         assert_eq!(
             classify_failure(
@@ -196,6 +203,72 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
             ),
             FailureClass::Denied,
             "a genuine denial message remains denied: {message}"
+        );
+    }
+    for wrapped in [
+        format!("execution failed: {capability_refusal}"),
+        format!("v2 job dispatch: {capability_refusal}"),
+        format!("deterministic action candidate_resume failed: {capability_refusal}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             {capability_refusal}"
+        ),
+        format!(
+            "execution failed: deterministic action `candidate_resume` refused: \
+             execution failed: {capability_refusal}"
+        ),
+        "Destination capability refused: viewing shadow agreement requires the operator"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Denied,
+            "a wrapped genuine destination capability refusal remains denied: {wrapped}"
+        );
+    }
+    for quoted in [
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: unit-test-inventory (exit 1): \
+         crates/example/destination capability refused.rs:1: error). logs Base verdict: none"
+            .to_string(),
+        "execution failed: v2 job dispatch: deterministic action `candidate_validate` failed: \
+         execution failed: required validation 'make ci-guards' on candidate abc123 \
+         (exit 2; failed guards: docs-guard (exit 1): \
+         path `crates/destination capability refused.rs`: unexpected failure). \
+         logs Base verdict: none"
+            .to_string(),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: required validation 'make ci-guards' on candidate abc123 \
+             (exit 2; failed guards: docs-guard (exit 1): quoted error: {capability_refusal}). \
+             logs Base verdict: none"
+        ),
+        "execution failed: plugin tool 'guard.run' exited with 1: retry after \
+         destination capability refused: upstream error"
+            .to_string(),
+        "execution failed: deterministic action `pr_complete` refused: required validation \
+         'make ci-guards' failed: destination capability refused: quoted"
+            .to_string(),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{capability_refusal}"),
+        "destination capability refused while checking shadow agreement".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "destination capability text in a path, quote, stderr tail, or without colon stays unexpected: {quoted}"
         );
     }
 }
@@ -533,16 +606,12 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
                              workspace; see `orbit decision list --all` or `orbit.decision` \
                              with action `list` and `include_closed: true` for valid \
                              request IDs";
-    let consensus_not_found =
-        "consensus_request_not_found: no decision request `req-abc` on this host";
     for surface in ["orbit.decision.show", "orbit.decision"] {
-        for refusal in [request_not_found, consensus_not_found] {
-            assert_eq!(
-                classify_failure(surface, AuditEventStatus::Failure, Some(refusal)),
-                FailureClass::Expected,
-                "a documented decision-lookup miss is expected: {surface} {refusal}"
-            );
-        }
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(request_not_found)),
+            FailureClass::Expected,
+            "a documented decision-lookup miss is expected: {surface} {request_not_found}"
+        );
     }
 
     // The refusal still leads when the dispatcher wraps the action's error.
@@ -573,21 +642,17 @@ fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
 
     // A failure that merely quotes a lookup-miss code inside another
     // failure's text is not the miss.
-    for quoted in [
-        "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
-         request_not_found: refresh worker failed",
-        "plugin tool 'locks.refresh' exited with 1: consensus_request_not_found: refresh worker failed",
-    ] {
-        assert_eq!(
-            classify_failure(
-                "orbit.decision.show",
-                AuditEventStatus::Failure,
-                Some(quoted)
-            ),
-            FailureClass::Unexpected,
-            "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
-        );
-    }
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_not_found: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.decision.show",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted lookup-miss code inside another failure stays unexpected: {quoted}"
+    );
 
     // A lookup-miss code quoted only in a generic CLI stderr tail is not the
     // miss: classification sees the failure text before the tail.
@@ -668,4 +733,118 @@ fn draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpe
             "a draft mention outside the pr_complete refusal prefix stays unexpected: {quoted}"
         );
     }
+}
+
+#[test]
+fn notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented notice-validation refusal renders as `{code}: {message}`.
+    let invalid_field = "notice_invalid_field: `reason` is 1 to 240 characters of single-line text";
+    for surface in ["orbit.notice.close", "orbit.notice.post"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(invalid_field)),
+            FailureClass::Expected,
+            "a documented notice-validation refusal is expected: {surface} {invalid_field}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    for wrapped in [
+        format!("execution failed: {invalid_field}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `notice_close` \
+             failed: execution failed: {invalid_field}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.notice.close",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched notice-validation refusal is expected even when its audit row has failure status: {wrapped}"
+        );
+    }
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  notice_invalid_field: `reason` is 1 to 240 characters of single-line \
+                  text; refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted notice-validation code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{invalid_field}");
+    assert_eq!(
+        classify_failure(
+            "orbit.notice.close",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a notice-validation code quoted in a CLI stderr tail stays unexpected"
+    );
+}
+
+#[test]
+fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() {
+    // A decision request that was already answered or superseded renders as
+    // `{code}: {message}` (`DecisionRefusalCode::RequestSuperseded`).
+    let superseded = "request_superseded: decision request `dr-abc` was already answered by \
+                      human; nothing was applied";
+    for surface in ["task.mutation", "orbit.decision"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(superseded)),
+            FailureClass::Expected,
+            "a superseded decision answer is a documented refusal: {surface} {superseded}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error.
+    let dispatched = format!(
+        "execution failed: v2 job dispatch: deterministic action `decision_answer` failed: \
+         execution failed: {superseded}"
+    );
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&dispatched),
+        ),
+        FailureClass::Expected,
+        "a dispatched superseded-answer refusal is expected even when its audit row has failure status"
+    );
+
+    // A failure that merely quotes the code inside another failure's text is
+    // not the refusal.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  request_superseded: decision request `dr-abc` was already answered by human; \
+                  refresh worker failed";
+    assert_eq!(
+        classify_failure("task.mutation", AuditEventStatus::Failure, Some(quoted)),
+        FailureClass::Unexpected,
+        "a quoted superseded code inside another failure stays unexpected: {quoted}"
+    );
+
+    // A code quoted only in a generic CLI stderr tail is not the refusal:
+    // classification sees the failure text before the tail.
+    let stderr_tail = format!("cli subprocess exited with code 1\nstderr tail:\n{superseded}");
+    assert_eq!(
+        classify_failure(
+            "task.mutation",
+            AuditEventStatus::Failure,
+            Some(&stderr_tail),
+        ),
+        FailureClass::Unexpected,
+        "a superseded code quoted in a CLI stderr tail stays unexpected"
+    );
 }

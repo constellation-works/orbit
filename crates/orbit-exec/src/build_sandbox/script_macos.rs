@@ -182,6 +182,7 @@ pub(super) fn script_sandbox_command(
     command
         .arg("-p")
         .arg(profile)
+        .arg("--")
         .args(request.argv)
         .current_dir(spec.cwd);
     Ok(command)

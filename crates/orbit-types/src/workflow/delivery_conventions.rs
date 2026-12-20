@@ -24,6 +24,11 @@ pub const PR_SECTIONS_ARTIFACT: &str = "pr-sections.json";
 /// published without filled content.
 pub const PR_SECTION_GAP_EVENT: &str = "pr_section_gap";
 
+/// A delivery reserves its single evidence turn before provider dispatch.
+/// The outcome retains the accepted additions so a retry renders the same
+/// body without repeating the invocation or editing the execution summary.
+pub const PR_EVIDENCE_FOLLOWUP_EVENT: &str = "pr_evidence_followup";
+
 /// History event explaining a reused pull request's draft recovery decision.
 pub const PR_DRAFT_RECOVERY_EVENT: &str = "pr_draft_recovery";
 
@@ -109,6 +114,33 @@ pub const COMMIT_ORCHESTRATED_BY_TRAILER: bool = true;
 /// removed [ORB-22808]: commit messages carry the `Fixes`, `Regression-From`
 /// and `Regression` trailers for `regression_from` relations.
 pub const COMMIT_REGRESSION_TRAILERS: bool = true;
+
+/// One phase of a delivery's evidence follow-up.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PrEvidenceOutcome {
+    /// The turn has been reserved.
+    Requested,
+    /// The rendered body now meets all configured requirements.
+    Filled,
+    /// The reply left gaps.
+    StillMissing,
+    /// No successful provider response was available.
+    Unavailable,
+}
+
+/// Delivery-scoped evidence accepted from a follow-up.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct PrEvidenceFollowup {
+    /// Worktree owner's run, stable across retries.
+    pub run_id: String,
+    /// Phase or result of the check.
+    pub outcome: PrEvidenceOutcome,
+    /// Additional line-oriented fields.
+    pub fields: String,
+    /// Additional heading content.
+    pub sections: BTreeMap<String, String>,
+}
 
 /// The decision recorded on [`PR_SECTION_GAP_EVENT`]: which required
 /// sections a delivery had no content for, what the configured policy did,

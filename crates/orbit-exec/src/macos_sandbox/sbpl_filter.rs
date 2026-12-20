@@ -7,15 +7,15 @@ pub(crate) fn sbpl_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub(super) fn sbpl_filter_for_deny_rule(rule: &str) -> String {
-    let rule = physical_rule(rule);
-    if rule_can_use_subpath(&rule) {
+pub(super) fn sbpl_filter_for_deny_rule(rule: &str) -> Result<String, OrbitError> {
+    let rule = physical_rule(rule)?;
+    Ok(if rule_can_use_subpath(&rule) {
         let path = subpath_root(&rule);
         format!("(subpath \"{}\")", sbpl_escape(&path))
     } else {
         let regex = glob_rule_to_regex(&rule);
         format!("(regex \"{}\")", sbpl_escape(&regex))
-    }
+    })
 }
 
 pub(super) fn sbpl_filter_for_allow_rule(
@@ -39,7 +39,7 @@ pub(super) fn sbpl_filter_for_allow_rule(
             }
             rule.to_string()
         }
-        None => physical_rule(rule),
+        None => physical_rule(rule)?,
     };
     Ok(if rule_can_use_subpath(&rule) {
         let path = subpath_root(&rule);
@@ -54,12 +54,12 @@ pub(super) fn sbpl_filter_for_allow_rule(
 /// beneath, and whether that directory is itself matched. A literal or
 /// trailing-`**` rule compiles to `(subpath ROOT)`, which matches `ROOT`; a
 /// glob rule's regex matches only entries strictly below its literal prefix.
-pub(super) fn rule_anchor(rule: &str) -> (PathBuf, bool) {
-    let rule = physical_rule(rule);
-    (
+pub(super) fn rule_anchor(rule: &str) -> Result<(PathBuf, bool), OrbitError> {
+    let rule = physical_rule(rule)?;
+    Ok((
         PathBuf::from(subpath_root(&rule)),
         rule_can_use_subpath(&rule),
-    )
+    ))
 }
 
 /// The regex [`sbpl_filter_for_deny_rule`] emits for an absolute glob `rule`,
@@ -67,7 +67,7 @@ pub(super) fn rule_anchor(rule: &str) -> (PathBuf, bool) {
 /// `(subpath ...)` clause instead. Matching here and in Seatbelt uses the same
 /// pattern text, so both agree on which existing paths the deny reaches.
 pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError> {
-    let rule = physical_rule(rule);
+    let rule = physical_rule(rule)?;
     if rule_can_use_subpath(&rule) {
         return Ok(None);
     }
@@ -90,26 +90,34 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
 /// over-approximates for interior globs (`~/Library/*`), where the regex may
 /// only match part of the subtree. Callers use this to decide whether a
 /// credential path was denied, so over-approximating is the safe direction.
+/// A relative rule reaches nothing: the compiler refuses the whole profile.
 /// [ORB-10931]
 pub(super) fn deny_rule_reaches_path(rule: &str, path: &Path) -> bool {
-    crate::path_identity::physical_with_missing_tail(path)
-        .starts_with(subpath_root(&physical_rule(rule)))
+    physical_rule(rule).is_ok_and(|rule| {
+        crate::path_identity::physical_with_missing_tail(path).starts_with(subpath_root(&rule))
+    })
 }
 
 /// Seatbelt compares physical paths. Resolve only the literal directory above
 /// the first wildcard: the wildcard and its missing future matches must stay
 /// in the emitted regex. On macOS this turns `/var/folders/**/.env` into a
 /// `/private/var/folders`-rooted deny even before `.env` exists.
-fn physical_rule(rule: &str) -> String {
+///
+/// A relative rule is refused rather than passed through: the kernel matches
+/// it against no absolute path, so a relative deny would deny nothing and a
+/// relative allow would allow nothing. Callers anchor rules before compiling.
+fn physical_rule(rule: &str) -> Result<String, OrbitError> {
     if !rule.starts_with('/') {
-        return rule.to_string();
+        return Err(OrbitError::InvalidInput(format!(
+            "macOS sandbox rule `{rule}` is not an absolute path; the profile was not built"
+        )));
     }
     let prefix_end = rule_prefix_end(rule);
     if prefix_end == 0 {
-        return rule.to_string();
+        return Ok(rule.to_string());
     }
     let physical = crate::path_identity::physical_with_missing_tail(Path::new(&rule[..prefix_end]));
-    format!("{}{}", physical.display(), &rule[prefix_end..])
+    Ok(format!("{}{}", physical.display(), &rule[prefix_end..]))
 }
 
 fn rule_prefix_end(rule: &str) -> usize {

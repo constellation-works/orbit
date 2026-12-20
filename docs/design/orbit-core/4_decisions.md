@@ -2,7 +2,7 @@
 title: Orbit Core — Decisions
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-12-14
+updated_date: 2026-12-18
 status: Accepted
 feature: orbit-core
 doc_role: decisions
@@ -582,7 +582,7 @@ Each rule below remains in `canon.toml` because part or all of the original depa
   - *Standing deviation:* 126 production `*.rs` files under `crates/` (outside `*/tests/*` and `*tests.rs`) exceed 800 lines at `bad6e4e869` (63 in `orbit-core`, 13 in `orbit-engine`, 10 in `orbit-store`, 8 in `orbit-types`, 6 each in `orbit-common` and `orbit-runtime`, 5 in `orbit-cli`, 4 in `orbit-mcp`, 3 in `orbit-automation`, 2 each in `orbit-cmd`, `orbit-tools` and `orbit-web`, 1 each in `orbit-config` and `orbit-exec`; largest: `crates/orbit-core/src/app/task/mod.rs` at 1,648 lines). In addition, `crates/orbit-core/src/app/` (29 subject apps) and `crates/orbit-core/src/unit/` (18 subsystem units) stay flat directories by design so surface paths remain stable across tier changes ([ORB-31016]).
 - **`STD-02@5 §R40` (persistence stores; it does not decide) — Restated (narrowed).**
   - *Resolved portion:* Phase 2 (`d397cb1e6b` [ORB-28372] through `92cb215fd3` [ORB-28386]) removed all 32 `*Backend` traits, moved review/automation/incident/job-run rules out of `orbit-store` into calling crates, and made `Store::write` the single transactional write facade; slices 1–6 of the boundary split (`acfd627ca4` [ORB-32779] through `0680a16a00` [ORB-32784]) isolated the commit protocol in `crates/orbit-store/src/boundary/` so `boundary/` interprets no coordination payload.
-  - *Standing deviation:* Ten execution-claim domain rule families (`admission`, `branch_observation`, `handoff`, `landing`, `lease_notices`, `lifecycle`, `owner_wave`, `perf_lane`, `repair`, `selection`) still live inside `crates/orbit-store/src/claim/` (`TaskCoordination`, forwarded by `TaskV2Store` in `crates/orbit-store/src/task/operations.rs`). Moving those families to `orbit-core` remains an open operator choice in [store-boundary.md](../architecture-restructure/specs/store-boundary.md#choices-for-the-operator). The crate edge holds: `orbit-store` imports no application unit.
+  - *Standing deviation:* Nine execution-claim domain rule families (`admission`, `branch_observation`, `handoff`, `landing`, `lifecycle`, `owner_wave`, `perf_lane`, `repair`, `selection`) still live inside `crates/orbit-store/src/claim/` (`TaskCoordination`, forwarded by `TaskV2Store` in `crates/orbit-store/src/task/operations.rs`). Moving those families to `orbit-core` remains an open operator choice in [store-boundary.md](../architecture-restructure/specs/store-boundary.md#choices-for-the-operator). The crate edge holds: `orbit-store` imports no application unit.
 - **`STD-02@5 §R41` (operations load, decide, effect, commit with pure decision functions) — Restated.**
   - *Progress:* Phase 5 ([ORB-28418]–[ORB-28454], final Pass A `55c38a3525`, final Pass B `6b6c94aafb`) and `b8fa69bd54` ([ORB-28455]) converted operations into functions in `app/<subject>/` taking the lowest runtime layer (`&Base`, `&Stored`, `&Host`, `&Run`).
   - *Standing deviation:* Because Pass A and Pass B were move-only conversions, mixed I/O-and-decision flows were not decomposed into pure decision functions testable without filesystem, database or network. Separating pure decision functions remains per-subject follow-up work ([architecture-restructure `2_design.md` §12](../architecture-restructure/2_design.md#12-concerns--honest-limitations)).

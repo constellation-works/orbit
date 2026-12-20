@@ -74,7 +74,6 @@ pub(in crate::unit::admission) fn lock_conflict_gate(
         let kind = match conflict.held_by {
             TaskLockHolder::Task => "task",
             TaskLockHolder::Reservation => "reservation",
-            TaskLockHolder::Lease => "lease",
         };
         let files = holders
             .entry((kind, conflict.held_by_id.as_str()))

@@ -21,6 +21,21 @@ const RESPONSE_BYTES: u32 = 4 * 1024 * 1024;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(310);
 
+const BUDGET_EXHAUSTED: &str = "Review delivery read budget exhausted";
+
+/// Structured cause carried inside `io::Error` when this client's own
+/// exchange deadline expires during connect, write, or read.
+#[derive(Debug)]
+struct ExchangeDeadlineElapsed(&'static str);
+
+impl std::fmt::Display for ExchangeDeadlineElapsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for ExchangeDeadlineElapsed {}
+
 /// Which side owns the failure audit row for a broker call.
 pub enum ForwardCallError {
     CallerAudit(OrbitError),
@@ -43,10 +58,7 @@ impl ExchangeStream {
         };
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "broker exchange deadline elapsed",
-            ));
+            return Err(exchange_deadline_elapsed());
         }
         Ok(Some(remaining))
     }
@@ -65,10 +77,7 @@ impl ExchangeStream {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
             {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "broker exchange deadline elapsed",
-                ))
+                Err(exchange_deadline_elapsed())
             }
             Err(error) => Err(error),
         }
@@ -114,6 +123,24 @@ fn unavailable(message: impl Into<String>) -> OrbitError {
         payload: json!({"code": UNAVAILABLE, "message": message, "retryable": false}),
         message,
     }
+}
+
+fn budget_exhausted() -> ForwardCallError {
+    ForwardCallError::CallerAudit(unavailable(BUDGET_EXHAUSTED))
+}
+
+fn exchange_deadline_elapsed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        ExchangeDeadlineElapsed("broker exchange deadline elapsed"),
+    )
+}
+
+fn is_exchange_deadline_elapsed(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+        && error
+            .get_ref()
+            .is_some_and(|source| source.is::<ExchangeDeadlineElapsed>())
 }
 
 /// Refuse a plugin call that has no broker to go to from inside a masked agent
@@ -165,34 +192,39 @@ pub fn forward_call_with_status(
     let deadline_ms = (tool == "github.pr.delivery")
         .then(|| input.get("deadline_ms").and_then(Value::as_u64))
         .flatten();
-    let timeout = deadline_ms
-        .map(|deadline| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis();
-            Duration::from_millis(deadline.saturating_sub(u64::try_from(now).unwrap_or(u64::MAX)))
-        })
-        .unwrap_or(RESPONSE_TIMEOUT)
-        .min(RESPONSE_TIMEOUT);
+    let remaining = deadline_ms.map(|deadline| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        Duration::from_millis(deadline.saturating_sub(u64::try_from(now).unwrap_or(u64::MAX)))
+    });
+    // The caller's deadline is the bound that elapsed only when it, not the
+    // shared response timeout, caps the exchange. A stall past
+    // `RESPONSE_TIMEOUT` under a farther caller deadline stays a broker
+    // failure rather than the caller's exhausted budget.
+    let caller_deadline_binding = remaining.is_some_and(|remaining| remaining <= RESPONSE_TIMEOUT);
+    let timeout = remaining
+        .map(|remaining| remaining.min(RESPONSE_TIMEOUT))
+        .unwrap_or(RESPONSE_TIMEOUT);
     if timeout.is_zero() {
-        return Err(ForwardCallError::CallerAudit(unavailable(
-            "Review delivery read budget exhausted",
-        )));
+        return Err(budget_exhausted());
     }
     let deadline = deadline_ms.map(|_| Instant::now() + timeout);
     let stream = connect(socket, deadline).map_err(|error| {
-        ForwardCallError::CallerAudit(unavailable(format!("connect to plugin broker: {error}")))
+        if caller_deadline_binding && is_exchange_deadline_elapsed(&error) {
+            budget_exhausted()
+        } else {
+            ForwardCallError::CallerAudit(unavailable(format!("connect to plugin broker: {error}")))
+        }
     })?;
     verify_server_uid(&stream).map_err(|error| {
         ForwardCallError::CallerAudit(unavailable(format!(
             "verify plugin broker server uid: {error}"
         )))
     })?;
-    if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-        return Err(ForwardCallError::CallerAudit(unavailable(
-            "Review delivery read budget exhausted",
-        )));
+    if caller_deadline_binding && deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+        return Err(budget_exhausted());
     }
     stream
         .set_read_timeout(Some(timeout))
@@ -227,10 +259,18 @@ pub fn forward_call_with_status(
     // A concurrent write may see EPIPE after that answer is already queued;
     // read it before treating the connection as unavailable.
     let sent = write_frame(&mut stream, &body);
+    let send_deadline_elapsed = caller_deadline_binding
+        && matches!(&sent, Err(error) if is_exchange_deadline_elapsed(error));
     let body = read_frame(&mut stream, RESPONSE_BYTES).map_err(|error| match error {
         FrameError::TooLarge { declared } => ForwardCallError::CallerAudit(unavailable(format!(
             "plugin broker response declares {declared} bytes, over {RESPONSE_BYTES}"
         ))),
+        FrameError::Io(error)
+            if send_deadline_elapsed
+                || (caller_deadline_binding && is_exchange_deadline_elapsed(&error)) =>
+        {
+            budget_exhausted()
+        }
         FrameError::Io(error) => match sent {
             Ok(()) => ForwardCallError::CallerAudit(unavailable(format!(
                 "read plugin broker response: {error}"
@@ -354,10 +394,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "broker exchange deadline elapsed",
-            ));
+            return Err(exchange_deadline_elapsed());
         }
         // Linux sets close-on-exec atomically to avoid leaking the socket into children.
         #[cfg(target_os = "linux")]
@@ -389,10 +426,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
         };
         if rc == 0 {
             if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "broker exchange deadline elapsed",
-                ));
+                return Err(exchange_deadline_elapsed());
             }
             stream.set_nonblocking(false)?;
             return Ok(stream);
@@ -402,10 +436,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
             loop {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "broker exchange deadline elapsed",
-                    ));
+                    return Err(exchange_deadline_elapsed());
                 }
                 let mut pollfd = libc::pollfd {
                     fd,
@@ -432,10 +463,7 @@ fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
                     return Err(error);
                 }
                 if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "broker exchange deadline elapsed",
-                    ));
+                    return Err(exchange_deadline_elapsed());
                 }
                 stream.set_nonblocking(false)?;
                 return Ok(stream);

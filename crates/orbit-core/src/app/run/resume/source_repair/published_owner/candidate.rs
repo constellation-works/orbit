@@ -5,7 +5,7 @@ use orbit_types::workflow;
 use orbit_types::workflow::is_claimed_run;
 
 use super::source_checks::{adoptable_published_source, parse_preserved};
-use super::{PRESERVED, PreservedPublication};
+use super::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
 use super::{
     footprint_held_adopted_source, owner_source_identity, owner_source_identity_with,
     published_source_through_footprint_hold,
@@ -166,7 +166,7 @@ fn resolve_owner_published_candidate(
     let entries = task::get_task_history(rt.stored(), task_id)?;
     let records = entries
         .iter()
-        .filter(|e| e.event == PRESERVED)
+        .filter(|e| e.event == PUBLISHED_OWNER_REQUEUED_EVENT)
         .map(|e| {
             if e.by != "system" {
                 return Err(refuse("untrusted publication preservation"));

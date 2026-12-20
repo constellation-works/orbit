@@ -652,3 +652,170 @@ fn audit_cli_refusals_preserve_existing_events_and_export_bytes() {
         "confirmed prune must remove matching persisted events"
     );
 }
+
+#[test]
+fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
+    const TEST: &str =
+        "audit_cli::audit_cli_family_action_tool_filters_normalize_list_export_and_stats";
+    if run_in_child(TEST, |_| {}) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let now = chrono::Utc::now().to_rfc3339();
+    let db = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    for (exec_id, command, subcommand, tool, target_type, target_id, status, exit_code) in [
+        (
+            "friction-add-ok",
+            "tool",
+            Some("run-mcp"),
+            "orbit.friction.add",
+            None,
+            None,
+            "success",
+            0,
+        ),
+        (
+            "friction-add-denied",
+            "authorization",
+            None,
+            "orbit.friction.add",
+            Some("operation"),
+            Some("orbit.friction.add"),
+            "denied",
+            1,
+        ),
+        (
+            "friction-list-ok",
+            "tool",
+            Some("run-mcp"),
+            "orbit.friction.list",
+            None,
+            None,
+            "success",
+            0,
+        ),
+        (
+            "friction-list-denied",
+            "authorization",
+            None,
+            "orbit.friction.list",
+            Some("operation"),
+            Some("orbit.friction.list"),
+            "denied",
+            1,
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO audit_events (
+                execution_id, timestamp, command, subcommand, tool_name,
+                target_type, target_id, role, status, exit_code, duration_ms,
+                working_directory, pid
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'codex', ?8, ?9, 5, ?10, 1234)",
+            params![
+                exec_id,
+                &now,
+                command,
+                subcommand,
+                tool,
+                target_type,
+                target_id,
+                status,
+                exit_code,
+                fixture.repo.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let list_family = fixture.json(&["audit", "list", "--tool", "orbit.friction:add", "--json"]);
+    let list_operation = fixture.json(&["audit", "list", "--tool", "orbit.friction.add", "--json"]);
+    assert_eq!(list_family, list_operation);
+    let listed = list_family.as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed
+            .iter()
+            .all(|row| row["tool_name"] == "orbit.friction.add")
+    );
+    assert_eq!(
+        fixture.json(&[
+            "audit",
+            "list",
+            "--tool",
+            "orbit.friction:nonexistent",
+            "--json"
+        ]),
+        json!([])
+    );
+
+    let export_family_path = fixture.repo.join("export-family.json");
+    let export_op_path = fixture.repo.join("export-op.json");
+    fixture
+        .command(&[
+            "audit",
+            "export",
+            "--tool",
+            "orbit.friction:add",
+            "--format",
+            "json",
+            "--output",
+            export_family_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    fixture
+        .command(&[
+            "audit",
+            "export",
+            "--tool",
+            "orbit.friction.add",
+            "--format",
+            "json",
+            "--output",
+            export_op_path.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let exported_family: Value =
+        serde_json::from_slice(&fs::read(&export_family_path).unwrap()).unwrap();
+    let exported_op: Value = serde_json::from_slice(&fs::read(&export_op_path).unwrap()).unwrap();
+    assert_eq!(exported_family, exported_op);
+    assert_eq!(exported_family.as_array().unwrap().len(), 2);
+
+    let stats_unfiltered = fixture.json(&["audit", "stats", "--json"]);
+    let unfiltered_ops = stats_unfiltered["denied_by_operation"].as_array().unwrap();
+    assert!(
+        unfiltered_ops
+            .iter()
+            .any(|row| row["operation"] == "orbit.friction.add" && row["count"] == 1)
+    );
+    assert!(
+        unfiltered_ops
+            .iter()
+            .any(|row| row["operation"] == "orbit.friction.list" && row["count"] == 1)
+    );
+
+    let stats_family = fixture.json(&["audit", "stats", "--tool", "orbit.friction:add", "--json"]);
+    let stats_op = fixture.json(&["audit", "stats", "--tool", "orbit.friction.add", "--json"]);
+    assert_eq!(stats_family, stats_op);
+    assert_eq!(stats_family["total"], 2);
+    assert_eq!(stats_family["success_count"], 1);
+    assert_eq!(stats_family["denied_count"], 1);
+    assert_eq!(stats_family["policy_denied_count"], 1);
+    assert_eq!(
+        stats_family["denied_by_operation"],
+        json!([{"operation": "orbit.friction.add", "count": 1}])
+    );
+
+    let stats_unknown = fixture.json(&[
+        "audit",
+        "stats",
+        "--tool",
+        "orbit.friction:nonexistent",
+        "--json",
+    ]);
+    assert_eq!(stats_unknown["total"], 0);
+    assert_eq!(stats_unknown["policy_denied_count"], 0);
+    assert_eq!(stats_unknown["denied_by_operation"], json!([]));
+}

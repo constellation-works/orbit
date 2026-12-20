@@ -60,11 +60,6 @@ allowed_internal_deps() {
       # Its dev-only self dependency enables the `test-support` feature.
       echo "orbit-common orbit-store orbit-types"
       ;;
-    orbit-auth)
-      # Credential code only: no HTTP framework, runtime handle or Orbit store,
-      # so its surfaces (CLI, listener) wrap it rather than the reverse.
-      echo "orbit-common orbit-types"
-      ;;
     orbit-search)
       echo "orbit-common orbit-types"
       ;;
@@ -106,11 +101,11 @@ allowed_internal_deps() {
       echo "orbit-common orbit-mcp orbit-registry orbit-tools orbit-types"
       ;;
     orbit-web)
-      # Lease token scopes and startup machine settings are host-local inputs.
+      # Startup machine settings are host-local inputs.
       # It reaches a workspace only through orbit-core's apps, so it has no
       # edge to orbit-runtime, orbit-store or orbit-engine.
       # Its dev-only self dependency enables the `test-support` feature.
-      echo "orbit-auth orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-web"
+      echo "orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-web"
       ;;
     orbit-cli)
       # The executable assembles MCP and Web feature crates with Registry state
@@ -296,14 +291,14 @@ for raw_path in sys.argv[2:]:
     for target, groups in data.get("target", {}).items():
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
             check_group(manifest, f"target.{target}.{section}", groups.get(section, {}))
-    # Only the four SQLite-owning crates may depend on `rusqlite` in production
+    # Only the three SQLite-owning crates may depend on `rusqlite` in production
     # (`[dependencies]` / `[build-dependencies]`).
-    if crate_name not in ("orbit-store", "orbit-search", "orbit-auth", "orbit-common"):
+    if crate_name not in ("orbit-store", "orbit-search", "orbit-common"):
         for section in ("dependencies", "build-dependencies"):
             if any(is_rusqlite(name, value) for name, value in data.get(section, {}).items()):
                 print(
                     f"{manifest}: {section}.rusqlite is forbidden outside "
-                    "orbit-store, orbit-search, orbit-auth and orbit-common"
+                    "orbit-store, orbit-search and orbit-common"
                 )
                 failed = True
         for target, groups in data.get("target", {}).items():
@@ -311,7 +306,7 @@ for raw_path in sys.argv[2:]:
                 if any(is_rusqlite(name, value) for name, value in groups.get(section, {}).items()):
                     print(
                         f"{manifest}: target.{target}.{section}.rusqlite is forbidden outside "
-                        "orbit-store, orbit-search, orbit-auth and orbit-common"
+                        "orbit-store, orbit-search and orbit-common"
                     )
                     failed = True
 
@@ -1687,7 +1682,7 @@ fi
 # admitters and choices its key table calls. Those modules read TOML through
 # document::paths and leave snapshot projections to registry/settings, so none
 # names the registry; its crate-root re-exports count as the same edge.
-config_registry_names='registry|AutoConcurrencySettings|CONFIG_KEY_REGISTRY|ConfigKeyDescriptor|ConfigKeyTier|ConfigSection|ConfigSnapshot|ExperimentSettings|ExploreBriefSettings|ExploreSettings|LeaseListenerSettings|LeaseListenerTlsSettings|MachineSettings|MidRunSteeringSettings|NoticeKindHours|NoticeSettings|RegressionRiskSettings|ResourceThrottleSettings|WorkerContainmentSettings|admit_config_key|admit_settable_config_key|config_key_options|describe_config_key|immutable_key_note|is_global_only_key'
+config_registry_names='registry|AutoConcurrencySettings|CONFIG_KEY_REGISTRY|ConfigKeyDescriptor|ConfigKeyTier|ConfigSection|ConfigSnapshot|ExperimentSettings|ExploreBriefSettings|ExploreSettings|MachineSettings|MidRunSteeringSettings|NoticeKindHours|NoticeSettings|RegressionRiskSettings|ResourceThrottleSettings|WorkerContainmentSettings|admit_config_key|admit_settable_config_key|config_key_options|describe_config_key|immutable_key_note|is_global_only_key'
 for module in alias.rs seeding.rs crew operation provider_limit; do
   if ! super_chains_into "$config_src" "$module" "$config_registry_names" crate-root; then
     echo "orbit-config ${module} must not name the registry; read TOML through document::paths"
@@ -1818,6 +1813,15 @@ for moved_subject in app/gc app/review app/automation unit/landing unit/managed_
     fail=1
   fi
 done
+
+# `app/update` no longer calls adapter, bootstrap or composition after its
+# authority-ledger read moved into a unit, so it may name none of them. Its
+# forbidden-upcall check stays apart from the moved-subject loop above, whose
+# subjects must reach those modules through ports they own.
+if ! super_chains_into "$core_src" app/update 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
+  echo "orbit-core app::update must not name adapter, bootstrap or composition"
+  fail=1
+fi
 
 # [ORB-17924], [ORB-17943] `task` reaches the state scheduler and its bounded
 # `Source` Git reader only through `task::TaskAutomationPort` and
@@ -2259,30 +2263,44 @@ store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|cra
 # module.
 store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBackends|crate::TaskArtifactRepository|crate::TaskDocumentRepository|crate::TaskHistoryRepository|crate::TaskReservationRepository|crate::WorkspaceTaskBackends'
 store_boundary_names='crate::boundary|crate::TaskCommitBoundary'
+# [ORB-39287] The store and file_store facades sit at the repository tier,
+# above contract and both drivers. Each owning module and its crate-root
+# re-exports are the same upward edge from those lower layers.
+store_facade_names='crate::store|crate::Snapshot|crate::Tx|crate::file_store|crate::FileStore|crate::FileSnapshot|crate::FileTx|crate::AutoTaskStore'
 # Claim snapshots and the commit boundary / task store use Store::read, so the
 # lower Store facade must not point back to claim-, boundary- or task-owned
-# types through either the module or its crate-root exports.
-if ! super_chains_into "$store_src" store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
-  echo "orbit-store Store facade must not name claim rules, the task store or the task boundary"
+# types through either the module or its crate-root exports, nor to migrations.
+# The file facade sits in the same tier as Store and the repositories it hands
+# out, so it may import them but not claim-, boundary-, task- or migrate-owned
+# names.
+if ! super_chains_into "$store_src" store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::migrate" named-path; then
+  echo "orbit-store Store facade must not name claim rules, the task store, the task boundary or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" file_store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::migrate" named-path; then
+  echo "orbit-store FileStore facade must not name claim rules, the task store, the task boundary or migrations"
   fail=1
 fi
 
 # [ORB-33084] Contract, both drivers and the repositories sit below the claim
 # rules, so none of them may name `crate::claim` or its crate-root exports.
-if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path ||
+if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}|crate::Store|crate::StoreTx" named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
-  echo "orbit-store contract must not import persistence implementations, the task store or the task boundary"
+  echo "orbit-store contract must not import persistence implementations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::Store|crate::StoreTx" named-path; then
-  echo "orbit-store file driver must not import SQLite, repositories, migrations, the task store or the task boundary"
+if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}|crate::Store|crate::StoreTx" named-path; then
+  echo "orbit-store file driver must not import SQLite, repositories, migrations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
-  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the task store or the task boundary"
+# Store and StoreTx are defined in driver/sqlite itself, so unlike contract
+# and driver/file it keeps naming them; the facades above still stay banned.
+if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|${store_facade_names}" named-path; then
+  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the store facades, the task store or the task boundary"
   fail=1
 fi
 
@@ -2298,6 +2316,13 @@ fi
 
 if ! super_chains_into "$store_src" claim "${store_task_names}|crate::migrate" named-path include-tests; then
   echo "orbit-store claim rules must not import the task store or migrations"
+  fail=1
+fi
+
+# [ORB-39287] The task store sits below migrations; its test trees are
+# excluded like contract's and the drivers'.
+if ! super_chains_into "$store_src" task "crate::migrate" named-path; then
+  echo "orbit-store task store must not import migrations"
   fail=1
 fi
 
@@ -2576,14 +2601,13 @@ PY
   fi
 fi
 
-# [ORB-25492] orbit-web: api and serve sit above state, projections, lease and
+# [ORB-25492] orbit-web: api and serve sit above state, projections and
 # the leaves, including runtime_memo. Production code in the lower modules
 # names neither api nor serve.
 # [ORB-38722] host_tunnels sits below state (sharing HostApiErrorCode through
 # the host_api_error leaf), so host_tunnels.rs must not name state, and
 # host_api_error.rs names none of api, serve, state or host_tunnels.
-# lease may name api::leases; it must not name serve. A missing scan root fails
-# closed. Tests are skipped inside module_paths_into.
+# A missing scan root fails closed. Tests are skipped inside module_paths_into.
 web_src="$repo_root/crates/orbit-web/src"
 for module in \
   state projections.rs connect.rs host_tunnels.rs health.rs \
@@ -2599,10 +2623,6 @@ if ! module_paths_into "$web_src" host_tunnels.rs state; then
 fi
 if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnels'; then
   echo "orbit-web host_api_error.rs must not name api, serve, state or host_tunnels"
-  fail=1
-fi
-if ! module_paths_into "$web_src" lease serve; then
-  echo "orbit-web lease must not name serve"
   fail=1
 fi
 
@@ -2631,6 +2651,15 @@ for entry in "$tools_src"/*; do
     fi
   fi
 done
+
+# [ORB-39282] `context` sits below `plugin`: the per-call ToolContext carries
+# the plugin program grants, the brokered caller and the broker call, which
+# live in context.rs, and `plugin` re-exports them. context.rs must not name
+# `plugin`, or context, tool, program_policy and plugin form one cycle again.
+if ! module_paths_into "$tools_src" context.rs plugin; then
+  echo "orbit-tools context.rs must not name plugin; a type ToolContext carries lives in context.rs"
+  fail=1
+fi
 
 # The registry builds the builtin catalog and reads MCP rules and plugin
 # bindings. Neither lower module may reach back into the registry.

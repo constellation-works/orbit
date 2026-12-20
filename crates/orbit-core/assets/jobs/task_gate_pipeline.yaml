@@ -89,8 +89,8 @@
 #   `when:`: each always runs, so `release_reservation` may safely read
 #   `steps.starvation_check.output` and `steps.dispatch_child.output` — see
 #   design doc §8.2 on why a condition may only read the output of a step
-#   that always runs. A deferred gate holds no reservation, so
-#   `release_reservation` skips it.
+#   that must not be skippable independently of the reader. A deferred gate
+#   holds no reservation, so `release_reservation` skips it.
 
 schemaVersion: 2
 kind: Job

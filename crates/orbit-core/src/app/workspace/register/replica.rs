@@ -16,7 +16,8 @@ use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::identity::{validate_machine_id, validate_workspace_id};
 use orbit_types::workflow::resolved_ship_mode;
 use orbit_types::workspace::{
-    WorkspaceCheckoutRole, git_remotes_equivalent, validate_source_remote_credentials,
+    WorkspaceCheckoutRole, git_remote_identity, git_remotes_equivalent,
+    validate_source_remote_credentials,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -503,19 +504,27 @@ fn plan(
                 ),
             ));
         }
-        Some(origin)
-            if !git_remotes_equivalent(&origin, &workspace.git_remote).unwrap_or(false) =>
-        {
-            return Err(RegisterReplicaError::refused(
-                R::OriginMismatch,
-                format!(
-                    "the `origin` of '{}' is not the workspace's remote",
-                    root.display()
-                ),
-            ));
-        }
         Some(origin) => origin,
     };
+    // A listing placeholder (`***`, `<local-path>`) or any other value with no
+    // Git identity cannot be compared with the checkout. That is the owner's
+    // remote, not a mismatch of this checkout's `origin`.
+    if git_remote_identity(&workspace.git_remote).is_err() {
+        return Err(RegisterReplicaError::refused(
+            R::InvalidInput,
+            "the workspace remote is redacted or not a usable Git remote; register this \
+             replica from a terminal on this host",
+        ));
+    }
+    if !git_remotes_equivalent(&origin, &workspace.git_remote).unwrap_or(false) {
+        return Err(RegisterReplicaError::refused(
+            R::OriginMismatch,
+            format!(
+                "the `origin` of '{}' is not the workspace's remote",
+                root.display()
+            ),
+        ));
+    }
 
     // Observational: planning (a dry run, or a refusal) must not persist a
     // registry migration. `register_checkout` migrates under the registry lock

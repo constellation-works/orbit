@@ -139,8 +139,10 @@ pub(crate) fn preflight(
                     .into(),
             )
         })?;
-        let resolved = match hosts::resolve_host_workspace(env, global_root, &host, &value)? {
-            HostWorkspaceRoute::Local { workspace_id } => workspace_id,
+        let route = hosts::resolve_host_workspace(env, global_root, &host, &value)?;
+        print_forward_warning(&route);
+        let resolved = match route {
+            HostWorkspaceRoute::Local { workspace_id, .. } => workspace_id,
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
         set_workspace_value(cli, resolved)?;
@@ -360,13 +362,17 @@ fn decision_raise_preflight(
 
     if let Some(selector) = workspace_value(cli)? {
         if let Some(ref host) = requested_host {
-            match hosts::resolve_host_workspace(env, global_root, host, &selector)? {
-                HostWorkspaceRoute::Local { workspace_id } => {
+            let route = hosts::resolve_host_workspace(env, global_root, host, &selector)?;
+            print_forward_warning(&route);
+            match route {
+                HostWorkspaceRoute::Local { workspace_id, .. } => {
                     set_workspace_value(cli, workspace_id)?;
                     *command_changed = true;
                     return Ok(Preflight::Local);
                 }
-                HostWorkspaceRoute::Remote { selector, holder } => {
+                HostWorkspaceRoute::Remote {
+                    selector, holder, ..
+                } => {
                     check_plugin_remote(&selector)?;
                     return deliver(cli, global_root, &holder, Some(selector), env);
                 }
@@ -680,6 +686,14 @@ fn workspace_value(cli: &Cli) -> Result<Option<String>, OrbitError> {
         .map(str::trim)
         .filter(|selector| !selector.is_empty())
         .map(ToOwned::to_owned))
+}
+
+/// Show a `--host` retired-name forward on stderr, as a local `--workspace`
+/// binding does.
+fn print_forward_warning(route: &HostWorkspaceRoute) {
+    if let Some(warning) = route.forward_warning() {
+        eprintln!("warning: {warning}");
+    }
 }
 
 fn set_workspace_value(cli: &mut Cli, selector: String) -> Result<(), OrbitError> {

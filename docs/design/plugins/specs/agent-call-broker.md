@@ -423,6 +423,13 @@ dashboard, host MCP servers, and an operator's shell.
   neither is in any agent profile's write inventory, so no agent can replace or unlink another
   run's socket. The host refuses a `state` or `plugin-broker` directory that is a symlink or
   is owned by another UID.
+- A run killed before teardown leaves its directory behind; the canceller and each later broker
+  start sweep for them. Each run directory holds an `owner` file, `<pid> <starttime>` and a
+  newline. A sweep removes a directory only when that record is exactly so in a regular file of
+  this UID, the kernel has no process with that pid or the pid now names a process with another
+  start time, and the directory holds nothing but this UID's socket and owner file. A directory
+  whose owner could not be described is kept, since a failed lookup is not a dead owner, and so
+  is one holding anything else.
 - The socket path is exported to the agent as `ORBIT_PLUGIN_BROKER=<path>`, next to the existing
   managed-run envelope names (`ORBIT_RUN_ID`, `ORBIT_MANAGED_RUN_CONTEXT`, …). The value tells
   the client where to connect and proves nothing: authentication is the kernel's peer identity
@@ -556,15 +563,20 @@ service side regardless.
   read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
-- `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
+- `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
   call's input `workspace` as their target, resolved by `resident_write_workspace`
   (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
-  Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`. Approval only records the authorization: the resident must then repeat the same call with the same input while that approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
-  must resolve to one local owner workspace the grant covers on this host. One it
-  does not cover is refused with a `resident_scope_refused` message. That message reaches the
-  agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code
-  (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).
+  Recovery requires `recover`, and invocation and cancellation require `jobs`. A direct
+  `orbit.config.set`, `orbit.auto_task.add` or `orbit.auto_task.update` call is never authorized
+  by the `config` or `auto_task` rights. The cycle raises either write as an `orbit` act through
+  `orbit.decision` action `raise`, and Orbit runs the approved call itself, so the resident never
+  repeats it. Auto-task definition writes do not mint a task. These tools reach this routing step
+  only when the cycle activity's tool policy admits them. A named workspace must resolve to one
+  local owner workspace the grant covers on this host. On the live home-broker route, an explicit
+  workspace outside the grant is refused as `resident_scope_refused` before act routing; a covered
+  or omitted selector reaches the act route and is refused as `resident_act_route`. Either
+  `PolicyDenied` reaches the agent as `plugin_broker_refused` (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).
 - The call runs through the same audited dispatch and tool chokepoint as an in-process call,
   with an `agent` session, the run's allowlist or deny policy, and the backend's `context`
   bound to the run's task and job run. An exec backend is confined by the §5 intersection.

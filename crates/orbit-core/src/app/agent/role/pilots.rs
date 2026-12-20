@@ -12,7 +12,8 @@
 //! at least two priced tasks and a positive median) and cuts the ranking in
 //! the proportions the pilots assigned, so calibration measures within-model
 //! ordering rather than crew-routing price gaps between models. Only placed
-//! tasks support calibration; missing tiers, prices, implementing models or
+//! tasks support calibration; missing tiers, prices, a single recorded
+//! implementing model across all attempts (including cross-model retries), or
 //! within-model distributions are not misses. Cost is never a term.
 //!
 //! The warning terms grade every assessment, held or clean, by how it
@@ -69,10 +70,11 @@ const TERMS: &[Term] = &[
             "Placed tasks whose assessed complexity matches their observed tier, per 100 ",
             "placed tasks. The observed tier ranks tasks by implementation cost relative to ",
             "their implementing model's median cost, removing crew-routing price gaps between ",
-            "models. Tasks without a tier, a priced implementation, a recorded implementing ",
-            "model, or a model with at least two priced tasks and a positive median are ",
-            "unmeasured; below the requested minimum placement support this term is provisional ",
-            "and not scored.",
+            "models. Tasks without a tier, a priced implementation, a single recorded implementing ",
+            "model across all attempts (excluding cross-model retries), or a model with at least ",
+            "two priced tasks and a positive median are unmeasured. Equal ratios spanning a tier ",
+            "boundary are also unmeasured; below the requested minimum placement support this term ",
+            "is provisional and not scored.",
         ),
         group: "credit",
     },
@@ -321,7 +323,7 @@ impl Graded {
 }
 
 /// Placed tasks' observed tiers plus the window-level diagnostics naming the
-/// basis and how much of the raw cost ranking the implementing model explains.
+/// basis and the implementing-model association in the raw cost ranking.
 struct ObservedTiers<'a> {
     tiers: BTreeMap<&'a str, (usize, usize)>,
     unplaced_no_model_or_distribution: usize,
@@ -498,20 +500,29 @@ fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     })
 }
 
-/// The implementing model of a task: the model recorded on its final attempt
-/// (the landed one), else on its last attempt.
+/// The single implementing model recorded across all of a task's attempts.
+/// `None` when there are no attempts, any attempt has no recorded model, or
+/// attempts ran on more than one model (so cross-model retry spend never
+/// enters or skews one model's cost distribution).
 fn implementing_model(task: &TaskFacts) -> Option<&str> {
-    task.final_attempt
-        .and_then(|index| task.attempts.get(index))
-        .or_else(|| task.attempts.last())
-        .and_then(|attempt| attempt.runner.model.as_deref())
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
+    let mut models = task.attempts.iter().map(|attempt| {
+        attempt
+            .runner
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+    });
+    let model = models.next()??;
+    models.all(|other| other == Some(model)).then_some(model)
 }
 
-/// Share of variance in the raw implementation-cost ranking explained by
-/// the implementing model (eta-squared on average 1-based ranks, 0..=1).
-/// `None` when fewer than two tasks are priced or all costs tie.
+/// Share of variance in the raw implementation-cost ranks associated with
+/// the implementing model (eta-squared on average 1-based ranks, 0..=1),
+/// measured over the tiered, priced, model-known cohort the caller passes.
+/// `None` when that cohort holds fewer than two tasks or all costs tie.
+/// Association only: inputs are model labels and cost ranks, never the
+/// route selection or assessed tier.
 fn model_explained_rank_variance(entries: &[(&str, f64)]) -> Option<f64> {
     let n = entries.len();
     if n < 2 {
@@ -570,10 +581,10 @@ fn assessed_in_window(facts: &AgentFacts, window: WindowBounds) -> Vec<(&Graded,
 }
 
 /// Each placed task's assessed and observed tier: the window's assessed
-/// tasks with a tier, a priced implementation, a recorded implementing model,
-/// and a model with at least [`MIN_MODEL_TASKS`] priced tasks and a positive
-/// median, ranked by `cost / model_median` and cut into tiers in the
-/// proportions they were assessed at.
+/// tasks with a tier, a priced implementation, a single recorded implementing
+/// model across all attempts, and a model with at least [`MIN_MODEL_TASKS`]
+/// priced tasks and a positive median, ranked by `cost / model_median` and cut
+/// into tiers in the proportions they were assessed at.
 fn place_observed_tiers<'a>(
     facts: &AgentFacts,
     assessed: &[(&'a Graded, &'a TaskFacts)],
@@ -623,15 +634,27 @@ fn place_observed_tiers<'a>(
     for &(_, tier, _) in &placed {
         proportions[tier] += 1;
     }
-    placed.sort_by(|left, right| left.2.total_cmp(&right.2).then(left.0.cmp(right.0)));
-    let mut observed = proportions
+    placed.sort_by(|left, right| left.2.total_cmp(&right.2));
+    let observed: Vec<usize> = proportions
         .iter()
         .enumerate()
-        .flat_map(|(tier, count)| std::iter::repeat_n(tier, *count));
-    let tiers = placed
-        .into_iter()
-        .filter_map(|(id, assessed, _)| Some((id, (assessed, observed.next()?))))
+        .flat_map(|(tier, count)| std::iter::repeat_n(tier, *count))
         .collect();
+    let mut tiers = BTreeMap::new();
+    let mut start = 0;
+    while start < placed.len() {
+        let mut end = start + 1;
+        while end < placed.len() && placed[end].2 == placed[start].2 {
+            end += 1;
+        }
+        // A tie spanning a cut provides no evidence for any individual tier.
+        if observed[start] == observed[end - 1] {
+            for &(id, assessed, _) in &placed[start..end] {
+                tiers.insert(id, (assessed, observed[start]));
+            }
+        }
+        start = end;
+    }
     ObservedTiers {
         tiers,
         unplaced_no_model_or_distribution,
@@ -641,7 +664,7 @@ fn place_observed_tiers<'a>(
 }
 
 /// The pilots header: warning metadata plus the observed-tier basis and
-/// raw-cost-ranking confounding share.
+/// the raw-cost-ranking model association.
 fn header(facts: &AgentFacts, window: WindowBounds) -> Map<String, Value> {
     let mut header = pilot_warnings::header(facts, window);
     let assessed = assessed_in_window(facts, window);

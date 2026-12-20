@@ -126,6 +126,9 @@ fn show_text(value: &Value) -> String {
     if let Some(error) = value["authority_error"].as_str() {
         let _ = writeln!(out, "Authority record: {error}");
     }
+    for warning in value["warnings"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "Warning: {}", text(warning));
+    }
     let authority = &value["authority"];
     let history: Vec<&Value> = authority["granted"]
         .as_array()

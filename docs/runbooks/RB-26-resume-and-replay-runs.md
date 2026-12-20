@@ -107,7 +107,7 @@ A blocked task whose run published a pull request is requeued instead (`orbit ta
 
 A **claimed** leaf, a run bound to a claim, cannot use this path. That holds whether its claim is still live or has settled. Resume would mint a different run that cannot inherit the claim/run binding, so the command refuses and names deliberate recovery.
 
-1. Inspect the claim on the owner with `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims`.
+1. Inspect the claim on the owner with `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{"task_id":"<task-id>"}'` (add `"state":"active"` only when you expect a live claim). Filter by `task_id` or `state: "active"` rather than listing unfiltered, which also includes settled history and may be large.
 2. Reconcile any uncertain merge.
 3. Do not ship the same task again.
 

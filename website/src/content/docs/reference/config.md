@@ -642,7 +642,7 @@ paths = ["website/**"]
 [[workflow.task_types]]
 name = "security"
 tags = ["security"]
-paths = ["crates/orbit-auth/**"]
+paths = ["crates/orbit-policy/**"]
 
 [workflow.type_complexity_crews.security]
 hard = ["opus"]

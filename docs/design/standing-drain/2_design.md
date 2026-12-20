@@ -36,7 +36,8 @@ of these holds:
 2. this host is the workspace's owner (followers keep their own pull drains);
 3. no `workspace_auto_pipeline` run is live, pending or held for the workspace;
 4. no deploy hold is set (see below);
-5. admissible or pilotable work exists (the readiness forecast's input, not a new query);
+5. a `backlog` or `proposed` task is waiting (any such task counts; it is a ceiling,
+   and the drain's admission ladder decides eligibility);
 6. at least `min_resubmit_interval` has passed since the last drain ended, and the crash
    breaker is not open.
 

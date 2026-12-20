@@ -111,9 +111,6 @@ SELF_TEST_INPUTS = {
     "portability/test-linux-gated-test-items.py": (*SCRIPTS, *TOOLCHAIN),
     "portability/test-openpty-portability.py": (*SCRIPTS, *TOOLCHAIN),
     "portability/test-windows-portability.py": (*SCRIPTS, *TOOLCHAIN),
-    "qa/test-path-leases-listener-sudo.py": (
-        *SCRIPTS, "docs/agents/records/qa/path-leases-listener-sudo.md",
-    ),
     # Its fixture self-test keeps the lane-wide rule in ci-guardrails.sh:
     # any self-test input runs it. The declaration records what it reads.
     "qa/test-qa-full-sweep.py": (

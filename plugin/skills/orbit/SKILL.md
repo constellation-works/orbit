@@ -120,7 +120,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Request comment shape and refusal records | [`references/resident-cycle-escalate-requests.md`](references/resident-cycle-escalate-requests.md) |
 | Plugin-raised requests | [`references/tool-surface-decisions-plugins.md`](references/tool-surface-decisions-plugins.md) |
 | Unmet criteria owed to pipeline evidence | [`references/task-fields-delivery-criteria.md`](references/task-fields-delivery-criteria.md) |
-| Landing, jobs, auto-tasks and config | [`references/resident-cycle-authority-operations.md`](references/resident-cycle-authority-operations.md) |
+| Landing and jobs | [`references/resident-cycle-authority-operations.md`](references/resident-cycle-authority-operations.md) |
 
 For dispatch, backlog supervision and failed runs, use
 [orbit-orchestrate](../orbit-orchestrate/SKILL.md). For machine, repository,

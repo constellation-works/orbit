@@ -735,6 +735,50 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
         "new live name should not emit forwarding warning: {stderr_new}"
     );
 
+    // `--host` naming this machine forwards the retired name the same way and
+    // prints the same warning to stderr; the live name prints none.
+    let (host_old, host_stderr_old) = orbit_json(
+        &home,
+        &home,
+        &[
+            "task",
+            "show",
+            &task_id,
+            "--host",
+            "owner-host",
+            "--workspace",
+            "boson",
+            "--json",
+        ],
+    );
+    assert_eq!(host_old["id"], task_id);
+    assert_eq!(host_old["workspace"]["id"], "ws_boson");
+    assert!(
+        host_stderr_old.contains(
+            "warning: workspace 'boson' was renamed to 'limbus' (ws_boson); forwarding to \
+             'limbus' — update references to use 'limbus'"
+        ),
+        "local `--host` forwarding warning expected on stderr: {host_stderr_old}"
+    );
+    let (_, host_stderr_new) = orbit_json(
+        &home,
+        &home,
+        &[
+            "task",
+            "show",
+            &task_id,
+            "--host",
+            "owner-host",
+            "--workspace",
+            "limbus",
+            "--json",
+        ],
+    );
+    assert!(
+        !host_stderr_new.contains("was renamed to"),
+        "local `--host` with the live name should not warn: {host_stderr_new}"
+    );
+
     // 2. MCP forwarding: calling tools with retired name resolves, returns
     // data, and includes the forwarding warning.
     let mut mcp = McpStdioClient::start(&home, &home);
@@ -1208,6 +1252,45 @@ fn two_host_replica_publication_binding_and_dashboard_survive_rename() {
     assert!(
         replica_stderr.contains("boson") && replica_stderr.contains("limbus"),
         "replica CLI forwarding warning expected: {replica_stderr}"
+    );
+
+    // `--host owner --workspace boson` from the replica host reads the owner's
+    // live list, forwards the retired name there, and prints the standard
+    // warning naming that host to stderr; the live name prints none.
+    let host_show = |workspace: &str| {
+        let args = [
+            "task",
+            "show",
+            task1_id.as_str(),
+            "--host",
+            "owner",
+            "--workspace",
+            workspace,
+            "--json",
+        ];
+        let output = fleet.orbit(&fleet.local.home, &args);
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let shown: Value = serde_json::from_slice(&output.stdout).expect("task show JSON");
+        (shown, String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let (remote_old, remote_stderr_old) = host_show("boson");
+    assert_eq!(remote_old["id"], task1_id.as_str());
+    assert_eq!(remote_old["workspace"]["name"], "limbus");
+    assert!(
+        remote_stderr_old.contains(
+            "warning: host 'owner': workspace 'boson' was renamed to 'limbus' (ws_boson); \
+             forwarding to 'limbus' — update references to use 'limbus'"
+        ),
+        "remote `--host` forwarding warning expected on stderr: {remote_stderr_old}"
+    );
+    let (_, remote_stderr_new) = host_show("limbus");
+    assert!(
+        !remote_stderr_new.contains("was renamed to"),
+        "remote `--host` with the live name should not warn: {remote_stderr_new}"
     );
 
     // Host-local routine state followed the rename, so the open breaker stays in attention.

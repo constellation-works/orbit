@@ -67,6 +67,7 @@ pub(crate) struct CiSweepAdmissionRequest<'a> {
     pub(crate) promotion_authorized: bool,
     pub(crate) dependencies: &'a [String],
     pub(crate) is_done: &'a dyn Fn(&str) -> bool,
+    pub(crate) stable_tier_hold: Option<String>,
 }
 
 /// The CI-sweep admission policy task-pilot apply calls, implemented by

@@ -2129,3 +2129,302 @@ fn pilots_leave_tasks_without_model_distribution_unplaced() {
         },
     );
 }
+
+/// Helper for a done, assessed task with one or more priced implementation
+/// attempts, each recording its own model (or `None`).
+fn calibrated_with_attempts(
+    fixture: &Fixture,
+    repo: &std::path::Path,
+    sample: CalibrationFixture<'_>,
+    attempts: &[(Option<&str>, f64)],
+) -> String {
+    let title = sample.title;
+    let complexity = sample.complexity;
+    let run = sample.run;
+    let files = sample.files;
+    let now = sample.now;
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: "pilot scorecard fixture".into(),
+            complexity,
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let selectors: Vec<String> = files.iter().map(|file| format!("file:{file}")).collect();
+    let selectors: Vec<&str> = selectors.iter().map(String::as_str).collect();
+    pilot_receipt(
+        fixture,
+        &id,
+        now - Duration::hours(6),
+        Some(run),
+        &[],
+        &selectors,
+    );
+    for (index, &(model, cost)) in attempts.iter().enumerate() {
+        let implementation = format!("jrun-implement-{title}-{index}");
+        let start = now - Duration::minutes(300 - index as i64 * 60);
+        let finish = start + Duration::minutes(30);
+        implementation_run(fixture, &implementation, &id, "crew", model, start, finish);
+        append_event(
+            fixture,
+            &id,
+            start,
+            "started",
+            None,
+            Some(TaskStatus::InProgress),
+        );
+        if index + 1 < attempts.len() {
+            append_event(
+                fixture,
+                &id,
+                finish,
+                "requeued",
+                None,
+                Some(TaskStatus::Backlog),
+            );
+        }
+        fixture
+            .runtime
+            .stored()
+            .insert_invocation_trace_record(&InvocationInsertParams {
+                agent_execution_id: None,
+                job_run_id: implementation,
+                account: None,
+                activity_id: "implement_one".into(),
+                agent: "codex".into(),
+                provider: None,
+                model: model.map(str::to_string),
+                task_ids: vec![id.clone()],
+                trace: InvocationTrace {
+                    provider_cost_usd: Some(cost),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+    land(fixture, repo, &id, files, now - Duration::hours(1));
+    id
+}
+
+/// Cross-model retries and tasks with an earlier unattributed attempt stay
+/// explicitly unplaced so spend on an earlier model never enters or skews the
+/// landing model's median. Same-model cohorts (including same-model retries)
+/// retain their calibration.
+#[test]
+fn pilots_leave_cross_model_retries_unplaced_without_skewing_landing_model() {
+    isolated(
+        "agents_pilots::pilots_leave_cross_model_retries_unplaced_without_skewing_landing_model",
+        || {
+            // Subcase A: the exact pair from the defect report — a Low task
+            // with $100 on model-a then $1 on model-b, and a Hard task at $3
+            // on model-b. Neither task is placed or flipped by model-a spend.
+            let fixture = Fixture::new();
+            let repo = init_repo(&fixture);
+            let now = Utc::now();
+            seed_pilot_run(
+                &fixture,
+                "jrun-pilot-pair",
+                "pilot-pair",
+                "pair-model",
+                now - Duration::hours(9),
+                now - Duration::hours(8),
+            );
+            calibrated_with_attempts(
+                &fixture,
+                &repo,
+                CalibrationFixture {
+                    title: "mixed-low-only",
+                    complexity: TaskComplexity::Low,
+                    run: "jrun-pilot-pair",
+                    files: &["src/mixed-low-only.rs"],
+                    cost: None,
+                    now,
+                },
+                &[(Some("model-a"), 100.0), (Some("model-b"), 1.0)],
+            );
+            calibrated_with_attempts(
+                &fixture,
+                &repo,
+                CalibrationFixture {
+                    title: "hard-b-only",
+                    complexity: TaskComplexity::Hard,
+                    run: "jrun-pilot-pair",
+                    files: &["src/hard-b-only.rs"],
+                    cost: None,
+                    now,
+                },
+                &[(Some("model-b"), 3.0)],
+            );
+            let server = fixture.server(false);
+            let card = json_ok(server.get(&format!(
+                "/api/agents/pilots/scorecard?{WS}&window=30d&min_support=1"
+            )));
+            let pair = row(&card, "pilot-pair", "pair-model");
+            assert_eq!(pair["term_units"]["tier_calibration"], 0, "{pair}");
+            assert_eq!(pair["counts"]["tier_calibration"], 0, "{pair}");
+            assert_eq!(stat(pair, "tier_matrix")["placed"], 0);
+            assert_eq!(stat(pair, "tier_matrix")["not_placed"], 2);
+            assert_eq!(
+                card["observed_tier"],
+                json!({
+                    "basis": "cost_relative_to_model_median",
+                    "min_model_tasks": 2,
+                    "placed_tasks": 0,
+                    "unplaced_no_model_or_distribution": 2,
+                    "models_with_distribution": 0,
+                    "cost_ranking_model_explained": Value::Null,
+                }),
+                "{card}"
+            );
+
+            // Subcase B: a same-model Low/Hard cohort on model-b (with the Low
+            // task split across two same-model retry runs totaling $1) keeps
+            // its $2 median and 100% calibration alongside both a cross-model
+            // retry task and a partially unattributed retry task.
+            let fixture = Fixture::new();
+            let repo = init_repo(&fixture);
+            let now = Utc::now();
+            seed_pilot_run(
+                &fixture,
+                "jrun-pilot-mixed",
+                "pilot-mixed",
+                "mixed-model",
+                now - Duration::hours(9),
+                now - Duration::hours(8),
+            );
+            for (title, complexity, attempts) in [
+                (
+                    "same-model-low-retry",
+                    TaskComplexity::Low,
+                    &[(Some("model-b"), 0.4), (Some("model-b"), 0.6)][..],
+                ),
+                (
+                    "same-model-hard",
+                    TaskComplexity::Hard,
+                    &[(Some("model-b"), 3.0)][..],
+                ),
+                (
+                    "cross-model-low",
+                    TaskComplexity::Low,
+                    &[(Some("model-a"), 100.0), (Some("model-b"), 1.0)][..],
+                ),
+                (
+                    "missing-earlier-model-low",
+                    TaskComplexity::Low,
+                    &[(None, 100.0), (Some("model-b"), 1.0)][..],
+                ),
+            ] {
+                calibrated_with_attempts(
+                    &fixture,
+                    &repo,
+                    CalibrationFixture {
+                        title,
+                        complexity,
+                        run: "jrun-pilot-mixed",
+                        files: &[&format!("src/{title}.rs")],
+                        cost: None,
+                        now,
+                    },
+                    attempts,
+                );
+            }
+            let server = fixture.server(false);
+            let card = json_ok(server.get(&format!(
+                "/api/agents/pilots/scorecard?{WS}&window=30d&min_support=1"
+            )));
+            let mixed = row(&card, "pilot-mixed", "mixed-model");
+            assert_eq!(mixed["units"], 4, "{mixed}");
+            assert_eq!(mixed["term_units"]["tier_calibration"], 2, "{mixed}");
+            assert_eq!(mixed["counts"]["tier_calibration"], 2, "{mixed}");
+            assert_eq!(mixed["per_100"]["tier_calibration"], 100, "{mixed}");
+            assert_eq!(stat(mixed, "within_one_tier_percent"), 100, "{mixed}");
+            let matrix = stat(mixed, "tier_matrix");
+            assert_eq!(
+                (
+                    &matrix["placed"],
+                    &matrix["not_placed"],
+                    &matrix["on_tier"],
+                    &matrix["too_easy"],
+                    &matrix["too_hard"],
+                ),
+                (&json!(2), &json!(2), &json!(2), &json!(0), &json!(0)),
+                "{matrix}"
+            );
+            assert_eq!(
+                card["observed_tier"],
+                json!({
+                    "basis": "cost_relative_to_model_median",
+                    "min_model_tasks": 2,
+                    "placed_tasks": 2,
+                    "unplaced_no_model_or_distribution": 2,
+                    "models_with_distribution": 1,
+                    "cost_ranking_model_explained": 0,
+                }),
+                "{card}"
+            );
+        },
+    );
+}
+
+/// Equal relative costs at a cut cannot support individual tier assignments,
+/// regardless of which assessment receives the earlier task ID.
+#[test]
+fn pilots_leave_boundary_ties_unplaced_regardless_of_task_order() {
+    isolated(
+        "agents_pilots::pilots_leave_boundary_ties_unplaced_regardless_of_task_order",
+        || {
+            for reverse in [false, true] {
+                let fixture = Fixture::new();
+                let repo = init_repo(&fixture);
+                let now = Utc::now();
+                seed_pilot_run(
+                    &fixture,
+                    "jrun-pilot-ties",
+                    "pilot-ties",
+                    "pilot-model",
+                    now - Duration::hours(9),
+                    now - Duration::hours(8),
+                );
+                let mut samples = vec![
+                    ("low-a", TaskComplexity::Low, "cheap", 1.0),
+                    ("low-b", TaskComplexity::Low, "cheap", 1.0),
+                    ("hard-a", TaskComplexity::Hard, "expensive", 100.0),
+                    ("hard-b", TaskComplexity::Hard, "expensive", 100.0),
+                ];
+                if reverse {
+                    samples.reverse();
+                }
+                for (title, complexity, model, cost) in samples {
+                    calibrated_with_model(
+                        &fixture,
+                        &repo,
+                        CalibrationFixture {
+                            title,
+                            complexity,
+                            run: "jrun-pilot-ties",
+                            files: &[&format!("src/{title}.rs")],
+                            cost: Some(cost),
+                            now,
+                        },
+                        Some(model),
+                    );
+                }
+                let server = fixture.server(false);
+                let card = json_ok(server.get(&format!(
+                    "/api/agents/pilots/scorecard?{WS}&window=30d&min_support=1"
+                )));
+                let pilot = row(&card, "pilot-ties", "pilot-model");
+                assert_eq!(pilot["term_units"]["tier_calibration"], 0, "{pilot}");
+                assert_eq!(pilot["counts"]["tier_calibration"], 0, "{pilot}");
+                assert_eq!(stat(pilot, "tier_matrix")["placed"], 0);
+                assert_eq!(stat(pilot, "tier_matrix")["not_placed"], 4);
+            }
+        },
+    );
+}

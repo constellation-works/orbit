@@ -273,7 +273,8 @@ fn routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspa
         sweep.env("ORBIT_ROOT", &decoy_root);
         let output = sweep
             .args([
-                "sweep",
+                "clock",
+                "tick",
                 "--root",
                 global_root.to_str().expect("global root is utf-8"),
                 "--format",

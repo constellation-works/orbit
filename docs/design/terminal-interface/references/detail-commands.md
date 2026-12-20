@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Reference: Detail Commands Behind Truncatable List Columns"
-last_validated: 2026-11-27
+last_validated: 2026-12-19
 created_date: 2026-08-02
 ---
 
@@ -39,7 +39,6 @@ unconditional requirements from the flat parameter metadata.
 | `orbit run events` | `SUMMARY` | `orbit run trace <run_id>`, `orbit run logs <run_id>` |
 | `orbit run show` (step summary) | `TARGET`, `ERROR MESSAGE` | `orbit run show <run_id> -s <step>` |
 | `orbit routine list` | `SOURCE` | `orbit routine show <name>` |
-| `orbit skill list` | `SUMMARY` | `orbit skill show <id>` |
 | `orbit friction list` | `TAGS`, `TITLE` | `orbit friction show <id>` |
 | `orbit search` | `ID/PATH`, `TITLE/SUMMARY` | per hit kind: `orbit task show`, `orbit friction show` |
 | `orbit codebase analytics` | `PATH`, `PATHS`, `RANKINGS` | `orbit codebase show <path>` (rankings, counts and the tasks behind each); `--json` for coupled pairs and the regression cross-tabs |
@@ -50,29 +49,36 @@ unconditional requirements from the flat parameter metadata.
 |-----------|--------------------|----------------------------|
 | `orbit doctor` | `DETAILS` | `orbit doctor --check <check>` |
 | `orbit tool doctor` | `DETAILS` | `orbit tool doctor <name>` |
-| `orbit skill doctor` | `DETAILS` | `orbit skill doctor <id>` |
 | `orbit tool show <name>` (parameters) | `DESCRIPTION` | `orbit tool show <name> --parameter <parameter>` |
 
-Each selector uses the exact name printed in the list (CHECK, TOOL, SKILL or
+Each selector uses the exact name printed in the list (CHECK, TOOL or
 parameter NAME). It prints a labeled detail record with the full message or
 description, including embedded newlines; terminal width never cuts it. An
 unknown selector fails explicitly. JSON returns the selected record as an
-object (skill detail groups all diagnostics for that skill in `findings`);
+object and NDJSON as a single record with no summary trailer;
 unselected lists retain their existing complete arrays and plain rows.
 Workspace doctor detail includes remediation and retains the selected check's
 failure exit status. `--check` cannot combine with `--problems` or repair flags.
 The selector chooses output after diagnostics run; it does not promise to run
 only that check or tool.
 
-The workspace doctor JSON document remains an array of check rows. Each row's
-lowercase `status` token is `error`, `warning`, `ok`, `info` or
-`skipped`; count `error` rows for failures and `warning` rows for warnings.
-NDJSON emits those rows in order followed by one
+For the aggregate workspace report (no `--check`), the JSON document remains
+an array of check rows. Each row's lowercase `status` token is `error`,
+`warning`, `ok`, `info` or `skipped`; count `error` rows for failures and
+`warning` rows for warnings. NDJSON emits those rows in order followed by one
 `{"summary":{"failures":N,"warnings":N,"text":"..."}}` trailer. On a healthy or
-warning-only run neither JSON mode writes anything to stderr. When a check
-fails, both modes write the one-line count to stderr so the nonzero exit has a
-stated cause. This preserves the existing JSON array contract while giving
-NDJSON consumers direct numeric counts.
+warning-only aggregate run, neither JSON mode's summary output writes
+anything to stderr; when an aggregate check fails, both modes write the
+one-line count to stderr so the nonzero exit has a stated cause. This
+preserves the existing JSON array contract while giving NDJSON consumers
+direct numeric counts. A named check is the detail path above, not this
+report: JSON returns the one selected check object and NDJSON the one record,
+with no array, summary trailer, or count notice in any mode; a failed named
+check exits 1, so its verdict is still machine-visible without a count. The
+aggregate summary silence covers those summary notices only: each completed
+repair writes its prose line to stderr in every mode [ORB-11597] (its outcome
+is a row in the aggregate output), and logged diagnostics can reach stderr in
+any mode.
 
 Workspace doctor's full non-ok findings section already landed [ORB-14829].
 It remains available below the terminal table; `--check` also recovers ok/info
@@ -118,6 +124,7 @@ never reads task records; title lookup is reserved for detail views.
 ## Task References
 
 - [ORB-10567] — Replace bordered wrapping tables with borderless one-line rows and column metadata.
+- [ORB-11597] — Move doctor repair notices to stderr and include repair counts in structured result rows.
 - [ORB-14829] — Show full workspace-doctor findings and remediation below its terminal table.
 - [ORB-21575] — Add full detail recovery for audited truncated views.
 

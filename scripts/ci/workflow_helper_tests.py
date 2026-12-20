@@ -41,6 +41,8 @@ def helper_revision_errors(document):
         for step in steps:
             if step.get("uses", "").startswith("actions/checkout@"):
                 options = step.get("with", {})
+                if options.get("path") == ".orbit/tmp/workflow-ci" and options.get("ref") != WORKFLOW_REF:
+                    errors.append(f"{name}: workflow helper checkout must use the workflow revision")
                 checkouts[options.get("path", "").removeprefix("./").rstrip("/")] = options.get("ref", WORKFLOW_REF)
             env = step.get("env") or {}
             calls = HELPER_CALL.findall(step.get("run") or "")
@@ -259,6 +261,8 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
                     if mode == "wrong-ref":
                         helper["with"]["ref"] = "${{ github.event.pull_request.head.sha }}"
                     else:
+                        steps.pop(helper_index + 2)
+                        steps.pop(helper_index + 1)
                         steps.pop(helper_index)
                         if mode == "late":
                             steps.append(helper)
@@ -379,6 +383,8 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
                     run(["git", "clone", "-q", "--no-checkout", str(source), str(checkout)])
                     for step in self.document["jobs"][job_name]["steps"]:
                         if not step.get("uses", "").startswith("actions/checkout@"):
+                            continue
+                        if step.get("name") == "Retry workflow CI helpers":
                             continue
                         options = step.get("with", {})
                         target = checkout / options.get("path", "")

@@ -35,9 +35,11 @@ pub enum ResidentRight {
     AnswerTriage,
     /// Invoke a catalog job or cancel a run in a covered workspace.
     Jobs,
-    /// Create or update an auto-task in a covered workspace.
+    /// Retired: still parses so a mandate that lists it loads, but grants
+    /// nothing. A resident raises an auto-task definition as an `orbit` act.
     AutoTask,
-    /// Set one configuration key in a covered workspace, never a key on the floor.
+    /// Retired: still parses so a mandate that lists it loads, but grants
+    /// nothing. A resident raises a configuration change as an `orbit` act.
     Config,
     /// Complete a landed task held in review on partly met acceptance
     /// criteria, recording the resident's acceptance of each shortfall.

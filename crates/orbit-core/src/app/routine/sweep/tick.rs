@@ -21,7 +21,6 @@ use crate::app::auto_task::run_auto_task_scheduler_with_cache;
 use crate::app::automation::SourceCache;
 use crate::app::resident;
 use crate::app::routine::RoutineMachineIdentity;
-use crate::app::routine::lease::sweep_owner_lease_lifetimes;
 use crate::app::routine::loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RoutineCollection, RoutineLoadError,
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
@@ -360,7 +359,6 @@ fn run_pre_admission_maintenance(
     report.clock_env_loaded =
         workspaces::load_clock_env_for(env, global_root, discovered, load_errors);
     provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
-    sweep_owner_lease_lifetimes(discovered, deadline, skipped_workspaces);
 
     // Settle owner tasks whose delivery PR merged outside Orbit. Runs after
     // the clock environment loads so forge credentials are available, and

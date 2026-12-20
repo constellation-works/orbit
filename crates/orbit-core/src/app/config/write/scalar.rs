@@ -270,7 +270,7 @@ fn write_scalar_key_for_caller(
             let old_value = effective_value(runtime.base(), key)?;
             if expected.is_some_and(|expected| expected != &old_value) {
                 return Err(OrbitError::PolicyDenied(format!(
-                    "consensus_lapsed: `{key}` changed since the request named its old value"
+                    "config_lapsed: `{key}` changed since the request named its old value"
                 )));
             }
             let before_layer_rights = default_rights_layer_before(key, store)?;

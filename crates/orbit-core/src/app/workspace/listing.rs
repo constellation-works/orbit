@@ -10,7 +10,9 @@ use orbit_registry::workspace_registry::{self, WorkspaceValidationMode};
 use orbit_types::workspace::WorkspaceRegistry;
 use std::path::Path;
 
-pub use orbit_registry::workspace_registry::{WorkspaceListRow, WorkspaceListSelection};
+pub use orbit_registry::workspace_registry::{
+    WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
+};
 
 /// One validated registry snapshot and the rows a listing selected from it.
 pub struct HostWorkspaceListing {

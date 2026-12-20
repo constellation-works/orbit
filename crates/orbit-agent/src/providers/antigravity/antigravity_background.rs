@@ -81,8 +81,9 @@ pub(crate) fn running_background_tasks(stdout: &[u8]) -> Vec<String> {
 ///
 /// The agent's last words come from the terminal `result` response, when the
 /// stream has one, passed through `bound` (the caller's redaction and size
-/// limit) before they join the text. Returns `None` for another provider or when no running task was reported,
-/// so the generic completion violation stands.
+/// limit) before they join the text. Returns `None` for another provider or
+/// when no running task was reported, so the generic completion violation
+/// stands.
 pub fn antigravity_background_task_diagnostic(
     provider: Provider,
     stdout: &[u8],

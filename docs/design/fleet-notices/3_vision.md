@@ -2,7 +2,7 @@
 title: Fleet Notices — Vision
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-27
+updated_date: 2026-12-18
 last_validated: 2026-11-02
 status: Draft
 feature: fleet-notices
@@ -11,7 +11,7 @@ type: design
 summary: "Open directions for fleet notices: the maintenance dispatch hold, real orchestrator credentials, multi-owner global notices, push delivery, and prior art"
 tags: [fleet-notices]
 paths: ["crates/orbit-core/src/app/notice/**"]
-related_features: [fleet-notices, distributed-drain, operator-attention, path-leases]
+related_features: [fleet-notices, distributed-drain, operator-attention]
 related_artifacts: [ORB-21207]
 ---
 
@@ -66,8 +66,8 @@ is why notices make expiry mandatory.
 
 ### Orbit's own neighbours
 
-- [Path-lease notices](../path-leases/2_design.md#5-notices): an event stream on one lease, with a
-  cursor. Fleet notices are records, not events; the names are kept apart in the glossary.
+- [Path-lease notices](../_archived/path-leases/2_design.md#5-notices): an event stream on one lease, with a
+  cursor, in the since-removed path-leases feature. Fleet notices are records, not events; the names are kept apart in the glossary.
 - [Decision requests](../human-decision-channel/1_overview.md): owner-held records with expiry derived
   on read; the precedent for effective state.
 - [Mid-run steering](../mid-run-steering/1_overview.md): delivery into prompts at safe points with a

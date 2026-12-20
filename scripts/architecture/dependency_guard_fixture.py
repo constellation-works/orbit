@@ -69,6 +69,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/codebase",
     "crates/orbit-core/src/app/resident",
     "crates/orbit-core/src/app/gc",
+    # `app/update` has a dedicated forbidden-upcall check for adapter, bootstrap and composition.
+    "crates/orbit-core/src/app/update",
     "crates/orbit-core/src/unit/landing",
     "crates/orbit-core/src/unit/managed_asset",
     "crates/orbit-core/src/unit/sweep_filing",
@@ -95,6 +97,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/claim",
     "crates/orbit-store/src/contract",
+    # [ORB-39287] The task-to-migrate guard fails closed without this root.
+    "crates/orbit-store/src/task",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",
@@ -124,6 +128,8 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/task/write_response.rs",
     # The Store facade's claim-direction check scans this file directly.
     "crates/orbit-store/src/store.rs",
+    # The FileStore facade's direction check scans this file directly.
+    "crates/orbit-store/src/file_store.rs",
     # The final-recovery sibling DAG guard scans these files directly [STD-02 §R39].
     *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
         "requeue_count", "publication", "mechanical", "planning",
@@ -168,8 +174,8 @@ WEB_FILES = (
     "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs",
 )
 
-# The orbit-tools guard enumerates consumers of builtin and checks mcp and
-# plugin for registry edges. All three roots are mandatory.
+# The orbit-tools guard enumerates consumers of builtin, checks mcp and
+# plugin for registry edges and context.rs for plugin edges. All are mandatory.
 TOOLS_DIRECTORIES = ("builtin", "github_auth", "mcp", "plugin")
 
 # The orbit-mcp module-direction scan: the shared name_map leaf and the error
@@ -217,6 +223,7 @@ def create_tools_paths(root: Path) -> None:
         (src / relative).mkdir(parents=True, exist_ok=True)
     _touch(src / "plugin/mcp_result.rs")
     _touch(src / "gh_budget.rs")
+    _touch(src / "context.rs")
 
 
 def create_mcp_paths(root: Path) -> None:

@@ -1,4 +1,3 @@
-use orbit_types::workflow::{JobRunStep, StepFailureCode};
 use serde::Deserialize;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
@@ -125,10 +124,6 @@ pub(crate) struct PipelineWaitReadout {
 #[derive(Debug, Clone)]
 pub(crate) struct PipelineWaitReadoutEntry {
     pub(crate) entry: PipelineWaitEntry,
-    /// The typed failure code of the step whose diagnostic is
-    /// [`PipelineWaitEntry::error`], with legacy canary-miss records
-    /// normalized at that stored-step boundary.
-    pub(crate) failure_code: Option<StepFailureCode>,
 }
 
 /// The status of one run in a pipeline wait answer.
@@ -277,8 +272,13 @@ pub fn wait_pipeline_runs(
     .map(PipelineWaitResult::from)
 }
 
-/// [`wait_pipeline_runs`], keeping each run's typed failure code. `clock`
-/// replaces the system clock; `None` uses it.
+/// [`wait_pipeline_runs`], returning the typed [`PipelineWaitReadout`]:
+/// each entry carries its display [`PipelineWaitEntry`]. For a known
+/// run, `error` is the optional stored-step diagnostic, formatted
+/// from the latest failed step's error code and message when
+/// available. For an absent run, the synthetic entry is failed with
+/// `error` set to `unknown run`. `clock` replaces the system clock;
+/// `None` uses it.
 pub(crate) fn wait_pipeline_runs_readout(
     rt: &Run,
     run_ids: &[String],
@@ -394,7 +394,6 @@ fn collect_pipeline_wait_entries(
                             delivery_holds: Vec::new(),
                             delivery_hold_scan_errors: Vec::new(),
                         },
-                        failure_code: None,
                     });
                 }
                 Err(error) => return Err(error),
@@ -453,7 +452,6 @@ fn collect_pipeline_wait_entries(
                     delivery_holds,
                     delivery_hold_scan_errors,
                 },
-                failure_code: failed_step.and_then(JobRunStep::failure_code_with_legacy_markers),
             })
         })
         .collect()

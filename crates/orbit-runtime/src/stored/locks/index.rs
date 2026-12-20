@@ -397,55 +397,6 @@ pub fn task_lock_conflicts_indexed(
     conflicts
 }
 
-/// [`task_lock_conflicts_indexed`] for an answer that can show at most
-/// `shown` conflicts: the first `shown` in (selector, task id) order plus
-/// the first task on every other blocked selector, so each blocked selector
-/// stays blocked without holding every selector-by-task pair. `None` is
-/// every conflict.
-pub(crate) fn task_lock_conflicts_bounded(
-    index: &TaskLockIndex,
-    requested_files: &[String],
-    workspace_root: &Path,
-    shown: Option<usize>,
-) -> Vec<TaskLockConflict> {
-    let Some(shown) = shown else {
-        return task_lock_conflicts_indexed(index, &[], requested_files, workspace_root);
-    };
-    let mut first = BTreeSet::<(String, String)>::new();
-    let mut first_per_file = BTreeMap::<String, String>::new();
-    visit_task_lock_conflicts(
-        index,
-        &[],
-        requested_files,
-        workspace_root,
-        &mut |file, task_id| {
-            first_per_file
-                .entry(file.to_string())
-                .and_modify(|held_by| {
-                    if task_id < held_by.as_str() {
-                        *held_by = task_id.to_string();
-                    }
-                })
-                .or_insert_with(|| task_id.to_string());
-            first.insert((file.to_string(), task_id.to_string()));
-            if first.len() > shown {
-                first.pop_last();
-            }
-        },
-    );
-    first
-        .into_iter()
-        .chain(first_per_file)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|(file, held_by_id)| TaskLockConflict {
-            file,
-            held_by: TaskLockHolder::Task,
-            held_by_id,
-        })
-        .collect()
-}
-
 /// Hand `visit` each (requested selector, task id) pair where a task outside
 /// `bundle_task_ids` holds a context lock blocking that selector.
 fn visit_task_lock_conflicts(
@@ -493,12 +444,11 @@ pub fn merge_task_lock_conflicts(
     merged
 }
 
-/// Task locks first, then reservations, then hard leases.
+/// Task locks first, then reservations.
 fn holder_rank(holder: TaskLockHolder) -> u8 {
     match holder {
         TaskLockHolder::Task => 0,
         TaskLockHolder::Reservation => 1,
-        TaskLockHolder::Lease => 2,
     }
 }
 
