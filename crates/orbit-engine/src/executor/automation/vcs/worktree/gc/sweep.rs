@@ -26,9 +26,10 @@ use crate::executor::automation::vcs::worktree::{
 /// What an operator can do about a directory Git does not list as a
 /// worktree of this checkout and that GC cannot show to be the remains of a
 /// failed removal. GC never removes one.
-pub(super) const NOT_REGISTERED_REMEDY: &str = "Git does not list this directory as a worktree of this \
-     checkout, so GC never removes it. If the worktree was moved, `git worktree repair <path>` \
-     re-registers it; otherwise inspect it and delete it by hand once nothing in it is needed.";
+pub(super) const NOT_REGISTERED_REMEDY: &str = "Git does not list this directory as a worktree \
+     of this checkout, so GC never removes it. If the worktree was moved, \
+     `git worktree repair <path>` re-registers it; otherwise inspect it and delete it by hand \
+     once nothing in it is needed.";
 
 #[derive(Debug, Clone, Default)]
 pub struct WorktreeGcOptions {
@@ -136,8 +137,9 @@ pub(super) fn task_status_permits_deletion(status: TaskStatus) -> bool {
     )
 }
 
-pub fn collect_worktrees<H: HostEnvironment + ?Sized>(
+pub(super) fn collect<H: HostEnvironment + ?Sized>(
     repo_root: &Path,
+    output: &dyn super::host_targets::HostOutput,
     runs: &[JobRun],
     task_host: &H,
     options: &WorktreeGcOptions,
@@ -221,6 +223,7 @@ pub fn collect_worktrees<H: HostEnvironment + ?Sized>(
                         collect_host_targets(
                             process_env,
                             repo_root,
+                            output,
                             &run_paths,
                             options,
                             &BTreeSet::new(),
@@ -267,6 +270,7 @@ pub fn collect_worktrees<H: HostEnvironment + ?Sized>(
         collect_host_targets(
             process_env,
             repo_root,
+            output,
             &run_paths,
             options,
             &removed_worktrees,

@@ -158,7 +158,9 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
                 &fixture.repo,
                 &["worktree", "add", ".orbit/tmp/local-base", "main"],
             );
-            let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+            let owner = fixture.input["job_run_id"].as_str().unwrap();
+            let host =
+                orbit_core::test_support::EngineHost::new(&fixture.runtime).with_run_id(owner);
             let mut local_input = fixture.input.clone();
             local_input["run_id"] = fixture.input["job_run_id"].clone();
             let err = execute_deterministic_action(

@@ -102,7 +102,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/repository/task_bundle",
-    # VCS scan roots and representative siblings of the PR model.
+    # VCS scan roots and representative siblings of PR and worktree.
+    f"{VCS}/admission",
     f"{VCS}/checks",
     f"{VCS}/pr",
     f"{VCS}/base",
@@ -144,6 +145,9 @@ SCAN_FILES = (
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/conventions.rs",
     f"{VCS}/handoff.rs",
+    f"{VCS}/delivery_marker.rs",
+    # Distinguish a sibling from the local worktree::cleanup module.
+    f"{VCS}/cleanup.rs",
     f"{VCS}/commit/actions.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",

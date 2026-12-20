@@ -14,6 +14,7 @@ mod log_read;
 
 use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
 use orbit_common::{Env, OrbitError};
+use orbit_engine::git::Integrator;
 use orbit_engine::test_support::handoff_land;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
@@ -43,6 +44,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
+
+use crate::git_fixture::LocalIntegration;
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {
@@ -109,6 +112,13 @@ impl LandingHost {
 
 impl_test_host! {
     impl HostEnvironment for LandingHost {
+        fn git_integrator(
+            &self,
+            _run_id: Option<&str>,
+        ) -> Result<Option<&dyn Integrator>, OrbitError> {
+            Ok(Some(&LocalIntegration))
+        }
+
     }
 }
 

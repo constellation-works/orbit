@@ -2,10 +2,7 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
-use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{
-    git_failure_error, git_run, git_success, git_timeout_error,
-};
+use crate::executor::automation::vcs::git::{Integration, git_failure_error, git_timeout_error};
 
 /// Merge the commit a moved remote published on `base` into the local `base`
 /// branch, in the checkout that holds it.
@@ -18,22 +15,19 @@ use crate::executor::automation::vcs::git::{
 /// is not resolved here: the merge is aborted so the base is left as it was,
 /// and the typed error names why the base was not published.
 pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
-    process_env: &dyn VcsEnvironment,
+    integration: &Integration<'_>,
     repo_root: &Path,
     base: &str,
     remote_sha: &str,
 ) -> Result<(), OrbitError> {
+    let process_env = integration.environment();
     let holder = checkout_holding_branch(process_env, repo_root, base)?;
     let checkout = holder.clone().unwrap_or_else(|| repo_root.to_path_buf());
     if holder.is_none() {
         // Refuse a dirty checkout before switching it onto `base`: checkout
         // would carry the edits along and strand it on the wrong branch.
         ensure_base_checkout_ready(process_env, &checkout, None)?;
-        git_success(
-            process_env,
-            &checkout,
-            &["checkout", "--no-overwrite-ignore", base],
-        )?;
+        integration.checkout(&checkout, base, None)?;
     }
     ensure_base_checkout_ready(process_env, &checkout, Some(remote_sha))?;
     let message = format!(
@@ -41,11 +35,11 @@ pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
          Integrates commits other hosts published before this host pushed its own."
     );
     let args = ["merge", "--no-edit", "-m", message.as_str(), remote_sha];
-    let outcome = git_run(process_env, &checkout, &args)?;
+    let outcome = integration.merge_remote(&checkout, &message, remote_sha)?;
     if outcome.success {
         return Ok(());
     }
-    let _ = git_success(process_env, &checkout, &["merge", "--abort"]);
+    let _ = integration.abort_merge(&checkout);
     if outcome.timed_out {
         return Err(git_timeout_error(
             &checkout,

@@ -1,30 +1,121 @@
+//! Pin the base, inspect the landing checkout and open an owned worktree.
+//! Admission decides which checks are required before opening the checkout.
+
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{
-    BRANCH_HASH_LEN, ConventionTemplate, DeliveryRefusal, Placeholder, unsafe_branch_name_reason,
-};
-use serde_json::{Value, json};
-use std::path::Path;
+use orbit_types::workflow::{ConventionTemplate, DeliveryRefusal};
+use std::path::{Path, PathBuf};
 
 use super::cleanup::remove_worktree;
-use super::dependency_delivery::{
-    DependencyDeliveryMode, dependency_delivery_mode_from_input,
-    ensure_dependencies_delivered_into_base,
-};
 use super::local_base::advance_local_base_for_admission;
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
 use super::{WorktreeIdentity, is_registered_worktree};
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
-};
-use crate::executor::automation::input::input_string_field;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    BaseSyncMode, GitOutcome, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
-    git_command_success, git_failure_error, git_output, git_run, git_success, git_timeout_error,
-    normalize_base_branch, resolve_worktree_start_point_for_admission, timeout_recovery_error,
+    BaseSyncMode, GitOutcome, commit_sha, git_command_success, git_failure_error, git_output,
+    git_run, git_success, git_timeout_error, normalize_base_branch,
+    resolve_worktree_start_point_for_admission, timeout_recovery_error,
 };
 
-const DEFAULT_BASE: &str = "main";
+pub(in crate::executor::automation::vcs) struct PinnedBase {
+    pub(in crate::executor::automation::vcs) start_point: String,
+    pub(in crate::executor::automation::vcs) sha: String,
+}
+
+pub(in crate::executor::automation::vcs) struct PreparedCheckout {
+    pub(in crate::executor::automation::vcs) path: PathBuf,
+    pub(in crate::executor::automation::vcs) branch: String,
+}
+
+pub(in crate::executor::automation::vcs) struct Setup<'a> {
+    process_env: &'a dyn VcsEnvironment,
+    repo_root: &'a Path,
+}
+
+impl<'a> Setup<'a> {
+    pub(in crate::executor::automation::vcs) fn new(
+        process_env: &'a dyn VcsEnvironment,
+        repo_root: &'a Path,
+    ) -> Self {
+        Self {
+            process_env,
+            repo_root,
+        }
+    }
+
+    /// Resolve a moving name once, before dependency checks. Sibling fetches
+    /// can move the ref while the run is checking evidence or creating the checkout.
+    pub(in crate::executor::automation::vcs) fn pin(
+        &self,
+        base: &str,
+        mode: BaseSyncMode,
+    ) -> Result<PinnedBase, OrbitError> {
+        // Pin the fetched commit without advancing the owner's checkout.
+        let local_start = if mode == BaseSyncMode::Local {
+            advance_local_base_for_admission(self.process_env, self.repo_root, base)?
+        } else {
+            None
+        };
+        let start_point = resolve_worktree_start_point_for_admission(
+            self.process_env,
+            self.repo_root,
+            base,
+            mode,
+        )?;
+        let sha = match local_start {
+            Some(commit) => commit,
+            None => commit_sha(self.process_env, self.repo_root, &start_point)?,
+        };
+        Ok(PinnedBase { start_point, sha })
+    }
+
+    pub(in crate::executor::automation::vcs) fn check_local_base(
+        &self,
+        base: &str,
+    ) -> Result<(), OrbitError> {
+        // As at merge, origin/<branch> names the local landing branch.
+        let branch = normalize_base_branch(base)?;
+        let checkout = checkout_holding_branch(self.process_env, self.repo_root, &branch)?
+            .unwrap_or_else(|| self.repo_root.to_path_buf());
+        ensure_base_checkout_ready(self.process_env, &checkout, None)
+    }
+
+    /// Reuse requires a registered checkout whose HEAD still equals the pin.
+    pub(in crate::executor::automation::vcs) fn open(
+        &self,
+        identity: &WorktreeIdentity,
+        base: &PinnedBase,
+        branch: &str,
+    ) -> Result<PreparedCheckout, OrbitError> {
+        let path = identity.path(self.process_env, self.repo_root)?;
+        let branch = ensure_worktree(self.process_env, self.repo_root, &path, &base.sha, branch)?;
+        preflight_worktree_metadata(self.process_env, &path)?;
+        orbit_common::fs::path::ensure_orbit_scratch_dir(&path)?;
+        Ok(PreparedCheckout { path, branch })
+    }
+
+    /// The local branch this run already named for `task_id`, if exactly one
+    /// carries the run's hash and matches the template for the task.
+    pub(in crate::executor::automation::vcs) fn existing_run_branch(
+        &self,
+        template: &ConventionTemplate,
+        branch_prefix: &str,
+        task_id: &str,
+        run_hash: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        let listed = git_output(
+            self.process_env,
+            self.repo_root,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+        )?;
+        let mut matching = listed.lines().map(str::trim).filter(|branch| {
+            branch.contains(run_hash) && template.branch_names_task(branch, branch_prefix, task_id)
+        });
+        Ok(match (matching.next(), matching.next()) {
+            (Some(branch), None) => Some(branch.to_string()),
+            _ => None,
+        })
+    }
+}
 
 enum RegisteredWorktree {
     Usable {
@@ -37,306 +128,6 @@ enum RegisteredWorktree {
     },
 }
 
-/// Create a worktree and branch for a single task or task bundle, stamp
-/// `job_run_id` and `workspace_path` on every task in scope, and move them to
-/// `in_progress`.
-///
-/// Generic automation — not tied to any specific workflow. Any
-/// pipeline can reuse this by passing a `branch_prefix`.
-pub(in crate::executor::automation) fn setup_worktree<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    input: &Value,
-) -> Result<Value, OrbitError> {
-    // The worktree's identity is derived once, here and in gc, from the same
-    // rule (ORB-10427) — never re-spelled per call site.
-    let identity = WorktreeIdentity::from_input(input, None)?;
-    let task_ids = &identity.task_ids;
-    // `identity.run_id` names the stable checkout. Execution authority stays
-    // on the admitted job when the dispatcher supplied `job_run_id`.
-    let worktree_run_id = &identity.run_id;
-    let job_run_id =
-        input_string_field(input, "job_run_id").unwrap_or_else(|| worktree_run_id.clone());
-    let base = input_string_field(input, "base")
-        .or_else(|| input_string_field(input, "base_branch"))
-        .unwrap_or_else(|| DEFAULT_BASE.to_string());
-    let base_sync_mode = base_sync_mode_from_input(input)?;
-    let dependency_delivery_mode = dependency_delivery_mode_from_input(input)?;
-    let landing_mode = match (
-        input_string_field(input, "landing_mode"),
-        input_string_field(input, "ship_mode"),
-    ) {
-        (Some(mode), _) => Some(("landing_mode", mode)),
-        (None, Some(mode)) => Some(("ship_mode", mode)),
-        (None, None) => None,
-    };
-
-    let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
-    let repo_root_str = host.run_settings().repo_root()?.to_owned();
-    let repo_root = Path::new(&repo_root_str);
-
-    // Pin the fetched commit without advancing the owner's checkout.
-    let local_start = if base_sync_mode == BaseSyncMode::Local {
-        advance_local_base_for_admission(&host.run_settings().execution.delivery, repo_root, &base)?
-    } else {
-        None
-    };
-
-    let start_point = match resolve_worktree_start_point_for_admission(
-        &host.run_settings().execution.delivery,
-        repo_root,
-        &base,
-        base_sync_mode,
-    ) {
-        Err(OrbitError::DeliveryRefused {
-            cause,
-            refusal: DeliveryRefusal::OriginUnavailable,
-            message,
-        }) => {
-            let tasks = task_ids
-                .iter()
-                .map(|task_id| host.get_task(task_id))
-                .collect::<Result<Vec<_>, _>>()?;
-            if tasks.iter().all(|task| task.status == TaskStatus::Backlog) {
-                return Err(OrbitError::DeliveryRefused {
-                    cause,
-                    refusal: DeliveryRefusal::OriginUnavailable,
-                    message,
-                });
-            }
-
-            // A task already admitted by an earlier run cannot use the
-            // backlog-only hold: held delivery refusals have no generic resume
-            // path. For local tasks, link this failed attempt so the ordinary
-            // run finalizer can move them through failure handling. A claimed
-            // leaf uses its claim settlement for the same outcome.
-            for (task_id, task) in task_ids.iter().zip(&tasks) {
-                if task.status == TaskStatus::InProgress && host.worker_claim().is_none() {
-                    host.apply_task_automation_update(
-                        task_id,
-                        TaskAutomationUpdate {
-                            expected_status: Some(TaskStatus::InProgress),
-                            job_run_id: Some(job_run_id.clone()),
-                            ..TaskAutomationUpdate::default()
-                        },
-                    )?;
-                }
-            }
-            return Err(OrbitError::Execution(message));
-        }
-        result => result?,
-    };
-    // ORB-10380: `start_point` is a moving name (`origin/<base>`) shared by every
-    // worktree off this `.git`; a sibling run's fetch or a merge can move it
-    // mid-run. Resolve it exactly once here and hand the resulting commit id to
-    // both the worktree creation and every downstream step that needs the base.
-    // ORB-11639: this commit is also the only HEAD a reused branch or checkout
-    // may already occupy; setup never republishes it against unexplained history.
-    let base_sha = match local_start {
-        Some(commit) => commit,
-        None => git_output(
-            &host.run_settings().execution.delivery,
-            repo_root,
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("{start_point}^{{commit}}"),
-            ],
-        )?,
-    };
-
-    // ORB-10464 (F2026-07-038): a dependency being `done` says nothing about
-    // whether its commits reached this base. Verify that before anything
-    // exists on disk, so a refusal leaves no worktree, no branch, and every
-    // task still in its pre-run status.
-    if dependency_delivery_mode == DependencyDeliveryMode::Enforce {
-        match ensure_dependencies_delivered_into_base(
-            host,
-            &host.run_settings().execution.delivery,
-            repo_root,
-            task_ids,
-            &start_point,
-            &base_sha,
-        ) {
-            // A backlog task waits for its dependency's commits to reach the
-            // base; failing it would only re-dispatch and fail it on every
-            // drain pass. A task already admitted by an earlier run keeps
-            // ordinary run failure handling: a held delivery refusal has no
-            // generic resume path for it.
-            Err(error @ OrbitError::DependencyNotDelivered(_))
-                if task_ids
-                    .iter()
-                    .map(|task_id| host.get_task(task_id))
-                    .collect::<Result<Vec<_>, _>>()?
-                    .iter()
-                    .all(|task| task.status == TaskStatus::Backlog) =>
-            {
-                return Err(OrbitError::DeliveryRefused {
-                    cause: None,
-                    refusal: DeliveryRefusal::DependencyNotDelivered,
-                    message: error.to_string(),
-                });
-            }
-            result => result?,
-        }
-    }
-
-    // ORB-11373: when delivering into a local checkout, verify that the landing
-    // base checkout has no tracked changes before creating the worktree or
-    // admitting tasks. Untracked files are checked against the candidate at
-    // merge time, once its changed paths are known.
-    // An initialized dirty base (e.g. from `workspace init`) will deterministically
-    // fail the final merge step, so catch it early before expensive agent runs.
-    if let Some((field, mode)) = landing_mode {
-        match mode.as_str() {
-            "local" => {
-                // Same spelling rule as `merge_batch_worktree_into_base`:
-                // `origin/<branch>` names the local landing branch, and the
-                // pre-check inspects the checkout that holds that branch.
-                let landing_branch = normalize_base_branch(&base)?;
-                let base_checkout = checkout_holding_branch(
-                    &host.run_settings().execution.delivery,
-                    repo_root,
-                    &landing_branch,
-                )?
-                .unwrap_or_else(|| repo_root.to_path_buf());
-                ensure_base_checkout_ready(
-                    &host.run_settings().execution.delivery,
-                    &base_checkout,
-                    None,
-                )?;
-            }
-            "pr" => {}
-            other => {
-                return Err(OrbitError::InvalidInput(format!(
-                    "input.{field} must be 'local' or 'pr', got '{other}'"
-                )));
-            }
-        }
-    }
-
-    let branch_name = branch_name_for_tasks(
-        host,
-        repo_root,
-        &identity.branch_prefix,
-        task_ids,
-        worktree_run_id,
-    )?;
-
-    let worktree_path = identity.path(&host.run_settings().execution.delivery, repo_root)?;
-
-    // ORB-11639: `ensure_worktree` refuses an existing branch or registered
-    // checkout whose HEAD is not `base_sha`, so admission never sees a
-    // checkpoint that later commit provenance would reject.
-    let process_env = host.run_settings().execution.delivery.clone();
-    let branch_name = ensure_worktree(
-        &process_env,
-        repo_root,
-        &worktree_path,
-        &base_sha,
-        &branch_name,
-    )?;
-    preflight_worktree_metadata(&process_env, &worktree_path)?;
-    orbit_common::fs::path::ensure_orbit_scratch_dir(&worktree_path)?;
-
-    // ORB-10602: mount-anchor materialization deliberately does *not* happen
-    // here any more. Setup only ever saw a snapshot of the task's context files
-    // and the un-absolutized policy profile, so the grant set it computed could
-    // not match the one the sandbox would enforce, and could not grow with the
-    // run. Anchors are now derived from the effective profile at each spawn —
-    // see `crate::sandbox_spawn::spawn_linux_bwrap`.
-
-    let workspace_path_str = worktree_path.to_string_lossy().to_string();
-
-    // ORB-13985: the run a single task was last linked to, read before this
-    // run stamps its own id; `candidate_resume` looks there for a candidate
-    // that run's failure handoff preserved. ORB-14603: a run another machine
-    // executed — a claim's leaf — is named with that machine and never as a
-    // local run id, which this store may hold for unrelated work.
-    let (prior_job_run_id, prior_foreign_run) = match task_ids.as_slice() {
-        [task_id] => prior_run(host, task_id, &job_run_id)?,
-        _ => (None, None),
-    };
-
-    for task_id in task_ids {
-        host.admit_task_for_workflow(task_id, "worktree_setup")?;
-        host.apply_task_automation_update(
-            task_id,
-            TaskAutomationUpdate {
-                job_run_id: Some(job_run_id.clone()),
-                ..TaskAutomationUpdate::default()
-            },
-        )?;
-    }
-
-    let mut output = worktree_setup_output(
-        &job_run_id,
-        workspace_path_str,
-        branch_name,
-        start_point,
-        base_sha,
-    );
-    output["prior_job_run_id"] = json!(prior_job_run_id);
-    output["prior_foreign_run"] = prior_foreign_run.unwrap_or(Value::Null);
-    Ok(output)
-}
-
-/// The run `task_id` was last linked to, other than `job_run_id`: its id when
-/// this machine executed it, else the run and the machine that did.
-fn prior_run<H: RunLifecycle + ReviewGate + ?Sized>(
-    host: &H,
-    task_id: &str,
-    job_run_id: &str,
-) -> Result<(Option<String>, Option<Value>), OrbitError> {
-    let task = host.get_task(task_id)?;
-    let Some(prior) = task.job_run_id else {
-        return Ok((None, None));
-    };
-    // An unrecorded location is a local binding, made before locations were
-    // recorded or by a host without a machine identity.
-    match task.job_run_machine {
-        Some(bound) if host.local_machine_id().as_deref() != Some(bound.machine_id.as_str()) => {
-            Ok((
-                None,
-                Some(json!({"run_id": prior, "machine_id": bound.machine_id})),
-            ))
-        }
-        _ => Ok(((prior != job_run_id).then_some(prior), None)),
-    }
-}
-
-// pub(crate) widened for tests/ layout migration (ORB-00240); test reaches via
-// exposed surface per docs/design-patterns/test_layout.md. (Logged via
-// orbit.task.update model=grok on ORB-00240 before this edit for the visibility
-// change on internal test helpers.)
-fn worktree_setup_output(
-    run_id: &str,
-    workspace_path: String,
-    head_ref: String,
-    base_ref: String,
-    base_sha: String,
-) -> Value {
-    json!({
-        "job_run_id": run_id,
-        "batch_id": run_id,
-        "workspace_path": workspace_path,
-        "head_ref": head_ref,
-        // The moving name, for steps that legitimately reconcile against the
-        // live base (`sync_base`, `pr_open`).
-        "base_ref": base_ref,
-        // ORB-10380 / ORB-11639: the immutable commit this worktree was created
-        // at, and the actual HEAD of a successful setup. Steps that must reason
-        // about the history this run authored consume this; a reused checkout
-        // is admitted only when its HEAD already equals this id.
-        "base_sha": base_sha,
-    })
-}
-
-// pub(crate) widened for tests/ layout migration (ORB-00240); test reaches via
-// exposed surface per docs/design-patterns/test_layout.md. (Logged via
-// orbit.task.update model=grok on ORB-00240 before this edit for the visibility
-// change on internal test helpers.)
 fn ensure_worktree(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
@@ -344,15 +135,7 @@ fn ensure_worktree(
     start_point: &str,
     branch_name: &str,
 ) -> Result<String, OrbitError> {
-    let target = git_output(
-        process_env,
-        repo_root,
-        &[
-            "rev-parse",
-            "--verify",
-            &format!("{start_point}^{{commit}}"),
-        ],
-    )?;
+    let target = commit_sha(process_env, repo_root, start_point)?;
 
     if worktree_path.exists() {
         // Only a worktree this repository registered is ours to reuse or
@@ -783,91 +566,4 @@ fn is_empty_dir(path: &Path) -> Result<bool, OrbitError> {
         ))
     })?;
     Ok(entries.next().is_none())
-}
-
-/// The run's branch. A single task's follows `branch.name_template`
-/// (`<prefix>/<task>-<hash8>` by default); a bundle's is always
-/// `<prefix>/bundle-<hash8>`.
-fn branch_name_for_tasks<H: RunLifecycle + HostEnvironment + ?Sized>(
-    host: &H,
-    repo_root: &Path,
-    branch_prefix: &str,
-    task_ids: &[String],
-    run_id: &str,
-) -> Result<String, OrbitError> {
-    if let [task_id] = task_ids {
-        // A retry for the same run must address the same ref even after the
-        // checkout has been removed and only its candidate branch remains.
-        let run_hash = orbit_types::identity::sha256_hex(run_id.as_bytes());
-        let run_hash = &run_hash[..BRANCH_HASH_LEN];
-        let template = &host.run_settings().pr_config.conventions.branch_name;
-        let task = if template.uses_external_ref() {
-            // A task's external refs may change during the run, so a branch
-            // this run already named is reused rather than renamed.
-            if let Some(existing) = existing_run_branch(
-                &host.run_settings().execution.delivery,
-                repo_root,
-                template,
-                branch_prefix,
-                task_id,
-                run_hash,
-            )? {
-                return Ok(existing);
-            }
-            Some(host.get_task(task_id)?)
-        } else {
-            None
-        };
-        let name = template.render(|placeholder| match placeholder {
-            Placeholder::Prefix => branch_prefix.to_string(),
-            Placeholder::TaskId => task_id.clone(),
-            Placeholder::Hash => run_hash.to_string(),
-            Placeholder::ExternalRef(system) => task
-                .iter()
-                .flat_map(|task| &task.external_refs)
-                .find(|external_ref| external_ref.system.eq_ignore_ascii_case(system))
-                .map(|external_ref| external_ref.id.clone())
-                .unwrap_or_default(),
-            _ => String::new(),
-        });
-        if let Some(reason) = unsafe_branch_name_reason(&name) {
-            return Err(OrbitError::InvalidInput(format!(
-                "branch.name_template renders '{name}' for task {task_id}, and a branch name \
-                 {reason}"
-            )));
-        }
-        return Ok(name);
-    }
-
-    let mut sorted_ids = task_ids.to_vec();
-    sorted_ids.sort();
-    let bundle_hash = orbit_types::identity::sha256_hex(sorted_ids.join(","));
-    Ok(format!(
-        "{branch_prefix}/bundle-{}",
-        &bundle_hash[..BRANCH_HASH_LEN]
-    ))
-}
-
-/// The local branch this run already named for `task_id`, if exactly one
-/// carries the run's hash and matches the template for the task.
-fn existing_run_branch(
-    process_env: &dyn VcsEnvironment,
-    repo_root: &Path,
-    template: &ConventionTemplate,
-    branch_prefix: &str,
-    task_id: &str,
-    run_hash: &str,
-) -> Result<Option<String>, OrbitError> {
-    let listed = git_output(
-        process_env,
-        repo_root,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads/"],
-    )?;
-    let mut matching = listed.lines().map(str::trim).filter(|branch| {
-        branch.contains(run_hash) && template.branch_names_task(branch, branch_prefix, task_id)
-    });
-    Ok(match (matching.next(), matching.next()) {
-        (Some(branch), None) => Some(branch.to_string()),
-        _ => None,
-    })
 }

@@ -38,7 +38,7 @@ const MAX_EVIDENCE_COMMITS: usize = 3;
 /// branch still exists. Such a dependency would otherwise block every
 /// dependent run with no way forward.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::executor::automation) enum DependencyDeliveryMode {
+pub(super) enum DependencyDeliveryMode {
     Enforce,
     Ignore,
 }
@@ -148,7 +148,7 @@ impl DependencyDeliveryEvidence {
     }
 }
 
-pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
+pub(super) fn dependency_delivery_mode_from_input(
     input: &Value,
 ) -> Result<DependencyDeliveryMode, OrbitError> {
     match input
@@ -177,7 +177,7 @@ pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
 /// ref name — re-resolving `origin/<base>` here would ask about a base
 /// different from the one the worktree is created at. `base_ref` is carried
 /// only to name the base in the diagnostic.
-pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
+pub(super) fn ensure_dependencies_delivered_into_base<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
@@ -356,8 +356,8 @@ fn undelivered_detail(base_ref: &str, undelivered: &[UndeliveredDependency]) -> 
     dependents.sort_unstable();
     dependents.dedup();
     format!(
-        "{findings}; merge the dependency work into '{base_ref}' (or wait for its PR to land) and re-dispatch, \
-         or, if it was delivered under a different commit, re-ship with \
+        "{findings}; merge the dependency work into '{base_ref}' (or wait for its PR to land) and \
+         re-dispatch, or, if it was delivered under a different commit, re-ship with \
          `orbit run ship {} --ignore-dependency-delivery`",
         dependents.join(" ")
     )

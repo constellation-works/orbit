@@ -2449,31 +2449,36 @@ module_paths_into() {
 }
 
 # [ORB-25311] Keep the existing path-segment bans on higher workflows, even
-# through re-exports. Discover other VCS siblings from files and directories
-# so a new subject cannot silently become a PR dependency. Resolve those
-# paths from the VCS root: orbit_types::workflow::handoff is not vcs::handoff.
+# through re-exports.
 if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate_resume'; then
   echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
 vcs_path='crate::executor::automation::vcs'
-pr_forbidden="$vcs_path::*|vcs::*"
-for sibling in "$vcs_src"/*; do
-  name="${sibling##*/}"
-  if [[ -f "$sibling" && "$name" == *.rs ]]; then
-    name="${name%.rs}"
-  elif [[ ! -d "$sibling" ]]; then
-    continue
+# Discover both file and directory siblings so new subjects are denied by
+# default. Resolve paths from the VCS root to allow worktree::cleanup and
+# orbit_types::workflow::handoff even when a sibling shares their name.
+check_vcs_siblings() {
+  local subject="$1" allowed="$2" sibling name forbidden="$vcs_path::*|vcs::*"
+  for sibling in "$vcs_src"/*; do
+    name="${sibling##*/}"
+    if [[ -f "$sibling" && "$name" == *.rs ]]; then
+      name="${name%.rs}"
+    elif [[ ! -d "$sibling" ]]; then
+      continue
+    fi
+    case "$name" in
+      mod|tests|"$subject"|"$allowed") continue ;;
+    esac
+    forbidden+="|$vcs_path::$name|vcs::$name"
+  done
+  if ! super_chains_into "$vcs_src" "$subject" "$forbidden" named-path; then
+    echo "orbit-engine vcs $subject may depend only on $allowed among VCS siblings"
+    fail=1
   fi
-  case "$name" in
-    mod|tests|pr|operations) continue ;;
-  esac
-  pr_forbidden+="|$vcs_path::$name|vcs::$name"
-done
-if ! super_chains_into "$vcs_src" pr "$pr_forbidden" named-path; then
-  echo "orbit-engine vcs pr may depend only on operations among VCS siblings"
-  fail=1
-fi
+}
+check_vcs_siblings pr operations
+check_vcs_siblings worktree git
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.

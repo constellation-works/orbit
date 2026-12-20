@@ -22,6 +22,7 @@ mod workflow_read;
 use ci::log_answer as ci_log_answer;
 use ci::rerun as ci_rerun;
 
+pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
 pub(super) use attribution::Attribution;
 pub use attribution::PR_MERGE_ATTRIBUTION_FIELD;
 pub(super) use check_annotations::{
@@ -49,9 +50,6 @@ pub(super) use push_retry::publish_branch_with;
 pub(crate) use push_retry::valid_candidate_ref;
 pub(super) use quota_scope::delivery_caller;
 pub use quota_scope::is_delivery_mutation as spends_delivery_reserve;
-
-/// The namespace a carried candidate ref lives under on `origin`.
-pub(crate) const CANDIDATE_REF_PREFIX: &str = "refs/orbit/candidates/";
 
 pub(super) const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 

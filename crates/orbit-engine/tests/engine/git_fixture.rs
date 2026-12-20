@@ -1,5 +1,8 @@
 //! Git safety shared by fixtures that publish to disposable bare repositories.
 
+use orbit_common::{Env, OrbitError};
+use orbit_engine::{ExecutionSettings, git};
+use orbit_exec::git::Outcome;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -12,6 +15,19 @@ pub(super) const ISOLATED_GIT_CONFIG: &str = concat!(
     "[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n",
     "[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n",
 );
+
+/// Only fixtures exercising local owner delivery opt into this adapter.
+pub(crate) struct LocalIntegration;
+
+impl git::Integrator for LocalIntegration {
+    fn integrate(
+        &self,
+        request: git::IntegrationRequest<'_>,
+    ) -> Result<Outcome<String>, OrbitError> {
+        let settings = ExecutionSettings::resolve(&Env::capture());
+        request.execute(settings.delivery_environment())
+    }
+}
 
 /// Copy a pristine family fixture, keeping independent files and Git objects.
 /// Only repository configuration embeds the template's disposable root.

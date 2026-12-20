@@ -61,3 +61,28 @@ impl git::Rewriter for EngineHost<'_> {
         request.execute(self.run_settings().execution.delivery_environment())
     }
 }
+
+impl EngineHost<'_> {
+    pub(in crate::adapter::engine_host) fn authorize_integration(
+        &self,
+        run_id: Option<&str>,
+    ) -> Result<(), OrbitError> {
+        let role = self.forge_store().base().role();
+        if role.is_replica() || role.is_worker() {
+            return Err(OrbitError::JobValidation(
+                "local integration requires an owner checkout".into(),
+            ));
+        }
+        self.authorize_vcs_write("git_merge", run_id)
+    }
+}
+
+impl git::Integrator for EngineHost<'_> {
+    fn integrate(
+        &self,
+        request: git::IntegrationRequest<'_>,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        self.authorize_integration(None)?;
+        request.execute(self.run_settings().execution.delivery_environment())
+    }
+}

@@ -225,6 +225,14 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         Ok(None)
     }
 
+    /// Integration is opt-in. A missing grant refuses before any local write.
+    fn git_integrator(
+        &self,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
+        Ok(None)
+    }
+
     /// Bind the reader used by completion. Existing hosts can continue to
     /// answer status reads through their private operation transport.
     fn pr_reader(&self) -> Option<&dyn pr_observation::Reader> {

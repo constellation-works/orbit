@@ -70,7 +70,7 @@ pub(in crate::executor::automation) fn git_merge<
             if let Some(held) = local_completion_hold(host, input, batch_id, &batch_tasks)? {
                 return Ok(held);
             }
-            worktree::merge_batch_worktree_into_base(host, input, &batch_tasks)
+            super::local::merge_batch_worktree_into_base(host, input, &batch_tasks)
         }
         "pr_merge"
             if batch_tasks
@@ -86,7 +86,7 @@ pub(in crate::executor::automation) fn git_merge<
     }
 }
 
-pub(in crate::executor::automation::vcs) fn tagged_candidate_requires_pr_review() -> OrbitError {
+pub(super) fn tagged_candidate_requires_pr_review() -> OrbitError {
     OrbitError::DeliveryRefused {
         cause: None,
         refusal: DeliveryRefusal::RequirementsUnsatisfied,

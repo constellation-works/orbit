@@ -4,6 +4,9 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
+/// The namespace a carried candidate ref lives under on `origin`.
+pub(crate) const CANDIDATE_REF_PREFIX: &str = "refs/orbit/candidates/";
+
 /// Local repository facts. Status preserves NULs and non-UTF-8 path bytes.
 pub trait Reader: Send + Sync {
     fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError>;
@@ -86,5 +89,70 @@ pub trait Rewriter: Send + Sync {
     fn rewrite(
         &self,
         request: RewriteRequest<'_>,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError>;
+}
+
+/// Local integration has no general command, index or publication operation.
+#[derive(Clone, Copy)]
+pub(crate) enum IntegrationStep<'a> {
+    Checkout {
+        base: &'a str,
+        start: Option<&'a str>,
+    },
+    FastForward(&'a str),
+    MergeRemote {
+        message: &'a str,
+        target: &'a str,
+    },
+    Rebase(&'a str),
+    AbortMerge,
+    AbortRebase,
+}
+
+impl<'a> IntegrationStep<'a> {
+    pub(crate) fn args(self) -> Vec<&'a str> {
+        match self {
+            Self::Checkout { base, start: None } => vec!["checkout", "--no-overwrite-ignore", base],
+            Self::Checkout {
+                base,
+                start: Some(commit),
+            } => {
+                vec!["checkout", "--no-overwrite-ignore", "-B", base, commit]
+            }
+            Self::FastForward(target) => {
+                vec!["merge", "--ff-only", "--no-overwrite-ignore", target]
+            }
+            Self::MergeRemote { message, target } => {
+                vec!["merge", "--no-edit", "-m", message, target]
+            }
+            Self::Rebase(target) => vec!["rebase", target],
+            Self::AbortMerge => vec!["merge", "--abort"],
+            Self::AbortRebase => vec!["rebase", "--abort"],
+        }
+    }
+}
+
+/// Only the local integration driver constructs a request. No general command
+/// interface is exposed to the holder of an integration capability.
+pub struct IntegrationRequest<'a> {
+    pub(crate) workspace: &'a Path,
+    pub(crate) step: IntegrationStep<'a>,
+    pub(crate) timeout_ms: u64,
+}
+
+impl IntegrationRequest<'_> {
+    pub fn execute(
+        self,
+        env: &orbit_common::Env,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        orbit_exec::git::Command::new(env, self.workspace, &self.step.args(), self.timeout_ms)
+            .run(&[])
+    }
+}
+
+pub trait Integrator: Send + Sync {
+    fn integrate(
+        &self,
+        request: IntegrationRequest<'_>,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError>;
 }

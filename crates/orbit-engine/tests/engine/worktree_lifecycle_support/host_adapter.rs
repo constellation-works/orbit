@@ -1,12 +1,14 @@
 //! Runtime capabilities supplied by the worktree lifecycle test host.
 
 use orbit_common::NotFoundKind;
+use orbit_engine::git::Integrator;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     FinalRecoveryAdmission, FinalRecoveryApplied, ResolvedCliExecutor, TaskAutomationUpdate,
 };
 
 use super::*;
+use crate::git_fixture::LocalIntegration;
 
 impl LifecycleHost {
     /// The reserved attempt `output` certifies, or why the authority refuses it.
@@ -136,6 +138,13 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for LifecycleHost {
+        fn git_integrator(
+            &self,
+            _run_id: Option<&str>,
+        ) -> Result<Option<&dyn Integrator>, OrbitError> {
+            Ok(Some(&LocalIntegration))
+        }
+
         fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
             let mut environment = orbit_exec::ValidationEnvironment::launcher(
                 HostEnvironment::agent_subprocess_environment(self, &[]),

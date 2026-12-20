@@ -7,6 +7,7 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
+use orbit_engine::git::Integrator;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, JobOutcome, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -19,6 +20,7 @@ use std::sync::Mutex;
 
 use super::git_fixture::{self, run as git};
 use super::v2_runtime::{RECOVERY, build_writer_and_sinks, job_asset, workspace_root};
+use crate::git_fixture::LocalIntegration;
 
 const RUN: &str = "local-push-run";
 
@@ -258,6 +260,13 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for Host {
+        fn git_integrator(
+            &self,
+            _run_id: Option<&str>,
+        ) -> Result<Option<&dyn Integrator>, OrbitError> {
+            Ok(Some(&LocalIntegration))
+        }
+
         fn run_private_vcs_operation(
             &self,
             operation: &str,

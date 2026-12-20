@@ -218,6 +218,14 @@ impl HostEnvironment for EngineHost<'_> {
         Ok(Some(self))
     }
 
+    fn git_integrator(
+        &self,
+        run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
+        self.authorize_integration(run_id)?;
+        Ok(Some(self))
+    }
+
     fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
         Some(self)
     }

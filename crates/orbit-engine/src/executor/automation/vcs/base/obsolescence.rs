@@ -30,7 +30,7 @@
 //!    no work of its own to have landed yet and must accept its first delivery.
 //!
 //! Test 2 deliberately reuses `delivery_marker`, the same reasoning
-//! `worktree::dependency_delivery` uses for "is this actually merged into
+//! `admission::dependency_delivery` uses for "is this actually merged into
 //! base", rather than a parallel rule.
 //!
 //! # False positives

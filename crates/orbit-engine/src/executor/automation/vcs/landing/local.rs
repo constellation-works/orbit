@@ -15,10 +15,9 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,
 };
-use crate::executor::automation::vcs::git::{git_command_success, git_output};
-use crate::executor::automation::vcs::worktree::{
-    checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout,
-};
+use crate::executor::automation::vcs::git::{Integration, is_ancestor};
+use crate::executor::automation::vcs::handoff::executing_git_run;
+use crate::executor::automation::vcs::worktree::LocalBase;
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the
 /// landing branch is the entire external effect.
@@ -39,7 +38,7 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         &candidate.delivery,
     )?;
 
-    if crate::executor::automation::vcs::git::is_ancestor(
+    if is_ancestor(
         &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
@@ -67,63 +66,34 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         return Err(held);
     }
 
-    let checkout = checkout_holding_branch(
-        &host.run_settings().execution.delivery,
+    let settings = host.run_settings();
+    let env = &settings.execution.delivery;
+    let target = match LocalBase::inspect(
+        env,
         &workspace,
         &candidate.landing_branch,
-    )?
-    .unwrap_or_else(|| workspace.clone());
-    ensure_clean_checkout(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        "owner landing checkout",
-    )?;
-    ensure_base_checkout_ready(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        Some(&candidate.candidate.commit),
-    )?;
-    let checked_out = git_output(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
-    if checked_out.trim() != candidate.landing_branch {
-        return Err(stop(
-            host,
-            context,
-            &format!(
-                "owner checkout '{}' has '{}' checked out, not landing branch '{}'",
-                checkout.display(),
-                checked_out.trim(),
-                candidate.landing_branch
-            ),
-        )?);
-    }
+        &candidate.candidate.commit,
+    )? {
+        LocalBase::WrongBranch(reason) => return Err(stop(host, context, &reason)?),
+        LocalBase::Ready(target) => target,
+    };
 
     // A fast-forward is a direct landing with no provider identity, so the
     // owner's delivery consumers learn which task it delivered only from an
     // intent retained before the branch moves [ORB-13894]. A candidate that
     // cannot fast-forward lands nothing and stops below.
-    let before = git_output(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        &["rev-parse", "HEAD"],
-    )?;
+    let before = target.before().to_owned();
     let run_id = input_string_field(input, "run_id");
-    if crate::executor::automation::vcs::git::is_ancestor(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        before.trim(),
-        &candidate.candidate.commit,
-    )? {
+    let executing = executing_git_run(host, input)?;
+    let integration = Integration::bind(host, env, executing.as_deref())?;
+    if target.possible(env)? {
         let run_id = run_id.clone().ok_or_else(|| {
             OrbitError::InvalidInput("handoff_land: run_id is required".to_string())
         })?;
         host.record_direct_landing_intent(&DirectLandingRequest {
             run_id,
             branch: candidate.landing_branch.clone(),
-            before_commit: before.trim().to_string(),
+            before_commit: before.clone(),
             after_commit: candidate.candidate.commit.clone(),
             task_ids: vec![context.task_id.clone()],
             handoff_id: Some(context.handoff_id.clone()),
@@ -144,19 +114,10 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
             "candidate": candidate.candidate.commit,
         }),
     )?;
-    let fast_forwarded = git_command_success(
-        &host.run_settings().execution.delivery,
-        &checkout,
-        &[
-            "merge",
-            "--ff-only",
-            "--no-overwrite-ignore",
-            &candidate.candidate.commit,
-        ],
-    )?;
+    let fast_forwarded = target.apply(&integration)?;
     // The ref itself is the evidence either way: a failed fast-forward left it
     // where it was, which is a resolved intent rather than an uncertain one.
-    let merged = crate::executor::automation::vcs::git::is_ancestor(
+    let merged = is_ancestor(
         &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
@@ -190,11 +151,11 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     // The branch has moved: a failure to record the landing's diff stats is
     // logged and never stops the completion.
     if let Some(run_id) = run_id
-        && before.trim() != candidate.candidate.commit
+        && before != candidate.candidate.commit
         && let Err(error) = host.record_direct_landing(&DirectLandingRequest {
             run_id,
             branch: candidate.landing_branch.clone(),
-            before_commit: before.trim().to_string(),
+            before_commit: before,
             after_commit: candidate.candidate.commit.clone(),
             task_ids: vec![context.task_id.clone()],
             handoff_id: Some(context.handoff_id.clone()),
@@ -224,7 +185,7 @@ pub(super) fn land_already_landed<H: RunLifecycle + ReviewGate + HostEnvironment
         &context.candidate.landing_branch,
         &context.candidate.delivery,
     )?;
-    if !crate::executor::automation::vcs::git::is_ancestor(
+    if !is_ancestor(
         &host.run_settings().execution.delivery,
         &workspace,
         covering_commit,
