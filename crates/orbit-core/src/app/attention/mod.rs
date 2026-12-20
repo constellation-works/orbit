@@ -23,6 +23,7 @@ mod drain_keeper_source;
 mod host;
 mod next_run;
 mod notice_source;
+mod provider_read;
 mod provider_source;
 pub(super) mod query;
 mod routine_source;
@@ -53,7 +54,12 @@ pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use query::{ResidentDueAttention, query_with_workspace_timeout_for_test};
+pub use provider_source::expire_ci_cache_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use query::{
+    ResidentDueAttention, query_with_timeouts_for_test, query_with_workspace_timeout_for_test,
+};
 
 /// What the attention app can be asked to do.
 pub enum Command {

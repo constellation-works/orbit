@@ -146,6 +146,26 @@ drain can claim it. The item then says so.
 
 Missing provider authentication or a timeout yields `degraded` code `source_unavailable` without failing the call; on the workspace owner, a workspace with no recognisable remote contributes nothing and no degradation; a direct read on a replica checkout degrades with `source_unavailable` before the remote is checked, whether or not it has one; a candidate read (Orbit's own fan-out) on a replica contributes nothing and no degradation. `--exclude-kind ci_red` makes no provider call.
 
+Each workspace allows at most one active `ci_red` provider worker at a time (capped process-wide at 16), and every phase (`auth`, `list`, `history`) checks the deadline before starting the next call so a timed-out read stops at the phase boundary and subsequent polls wait on the in-flight slot instead of spawning overlapping calls. Local host health runs before live CI, and the `ci_red` provider read is clamped inside the 12-second outer workspace deadline (holding back a 500ms return reserve) so a slow GitHub provider degrades only `ci_red` while preserving healthy non-CI items instead of collapsing the workspace into `source_timeout` rows.
+
+Provider diagnostics redact secrets and distinguish which phase stalled or failed:
+
+- `phase=auth`: `github.auth.status` timed out, failed, or reported missing authentication (with `auth_ms`).
+- `phase=list`: initial `github.run.list` timed out or failed (with `auth_ms` and `list_ms`).
+- `phase=history`: initial listing succeeded, and filtered history enrichment reported `attempted`, `succeeded`, `failed`, `skipped_deadline`, `timed_out`, `auth_ms`, `list_ms`, and `history_ms` on each workflow's `source_unavailable` entry. Incomplete history passes (`timed_out` or `skipped_deadline > 0`) are not cached so the next healthy read recovers immediately.
+- `phase=budget`: the workspace read deadline was exhausted before auth check started.
+- `phase=worker_cap`: the process-wide provider worker cap was reached.
+- `in_flight=true`: the caller waited on an already-running worker for the same workspace without starting an overlapping provider call.
+
+Every `ci_red` item reports `detail.freshness`: `live` (fetched on this read), `cached` (within the 60-second cache TTL, with `cached_at` and `cache_age_seconds`), or `stale_cached` (preserved from an expired cache entry for the exact same `(base_branch, head_sha)` when a live refresh failed or timed out, with `cached_at`, `cache_age_seconds`, and `refresh_incomplete: true`, always accompanied by `ci_red` `source_unavailable` degradation; in a cache-only resident read past TTL, `refresh_incomplete` is `false`). Stale cached runs are never substituted for a different branch or base head, and unknown CI is never reported as green.
+
+### Safe independent checks while `ci_red` is degraded
+
+- Keep watches intact; do not mutate live subscriptions, credentials, or drains in response to a transient timeout.
+- Read healthy non-CI attention directly with `orbit attention --exclude-kind ci_red --json`.
+- Isolate whether auth or run listing is slow with `orbit tool run github.auth.status` and `orbit tool run github.run.list --input '{"branch":"<base>","limit":100}'` (or `gh run list --branch <base> --limit 100`).
+- Orbit returns healthy non-CI items alongside `degraded` entries without suppressing incomplete status. A downstream consumer that fails closed on any non-empty `degraded` array discards healthy items on the consumer side rather than Orbit dropping them.
+
 ## Untriaged friction
 
 `friction_untriaged` lists friction records still `open`, with `since` at `created_at`, low severity (medium after the first age threshold), and `next` as `orbit.friction` action `update` with `status: triaged`. Triaged and resolved records are not listed.

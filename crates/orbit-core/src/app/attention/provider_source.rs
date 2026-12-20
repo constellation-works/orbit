@@ -12,25 +12,67 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::provider_read::{CI_BRANCH_RUN_LIMIT, call_provider};
 use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
 use super::stranded_repair::{StrandedRepair, stranded_repair};
 use crate::app::task;
-use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
-use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::host_label::fleet_label_hosts;
 
-const CI_BRANCH_RUN_LIMIT: usize = 100;
-
 struct CachedRuns {
     fetched_at: Instant,
+    fetched_at_utc: DateTime<Utc>,
     base_branch: String,
     head_sha: String,
     runs: Vec<Value>,
+    #[cfg(feature = "test-support")]
+    force_expired: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunFreshness {
+    Live,
+    Cached {
+        fetched_at_utc: DateTime<Utc>,
+        age_seconds: u64,
+    },
+    StaleCached {
+        fetched_at_utc: DateTime<Utc>,
+        age_seconds: u64,
+        refresh_incomplete: bool,
+    },
+}
+
+impl RunFreshness {
+    fn apply(self, detail: &mut Value) {
+        match self {
+            Self::Live => {
+                detail["freshness"] = json!("live");
+            }
+            Self::Cached {
+                fetched_at_utc,
+                age_seconds,
+            } => {
+                detail["freshness"] = json!("cached");
+                detail["cached_at"] = json!(fetched_at_utc.to_rfc3339());
+                detail["cache_age_seconds"] = json!(age_seconds);
+            }
+            Self::StaleCached {
+                fetched_at_utc,
+                age_seconds,
+                refresh_incomplete,
+            } => {
+                detail["freshness"] = json!("stale_cached");
+                detail["cached_at"] = json!(fetched_at_utc.to_rfc3339());
+                detail["cache_age_seconds"] = json!(age_seconds);
+                detail["refresh_incomplete"] = json!(refresh_incomplete);
+            }
+        }
+    }
 }
 
 /// An open CI repair task as the `ci_red` item reads it.
@@ -77,12 +119,21 @@ impl RepairLookup {
     }
 }
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn expire_ci_cache_for_test(workspace_id: &str) {
+    let mut cache = ci_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = cache.get_mut(workspace_id) {
+        entry.force_expired = true;
+    }
+}
+
 fn ci_cache() -> &'static Mutex<HashMap<String, CachedRuns>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CachedRuns>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn value_string(value: &Value) -> String {
+pub(super) fn value_string(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
@@ -90,7 +141,7 @@ fn value_string(value: &Value) -> String {
     }
 }
 
-fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
+pub(super) fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
     value
         .as_str()
         .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
@@ -130,110 +181,6 @@ fn base_head_sha(runtime: &Base, base_branch: &str) -> String {
         .and_then(|reference| reference.target())
         .map(|oid| oid.to_string())
         .unwrap_or_default()
-}
-
-fn call_provider(
-    runtime: &Run,
-    session: &ToolSessionContext,
-    base_branch: &str,
-    head_sha: &str,
-    timeout: Duration,
-) -> Result<Vec<Value>, String> {
-    // Bound the whole provider read by the source timeout: run it on a
-    // worker and stop waiting at the deadline. The underlying `gh` call
-    // has its own 15s ceiling and finishes on its own afterwards.
-    let runtime = runtime.clone();
-    let session = session.clone();
-    let branch = base_branch.to_string();
-    let head = head_sha.to_string();
-    let deadline = Instant::now() + timeout;
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let spawned = std::thread::Builder::new()
-        .name("attention-ci-read".into())
-        .spawn(move || {
-            let result = (|| -> Result<Vec<Value>, String> {
-                let auth = runtime
-                    .run_tool_command_with_session(
-                        "github.auth.status",
-                        json!({}),
-                        None,
-                        None,
-                        session.clone(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                if auth["available"] != json!(true) || auth["authenticated"] != json!(true) {
-                    return Err("GitHub authentication missing".to_string());
-                }
-                let listed = runtime
-                    .run_tool_command_with_session(
-                        "github.run.list",
-                        json!({"branch": branch, "limit": CI_BRANCH_RUN_LIMIT}),
-                        None,
-                        None,
-                        session.clone(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                let mut runs = listed["runs"].as_array().cloned().unwrap_or_default();
-                let missing = newest_red_candidates(&runs, &branch, &head).1;
-                let _ = sender.send(Ok(runs.clone()));
-                for (key, _) in missing {
-                    let Some(id) = key.strip_prefix("id:") else {
-                        continue;
-                    };
-                    if id.parse::<u64>().is_err() || Instant::now() >= deadline {
-                        continue;
-                    }
-                    let Ok(history) = runtime.run_tool_command_with_session(
-                        "github.run.list",
-                        json!({
-                            "branch": branch,
-                            "workflow": id,
-                            "status": "completed",
-                            "limit": CI_BRANCH_RUN_LIMIT,
-                        }),
-                        None,
-                        None,
-                        session.clone(),
-                    ) else {
-                        continue;
-                    };
-                    if let Some(entries) = history["runs"].as_array() {
-                        runs.extend(
-                            entries
-                                .iter()
-                                .filter(|run| {
-                                    value_string(&run["workflow_id"]) == id
-                                        && value_string(&run["head_branch"]) == branch
-                                        && value_string(&run["status"]) == "completed"
-                                        && !value_string(&run["conclusion"]).is_empty()
-                                        && !value_string(&run["run_id"]).is_empty()
-                                        && (parse_time(&run["created_at"]).is_some()
-                                            || parse_time(&run["updated_at"]).is_some())
-                                })
-                                .cloned(),
-                        );
-                    }
-                    let _ = sender.send(Ok(runs.clone()));
-                }
-                Ok(runs)
-            })();
-            let _ = sender.send(result);
-        });
-    match spawned {
-        Ok(_) => {
-            let mut latest = None;
-            loop {
-                match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok(Ok(runs)) => latest = Some(runs),
-                    Ok(Err(error)) => return Err(error),
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                }
-            }
-            latest.ok_or_else(|| "GitHub provider read timed out".to_string())
-        }
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 /// The repair-task lookup for one query, in task listing order: the first
@@ -334,7 +281,7 @@ fn workflow_label(run: &Value) -> String {
 /// red result must not vanish behind it, while a newer green completion
 /// still clears it. A workflow with no run on the current head is not
 /// decided: an older head's result alone is not current.
-fn newest_red_candidates(
+pub(super) fn newest_red_candidates(
     runs: &[Value],
     base_branch: &str,
     head_sha: &str,
@@ -419,6 +366,7 @@ pub(super) fn read_ci_attention(
     candidates: &mut AttentionCandidates,
     open_tasks: &SharedOpenTasks,
     ci_cache_only: bool,
+    provider_timeout: Duration,
 ) {
     let runtime = context.runtime;
     let workspace = context.workspace;
@@ -469,25 +417,69 @@ pub(super) fn read_ci_attention(
             .insert("ci_red".into(), started.elapsed().as_micros());
         return;
     }
-    // Cache per workspace, keyed by the freshness inputs.
+    // Cache per workspace, keyed by the freshness inputs. A same-head entry
+    // past its TTL is retained only so a failed live refresh can keep prior
+    // current-head evidence visible with explicit stale freshness semantics;
+    // it never substitutes for a different head or suppresses degradation.
     let cache_key = workspace.id.clone();
-    let cached_runs = {
+    let cache_ttl = Duration::from_secs(super::ATTENTION_CI_CACHE_SECONDS);
+    let (fresh_cached, stale_same_head) = {
         let cache = ci_cache().lock().unwrap_or_else(|p| p.into_inner());
-        cache.get(&cache_key).and_then(|entry| {
-            if entry.base_branch == base_branch
-                && entry.head_sha == head_sha
-                && (ci_cache_only
-                    || entry.fetched_at.elapsed()
-                        < Duration::from_secs(super::ATTENTION_CI_CACHE_SECONDS))
-            {
-                Some(entry.runs.clone())
-            } else {
-                None
+        match cache.get(&cache_key) {
+            Some(entry) if entry.base_branch == base_branch && entry.head_sha == head_sha => {
+                let elapsed = entry.fetched_at.elapsed();
+                #[cfg(feature = "test-support")]
+                let is_fresh = !entry.force_expired && elapsed < cache_ttl;
+                #[cfg(not(feature = "test-support"))]
+                let is_fresh = elapsed < cache_ttl;
+                let age_seconds = if is_fresh {
+                    elapsed.as_secs()
+                } else {
+                    #[cfg(feature = "test-support")]
+                    let age = if entry.force_expired {
+                        elapsed.as_secs().max(super::ATTENTION_CI_CACHE_SECONDS)
+                    } else {
+                        elapsed.as_secs()
+                    };
+                    #[cfg(not(feature = "test-support"))]
+                    let age = elapsed.as_secs();
+                    age
+                };
+                if is_fresh {
+                    (
+                        Some((
+                            entry.runs.clone(),
+                            RunFreshness::Cached {
+                                fetched_at_utc: entry.fetched_at_utc,
+                                age_seconds,
+                            },
+                        )),
+                        None,
+                    )
+                } else if ci_cache_only {
+                    (
+                        Some((
+                            entry.runs.clone(),
+                            RunFreshness::StaleCached {
+                                fetched_at_utc: entry.fetched_at_utc,
+                                age_seconds,
+                                refresh_incomplete: false,
+                            },
+                        )),
+                        None,
+                    )
+                } else {
+                    (
+                        None,
+                        Some((entry.runs.clone(), entry.fetched_at_utc, age_seconds)),
+                    )
+                }
             }
-        })
+            _ => (None, None),
+        }
     };
-    let runs = match cached_runs {
-        Some(runs) => runs,
+    let (runs, freshness, history_summary) = match fresh_cached {
+        Some((runs, freshness)) => (runs, freshness, None),
         None if ci_cache_only => {
             candidates
                 .timings
@@ -495,46 +487,85 @@ pub(super) fn read_ci_attention(
             return;
         }
         None => {
-            let timeout = Duration::from_secs(super::ATTENTION_SOURCE_TIMEOUT_SECONDS);
-            match call_provider(runtime, session, &base_branch, &head_sha, timeout) {
-                Ok(runs) => {
-                    if let Ok(mut cache) = ci_cache().lock() {
+            match call_provider(
+                &cache_key,
+                runtime,
+                session,
+                &base_branch,
+                &head_sha,
+                provider_timeout,
+            ) {
+                Ok(outcome) => {
+                    // Only cache complete history passes so a history timeout
+                    // recovers on the next healthy read instead of sticking
+                    // for the full cache TTL.
+                    if !outcome.history.incomplete()
+                        && let Ok(mut cache) = ci_cache().lock()
+                    {
                         cache.insert(
                             cache_key,
                             CachedRuns {
                                 fetched_at: Instant::now(),
+                                fetched_at_utc: now,
                                 base_branch: base_branch.clone(),
                                 head_sha: head_sha.clone(),
-                                runs: runs.clone(),
+                                runs: outcome.runs.clone(),
+                                #[cfg(feature = "test-support")]
+                                force_expired: false,
                             },
                         );
                     }
-                    runs
+                    (outcome.runs, RunFreshness::Live, Some(outcome.history))
                 }
                 Err(message) => {
-                    candidates.degraded.push(workspace_degraded(
-                        workspace,
-                        AttentionKind::CiRed.as_str(),
-                        "source_unavailable",
-                        message,
-                    ));
-                    candidates
-                        .timings
-                        .insert("ci_red".into(), started.elapsed().as_micros());
-                    return;
+                    if let Some((stale_runs, fetched_at_utc, age_seconds)) = stale_same_head {
+                        candidates.degraded.push(workspace_degraded(
+                            workspace,
+                            AttentionKind::CiRed.as_str(),
+                            "source_unavailable",
+                            format!(
+                                "{message}; preserved stale cached evidence for current head (cache_age_seconds={age_seconds})"
+                            ),
+                        ));
+                        (
+                            stale_runs,
+                            RunFreshness::StaleCached {
+                                fetched_at_utc,
+                                age_seconds,
+                                refresh_incomplete: true,
+                            },
+                            None,
+                        )
+                    } else {
+                        candidates.degraded.push(workspace_degraded(
+                            workspace,
+                            AttentionKind::CiRed.as_str(),
+                            "source_unavailable",
+                            message,
+                        ));
+                        candidates
+                            .timings
+                            .insert("ci_red".into(), started.elapsed().as_micros());
+                        return;
+                    }
                 }
             }
         }
     };
     let (newest_by_workflow, missing_history) =
         newest_red_candidates(&runs, &base_branch, &head_sha);
+    let history_suffix = history_summary
+        .as_ref()
+        .filter(|summary| summary.attempted > 0 || summary.incomplete())
+        .map(|summary| format!(" ({})", summary.diagnostic()))
+        .unwrap_or_default();
     for (workflow_key, workflow) in missing_history {
         let mut entry = workspace_degraded(
             workspace,
             AttentionKind::CiRed.as_str(),
             "source_unavailable",
             format!(
-                "CI workflow {workflow} is pending; its latest completed result may be outside the branch run listing"
+                "CI workflow {workflow} is pending; its latest completed result may be outside the branch run listing{history_suffix}"
             ),
         );
         entry.subject = Some(workflow_key);
@@ -685,6 +716,7 @@ pub(super) fn read_ci_attention(
             next,
             fingerprint: String::new(),
         };
+        freshness.apply(&mut item.detail);
         let mut fingerprint_state =
             json!({"workflow": workflow, "run_id": run_id, "conclusion": conclusion});
         if let Some(stranded) = &stranded {
