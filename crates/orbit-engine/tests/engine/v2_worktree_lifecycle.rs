@@ -1131,6 +1131,382 @@ fn a_candidate_failing_validation_its_base_shares_is_not_handed_to_the_implement
     }
 }
 
+/// Resuming a `blocked_pr_refused` run after a pre-commit preservation commit
+/// authenticates the handoff checkpoint and reconciles HEAD through `git_commit`.
+fn blocked_pr_refused_preservation_commit_resumes_through_git_commit() {
+    let (fixture, host) = Fixture::hosted();
+    let (setup, checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
+    let original_base_sha = setup["base_sha"].as_str().unwrap().to_string();
+    let preserved_sha = commit_file(&checkout.path, "partial.txt", "partial\n");
+
+    let input = json!({ "task_ids": [RESUME_TASK] });
+    host.add_run(job_run(FAILED_RUN, JobRunState::Failed, input.clone()));
+    let mut next_run = job_run(NEXT_RUN, JobRunState::Running, input.clone());
+    next_run.retry_source_run_id = Some(FAILED_RUN.to_string());
+    host.add_run(next_run);
+    host.link_run(RESUME_TASK, FAILED_RUN);
+
+    let handoff = json!({
+        "phase": "failure_handoff",
+        "decision": "blocked_pr_refused",
+        "task_id": RESUME_TASK,
+        "handoff_run_id": FAILED_RUN,
+        "checkpoint_owner": FAILED_RUN,
+        "preservation_commit_created": true,
+        "failed_step_id": "commit",
+        "error_code": "pipeline_step_failed",
+        "branch": checkout.branch,
+        "head_sha": preserved_sha,
+        "original_base_sha": original_base_sha,
+        "pr_created": false,
+        "candidate_preserved": true,
+    });
+    assert!(handoff.get("pr_number").is_none());
+    let mut resume = pipeline_state(FAILED_RUN);
+    resume.initial_input = input;
+    resume.step_states.insert(0, JobRunState::Success);
+    resume.step_outputs.insert(
+        0,
+        json!({
+            "workspace_path": checkout.path,
+            "base_sha": original_base_sha,
+            "base_ref": BASE,
+            "job_run_id": FAILED_RUN,
+        }),
+    );
+    resume.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
+        activity_name: "pr_failure_handoff".to_string(),
+        failed_step_id: "commit".to_string(),
+        output: handoff,
+    });
+    host.run_states
+        .lock()
+        .unwrap()
+        .insert(FAILED_RUN.to_string(), resume.clone());
+    host.run_states
+        .lock()
+        .unwrap()
+        .insert(NEXT_RUN.to_string(), resume.clone());
+
+    let job = orbit_engine::activity_job::load_job_asset(
+        &json!({
+            "schemaVersion": 2,
+            "kind": "Job",
+            "metadata": { "name": "task_pr_pipeline" },
+            "spec": {
+                "state": "enabled",
+                "kind": "workflow",
+                "steps": [
+                    {
+                        "id": "worktree",
+                        "spec": { "type": "deterministic", "action": "worktree", "config": {} }
+                    },
+                    {
+                        "id": "commit",
+                        "spec": { "type": "deterministic", "action": "git_commit", "config": {} },
+                        "default_input": {
+                            "job_run_id": "{{ steps.worktree.output.job_run_id }}",
+                            "scope": "all",
+                            "workspace_path": "{{ steps.worktree.output.workspace_path }}",
+                            "base_ref": "{{ steps.worktree.output.base_ref }}",
+                            "base_sha": "{{ steps.worktree.output.base_sha }}"
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap()
+    .spec;
+
+    let outcome = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+        .expect("resuming blocked_pr_refused preservation commit should succeed");
+    assert!(outcome.success, "{outcome:?}");
+    assert_eq!(outcome.pipeline["commit"]["decision"], "already_committed");
+    assert_eq!(outcome.pipeline["commit"]["base_sha"], original_base_sha);
+    assert_eq!(head(&checkout.path), preserved_sha);
+    drop(fixture);
+}
+
+/// Resuming a `blocked_pr_refused` run after a `sync_base` failure refreshes
+/// `prepare_branch` without requiring `pr_number` or a GitHub PR ref.
+fn blocked_pr_refused_sync_base_failure_refreshes_prepare_branch() {
+    let (_fixture, host, advanced_base, candidate_sha, branch, original_base_sha, job, resume) =
+        setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+    assert!(
+        host.get_task(RESUME_TASK)
+            .unwrap()
+            .github_pr_number()
+            .is_none()
+    );
+
+    let outcome = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+        .expect("resuming blocked_pr_refused sync_base failure should refresh prepare_branch");
+    assert!(outcome.success, "{outcome:?}");
+    assert_eq!(
+        outcome.pipeline["prepare_branch"]["base_sha"],
+        advanced_base
+    );
+    assert_eq!(outcome.pipeline["prepare_branch"]["head"], branch);
+    assert_eq!(
+        outcome.pipeline["prepare_branch"]["head_sha"],
+        candidate_sha
+    );
+    assert_eq!(outcome.pipeline["prepare_branch"]["sync_required"], true);
+    assert_eq!(
+        outcome.pipeline["prepare_branch"]["resume_refresh"],
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": original_base_sha,
+            "attempt": 1,
+            "max_attempts": 1,
+        })
+    );
+    let sync_calls = host.stub_calls_of("sync_base");
+    assert_eq!(sync_calls.len(), 1);
+    assert_eq!(sync_calls[0]["base_sha"], advanced_base);
+}
+
+/// `blocked_failure_pr` and `blocked_conflict_pr` still require matching
+/// `pr_number` evidence and a GitHub PR ref on the task during refresh.
+fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
+    for decision in ["blocked_failure_pr", "blocked_conflict_pr"] {
+        let (_fixture, host, _advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
+            setup_sync_base_refresh_fixture(decision, None);
+        let err = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+            .expect_err("blocked PR decision without pr_number must fail");
+        assert!(
+            matches!(
+                &err,
+                DispatchError::WorktreeIntegrity {
+                    code: "resume_preservation_unverified",
+                    diagnostic,
+                } if diagnostic.contains("pr_number")
+            ),
+            "{decision} without pr_number: {err:?}"
+        );
+
+        let (_fixture, host, _advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
+            setup_sync_base_refresh_fixture(decision, Some("42"));
+        let err = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+            .expect_err("blocked PR decision with missing task PR ref must fail");
+        assert!(
+            matches!(
+                &err,
+                DispatchError::WorktreeIntegrity {
+                    code: "resume_preservation_unverified",
+                    diagnostic,
+                } if diagnostic.contains("PR #42")
+            ),
+            "{decision} with missing task PR ref: {err:?}"
+        );
+
+        let (_fixture, host, advanced_base, _candidate_sha, _branch, _base_sha, job, resume) =
+            setup_sync_base_refresh_fixture(decision, Some("42"));
+        host.edit_task(RESUME_TASK, |task| {
+            task.external_refs.push(ExternalRef {
+                system: orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM.to_string(),
+                id: "42".to_string(),
+                url: None,
+            });
+        });
+        let outcome = run_resumed_task_pr_pipeline(&host, NEXT_RUN, &job, &resume)
+            .unwrap_or_else(|err| panic!("{decision} with matching PR ref: {err:?}"));
+        assert!(outcome.success, "{decision}: {outcome:?}");
+        assert_eq!(
+            outcome.pipeline["prepare_branch"]["base_sha"],
+            advanced_base
+        );
+    }
+}
+
+fn setup_sync_base_refresh_fixture(
+    decision: &str,
+    pr_number: Option<&str>,
+) -> (
+    Fixture,
+    LifecycleHost,
+    String,
+    String,
+    String,
+    String,
+    orbit_types::workflow::activity_job::JobV2,
+    PipelineState,
+) {
+    let (fixture, host) = Fixture::hosted();
+    let (setup, checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
+    let original_base_sha = setup["base_sha"].as_str().unwrap().to_string();
+    let candidate_sha = commit_file(&checkout.path, "feature.txt", "feature\n");
+    let advanced_base = commit_file(&fixture.repo, "base.txt", "v2\n");
+
+    let input = json!({
+        "task_ids": [RESUME_TASK],
+        "base_branch": BASE,
+        "base_sync": "local",
+    });
+    host.add_run(job_run(FAILED_RUN, JobRunState::Failed, input.clone()));
+    let mut next_run = job_run(NEXT_RUN, JobRunState::Running, input.clone());
+    next_run.retry_source_run_id = Some(FAILED_RUN.to_string());
+    host.add_run(next_run);
+    host.link_run(RESUME_TASK, FAILED_RUN);
+
+    let mut handoff = json!({
+        "phase": "failure_handoff",
+        "decision": decision,
+        "task_id": RESUME_TASK,
+        "handoff_run_id": FAILED_RUN,
+        "checkpoint_owner": FAILED_RUN,
+        "preservation_commit_created": false,
+        "failed_step_id": "sync_base",
+        "error_code": "pipeline_step_failed",
+        "branch": checkout.branch,
+        "head_sha": candidate_sha,
+        "original_base_sha": original_base_sha,
+        "pr_created": pr_number.is_some(),
+        "candidate_preserved": true,
+    });
+    if let Some(pr_number) = pr_number {
+        handoff["pr_number"] = json!(pr_number);
+    }
+
+    let mut resume = pipeline_state(FAILED_RUN);
+    resume.initial_input = input;
+    resume.step_states.insert(0, JobRunState::Success);
+    resume.step_states.insert(1, JobRunState::Success);
+    resume.step_states.insert(2, JobRunState::Success);
+    resume.step_outputs.insert(
+        0,
+        json!({
+            "workspace_path": checkout.path,
+            "base_sha": original_base_sha,
+            "base_ref": BASE,
+            "job_run_id": FAILED_RUN,
+        }),
+    );
+    resume.step_outputs.insert(
+        1,
+        json!({
+            "phase": "commit",
+            "decision": "performed",
+            "committed": true,
+            "commit_sha": candidate_sha,
+            "job_run_id": FAILED_RUN,
+            "skipped_no_diff_expected": false,
+            "task_id": RESUME_TASK,
+        }),
+    );
+    resume.step_outputs.insert(
+        2,
+        json!({
+            "head": checkout.branch,
+            "head_sha": candidate_sha,
+            "base": BASE,
+            "base_ref": BASE,
+            "base_sha": original_base_sha,
+            "remote_sha": Value::Null,
+            "commits_behind": 0,
+            "sync_required": false,
+        }),
+    );
+    resume.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
+        activity_name: "pr_failure_handoff".to_string(),
+        failed_step_id: "sync_base".to_string(),
+        output: handoff,
+    });
+    host.run_states
+        .lock()
+        .unwrap()
+        .insert(FAILED_RUN.to_string(), resume.clone());
+    host.run_states
+        .lock()
+        .unwrap()
+        .insert(NEXT_RUN.to_string(), resume.clone());
+    host.stub("sync_base", Ok(json!({ "synced": true })));
+
+    let job = orbit_engine::activity_job::load_job_asset(
+        &json!({
+            "schemaVersion": 2,
+            "kind": "Job",
+            "metadata": { "name": "task_pr_pipeline" },
+            "spec": {
+                "state": "enabled",
+                "kind": "workflow",
+                "steps": [
+                    {
+                        "id": "worktree",
+                        "spec": { "type": "deterministic", "action": "worktree", "config": {} }
+                    },
+                    {
+                        "id": "commit",
+                        "spec": { "type": "deterministic", "action": "commit", "config": {} }
+                    },
+                    {
+                        "id": "prepare_branch",
+                        "spec": { "type": "deterministic", "action": "pr_prepare", "config": {} },
+                        "default_input": {
+                            "job_run_id": "{{ steps.worktree.output.job_run_id }}",
+                            "base": "{{ input.base_branch }}",
+                            "base_sync": "{{ input.base_sync }}",
+                            "completed_task_ids": "{{ input.task_ids }}",
+                            "workspace_path": "{{ steps.worktree.output.workspace_path }}"
+                        }
+                    },
+                    {
+                        "id": "sync_base",
+                        "spec": { "type": "deterministic", "action": "sync_base", "config": {} },
+                        "default_input": {
+                            "base_sha": "{{ steps.prepare_branch.output.base_sha }}"
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap()
+    .spec;
+
+    (
+        fixture,
+        host,
+        advanced_base,
+        candidate_sha,
+        checkout.branch,
+        original_base_sha,
+        job,
+        resume,
+    )
+}
+
+fn run_resumed_task_pr_pipeline(
+    host: &LifecycleHost,
+    run_id: &str,
+    job: &orbit_types::workflow::activity_job::JobV2,
+    resume: &PipelineState,
+) -> Result<orbit_engine::JobOutcome, DispatchError> {
+    let logs = TempDir::new().unwrap();
+    let envelope = Arc::new(orbit_engine::V2SqliteSink::for_audit_root(
+        orbit_store::Store::open_in_memory().unwrap(),
+        "ws_resume",
+        run_id,
+        logs.path(),
+    ));
+    let writer = Arc::new(
+        V2AuditWriter::new(run_id, "fixture", Arc::new(InMemorySink::new(logs.path())))
+            .with_envelope_sink(envelope),
+    );
+    orbit_engine::execute_job_with_resume(
+        job,
+        resume.initial_input.clone(),
+        run_id,
+        writer,
+        host,
+        Some(resume),
+    )
+}
+
 /// A handoff whose failed step is the implementation, or any step before
 /// `commit`, is unfinished. Requeue applies that candidate and runs the
 /// implementer even when owner validation would pass, and when no command
@@ -3423,5 +3799,8 @@ worktree_families! {
         primary_moves_off_the_base_branch_still_fail_closed,
         #[cfg(unix)]
         primary_drift_message_names_changed_paths_and_head_state,
+        blocked_pr_refused_preservation_commit_resumes_through_git_commit,
+        blocked_pr_refused_sync_base_failure_refreshes_prepare_branch,
+        blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh,
     ],
 }

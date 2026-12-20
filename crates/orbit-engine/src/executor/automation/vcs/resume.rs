@@ -380,14 +380,26 @@ fn validate_preparation_refresh_identity<
         )));
     }
 
-    let task_id = required_input_string(evidence, "task_id")?;
-    let pr_number = required_input_string(evidence, "pr_number")?;
-    let task = host.get_task(task_id)?;
-    if task.github_pr_number() != Some(pr_number) {
-        return Err(OrbitError::Execution(format!(
-            "resume refresh failure handoff names PR #{pr_number}, but task '{task_id}' now names PR #{}",
-            task.github_pr_number().unwrap_or("none")
-        )));
+    match FailureHandoffDecision::from_output(evidence) {
+        Some(FailureHandoffDecision::BlockedPrRefused) => {}
+        Some(decision) if decision.is_blocked_pull_request() => {
+            let task_id = required_input_string(evidence, "task_id")?;
+            let pr_number = required_input_string(evidence, "pr_number")?;
+            let task = host.get_task(task_id)?;
+            if task.github_pr_number() != Some(pr_number) {
+                return Err(OrbitError::Execution(format!(
+                    "resume refresh failure handoff names PR #{pr_number}, but task '{task_id}' now names PR #{}",
+                    task.github_pr_number().unwrap_or("none")
+                )));
+            }
+        }
+        _ => {
+            let decision =
+                input_string_field(evidence, "decision").unwrap_or_else(|| "unknown".to_string());
+            return Err(OrbitError::Execution(format!(
+                "failure activity decision '{decision}' is not authorized for resume preparation refresh"
+            )));
+        }
     }
     let checkpoint_owner = required_input_string(evidence, "checkpoint_owner")?;
     ensure_run_is_resumable_owner(host, checkpoint_owner, "worktree checkpoint owner")?;
@@ -482,8 +494,10 @@ fn validate_failure_handoff_evidence<
     let phase = required_input_string(evidence, "phase")?;
     let decision = required_input_string(evidence, "decision")?;
     if phase != "failure_handoff"
-        || !FailureHandoffDecision::from_output(evidence)
-            .is_some_and(|decision| decision.is_blocked_pull_request())
+        || !FailureHandoffDecision::from_output(evidence).is_some_and(|decision| {
+            decision.is_blocked_pull_request()
+                || decision == FailureHandoffDecision::BlockedPrRefused
+        })
     {
         return Err(OrbitError::Execution(format!(
             "failure activity result '{phase}/{decision}' is not candidate-preservation evidence"
