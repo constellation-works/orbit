@@ -9,9 +9,11 @@
 //! `ORBIT_TEST_*` name as unset outside tests and `test-support` builds —
 //! including in debug builds, where a `#[debug_hook]` accessor still reads
 //! its value. They do not gate captured-value enumeration: [`Env::vars`]
-//! and [`Env::utf8_vars`] iterate every pair retained by capture, and
+//! yields every pair retained by capture, while [`Env::utf8_vars`] yields
+//! only pairs whose names and values are both Unicode, and
 //! [`Env::from_vars`] keeps `ORBIT_TEST_*` pairs unconditionally, so a
-//! captured test-hook value appears there in every build.
+//! captured test-hook pair appears in enumeration in every build,
+//! subject for [`Env::utf8_vars`] to both parts being Unicode.
 //!
 //! Callers retain their own Unicode, parsing, precedence and fallback rules.
 //! The CLI golden suite renders the reference from this same list.
