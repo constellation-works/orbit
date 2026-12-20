@@ -16,8 +16,9 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    PostDeployOwed, PostDeployResult, PreservedPublication, SourceRepairAdmission,
-    SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
+    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PreservedPublication,
+    SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock,
+    TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -400,6 +401,12 @@ pub enum TaskDecision {
     /// Read it through [`SourceRepairLink::from_history_entry`], which decodes
     /// legacy notes only when no decision is recorded.
     SourceRepairLinked(SourceRepairLink),
+    /// A drain's resume of a completion the merge quota guard held, recorded
+    /// on
+    /// [`MERGE_QUOTA_RECOVERY_EVENT`](crate::workflow::MERGE_QUOTA_RECOVERY_EVENT).
+    /// Read it through [`MergeQuotaRecoveryRecord::from_history_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    MergeQuotaRecovery(MergeQuotaRecoveryRecord),
 }
 }
 

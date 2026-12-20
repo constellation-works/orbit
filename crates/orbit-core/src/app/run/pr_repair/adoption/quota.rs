@@ -8,18 +8,16 @@ use orbit_store::contract::JobRunQuery;
 use orbit_tools::github_quota::SharedReset;
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    self, DeliveryRefusal, JobRun, JobRunState, RunCompletion, current_completion_hold,
-    is_claimed_run, pr_completion_has_merge_provenance, pr_completion_mutation_attempts,
-    run_completion,
+    self, DeliveryRefusal, JobRun, JobRunState, MergeQuotaRecoveryRecord, RunCompletion,
+    current_completion_hold, is_claimed_run, pr_completion_has_merge_provenance,
+    pr_completion_mutation_attempts, run_completion,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use super::scan::{delivery_candidate_tasks, newest_own_delivery_leaf};
-use crate::app::run::resume::{
-    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecovery, merge_quota_recovery_now,
-};
+use crate::app::run::resume::{MergeQuotaRecovery, merge_quota_recovery_now};
 use crate::app::run::{AdoptionAuthority, PipelineInvokeResult, held_refusal};
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL};
 use crate::runtime::run_input::carried_task_ids;
@@ -248,7 +246,7 @@ fn admit(
     }
 
     let earlier = recovery_records(&history)
-        .filter(|(_, note)| note["pr_number"] == pr)
+        .filter(|(_, record)| record.pr_number == pr)
         .count();
     Ok(Ready {
         task_id: task.id.clone(),
@@ -356,11 +354,13 @@ fn active_pr_owner(rt: &Stored, pr: &str) -> Result<Option<String>, OrbitError> 
 
 fn recovery_records(
     history: &[TaskHistoryEntry],
-) -> impl Iterator<Item = (DateTime<Utc>, Value)> + '_ {
+) -> impl Iterator<Item = (DateTime<Utc>, MergeQuotaRecoveryRecord)> + '_ {
     history
         .iter()
-        .filter(|entry| entry.event == MERGE_QUOTA_RECOVERY_EVENT && entry.by == SYSTEM_ACTOR_LABEL)
-        .filter_map(|entry| Some((entry.at, serde_json::from_str(entry.note.as_deref()?).ok()?)))
+        .filter(|entry| entry.by == SYSTEM_ACTOR_LABEL)
+        .filter_map(|entry| {
+            MergeQuotaRecoveryRecord::from_history_entry(entry).map(|record| (entry.at, record))
+        })
 }
 
 /// Include landed tasks in the spacing check by locating the recent resume
@@ -395,10 +395,10 @@ fn last_recovery_at(rt: &Stored, now: DateTime<Utc>) -> Result<Option<DateTime<U
     for task_id in carried_tasks(&resumed) {
         let history = task::get_task_history(rt, &task_id)?;
         last = recovery_records(&history)
-            .filter(|(_, note)| {
+            .filter(|(_, record)| {
                 resumed
                     .iter()
-                    .any(|run| note["resumed_run_id"] == run.run_id)
+                    .any(|run| record.resumed_run_id == run.run_id)
             })
             .map(|(at, _)| at)
             .chain(last)

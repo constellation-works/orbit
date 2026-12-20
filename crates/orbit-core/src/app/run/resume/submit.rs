@@ -1,9 +1,12 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
-use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::{
-    DeliveryRefusal, current_completion_hold, pr_completion_has_merge_provenance,
+    DeliveryRefusal, MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, current_completion_hold,
+    pr_completion_has_merge_provenance,
 };
 use serde_json::{Value, json};
 
@@ -13,8 +16,6 @@ use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinit
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 use crate::runtime::Stored;
-
-pub(crate) const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
 
 pub(crate) struct MergeQuotaRecovery {
     pub(crate) task_id: String,
@@ -35,15 +36,17 @@ impl MergeQuotaRecovery {
         resumed_run_id: &str,
     ) -> Result<(), OrbitError> {
         rt.ensure_coordination_task_write_permitted()?;
-        let note = json!({
-            "pr_number": self.pr_number,
-            "source_run_id": source_run_id,
-            "resumed_run_id": resumed_run_id,
-            "reset_epoch_seconds": self.reset_epoch_seconds,
-            "reset_at": self.reset_at,
-            "attempt": self.attempt,
-            "drain_run_id": self.drain_run_id,
-        });
+        let record = MergeQuotaRecoveryRecord {
+            pr_number: self.pr_number.clone(),
+            source_run_id: source_run_id.to_string(),
+            resumed_run_id: resumed_run_id.to_string(),
+            reset_epoch_seconds: self.reset_epoch_seconds,
+            reset_at: self.reset_at,
+            attempt: self.attempt,
+            drain_run_id: self.drain_run_id.clone(),
+        };
+        // Older readers decode the note, so it keeps the record's JSON.
+        let note = serde_json::to_string(&record).map_err(std::io::Error::other)?;
         rt.stores()
             .tasks()
             .with_task_write_lock(&self.task_id, &mut || {
@@ -76,7 +79,10 @@ impl MergeQuotaRecovery {
                                     SYSTEM_ACTOR_LABEL,
                                     MERGE_QUOTA_RECOVERY_EVENT,
                                 )
-                                .with_note(Some(note.to_string())),
+                                .with_note(Some(note.clone()))
+                                .with_decision(Some(
+                                    TaskDecision::MergeQuotaRecovery(record.clone()),
+                                )),
                             ],
                             ..Default::default()
                         },

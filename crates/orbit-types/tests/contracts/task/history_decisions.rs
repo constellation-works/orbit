@@ -2427,7 +2427,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::PreservedPublication(_)
         | TaskDecision::SourceRepairReserved(_)
         | TaskDecision::SourceRepairReconciled(_)
-        | TaskDecision::SourceRepairLinked(_) => true,
+        | TaskDecision::SourceRepairLinked(_)
+        | TaskDecision::MergeQuotaRecovery(_) => true,
     };
     assert!(!is_known_variant);
 
@@ -2553,4 +2554,110 @@ fn source_repair_link_is_read_from_its_decision_or_a_legacy_note() {
         None,
     );
     assert!(SourceRepairLink::from_history_entry(&unknown_field).is_err());
+}
+
+/// A drain's merge-quota recovery audit is read from its
+/// `TaskDecision::MergeQuotaRecovery`, which wins over any note beside it; an
+/// entry written before the decision is read from its 7-key JSON note; and a
+/// decision of another kind is never read through the note.
+#[test]
+fn merge_quota_recovery_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord};
+
+    let record = MergeQuotaRecoveryRecord {
+        pr_number: "501".into(),
+        source_run_id: "jrun-held".into(),
+        resumed_run_id: "jrun-resumed".into(),
+        reset_epoch_seconds: 1_798_000_000,
+        reset_at: chrono::DateTime::from_timestamp(1_798_000_000, 0).unwrap(),
+        attempt: 2,
+        drain_run_id: "jrun-drain".into(),
+    };
+
+    // (1) A history entry exactly as written before the typed decision.
+    let raw_note = concat!(
+        r#"{"pr_number":"501","source_run_id":"jrun-held","resumed_run_id":"jrun-resumed","#,
+        r#""reset_epoch_seconds":1798000000,"reset_at":"2026-12-23T04:26:40Z","attempt":2,"#,
+        r#""drain_run_id":"jrun-drain"}"#,
+    );
+    let raw_legacy = json!({
+        "at": "2026-12-23T07:10:00Z",
+        "by": "system",
+        "event": MERGE_QUOTA_RECOVERY_EVENT,
+        "note": raw_note,
+    });
+    let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+    assert_eq!(legacy.decision, None);
+    assert_eq!(
+        MergeQuotaRecoveryRecord::from_history_entry(&legacy),
+        Some(record.clone())
+    );
+
+    // The typed entry keeps the legacy note byte for byte and adds the
+    // decision under its `kind`.
+    assert_eq!(serde_json::to_string(&record).unwrap(), raw_note);
+    let mut typed = legacy.clone();
+    typed.decision = Some(TaskDecision::MergeQuotaRecovery(record.clone()));
+    let mut stored = serde_json::to_value(&typed).unwrap();
+    let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(restored, typed);
+    let decision = stored
+        .as_object_mut()
+        .unwrap()
+        .remove("decision")
+        .expect("the typed entry persists its decision");
+    let mut expected: Value = serde_json::from_str(raw_note).unwrap();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .shift_insert(0, "kind".into(), json!("merge_quota_recovery"));
+    assert_eq!(decision, expected);
+    assert_eq!(stored, raw_legacy);
+
+    // (2) A matching decision wins over a disagreeing, non-JSON or absent note.
+    let disagreeing = serde_json::to_string(&MergeQuotaRecoveryRecord {
+        pr_number: "999".into(),
+        resumed_run_id: "jrun-other".into(),
+        ..record.clone()
+    })
+    .unwrap();
+    for note in [Some(disagreeing), Some("not json".into()), None] {
+        let mut entry = entry(
+            MERGE_QUOTA_RECOVERY_EVENT,
+            String::new(),
+            Some(TaskDecision::MergeQuotaRecovery(record.clone())),
+        );
+        entry.note = note;
+        assert_eq!(
+            MergeQuotaRecoveryRecord::from_history_entry(&entry),
+            Some(record.clone())
+        );
+    }
+
+    // (3) A decision of another kind beside a valid note yields nothing.
+    for other in [
+        TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        },
+        TaskDecision::RunTransition {
+            run_id: "jrun-resumed".into(),
+        },
+    ] {
+        let mismatched = entry(MERGE_QUOTA_RECOVERY_EVENT, raw_note.into(), Some(other));
+        assert_eq!(
+            MergeQuotaRecoveryRecord::from_history_entry(&mismatched),
+            None
+        );
+    }
+
+    // Another event yields nothing, even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        raw_note.into(),
+        Some(TaskDecision::MergeQuotaRecovery(record)),
+    );
+    assert_eq!(
+        MergeQuotaRecoveryRecord::from_history_entry(&wrong_event),
+        None
+    );
 }

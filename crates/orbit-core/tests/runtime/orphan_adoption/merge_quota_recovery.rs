@@ -10,9 +10,10 @@
 use chrono::{DateTime, TimeDelta};
 use orbit_core::test_support::with_merge_quota_recovery_time;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, RateLimitAnswer};
-use orbit_types::task::{TaskHoldInput, TaskHoldText};
+use orbit_types::task::{TaskDecision, TaskHoldInput, TaskHoldText};
 use orbit_types::workflow::{
-    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
+    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT,
 };
 
 use super::out_of_run_auto_fix::{Leaf, LeafEnd, Shelf, append_history, fixture, history_entry};
@@ -20,7 +21,8 @@ use super::*;
 
 const MERGE_QUOTA: &str = "delivery_merge_quota_unsent";
 
-const RECOVERED: &str = "pr_merge_quota_recovered";
+/// The resume a seeded pre-decision recovery names; no drain run has it.
+const LEGACY_RESUME: &str = "jrun-legacy-resume";
 
 /// A leaf whose merge of pull request `number` the local quota guard refused
 /// until `reset`, held at `held_at`, with the matching unsent proof.
@@ -103,13 +105,42 @@ fn quota_skip(pass: &Value, task: &str) -> String {
         .to_string()
 }
 
-fn recovery_records(fx: &Fixture, task: &str) -> Vec<Value> {
+/// The recoveries drains recorded on `task`, besides seeded legacy ones, each
+/// a typed decision with the same record mirrored in its note for older
+/// readers.
+fn recovery_records(fx: &Fixture, task: &str) -> Vec<MergeQuotaRecoveryRecord> {
     task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
-        .filter(|entry| entry.event == RECOVERED)
-        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .filter(|entry| {
+            entry.event == MERGE_QUOTA_RECOVERY_EVENT
+                && !entry.note.as_deref().unwrap().contains(LEGACY_RESUME)
+        })
+        .map(|entry| {
+            let Some(TaskDecision::MergeQuotaRecovery(record)) = &entry.decision else {
+                panic!("a recovery carries its typed decision: {entry:?}");
+            };
+            let note: MergeQuotaRecoveryRecord =
+                serde_json::from_str(entry.note.as_deref().unwrap()).unwrap();
+            assert_eq!(&note, record, "the note mirrors the decision");
+            record.clone()
+        })
         .collect()
+}
+
+/// A recovery of `leaf`'s pull request recorded before the typed decision,
+/// by a resume that is not among the drain's recent runs.
+fn legacy_recovery(leaf: &Leaf, reset: i64) -> String {
+    json!({
+        "pr_number": leaf.number.to_string(),
+        "source_run_id": leaf.run,
+        "resumed_run_id": LEGACY_RESUME,
+        "reset_epoch_seconds": reset,
+        "reset_at": DateTime::from_timestamp(reset, 0).unwrap(),
+        "attempt": 1,
+        "drain_run_id": "jrun-legacy-drain",
+    })
+    .to_string()
 }
 
 fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
@@ -129,6 +160,20 @@ fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
     let middle = quota_leaf(&fx, 501, base + TimeDelta::minutes(20), reset);
     let oldest = quota_leaf(&fx, 502, base, reset);
     let newest = quota_leaf(&fx, 503, base + TimeDelta::minutes(40), reset);
+    // An earlier recovery of the newest hold's pull request, written before
+    // the typed decision, still counts; one beside another decision does not.
+    let mut mismatched = history_entry(MERGE_QUOTA_RECOVERY_EVENT, legacy_recovery(&newest, reset));
+    mismatched.decision = Some(TaskDecision::RunTransition {
+        run_id: LEGACY_RESUME.into(),
+    });
+    append_history(
+        &fx.runtime,
+        &newest.task,
+        vec![
+            history_entry(MERGE_QUOTA_RECOVERY_EVENT, legacy_recovery(&newest, reset)),
+            mismatched,
+        ],
+    );
     let leaves = [&oldest, &middle, &newest];
     let drain = fx.drain();
 
@@ -171,10 +216,18 @@ fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
     );
     let records = recovery_records(&fx, &oldest.task);
     assert_eq!(records.len(), 1, "{records:?}");
-    assert_eq!(records[0]["reset_epoch_seconds"], reset);
-    assert_eq!(records[0]["attempt"], 1);
-    assert_eq!(records[0]["resumed_run_id"], resumed.run_id);
-    assert_eq!(records[0]["source_run_id"], oldest.run);
+    assert_eq!(
+        records[0],
+        MergeQuotaRecoveryRecord {
+            pr_number: oldest.number.to_string(),
+            source_run_id: oldest.run.clone(),
+            resumed_run_id: resumed.run_id.clone(),
+            reset_epoch_seconds: u64::try_from(reset).unwrap(),
+            reset_at,
+            attempt: 1,
+            drain_run_id: drain.clone(),
+        }
+    );
 
     // Within the spacing nothing else starts.
     let soon = pass_at(&fx, &drain, "done", now + TimeDelta::seconds(30));
@@ -205,6 +258,13 @@ fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
         std::slice::from_ref(&newest.task),
         "{third}"
     );
+    let records = recovery_records(&fx, &newest.task);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        records[0].attempt, 2,
+        "the legacy recovery counts and the mismatched one does not"
+    );
+    assert_eq!(records[0].resumed_run_id, fx.retries(&newest.run)[0].run_id);
 }
 
 fn held_merges_that_are_owned_held_or_maybe_sent_are_left_alone() {
