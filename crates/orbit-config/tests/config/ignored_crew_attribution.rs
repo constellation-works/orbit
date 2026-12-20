@@ -120,7 +120,10 @@ provider = "antigravity"
     )
     .expect("layered config with an invalid unused antigravity model loads");
 
-    assert_eq!(config.crews["helium"].assignment.model, "gemini-helium-xhigh");
+    assert_eq!(
+        config.crews["helium"].assignment.model,
+        "gemini-helium-xhigh"
+    );
     assert_eq!(config.invalid_crew_models.len(), 1);
     let invalid = &config.invalid_crew_models[0];
     assert_eq!(invalid.config, config_file_display(global.path()));
@@ -220,6 +223,85 @@ provider = "antigravity"
     store
         .validate_for_set("crews.sol.model")
         .expect("unrelated valid crew edit remains allowed");
+}
+
+#[test]
+fn config_store_validate_global_for_set_refuses_cross_layer_invalid_antigravity_models() {
+    let global = tempfile::tempdir().expect("global tempdir");
+    let workspace = tempfile::tempdir().expect("workspace tempdir");
+    let global_path = global.path().join("config.toml");
+    let original = r#"
+[workflow]
+default_crew = "sol"
+
+[crews.sol]
+model = "gpt-6.2-sol"
+provider = "codex"
+
+[crews.helium]
+model = "gpt-6.2-sol"
+provider = "codex"
+"#;
+    ignored_crew_write_config(global.path(), original);
+
+    ignored_crew_write_config(
+        workspace.path(),
+        "[crews.helium]\nprovider = \"antigravity\"\n",
+    );
+    let mut store = ConfigStore::open(
+        &orbit_common::Env::capture(),
+        ConfigScope::Global,
+        global_path.clone(),
+    )
+    .expect("open global store");
+    let key = "crews.helium.model";
+    store
+        .set_value(key, "gemini-helium-xhigh")
+        .expect("stage invalid layered model");
+    store
+        .validate_for_set(key)
+        .expect("global document alone accepts a codex model");
+    let error = store
+        .validate_global_for_set(key, workspace.path())
+        .expect_err("global model edit must be refused under workspace antigravity provider")
+        .to_string();
+    assert!(
+        error.contains("gemini-helium-xhigh") && error.contains("Antigravity"),
+        "{error}"
+    );
+
+    store
+        .set_value("crews.sol.model", "gpt-6.3-sol")
+        .expect("stage unrelated valid crew edit");
+    store
+        .validate_global_for_set("crews.sol.model", workspace.path())
+        .expect("unrelated valid crew edit remains allowed");
+
+    ignored_crew_write_config(
+        workspace.path(),
+        "[crews.helium]\nmodel = \"gemini-helium-xhigh\"\n",
+    );
+    let mut store = ConfigStore::open(
+        &orbit_common::Env::capture(),
+        ConfigScope::Global,
+        global_path,
+    )
+    .expect("reopen global store");
+    let key = "crews.helium.provider";
+    store
+        .set_value(key, "antigravity")
+        .expect("stage provider switch");
+    store
+        .validate_for_set(key)
+        .expect("global model is valid for antigravity by itself");
+    let error = store
+        .validate_global_for_set(key, workspace.path())
+        .expect_err("global provider switch must be refused against workspace model")
+        .to_string();
+    assert!(
+        error.contains("gemini-helium-xhigh") && error.contains("Antigravity"),
+        "{error}"
+    );
 }
 
 #[test]
