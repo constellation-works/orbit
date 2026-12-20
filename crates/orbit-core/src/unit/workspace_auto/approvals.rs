@@ -57,6 +57,7 @@ use super::pilot_coordination::{
     PilotChild, is_decision_neutral, live_pilot_run, pilot_children, read_pilots, record_report,
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
@@ -64,6 +65,10 @@ use crate::app::task::pilot::{
     approval_disqualification, classify_explicit_assessment_reuse, held_classification,
     live_execution_claim_tasks, promote_reusable_assessment, stable_tier_breaking_hold,
     unresolved_pilot_run_id,
+};
+use crate::app::task::pilot::{
+    close_verified_no_diff, get_task_pilot_comments, skips_pilot, task_pilot_warning_findings,
+    verified_no_diff,
 };
 use crate::app::task::{TaskAutomationPort, TaskListFilter, metadata_task};
 use crate::runtime::Run;
@@ -150,7 +155,7 @@ pub(super) fn approval_snapshot(
         closed: Vec::new(),
         reusable: Vec::new(),
     };
-    let holders = crate::app::port::TaskAutomation(runtime).pilot_preparation_holders()?;
+    let holders = TaskAutomation(runtime).pilot_preparation_holders()?;
     // A stale assessment on a claimed task keeps holding: the claim is still
     // executing against the meaning the claim froze. Everywhere else a stale
     // assessment is a repilot candidate below, not an operator hold.
@@ -200,18 +205,12 @@ pub(super) fn approval_snapshot(
             continue;
         }
         if !operator_opt_out
-            && let Some((_, finding)) = crate::app::task::pilot::verified_no_diff(
-                runtime.stored(),
-                &task.id,
-                task.status,
-                &task.tags,
-            )?
+            && let Some((_, finding)) =
+                verified_no_diff(runtime.stored(), &task.id, task.status, &task.tags)?
         {
             // The close re-reads the finding under the task lock. A failed
             // close leaves the task held rather than failing the pass.
-            let detail = match close
-                .then(|| crate::app::task::pilot::close_verified_no_diff(runtime, &task.id))
-            {
+            let detail = match close.then(|| close_verified_no_diff(runtime, &task.id)) {
                 Some(Ok(Some(NoDiffClosure::Archived { .. }))) => {
                     snapshot.closed.push(task.id.clone());
                     continue;
@@ -239,7 +238,7 @@ pub(super) fn approval_snapshot(
             snapshot.held.push(held(reason, None, Vec::new()));
             continue;
         }
-        if crate::app::task::pilot::skips_pilot(&task.tags) {
+        if skips_pilot(&task.tags) {
             snapshot.held.push(held(
                 "no_pilot",
                 Some("tagged `no-pilot`; the task pilot does not assess it".into()),
@@ -257,10 +256,10 @@ pub(super) fn approval_snapshot(
             && !(classification == "changed_since_pilot" && !claimed_tasks.contains(&task.id))
         {
             let findings = if matches!(classification, "warnings" | FOOTPRINT_UNRESOLVED) {
-                crate::app::task::pilot::task_pilot_warning_findings(
+                task_pilot_warning_findings(
                     runtime.stored(),
                     &task,
-                    &crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)?,
+                    &get_task_pilot_comments(runtime.stored(), &task.id)?,
                     &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                 )
             } else {
@@ -326,13 +325,10 @@ pub(super) fn approval_snapshot(
                     // Fall through to the unresolved checks and candidacy.
                 } else {
                     let findings = if matches!(reason, "warnings" | FOOTPRINT_UNRESOLVED) {
-                        crate::app::task::pilot::task_pilot_warning_findings(
+                        task_pilot_warning_findings(
                             runtime.stored(),
                             &task,
-                            &crate::app::task::pilot::get_task_pilot_comments(
-                                runtime.stored(),
-                                &task.id,
-                            )?,
+                            &get_task_pilot_comments(runtime.stored(), &task.id)?,
                             &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                         )
                     } else {

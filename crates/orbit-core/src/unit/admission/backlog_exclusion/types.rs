@@ -4,8 +4,10 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::shared_base_repair::SharedBaseRepairWait;
+use crate::app::automation::FootprintPilots;
 use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::TaskLockOverlap;
+use crate::unit::admission::executor_order::DispatchOrder;
 use crate::unit::admission::unknown_footprint::FootprintWait;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -238,9 +240,9 @@ pub(crate) struct BacklogSnapshot {
     pub(crate) expiring_batches: BTreeMap<String, DateTime<Utc>>,
     /// The owner-local dispatch order `admissible_leaves` follows, so
     /// readiness sorts its preview the same way [ORB-17304].
-    pub(crate) dispatch_order: crate::unit::admission::executor_order::DispatchOrder,
+    pub(crate) dispatch_order: DispatchOrder,
     /// The preparation routine definitions read for this pass.
-    pub(crate) footprint_pilots: crate::app::automation::FootprintPilots,
+    pub(crate) footprint_pilots: FootprintPilots,
     /// The admissible leaves that declare no footprint, and what each waits
     /// for in a multi-slot run [ORB-15191]. The snapshot does not know the
     /// run's slots, so the wave applies them, not this filter.

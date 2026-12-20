@@ -25,11 +25,28 @@ use crate::adapter::command::dispatch::callback::{
     read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
     read_proc_spawn_budget_from_env,
 };
+use crate::adapter::command::dispatch::claimed::ClaimedOwnerRoute::{Forwarded, Refused};
+use crate::adapter::command::dispatch::claimed::{
+    ClaimedOwnerCall, bridge_claimed_owner_call_with_env,
+};
 use crate::adapter::command::dispatch::is_notice_mutation;
+use crate::adapter::command::ensure_tool_agent_facing_with_context;
+use crate::adapter::tool_execution::run_tool_with_context_and_capability;
 #[cfg(unix)]
 use crate::app::resident;
+use crate::app::resident::is_live_resident_cycle_run;
 use crate::runtime::Host;
 use crate::runtime::Run;
+use crate::runtime::authorization::{
+    is_resident_drain_observation_call, resident_workspace_write_right,
+};
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::{
+    BROKERED_RESIDENT_ANSWER_TOOL, forward_call_with_status, is_brokered_resident_completion,
+    is_brokered_resident_tool, is_host_credentialed_read, refuse_unbrokered_call,
+    refuse_unbrokered_host_read,
+};
+use crate::runtime::run_input::managed_run_context_run_id_from_env;
 use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 /// One tool command as its caller makes it: the tool, its input, the
@@ -252,7 +269,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // and managed notice mutations. Claimed notices use the owner route
     // below. Broker refusals are never retried through local execution.
     #[cfg(unix)]
-    let host_read = crate::runtime::plugin::broker::is_host_credentialed_read(name);
+    let host_read = is_host_credentialed_read(name);
     #[cfg(unix)]
     let notice_write = is_notice_mutation(name)
         && rt.claim_owner().is_none()
@@ -267,14 +284,13 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // a task to `done` are brokered because they reach the forge with the
     // host's `gh` credentials.
     #[cfg(unix)]
-    let resident_workspace_right =
-        crate::runtime::authorization::resident_workspace_write_right(name);
+    let resident_workspace_right = resident_workspace_write_right(name);
     #[cfg(unix)]
-    let resident_call = (crate::runtime::plugin::broker::is_brokered_resident_tool(name)
-        || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input)
-        || crate::runtime::authorization::is_resident_drain_observation_call(name, &input))
+    let resident_call = (is_brokered_resident_tool(name)
+        || is_brokered_resident_completion(name, &input)
+        || is_resident_drain_observation_call(name, &input))
         && {
-            let run_id = crate::runtime::run_input::managed_run_context_run_id_from_env(env);
+            let run_id = managed_run_context_run_id_from_env(env);
             if resident_workspace_right == Some(orbit_types::workflow::ResidentRight::Jobs) {
                 // A cycle known to lack jobs keeps the ordinary operator
                 // refusal. Otherwise let its broker check the live grant.
@@ -299,8 +315,8 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // An act council member's ballot is admitted only from its run's
     // broker, which authenticates the run; the nested client just routes.
     #[cfg(unix)]
-    let council_ballot = name == crate::runtime::plugin::broker::BROKERED_RESIDENT_ANSWER_TOOL
-        && rt.stored().env_names_act_council(env);
+    let council_ballot =
+        name == BROKERED_RESIDENT_ANSWER_TOOL && rt.stored().env_names_act_council(env);
     #[cfg(unix)]
     if let Some(socket) = env.orbit_plugin_broker()
         && (host_read
@@ -320,7 +336,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             .and_then(Value::as_str)
             .map(|_| rt.base().workspace_id())
             .transpose()?;
-        let result = crate::runtime::plugin::broker::forward_call_with_status(
+        let result = forward_call_with_status(
             Path::new(socket),
             name,
             forwarded,
@@ -333,11 +349,11 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 mark_tool_audit_recorded();
                 value
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)) => {
+            Err(BrokerAudit(error)) => {
                 mark_tool_audit_recorded();
                 return Err(error);
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
+            Err(CallerAudit(error)) => {
                 return execute_tool_dispatch_with(
                     rt.host(),
                     env,
@@ -367,10 +383,10 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     #[cfg(unix)]
     let mut claimed_owner_refusal = None;
     #[cfg(unix)]
-    match crate::adapter::command::dispatch::claimed::bridge_claimed_owner_call_with_env(
+    match bridge_claimed_owner_call_with_env(
         env,
         &rt.base().global_root(),
-        crate::adapter::command::dispatch::claimed::ClaimedOwnerCall {
+        ClaimedOwnerCall {
             binding: rt.claim_owner().map(|owner| owner.binding()),
             process_machine_id: rt.stored().automation_machine_identity(),
             name,
@@ -380,14 +396,14 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             entry_point,
         },
     ) {
-        Some(crate::adapter::command::dispatch::claimed::ClaimedOwnerRoute::Forwarded(result)) => {
+        Some(Forwarded(result)) => {
             mark_tool_audit_recorded();
             return Ok(ToolDispatchOutcome {
                 value: result?,
                 audit_recorded: false,
             });
         }
-        Some(crate::adapter::command::dispatch::claimed::ClaimedOwnerRoute::Refused(error)) => {
+        Some(Refused(error)) => {
             claimed_owner_refusal = Some(error);
         }
         None => {}
@@ -409,12 +425,9 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         |input| {
             #[cfg(unix)]
             if rt.host().tool_registry().plugin_binding(name).is_some() {
-                crate::runtime::plugin::broker::refuse_unbrokered_call(
-                    &rt.base().global_root(),
-                    name,
-                )?;
+                refuse_unbrokered_call(&rt.base().global_root(), name)?;
             }
-            crate::adapter::command::ensure_tool_agent_facing_with_context(
+            ensure_tool_agent_facing_with_context(
                 rt.host(),
                 name,
                 &tool_suggestion_context(env, entry_point, session_context.clone()),
@@ -437,10 +450,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             }
             #[cfg(unix)]
             if host_read {
-                crate::runtime::plugin::broker::refuse_unbrokered_host_read(
-                    &rt.base().global_root(),
-                    name,
-                )?;
+                refuse_unbrokered_host_read(&rt.base().global_root(), name)?;
             }
             let trusted_env = entry_point != ToolEntryPoint::Mcp || managed_run_context(env);
             let activity_tool_policy = if trusted_env {
@@ -517,7 +527,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 };
                 Ok(output)
             } else {
-                crate::adapter::tool_execution::run_tool_with_context_and_capability(
+                run_tool_with_context_and_capability(
                     rt,
                     name,
                     input,
@@ -657,10 +667,8 @@ where
                 // handled the call. A refusal before that still records
                 // whether the managed run this call's env names is a live
                 // cycle.
-                let live = crate::runtime::run_input::managed_run_context_run_id_from_env(env)
-                    .is_some_and(|run_id| {
-                        crate::app::resident::is_live_resident_cycle_run(rt.stored(), &run_id)
-                    });
+                let live = managed_run_context_run_id_from_env(env)
+                    .is_some_and(|run_id| is_live_resident_cycle_run(rt.stored(), &run_id));
                 stamp_registered_tool_denial_liveness_if_absent(live);
             }
             result

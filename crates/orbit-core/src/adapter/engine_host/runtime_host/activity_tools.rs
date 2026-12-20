@@ -15,6 +15,7 @@ use crate::app::run::{
     drops_disallowed_requirements, granted_tool_refusal,
 };
 use crate::app::task;
+use crate::migrate::tool_name::heal_task_tool_names;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -200,7 +201,7 @@ fn load_tasks(runtime: &Stored, task_ids: &[String]) -> Result<Vec<Task>, Dispat
             })?;
             // A task that still stores pre-family tool names is rewritten on
             // detection; admission below reads either form [ORB-23552].
-            crate::migrate::tool_name::heal_task_tool_names(runtime, &task);
+            heal_task_tool_names(runtime, &task);
             Ok(task)
         })
         .collect()

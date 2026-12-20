@@ -18,6 +18,7 @@
 use orbit_types::workflow::{ChildDispatchPhase, JobRun};
 
 use crate::app::run::JobDrainLeafPort;
+use crate::app::run::read_run_state;
 use crate::runtime::Stored;
 use crate::unit::workspace_auto::drains::{DRAIN_JOB_NAME, LEAF_JOB_NAME};
 
@@ -34,7 +35,7 @@ impl JobDrainLeafPort for DrainLeafPort<'_> {
 
 /// Advance each open leaf dispatch whose child run has already ended.
 pub(super) fn settle_terminal_leaf_dispatches(runtime: &Stored, run_id: &str) {
-    let state = match crate::app::run::read_run_state(runtime, run_id) {
+    let state = match read_run_state(runtime, run_id) {
         Ok(Some(state)) => state,
         Ok(None) => return,
         Err(error) => {

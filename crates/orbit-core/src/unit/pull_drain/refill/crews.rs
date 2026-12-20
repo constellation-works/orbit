@@ -4,16 +4,18 @@ use orbit_common::OrbitError;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, PullCrewPreflight};
 
+use crate::app::run::{read_run_state, unset_crew_env};
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 use crate::unit::distributed::PullCrewWindow;
+use crate::unit::distributed::crew_window_from;
 
 /// The drain's crew window, taking and persisting its preflight on the first
 /// pass of the window. A preflight that cannot be persisted is still used for
 /// this pass, and taken again on the next. The owner's local drain takes its
 /// window the same way, for the census row it declares [ORB-17304].
 pub(crate) fn crew_window(runtime: &Run, run_id: &str) -> Result<PullCrewWindow, OrbitError> {
-    let stored = crate::app::run::read_run_state(runtime.stored(), run_id)?
+    let stored = read_run_state(runtime.stored(), run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     let preflight = match stored {
         Some(preflight) => preflight,
@@ -42,7 +44,7 @@ pub(crate) fn crew_window(runtime: &Run, run_id: &str) -> Result<PullCrewWindow,
             preflight
         }
     };
-    crate::unit::distributed::crew_window_from(runtime, run_id, Some(preflight))
+    crew_window_from(runtime, run_id, Some(preflight))
 }
 
 /// The window's provider preflight [ORB-13941]: every configured crew this
@@ -54,7 +56,7 @@ pub(crate) fn crew_window(runtime: &Run, run_id: &str) -> Result<PullCrewWindow,
 /// declared probe may recover later.
 fn crew_preflight(runtime: &Run) -> PullCrewPreflight {
     let registry = runtime.base().configured_crew_registry_projection();
-    let unset_env = crate::app::run::unset_crew_env(runtime);
+    let unset_env = unset_crew_env(runtime);
     let mut runnable = Vec::new();
     let mut excluded = Vec::new();
     for crew in &registry.crews {

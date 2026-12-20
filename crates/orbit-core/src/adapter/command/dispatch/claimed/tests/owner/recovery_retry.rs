@@ -16,6 +16,7 @@ use crate::adapter::command::dispatch::claimed::owner::{
 };
 use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, TASK};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::runtime::recovery_decision::{allocate, read};
 
 struct RecoveryHost<'a> {
     fixture: &'a Fixture,
@@ -87,12 +88,12 @@ impl_test_host! { impl [<'a>] Recovery for RecoveryHost<'a> {
 impl_test_host! { impl [<'a>] ReviewGate for RecoveryHost<'a> {
     fn allocate_step_recovery_decision(&self, request: &StepRecoveryDecisionRequest)
         -> Result<Option<StepRecoveryDecisionSlot>, OrbitError> {
-        crate::runtime::recovery_decision::allocate(request).map(Some)
+        allocate(request).map(Some)
     }
     fn read_step_recovery_decision(&self, slot: &StepRecoveryDecisionSlot)
         -> Result<StepRecoveryDecisionRead, OrbitError> {
         assert!(self.filed.load(Ordering::SeqCst), "friction precedes retry");
-        crate::runtime::recovery_decision::read(slot)
+        read(slot)
     }
 } }
 

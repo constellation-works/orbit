@@ -4,9 +4,12 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 
+use crate::app::run::get_job_run_backend;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
+use crate::runtime::engine::crew::enforce_crew_allowlist;
+use crate::runtime::engine::environment_host::typed_crew_config;
 use crate::unit::crew_pool::{
     self, complexity_crews_key, complexity_of_crews_key, random_crew_ticket,
 };
@@ -159,14 +162,12 @@ pub(super) fn agent_crew_config_for_input(
         (None, Some(key)) => format!("`{key}`"),
         (None, None) => "this run's crew".to_string(),
     };
-    crate::runtime::engine::crew::enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)
+    enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)
         .map_err(|error| DispatchError::JobValidation(error.to_string()))?;
     if let Some(required) = required_provider.as_deref() {
         enforce_required_provider(required, &crew, &origin)?;
     }
-    Ok(Some(
-        crate::runtime::engine::environment_host::typed_crew_config(&crew),
-    ))
+    Ok(Some(typed_crew_config(&crew)))
 }
 
 /// Read the caller's required provider off an activity input.
@@ -240,7 +241,7 @@ pub(super) fn resolved_crew_model(
     runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    Ok(crate::app::run::get_job_run_backend(runtime, run_id)?
+    Ok(get_job_run_backend(runtime, run_id)?
         .and_then(|run| run.crew_model)
         .and_then(|model| {
             let model = model.trim();

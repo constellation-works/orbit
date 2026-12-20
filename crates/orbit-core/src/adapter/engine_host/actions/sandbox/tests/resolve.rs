@@ -17,6 +17,8 @@ use crate::adapter::engine_host::actions::sandbox::resolve::{
 use crate::composition::tests::fixture::{
     runtime_with_workspace_config, runtime_with_workspace_layout, seed_executor,
 };
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::unit::executor::seed_default_executors_for_platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const CODEX_WORKSPACE_WRITE: &str = "[execution.codex]\nsandbox = \"workspace-write\"\n";
@@ -390,12 +392,8 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
 /// Seed Orbit's shipped executors as `orbit init` would on `target_os`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn seed_shipped_executors(runtime: &crate::runtime::Run, target_os: &str) {
-    crate::unit::executor::seed_default_executors_for_platform(
-        runtime.stored().stores().executors(),
-        false,
-        target_os,
-    )
-    .expect("seed shipped executors");
+    seed_default_executors_for_platform(runtime.stored().stores().executors(), false, target_os)
+        .expect("seed shipped executors");
 }
 
 /// [ORB-13857] A shipped agent executor on an OS with no sandbox backend used

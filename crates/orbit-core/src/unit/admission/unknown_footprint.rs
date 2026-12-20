@@ -33,6 +33,7 @@ use super::auto_admission::{
     AdmissionConflict, ConflictProvenance, DeferralReason, DeferredAdmission,
 };
 use crate::app::automation::FootprintPilots;
+use crate::app::task::pilot::task_pilot_assessed;
 use crate::runtime::Stored;
 
 /// The stand-in selector a whole-tree conflict names on both sides: the
@@ -242,13 +243,12 @@ pub(crate) fn footprint_waits<'a>(
         }
         let wait = match pilots.prepares_until(task).filter(|until| *until > now) {
             Some(until) => {
-                let assessed = crate::app::task::pilot::task_pilot_assessed(runtime, &task.id)
-                    .map_err(|error| {
-                        DispatchError::action_failed(
-                            action,
-                            format!("read task-pilot assessment of {}: {error}", task.id),
-                        )
-                    })?;
+                let assessed = task_pilot_assessed(runtime, &task.id).map_err(|error| {
+                    DispatchError::action_failed(
+                        action,
+                        format!("read task-pilot assessment of {}: {error}", task.id),
+                    )
+                })?;
                 if assessed {
                     FootprintWait::Exclusive
                 } else {

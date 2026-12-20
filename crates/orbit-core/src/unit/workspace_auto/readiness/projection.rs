@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
+use crate::app::run::latest_delivery_holds;
 use crate::app::task;
 use crate::app::task::ProviderLimitWaits;
 use crate::runtime::Host;
@@ -20,6 +21,7 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 use crate::unit::distributed::RESOURCE_THROTTLED;
+use crate::unit::host_label::{task_host_labels_wait, task_placement_wait};
 use crate::unit::workspace_auto::drains::LiveLeafRun;
 
 /// Readiness reasons a provider-limit wait replaces: the owner's own view
@@ -91,8 +93,7 @@ pub(super) fn project_readiness_tasks(
         .iter()
         .map(|excluded| (excluded.id.as_str(), excluded))
         .collect::<BTreeMap<_, _>>();
-    let (latest_holds, hold_errors) =
-        crate::app::run::latest_delivery_holds(runtime.stored(), selected_ids);
+    let (latest_holds, hold_errors) = latest_delivery_holds(runtime.stored(), selected_ids);
     selected_ids
         .iter()
         .filter_map(|id| snapshot.task_lookup.get(id))
@@ -170,7 +171,7 @@ pub(super) fn project_readiness_tasks(
                     }
                 }
                 if let Some(wait) =
-                    crate::unit::host_label::task_host_labels_wait(runtime.base(), task)
+                    task_host_labels_wait(runtime.base(), task)
                 {
                     object.insert("host_labels_wait".to_string(), json!(wait));
                 }
@@ -326,7 +327,7 @@ pub(super) fn project_readiness_tasks(
                             .task_lookup
                             .get(&excluded.id)
                             .and_then(|task| {
-                                crate::unit::host_label::task_placement_wait(runtime.stored(), task)
+                                task_placement_wait(runtime.stored(), task)
                             })
                         {
                             object.insert("placement_wait".to_string(), json!(wait));

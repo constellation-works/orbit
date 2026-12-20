@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, require_claimed_task};
 use super::review::{artifact_bytes, denied};
+use crate::app::run::live_claimed_leaf;
 use crate::runtime::Run;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
@@ -56,11 +57,10 @@ pub(super) fn execute_findings_read(
         .job_run_id
         .as_deref()
         .ok_or_else(|| denied("the run has no job-run authority"))?;
-    let leaf =
-        crate::app::run::live_claimed_leaf(runtime, job_run_id).map_err(|error| match error {
-            OrbitError::PolicyDenied(reason) => denied(&reason),
-            other => other,
-        })?;
+    let leaf = live_claimed_leaf(runtime, job_run_id).map_err(|error| match error {
+        OrbitError::PolicyDenied(reason) => denied(&reason),
+        other => other,
+    })?;
     let kept = leaf
         .admission
         .receipt

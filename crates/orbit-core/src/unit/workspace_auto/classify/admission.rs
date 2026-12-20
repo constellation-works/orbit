@@ -17,7 +17,12 @@ use super::pool::{
     DEFAULT_IDLE_SLEEP_SECONDS, DEFAULT_POLL_SLEEP_SECONDS, candidate_pool_limit, templated_u64,
 };
 use super::waiting::{admit_through_section, waiting_excluded, waiting_reason};
+use crate::app::automation::task_pilot_warning;
 use crate::app::gc;
+use crate::app::review::input_run_review_admission;
+use crate::app::run::drain_upgrade_boundary;
+use crate::app::task::pilot::load_backlog_handoff_rows;
+use crate::app::task::settle_externally_merged_tasks;
 use crate::runtime::Run;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
 use crate::unit::admission::{
@@ -26,10 +31,13 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool;
 use crate::unit::distributed::OwnerRepairDrain;
+use crate::unit::distributed::owner_repair_fallback;
+use crate::unit::pull_drain::record_pool_crew_health;
 use crate::unit::workspace_auto::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
     live_worker_limit,
 };
+use crate::unit::workspace_auto::mode::effective_mode;
 use crate::unit::workspace_auto::wave::{
     AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
 };
@@ -131,14 +139,14 @@ pub(crate) fn classify_workspace_auto_tasks(
 fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, PassError> {
     // Before any other work, so a later pass error still leaves a finished
     // leaf's dispatch recorded. The next iteration retries a write that lost.
-    if let Some(run_id) = crate::unit::workspace_auto::drains::drain_run_id(input) {
+    if let Some(run_id) = drain_run_id(input) {
         super::leaf_settlement::settle_terminal_leaf_dispatches(runtime.stored(), run_id);
     }
-    let mode = crate::unit::workspace_auto::mode::effective_mode(runtime.host(), input)
+    let mode = effective_mode(runtime.host(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // Before settlement and the snapshot, so a busy task-commit lock stops
     // the pass here, and so the snapshot can reuse these rows.
-    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime.host())
+    let prepared_rows = load_backlog_handoff_rows(runtime.host())
         .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
 
     let submitted_max_active_leaf_runs = templated_u64(
@@ -174,7 +182,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     // stale runs are reconciled. The settlement starts nothing, so a forge or
     // store failure only logs and admission goes on.
     if runtime.stored().task().writer().is_ok()
-        && let Err(error) = crate::app::task::settle_externally_merged_tasks(runtime)
+        && let Err(error) = settle_externally_merged_tasks(runtime)
     {
         tracing::warn!(
             target: "orbit.core.external_merge",
@@ -226,7 +234,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     // Between iterations nothing of this drain is in flight in-process: a
     // drain worker yields to a pending generation switch or hands itself over
     // to a replaced installation here.
-    crate::app::run::drain_upgrade_boundary(runtime, || std::env::args_os().skip(1).collect());
+    drain_upgrade_boundary(runtime, || std::env::args_os().skip(1).collect());
     let unthrottled_slots = if admissions_stopped || host_shutdown_holding.is_some() {
         0
     } else {
@@ -240,7 +248,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     let allowlist = allowlist_from_input(runtime.host(), action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the
     // eligible population before they even reach the selection rule.
-    let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
+    let review = input_run_review_admission(runtime.stored(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // [ORB-17304] The owner declares its census row on each pass of its
     // local drain, before the snapshot orders against it.
@@ -296,7 +304,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     // [ORB-17303] A stopped landing's repair is offered to its original
     // executor first. Once the fallback window has passed, this owner pulls
     // it into one of these slots; until then the pass names who it waits on.
-    let repairs = crate::unit::distributed::owner_repair_fallback(
+    let repairs = owner_repair_fallback(
         runtime,
         &OwnerRepairDrain {
             drain_run_id: drain_run_id(input),
@@ -539,10 +547,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
         waiting_by_reason: BTreeMap::new(),
         consecutive_idle_passes: 0,
         resource_throttle: resource.throttle.clone(),
-        task_pilot_warning: crate::app::automation::task_pilot_warning(
-            runtime.stored(),
-            &snapshot.footprint_pilots,
-        ),
+        task_pilot_warning: task_pilot_warning(runtime.stored(), &snapshot.footprint_pilots),
         admission_refusal: None,
         last_pass_error_code: None,
         last_pass_error: None,
@@ -584,13 +589,7 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     // identity now; losing it after filing would give a retry a different key.
     let pass_recorded = record_last_pass(runtime.stored(), input, pass.clone(), Some(observation));
     if pass_recorded && let Some(run_id) = drain_run_id(input) {
-        crate::unit::pull_drain::record_pool_crew_health(
-            runtime,
-            run_id,
-            input,
-            allowlist.as_ref(),
-            &[],
-        );
+        record_pool_crew_health(runtime, run_id, input, allowlist.as_ref(), &[]);
     }
     // Only `enforce` idles the drain behind a stuck head, so only it files;
     // `shadow` records the stall as what `enforce` would have reported.

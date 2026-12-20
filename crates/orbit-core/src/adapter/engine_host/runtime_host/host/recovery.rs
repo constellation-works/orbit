@@ -16,6 +16,8 @@ use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{
     activity_tools, auto_task, checkpoints, crew, invocation, recovery, recovery_evidence,
 };
+use crate::app::run::{ensure_run_not_terminal, record_completion_core_quota_hold};
+use crate::app::task::{offer_completion_wait, pending_operator_merge};
 
 impl Recovery for EngineHost<'_> {
     fn persist_final_recovery_evidence(
@@ -26,7 +28,7 @@ impl Recovery for EngineHost<'_> {
         evidence: &Value,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)?;
+        ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)?;
         recovery_evidence::persist_final_recovery_evidence(
             self.runtime,
             run_id,
@@ -193,8 +195,7 @@ impl Recovery for EngineHost<'_> {
             wait();
             return Ok(false);
         }
-        let merge_pending =
-            crate::app::task::offer_completion_wait(self.runtime, publication, wait)?;
+        let merge_pending = offer_completion_wait(self.runtime, publication, wait)?;
         self.ensure_bound_run_not_terminal()?;
         Ok(merge_pending)
     }
@@ -207,7 +208,7 @@ impl Recovery for EngineHost<'_> {
         if self.runtime.base().role().claimed_run().is_some() || self.bound_run_id().is_none() {
             return Ok(None);
         }
-        crate::app::task::pending_operator_merge(self.runtime.stored(), task_id, pr_number)
+        pending_operator_merge(self.runtime.stored(), task_id, pr_number)
     }
 
     fn completion_policy_digest(
@@ -242,12 +243,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         hold: &orbit_common::GithubCoreQuotaHold,
     ) -> Result<bool, OrbitError> {
-        crate::app::run::record_completion_core_quota_hold(
-            self.runtime.host(),
-            run_id,
-            step_id,
-            hold,
-        )
+        record_completion_core_quota_hold(self.runtime.host(), run_id, step_id, hold)
     }
 
     fn apply_final_recovery(

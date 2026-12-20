@@ -19,7 +19,12 @@ use super::EngineHost;
 use crate::adapter::engine_host::actions::{cli_executor, dispatch, sandbox, task_context};
 use crate::adapter::engine_host::runtime_host::{agent, invocation, recovery};
 use crate::app::resident;
+use crate::app::run::{
+    load_script_act, record_script_act, run_script_line, run_script_step, verify_script_output_set,
+};
 use crate::app::task;
+use crate::app::task::find_decision_request;
+use crate::unit::tag_instruction::pilot_notes_for_activity;
 
 impl Dispatch for EngineHost<'_> {
     fn checkout_none(&self, run_id: &str) -> Result<bool, DispatchError> {
@@ -36,7 +41,7 @@ impl Dispatch for EngineHost<'_> {
         &self,
         request: &orbit_engine::ScriptStepRequest,
     ) -> orbit_engine::ScriptStepRun {
-        crate::app::run::run_script_step(self.runtime, request)
+        run_script_step(self.runtime, request)
     }
 
     fn run_script_line(
@@ -45,7 +50,7 @@ impl Dispatch for EngineHost<'_> {
         step_id: &str,
         line: &orbit_engine::ScriptStepLine,
     ) -> orbit_engine::ScriptStepRun {
-        crate::app::run::run_script_line(self.runtime.stored(), run_id, step_id, line)
+        run_script_line(self.runtime.stored(), run_id, step_id, line)
     }
 
     fn load_script_act(
@@ -53,12 +58,12 @@ impl Dispatch for EngineHost<'_> {
         run_id: &str,
         request_id: &str,
     ) -> Result<orbit_engine::ScriptActLoaded, orbit_engine::ScriptActRefusal> {
-        let found = crate::app::task::find_decision_request(self.runtime, request_id, None, false);
-        crate::app::run::load_script_act(self.runtime.stored(), run_id, request_id, found)
+        let found = find_decision_request(self.runtime, request_id, None, false);
+        load_script_act(self.runtime.stored(), run_id, request_id, found)
     }
 
     fn record_script_act(&self, run_id: &str, request_id: &str, end: &orbit_engine::ScriptActEnd) {
-        crate::app::run::record_script_act(self.runtime, run_id, request_id, end);
+        record_script_act(self.runtime, run_id, request_id, end);
     }
 
     fn verify_script_output_set(
@@ -66,7 +71,7 @@ impl Dispatch for EngineHost<'_> {
         consumer_run_id: &str,
         set: &orbit_types::workflow::activity_job::ScriptOutputSet,
     ) -> Result<(), String> {
-        crate::app::run::verify_script_output_set(self.runtime.stored(), consumer_run_id, set)
+        verify_script_output_set(self.runtime.stored(), consumer_run_id, set)
     }
 
     fn run_deterministic(
@@ -170,11 +175,7 @@ impl Dispatch for EngineHost<'_> {
         activity_name: &str,
         input: &Value,
     ) -> Option<PilotNotesResolution> {
-        crate::unit::tag_instruction::pilot_notes_for_activity(
-            self.runtime.base(),
-            activity_name,
-            input,
-        )
+        pilot_notes_for_activity(self.runtime.base(), activity_name, input)
     }
 
     fn notices_for_agent_input(

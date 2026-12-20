@@ -7,8 +7,12 @@ use orbit_store::contract::{AdmissionShipContract, PullDestination};
 use serde_json::Value;
 
 use super::crews::crew_window;
+use crate::app::review::run_review_admission;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::{
+    claimed_review_refusal, local_review_before_pr, probe_pull_contract,
+};
 
 /// What the owner's probe said about admitting this executor now.
 pub(super) struct ProbeVerdict {
@@ -27,7 +31,7 @@ pub(super) fn probe(
     transport: &std::sync::Arc<dyn orbit_tools::DrainOwnerTransport>,
     destination: &PullDestination,
 ) -> Result<ProbeVerdict, OrbitError> {
-    let report = crate::unit::distributed::probe_pull_contract(
+    let report = probe_pull_contract(
         transport.as_ref(),
         &destination.selector,
         captured_before_pr(runtime.stored(), run_id)?,
@@ -98,7 +102,7 @@ fn reviewer_refusal(
     run_id: &str,
     ship: &AdmissionShipContract,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime.host(), ship) {
+    if let Some(refusal) = claimed_review_refusal(runtime.host(), ship) {
         return Ok(Some(refusal));
     }
     let Some(crew) = ship
@@ -127,10 +131,8 @@ fn reviewer_refusal(
 /// declares. A drain submitted before the capture existed falls back to this
 /// host's current setting.
 pub(super) fn captured_before_pr(runtime: &Stored, run_id: &str) -> Result<bool, OrbitError> {
-    Ok(
-        crate::app::review::run_review_admission(runtime, run_id)?.map_or_else(
-            || crate::unit::distributed::local_review_before_pr(runtime.base()),
-            |admission| admission.gates_pr(),
-        ),
-    )
+    Ok(run_review_admission(runtime, run_id)?.map_or_else(
+        || local_review_before_pr(runtime.base()),
+        |admission| admission.gates_pr(),
+    ))
 }

@@ -19,7 +19,12 @@ use super::classify::templated_u64;
 use super::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_worker_limit,
 };
+use crate::app::run;
 use crate::app::run::AdoptionAuthority;
+use crate::app::run::DrainResume::MergeQuota;
+use crate::app::run::{
+    recover_merge_quota_holds, repair_out_of_run_pull_requests, submit_drain_resume,
+};
 use crate::runtime::Run;
 
 pub(crate) fn adopt_orphaned_deliveries(
@@ -108,27 +113,22 @@ fn adoption_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, Di
             .unwrap_or(usize::MAX)
             .saturating_sub(occupied),
     };
-    let mut output = crate::app::run::adopt_orphaned_deliveries(runtime, &authority, Utc::now());
+    let mut output = run::adopt_orphaned_deliveries(runtime, &authority, Utc::now());
     // Adoption came first: its leaves hold slots the recoveries and repairs
     // may not. Without `auto_fix` the repair reports why it started nothing.
     let started =
         |pass: &Value, key: &str| pass.get(key).and_then(Value::as_array).map_or(0, Vec::len);
     let adopted = started(&output, "adopted");
-    let quota = crate::app::run::recover_merge_quota_holds(
+    let quota = recover_merge_quota_holds(
         runtime.host(),
         &authority,
         authority.budget.saturating_sub(adopted),
         &mut |run_id, recovery| {
-            crate::app::run::submit_drain_resume(
-                runtime,
-                run_id,
-                crate::app::run::DrainResume::MergeQuota(recovery),
-                Some(drain_run_id),
-            )
+            submit_drain_resume(runtime, run_id, MergeQuota(recovery), Some(drain_run_id))
         },
     );
     let recovered = started(&quota, "started");
-    let repairs = crate::app::run::repair_out_of_run_pull_requests(
+    let repairs = repair_out_of_run_pull_requests(
         runtime,
         &authority,
         authority.budget.saturating_sub(adopted + recovered),

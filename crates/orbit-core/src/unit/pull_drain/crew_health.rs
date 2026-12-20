@@ -9,9 +9,12 @@ use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusio
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::run::{read_run_state, unset_crew_env};
 use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
+use crate::runtime::stored::friction::store_for;
 use crate::unit::crew_pool;
+use crate::unit::distributed::crew_window_from;
 
 /// Why a pool crew is excluded. It picks the advice its friction gives: only an
 /// env-source exclusion needs an env repair and a service restart.
@@ -41,7 +44,7 @@ pub(crate) fn record_pool_crew_health(
 ) {
     let result = (|| {
         let members = crew_pool::pool_health_crew_pools(runtime.host(), input)?;
-        let recorded = crate::app::run::read_run_state(runtime.stored(), run_id)?;
+        let recorded = read_run_state(runtime.stored(), run_id)?;
         if members.is_empty()
             && recorded
                 .as_ref()
@@ -49,7 +52,7 @@ pub(crate) fn record_pool_crew_health(
         {
             return Ok(());
         }
-        let window = crate::unit::distributed::crew_window_from(
+        let window = crew_window_from(
             runtime,
             run_id,
             recorded.and_then(|state| state.pull_drain.pull_crew_preflight),
@@ -66,7 +69,7 @@ pub(crate) fn record_pool_crew_health(
         } else {
             exclusions
         };
-        let unset = crate::app::run::unset_crew_env(runtime);
+        let unset = unset_crew_env(runtime);
         let crew_settings = runtime.host().admission_crew_settings();
         let crews = &crew_settings.crews;
         let mut excluded = BTreeMap::new();
@@ -191,7 +194,7 @@ pub(crate) fn record_pool_crew_health(
             if quota_limited.contains(&crew) || allowlist_restricted.contains(&crew) {
                 continue;
             }
-            let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
+            let frictions = store_for(runtime.stored())?;
             let key = dedupe_key(&crew, &streak.reason);
             let accepted = frictions.tags()?;
             let tags = ["automation", "other"]

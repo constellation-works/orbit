@@ -19,6 +19,7 @@ use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
+use crate::unit::pull_drain::crew_window;
 
 /// How one requester orders its candidates: the live census, the
 /// [`ADMISSION_AFFINITY`] reach, and the crew `host_os` limits the
@@ -136,7 +137,7 @@ pub(crate) fn record_owner_census(rt: &Run, run_id: &str) {
     let Some(owner) = rt.stored().automation_machine_identity() else {
         return;
     };
-    let crews = match crate::unit::pull_drain::crew_window(rt, run_id) {
+    let crews = match crew_window(rt, run_id) {
         // [ORB-17773] The owner's own row never carries usage pressure:
         // owner-local dispatch reads this row as its requester, and it
         // must order exactly as before. Only a follower's pull request

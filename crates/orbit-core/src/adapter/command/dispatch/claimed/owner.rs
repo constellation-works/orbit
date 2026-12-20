@@ -71,7 +71,12 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::app::run::ensure_run_not_terminal;
 use crate::runtime::Run;
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::forward_call_with_status;
+use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
+use crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly;
 
 pub(super) const GET: &str = "orbit.task.artifact.get";
 
@@ -262,7 +267,7 @@ pub(super) fn bridge_through(
     } else {
         remote_owner(Some(binding), Some(local))?
     };
-    let masked = || crate::runtime::plugin::sandbox_mask::plugin_trees_masked(global_root);
+    let masked = || plugin_trees_masked(global_root);
     if !is_claimed_owner_tool(name) {
         return masked().then(|| ClaimedOwnerRoute::Refused(outside_allowlist(name)));
     }
@@ -278,7 +283,7 @@ pub(super) fn bridge_through(
         Ok(request) => request,
         Err(error) => return Some(ClaimedOwnerRoute::Refused(error)),
     };
-    let result = crate::runtime::plugin::broker::forward_call_with_status(
+    let result = forward_call_with_status(
         socket,
         name,
         request,
@@ -291,12 +296,8 @@ pub(super) fn bridge_through(
     );
     Some(match result {
         Ok(value) => ClaimedOwnerRoute::Forwarded(Ok(value)),
-        Err(crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)) => {
-            ClaimedOwnerRoute::Forwarded(Err(error))
-        }
-        Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
-            ClaimedOwnerRoute::Refused(coordinator_unavailable(name, error))
-        }
+        Err(BrokerAudit(error)) => ClaimedOwnerRoute::Forwarded(Err(error)),
+        Err(CallerAudit(error)) => ClaimedOwnerRoute::Refused(coordinator_unavailable(name, error)),
     })
 }
 
@@ -707,7 +708,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
     if matches!(tool, TASK_ADD | PUT)
         && let Some(run_id) = run.job_run_id.as_deref()
     {
-        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
+        ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     let object = input
         .as_object()
@@ -836,10 +837,8 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
             )));
         }
     };
-    runtime.host().authorize_tool_operation(
-        tool,
-        &session,
-        crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly,
-    )?;
+    runtime
+        .host()
+        .authorize_tool_operation(tool, &session, McpSessionOnly)?;
     runtime.route_worker_tool(tool, owner_input, session)
 }

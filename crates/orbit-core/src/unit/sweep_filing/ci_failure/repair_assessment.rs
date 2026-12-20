@@ -16,6 +16,7 @@ use super::evidence::{CapturedFailure, selected_diagnostic};
 use super::fields::text;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::app::automation::source::Source;
+use crate::app::run::{read_run_state, show_job_run};
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -230,12 +231,11 @@ impl<'a> Assessor<'a> {
     }
 
     fn verify_delivery(&self, owner: &Task, assessment: &RepairAssessment) -> AssessmentResult<()> {
-        let run = crate::app::run::show_job_run(self.runtime, &assessment.delivery_run_id)
+        let run = show_job_run(self.runtime, &assessment.delivery_run_id)
             .map_err(|_| "delivery_run_unavailable")?;
-        let state =
-            crate::app::run::read_run_state(self.runtime.stored(), &assessment.delivery_run_id)
-                .map_err(|_| "delivery_state_unavailable")?
-                .ok_or("delivery_state_missing")?;
+        let state = read_run_state(self.runtime.stored(), &assessment.delivery_run_id)
+            .map_err(|_| "delivery_state_unavailable")?
+            .ok_or("delivery_state_missing")?;
         let completion = state
             .step_output(assessment.delivery_step_index)
             .ok_or("delivery_step_missing")?;

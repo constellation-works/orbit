@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
+use crate::app::run::{drain_intent_json, standing_drain_keeper_view, workspace_drain_intent};
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -168,13 +169,13 @@ fn attach_readiness_runtime_fields(runtime: &Host, payload: &mut Value) {
     payload["validation_env_warning"] = json!(runtime.base().readiness_validation_env_warning());
     // [ORB-25965] The recorded drain intent, with who paused it and when. An
     // unreadable row is reported as such, never as `off`.
-    payload["drain_intent"] = match crate::app::run::workspace_drain_intent(runtime.stored()) {
-        Ok(record) => crate::app::run::drain_intent_json(record.as_ref()),
+    payload["drain_intent"] = match workspace_drain_intent(runtime.stored()) {
+        Ok(record) => drain_intent_json(record.as_ref()),
         Err(error) => json!({ "intent": "unknown", "error": error.to_string() }),
     };
     // [ORB-25991] The standing-drain keeper: whether it is enabled, its
     // flags and breaker while it is, and its last recorded decision.
-    payload["drain_keeper"] = match crate::app::run::standing_drain_keeper_view(runtime) {
+    payload["drain_keeper"] = match standing_drain_keeper_view(runtime) {
         Ok(view) => view.to_json(),
         Err(error) => json!({ "error": error.to_string() }),
     };

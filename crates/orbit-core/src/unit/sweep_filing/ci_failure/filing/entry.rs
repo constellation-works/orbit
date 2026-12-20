@@ -10,6 +10,7 @@ use super::assess::{ClusterAssessments, assess_clusters};
 use super::file_clusters::{dependency_fold, file_clusters};
 use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
+use crate::app::run::record_run_deferral;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
@@ -29,7 +30,7 @@ pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Valu
             .into_iter()
             .find_map(|key| input.get(key).and_then(Value::as_str));
         if output.get("stage").and_then(Value::as_str) == Some("collection_or_investigation") {
-            crate::app::run::record_run_deferral(
+            record_run_deferral(
                 runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
@@ -42,7 +43,7 @@ pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Valu
                 }),
             );
         } else if output["rate_limit"].is_object() {
-            crate::app::run::record_run_deferral(
+            record_run_deferral(
                 runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
@@ -50,7 +51,7 @@ pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Valu
                 json!({"rate_limit": output["rate_limit"]}),
             );
         } else {
-            crate::app::run::record_run_deferral(
+            record_run_deferral(
                 runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,

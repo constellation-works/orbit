@@ -2,7 +2,10 @@
 
 use orbit_common::OrbitError;
 
+use crate::app::review::flaky::record_frictions;
+use crate::app::run::{current_claimed_leaf, ensure_run_not_terminal};
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -15,7 +18,7 @@ pub(super) fn attach_claim_validation_log(
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
-    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
+    let leaf = current_claimed_leaf(runtime)?;
     orbit_types::task::validate_relative_artifact_path(path)?;
     // The same preloaded payload the spoke connector sends: bytes are read
     // on the executor and cross the coordination seam path-free, so the
@@ -54,7 +57,7 @@ pub(super) fn attach_task_validation_log(
     task::update_task_as_system(
         runtime,
         task_id,
-        crate::app::task::TaskUpdateParams {
+        TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact {
                 path: path.to_string(),
                 content,
@@ -75,9 +78,9 @@ pub(super) fn record_flaky_validation(
     bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
+        ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
-    crate::app::review::flaky::record_frictions(runtime.host(), task_id, record)?;
+    record_frictions(runtime.host(), task_id, record)?;
     super::task_automation::apply_task_automation_update(
         runtime,
         task_id,

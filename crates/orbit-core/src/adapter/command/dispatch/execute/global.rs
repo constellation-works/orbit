@@ -23,6 +23,8 @@ use crate::adapter::command::dispatch::callback::{
     read_proc_allowed_programs_from_env, read_proc_disallowed_programs_from_env,
 };
 use crate::app::plugin::{FileIdentity, FileStamp};
+use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
+use crate::runtime::plugin::broker::{forward_call_with_status, refuse_unbrokered_call};
 use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
 use crate::unit::store_opener::StoreOpener;
 
@@ -229,7 +231,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
     #[cfg(unix)]
     let broker_refusal = if let Some(socket) = env.orbit_plugin_broker() {
         let cwd = std::env::current_dir()?;
-        let result = crate::runtime::plugin::broker::forward_call_with_status(
+        let result = forward_call_with_status(
             Path::new(socket),
             name,
             input.clone(),
@@ -242,13 +244,11 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
                 mark_tool_audit_recorded();
                 return Ok(value);
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::BrokerAudit(error)) => {
+            Err(BrokerAudit(error)) => {
                 mark_tool_audit_recorded();
                 return Err(error);
             }
-            Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
-                Some(error)
-            }
+            Err(CallerAudit(error)) => Some(error),
         }
     } else {
         None
@@ -314,7 +314,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
                 return Err(error);
             }
             #[cfg(unix)]
-            crate::runtime::plugin::broker::refuse_unbrokered_call(&global_root, name)?;
+            refuse_unbrokered_call(&global_root, name)?;
             // The workspace path authorizes inside `execute_registered_tool`;
             // this one has no runtime, so the same generic plugin row is
             // resolved here — inside the audited closure, so a refusal lands

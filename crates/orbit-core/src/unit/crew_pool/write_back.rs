@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 use super::CrewPoolDrainPort;
 use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
+use crate::app::port::JobDrain;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -148,7 +149,7 @@ pub(crate) fn write_back_claimed_leaf_crew(
     };
     // Settlement attributes the contract this leaf actually received,
     // even when the experiment ended while its worker was running.
-    let captured = crate::app::port::JobDrain(rt)
+    let captured = JobDrain(rt)
         .claim_admission_receipt(claim_id)
         .ok()
         .and_then(|receipt| receipt.experiments);

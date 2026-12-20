@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 use super::Opening;
 use crate::app::exec::{Caller, Session};
+use crate::app::run::reconcile_stale_job_runs_on_open;
+use crate::migrate::tool_name::migrate_pre_family_tool_names_on_open;
 use crate::runtime::{Base, Host, Run, Stored};
 
 /// Nested tool calls already own a run. Reuse it, including all of its
@@ -29,10 +31,8 @@ impl Workspace {
             if self.opening.maintenance() {
                 // Only an orphan requiring finalization needs a run. Use this
                 // local handle, never reenter the cell being initialized.
-                crate::app::run::reconcile_stale_job_runs_on_open(&stored, || {
-                    self.run_over(&stored)
-                });
-                crate::migrate::tool_name::migrate_pre_family_tool_names_on_open(&stored);
+                reconcile_stale_job_runs_on_open(&stored, || self.run_over(&stored));
+                migrate_pre_family_tool_names_on_open(&stored);
             }
             Ok(stored)
         })

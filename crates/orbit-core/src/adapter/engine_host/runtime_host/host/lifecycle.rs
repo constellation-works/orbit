@@ -14,6 +14,9 @@ use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState};
 
 use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{claims, executors, task_automation};
+use crate::app::automation::{accepted_action_coverage, record_direct_landing_intent};
+use crate::app::resident::ResidentCycleEvent::ModelLaunched;
+use crate::app::resident::record_resident_cycle_event_for_run;
 use crate::app::task;
 
 impl EngineHost<'_> {
@@ -33,11 +36,7 @@ impl EngineHost<'_> {
 
 impl RunLifecycle for EngineHost<'_> {
     fn record_resident_model_launch(&self, run_id: &str) -> Result<(), OrbitError> {
-        crate::app::resident::record_resident_cycle_event_for_run(
-            self.runtime,
-            run_id,
-            crate::app::resident::ResidentCycleEvent::ModelLaunched,
-        )
+        record_resident_cycle_event_for_run(self.runtime, run_id, ModelLaunched)
     }
 
     fn start_plugin_broker(
@@ -68,7 +67,7 @@ impl RunLifecycle for EngineHost<'_> {
         request: &orbit_types::workflow::automation::DirectLandingRequest,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::automation::record_direct_landing_intent(self.runtime, request)
+        record_direct_landing_intent(self.runtime, request)
     }
 
     fn record_direct_landing(
@@ -83,7 +82,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<orbit_types::workflow::automation::CoverageEvidence>, OrbitError> {
-        crate::app::automation::accepted_action_coverage(self.runtime, task_id, Utc::now())
+        accepted_action_coverage(self.runtime, task_id, Utc::now())
     }
 
     fn insert_job_run(

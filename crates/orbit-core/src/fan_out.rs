@@ -6,6 +6,9 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[cfg(feature = "test-support")]
+use crate::app::run::{add_delivery_repository_reads, delivery_repository_reads};
+
 /// Limit a pool to the available parallelism and the caller's cap.
 pub fn available_workers(cap: usize) -> usize {
     std::thread::available_parallelism()
@@ -109,7 +112,7 @@ where
         fn capture() -> Self {
             Self {
                 store: orbit_store::test_support::DiagnosticCounters::capture(),
-                delivery_repository_reads: crate::app::run::delivery_repository_reads(),
+                delivery_repository_reads: delivery_repository_reads(),
             }
         }
 
@@ -124,7 +127,7 @@ where
 
         fn apply(self) {
             self.store.apply();
-            crate::app::run::add_delivery_repository_reads(self.delivery_repository_reads);
+            add_delivery_repository_reads(self.delivery_repository_reads);
         }
     }
 

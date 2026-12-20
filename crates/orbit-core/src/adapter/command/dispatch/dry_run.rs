@@ -12,6 +12,8 @@ use super::callback::{
     enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
     take_callback_plugin_provenance,
 };
+use crate::adapter::command::ensure_tool_agent_facing_with_context;
+use crate::adapter::tool_execution::authorize_registered_tool;
 use crate::runtime::Host;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, populate_filesystem_policy_context,
@@ -56,7 +58,7 @@ pub(crate) fn run_tool_dry_run_with_session_context(
         // A preview must not leave it on the thread for a later call.
         take_callback_plugin_provenance();
         callback?;
-        crate::adapter::command::ensure_tool_agent_facing_with_context(
+        ensure_tool_agent_facing_with_context(
             rt,
             call_name,
             &super::execute::tool_suggestion_context(
@@ -80,13 +82,7 @@ pub(crate) fn run_tool_dry_run_with_session_context(
         rt.stored()
             .bind_worker_session(&mut context.session_context)?;
         populate_filesystem_policy_context(rt.base(), &mut context)?;
-        crate::adapter::tool_execution::authorize_registered_tool(
-            rt,
-            name,
-            input,
-            &context,
-            CapabilityEnforcement::Enforce,
-        )?;
+        authorize_registered_tool(rt, name, input, &context, CapabilityEnforcement::Enforce)?;
         check_activity_tool_policy(name, &context)
     })();
     let policy_denial_reason = match admission.map_err(redact_all_error) {

@@ -7,6 +7,8 @@ use orbit_types::task::{
 use orbit_types::workflow::ReviewGateHistoryEvent;
 use orbit_types::workflow::handoff::FindingInvalidReport;
 
+use crate::app::review::evidence::resume_evidence_hold;
+use crate::app::run::ensure_run_not_terminal;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::TaskRecords;
@@ -14,8 +16,12 @@ use crate::app::task::{
     AnalyzedFinding, FindingEvidence, InvalidFinding, SYSTEM_ACTOR_LABEL, TaskAttributionInput,
     TaskUpdateParams, VerdictConfidence, VerdictSource, VerdictWrite, assemble_task_attribution,
 };
+use crate::app::task::{
+    ensure_completion_gates, ensure_task_has_execution_plan, in_progress_transition_requires_plan,
+};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::trusted_write_identity;
 
 /// Apply an automation update while holding the task write lock across the
 /// whole read-modify-write.
@@ -66,7 +72,7 @@ pub(super) fn apply_locked_task_automation_update(
                 bound_run_id,
             )?);
             if holds_evidence {
-                crate::app::review::evidence::resume_evidence_hold(runtime, task_id)?;
+                resume_evidence_hold(runtime, task_id)?;
             }
             Ok(())
         })?;
@@ -93,7 +99,7 @@ fn apply_task_automation_update_under_lock(
     bound_run_id: Option<&str>,
 ) -> Result<(Task, TaskStatus), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
     }
     let existing_task = task::get_task(runtime, task_id)?;
     if update
@@ -105,17 +111,14 @@ fn apply_task_automation_update_under_lock(
         ));
     }
     if update.status == Some(TaskStatus::InProgress)
-        && crate::app::task::in_progress_transition_requires_plan(existing_task.status)
+        && in_progress_transition_requires_plan(existing_task.status)
     {
-        crate::app::task::ensure_task_has_execution_plan(task_id, existing_task.plan.as_str())?;
+        ensure_task_has_execution_plan(task_id, existing_task.plan.as_str())?;
     }
     if update.status == Some(TaskStatus::Done) && existing_task.status != TaskStatus::Done {
-        crate::app::task::ensure_completion_gates(runtime, &existing_task)?;
+        ensure_completion_gates(runtime, &existing_task)?;
     }
-    let (agent, model) = crate::runtime::context::trusted_write_identity(
-        update.agent.as_deref(),
-        update.model.as_deref(),
-    );
+    let (agent, model) = trusted_write_identity(update.agent.as_deref(), update.model.as_deref());
     let runtime_model_identity = super::host::actor_model_identity(runtime.base());
     let attribution = assemble_task_attribution(
         &existing_task,
@@ -198,7 +201,7 @@ pub(super) fn apply_task_automation_update(
     bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     if let Some(run_id) = bound_run_id {
-        crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
+        ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     if let Some(owner) = runtime.claim_owner() {
         if task_id != owner.binding().task_id {

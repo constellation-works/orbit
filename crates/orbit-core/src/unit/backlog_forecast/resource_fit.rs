@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use crate::runtime::Host;
 use crate::runtime::host_resource::forecast::SimulatedHost;
 use crate::unit::admission::{ForecastHostEvidence, RESOURCE_RECHECK_HOURS};
+use crate::unit::workspace_auto::drain_auto_concurrency_mode;
 
 /// How recent the admission pass the baseline is read from must be.
 const BASELINE_EVIDENCE_MINUTES: i64 = 15;
@@ -44,7 +45,7 @@ pub(super) fn resource_fit_inputs(
     now: DateTime<Utc>,
 ) -> Result<ResourceFitInputs, OrbitError> {
     let settings = runtime.auto_concurrency_settings();
-    let (mode, mode_source) = crate::unit::workspace_auto::drain_auto_concurrency_mode(runtime)?;
+    let (mode, mode_source) = drain_auto_concurrency_mode(runtime)?;
     let mut report = json!({
         "status": mode.as_str(),
         "mode": mode.as_str(),

@@ -6,6 +6,7 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
+use crate::app::run::read_run_state;
 use crate::runtime::Stored;
 use crate::unit::admission::PassError;
 use crate::unit::workspace_auto::drains::LEAF_JOB_NAME;
@@ -71,7 +72,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     let Some(drain_run_id) = drain_run_id else {
         return Ok(BTreeMap::new());
     };
-    let Some(state) = crate::app::run::read_run_state(runtime, drain_run_id)
+    let Some(state) = read_run_state(runtime, drain_run_id)
         .map_err(|error| PassError::store(action, "read drain state for leaf holds", error))?
     else {
         return Ok(BTreeMap::new());

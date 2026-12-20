@@ -13,6 +13,9 @@ use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::distributed::{
+    admission_claims, observe_landing_handoff, owner_completion_authority,
+};
 
 /// The owner state one landing attempt runs against.
 ///
@@ -27,7 +30,7 @@ pub(crate) fn handoff_landing_context(
     let (claim, accepted) = task::landing_claim(rt, handoff_id)?;
     // [ORB-15677] The hosted checks the accepted review owed the owner,
     // read from the certificate the handoff pinned and acceptance judged.
-    let owed_hosted_checks = crate::unit::distributed::admission_claims(rt)?
+    let owed_hosted_checks = admission_claims(rt)?
         .accepted_review_certificate(&accepted.handoff.claim_id)?
         .map(|certificate| {
             certificate
@@ -47,8 +50,7 @@ pub(crate) fn handoff_landing_context(
     let security_state_review_required = orbit_types::task::requires_security_state_review(
         &task::get_task(rt, &accepted.handoff.task_id)?.tags,
     );
-    let authorization =
-        crate::unit::distributed::admission_claims(rt)?.current_landing_authorization(&accepted)?;
+    let authorization = admission_claims(rt)?.current_landing_authorization(&accepted)?;
     Ok(HandoffLandingContext {
         operator_approved: matches!(authorization.source, HandoffAuthorizationSource::Operator),
         security_state_review_required,
@@ -62,10 +64,7 @@ pub(crate) fn handoff_landing_context(
         owed_hosted_checks,
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
-        owner_distributed_completion_done: crate::unit::distributed::owner_completion_authority(
-            rt.base(),
-        )
-        .is_some(),
+        owner_distributed_completion_done: owner_completion_authority(rt.base()).is_some(),
     })
 }
 
@@ -295,13 +294,13 @@ fn landing_observation(
     ) {
         // Completion re-runs the same base and verifier-report checks as
         // acceptance, including current owner-required validation policy.
-        return crate::unit::distributed::observe_landing_handoff(rt, &accepted.handoff);
+        return observe_landing_handoff(rt, &accepted.handoff);
     }
     Ok(HandoffObservation {
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         candidate: accepted.handoff.candidate.clone(),
         required_commands: accepted.required_commands.clone(),
-        owner_completion_authority: crate::unit::distributed::owner_completion_authority(rt.base()),
+        owner_completion_authority: owner_completion_authority(rt.base()),
         // Acceptance observed the review's base and repository; the store
         // rechecks the review evidence the handoff pinned without them.
         review: None,

@@ -16,8 +16,10 @@ use super::candidate::{
 };
 use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, sole_candidate};
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
+use crate::app::port::JobDrain;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
+use crate::app::task::pilot::pilot_partition_draw;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -50,7 +52,7 @@ pub(crate) fn final_recovery_crew(
     let holds = if frozen_activity_draw(rt.stored(), input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
         Vec::new()
     } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
+        JobDrain(rt).host_provider_holds(now)
     };
     frozen_activity_crew(
         rt.host(),
@@ -102,7 +104,7 @@ pub(crate) fn complexity_pool_activity_crew(
     let holds = if frozen_activity_draw(rt.stored(), input, &key)?.is_some() {
         Vec::new()
     } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
+        JobDrain(rt).host_provider_holds(now)
     };
     frozen_activity_crew(rt.host(), input, &key, &mut |allowlist| {
         let (candidates, source) =
@@ -147,7 +149,7 @@ pub(crate) fn purpose_activity_crew(
     let holds = if frozen {
         Vec::new()
     } else {
-        crate::app::port::JobDrain(rt).host_provider_holds(now)
+        JobDrain(rt).host_provider_holds(now)
     };
     let crew = frozen_activity_crew(rt.host(), input, key, &mut |allowlist| {
         let (candidates, source) =
@@ -161,8 +163,7 @@ pub(crate) fn purpose_activity_crew(
     if purpose == CrewPurpose::TaskPilot
         && let Some(family) = frozen_activity_draw(rt.stored(), input, key)?
         && let Some(choice) = family.auto_effort.clone()
-        && let Some((partition_key, draw)) =
-            crate::app::task::pilot::pilot_partition_draw(rt, input, &family, &choice)
+        && let Some((partition_key, draw)) = pilot_partition_draw(rt, input, &family, &choice)
     {
         return frozen_activity_crew(rt.host(), input, &partition_key, &mut |_| Ok(draw.clone()));
     }
@@ -361,7 +362,7 @@ fn provider_unlimited_candidates(
 /// configuration problem itself. A pool that still has a crew the hold
 /// does not cover returns `None`, and the draw skips the held crews.
 pub(crate) fn task_pilot_provider_withhold(rt: &Run, now: DateTime<Utc>) -> Option<String> {
-    let holds = crate::app::port::JobDrain(rt).host_provider_holds(now);
+    let holds = JobDrain(rt).host_provider_holds(now);
     if holds.is_empty() {
         return None;
     }

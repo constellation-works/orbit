@@ -20,17 +20,26 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::execute::ToolDispatchOutcome;
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
+use crate::adapter::command::{
+    ToolCommandCall, execute_tool_command_dispatch,
+    execute_tool_command_dispatch_with_session_context,
+    execute_tool_command_dispatch_with_session_context_and_env,
+};
+use crate::app::audit::list_audit_events;
 use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
 use crate::app::resident;
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
+use crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV;
 
 const RUN_ID: &str = "jrun-broker-run";
 
@@ -75,7 +84,7 @@ trait FamilyDispatch {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError>;
+    ) -> Result<ToolDispatchOutcome, OrbitError>;
 }
 
 impl FamilyDispatch for Run {
@@ -83,13 +92,13 @@ impl FamilyDispatch for Run {
         &self,
         operation: &str,
         input: Value,
-    ) -> Result<crate::adapter::command::dispatch::execute::ToolDispatchOutcome, OrbitError> {
+    ) -> Result<ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
-        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        execute_tool_command_dispatch_with_session_context_and_env(
             self,
             &env,
-            crate::adapter::command::ToolCommandCall {
+            ToolCommandCall {
                 name: &tool,
                 input,
                 agent_override: None,
@@ -161,10 +170,7 @@ impl Fixture {
             ("ORBIT_AGENT_MODEL", None),
             ("ORBIT_OPERATOR", None),
             ("ORBIT_TASK_ACTOR_KIND", None),
-            (
-                crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-                None,
-            ),
+            (ORBIT_MANAGED_RUN_CONTEXT_ENV, None),
             (orbit_tools::plugin::ORBIT_PLUGIN_CALLBACK_ENV, None),
             (orbit_tools::plugin::ORBIT_PLUGIN_CALLBACK_FD_ENV, None),
             ("ORBIT_PLUGIN_BROKER", None),
@@ -284,7 +290,7 @@ impl Serving {
     }
 
     fn rows(&self, tool: &str) -> Vec<AuditEvent> {
-        crate::app::audit::list_audit_events(
+        list_audit_events(
             self.runtime.stored(),
             None,
             Some(tool.to_string()),
@@ -751,7 +757,7 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
     // lock until it drops, and restores this variable when it does.
     unsafe { std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path()) };
 
-    let error = crate::adapter::command::execute_tool_command_dispatch(
+    let error = execute_tool_command_dispatch(
         &fixture.runtime(),
         "demo.hello",
         json!({}),
@@ -813,7 +819,7 @@ fn resident_cycle_run(fixture: &Fixture, runtime: &Run, rights: &[&str]) -> Plug
         "human:daniel".into(),
     )
     .expect("mandate");
-    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+    execute_tool_command_dispatch_with_session_context(
         runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
@@ -888,10 +894,7 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
     // lock until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &cycle);
     }
     let error = runtime
@@ -980,7 +983,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     let merging_run = merging.job_run_id.clone().expect("cycle run");
     let delivered = task::add_task(
         &runtime,
-        crate::app::task::TaskAddParams {
+        TaskAddParams {
             title: "Delivered".into(),
             status: Some(orbit_types::task::TaskStatus::Review),
             ..Default::default()
@@ -995,10 +998,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     // until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &run_id);
     }
 
@@ -1052,22 +1052,21 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
     let env = orbit_common::Env::capture();
-    let completed =
-        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            &runtime,
-            &env,
-            crate::adapter::command::ToolCommandCall {
-                name: UPDATE,
-                input: json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
+    let completed = execute_tool_command_dispatch_with_session_context_and_env(
+        &runtime,
+        &env,
+        ToolCommandCall {
+            name: UPDATE,
+            input: json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
                    "model": "codex"}),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: orbit_types::tool::ToolSessionContext::default(),
-            },
-        )
-        .expect("the host completes the task")
-        .value;
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: orbit_types::tool::ToolSessionContext::default(),
+        },
+    )
+    .expect("the host completes the task")
+    .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
         task::get_task(runtime.stored(), &delivered)
@@ -1158,10 +1157,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     // until it drops, and restores these variables when it does.
     unsafe {
         std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path());
-        std::env::set_var(
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            "1",
-        );
+        std::env::set_var(ORBIT_MANAGED_RUN_CONTEXT_ENV, "1");
         std::env::set_var("ORBIT_RUN_ID", &run_id);
     }
     let restore = RestoreOrbitMode(fixture.workspace_root.clone());

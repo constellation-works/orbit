@@ -18,7 +18,10 @@ use crate::app::run::{
     project_job_run, run_display_steps, run_execution_progress_to_json,
 };
 use crate::app::run::{RunListFilter, RunListProfile};
+use crate::app::run::{agent_invoke_result, read_run_state, show_job_run_observed};
 use crate::app::task;
+use crate::app::task::desktop_task_snapshot_page;
+use crate::app::tool_fields::serialize_error;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::{
@@ -177,11 +180,9 @@ fn task(
     let comments = number(input, "comments_offset", 0)?;
     let history = number(input, "history_offset", 0)?;
     let artifacts = number(input, "artifacts_offset", 0)?;
-    let snapshot = crate::app::task::desktop_task_snapshot_page(
-        runtime, &id, comments, history, artifacts, limit, session,
-    )?;
-    let mut value = serde_json::to_value(snapshot)
-        .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
+    let snapshot =
+        desktop_task_snapshot_page(runtime, &id, comments, history, artifacts, limit, session)?;
+    let mut value = serde_json::to_value(snapshot).map_err(serialize_error("desktop task"))?;
     if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
@@ -248,10 +249,10 @@ fn run(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitErro
     let id = required_string(input, &["id"], "id")?;
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;
-    let run = crate::app::run::show_job_run_observed(runtime, &id)?;
+    let run = show_job_run_observed(runtime, &id)?;
     let url = crate::runtime::run_permalink_url(runtime, &run);
     let mut value = run_summary(&run, url.as_deref());
-    let state = crate::app::run::read_run_state(runtime, &id).ok().flatten();
+    let state = read_run_state(runtime, &id).ok().flatten();
     // Progress and the log page come from one bounded audit read; its total
     // is a store count, so a long history pages honestly.
     let page_limit = offset
@@ -266,14 +267,12 @@ fn run(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitErro
     // missing record steps.
     add_bounded_display_steps_to_json(&mut value, &steps, state.as_ref(), steps_complete);
     let progress = &detail.progress;
-    value["agent_invocation"] = serde_json::to_value(crate::app::run::agent_invoke_result(
+    value["agent_invocation"] = serde_json::to_value(agent_invoke_result(
         &run,
         state.as_ref(),
         progress.provider_processes.last(),
     ))
-    .map_err(crate::app::tool_fields::serialize_error(
-        "serialize agent invocation result",
-    ))?;
+    .map_err(serialize_error("serialize agent invocation result"))?;
     bound_bounded_agent_invocation_answer(
         &mut value["agent_invocation"],
         json!({

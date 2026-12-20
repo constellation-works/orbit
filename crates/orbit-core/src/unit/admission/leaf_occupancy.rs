@@ -24,6 +24,7 @@ use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::run::read_run_states;
 use crate::runtime::Stored;
 
 /// The wrapper job that occupies a leaf slot.
@@ -229,7 +230,7 @@ fn read_dispatch_lineage(
         if frontier.is_empty() {
             break;
         }
-        let states = crate::app::run::read_run_states(runtime, &frontier)?;
+        let states = read_run_states(runtime, &frontier)?;
         let mut next = BTreeSet::new();
         for (run_id, state) in states {
             let Some(state) = state else {

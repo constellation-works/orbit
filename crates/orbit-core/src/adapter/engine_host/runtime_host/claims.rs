@@ -4,7 +4,13 @@ use orbit_common::OrbitError;
 use orbit_engine::TaskActivityUpdate;
 use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
+use crate::app::codebase::record_direct_landing_diff_stats;
+use crate::app::run::{
+    claim_validation_gates, current_claimed_leaf, finalize_job_run_with_reservation_cleanup,
+    show_job_run, stamp_run_starter,
+};
 use crate::app::task;
+use crate::app::task::{ensure_completion_run_stopped, ensure_post_deploy_criteria_met};
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -42,13 +48,8 @@ pub(super) fn update_task_from_activity(
     if let Some(owner) = runtime.claim_owner() {
         if update.status == TaskStatus::Done {
             let task = task::get_task(runtime.stored(), task_id)?;
-            crate::app::task::ensure_post_deploy_criteria_met(runtime.stored(), &task)?;
-            crate::app::task::ensure_completion_run_stopped(
-                runtime,
-                &task,
-                None,
-                update.calling_run_id.as_deref(),
-            )?;
+            ensure_post_deploy_criteria_met(runtime.stored(), &task)?;
+            ensure_completion_run_stopped(runtime, &task, None, update.calling_run_id.as_deref())?;
         }
         owner.host_call("orbit.task.update", serde_json::json!({
             "id": task_id,
@@ -67,7 +68,7 @@ pub(super) fn update_task_from_activity(
 pub(super) fn claim_execution_context(
     runtime: &Run,
 ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
-    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
+    let leaf = current_claimed_leaf(runtime)?;
     let ship = &leaf.admission.request.ship;
     Ok(orbit_engine::ClaimExecutionContext {
         footprint: leaf.claim.footprint.clone(),
@@ -83,12 +84,9 @@ pub(super) fn claim_execution_context(
         // still re-derives its own requirements when it accepts the
         // handoff, so a list changed since admission produces evidence
         // the owner refuses, which is the fail-closed direction.
-        required_commands: crate::app::run::claim_validation_gates(
-            runtime.base(),
-            Ok(leaf.owner_gates()),
-        )
-        .gates
-        .required_validation_commands,
+        required_commands: claim_validation_gates(runtime.base(), Ok(leaf.owner_gates()))
+            .gates
+            .required_validation_commands,
     })
 }
 
@@ -96,7 +94,7 @@ pub(super) fn record_claim_handoff(
     runtime: &Run,
     handoff: &orbit_types::workflow::handoff::TaskHandoff,
 ) -> Result<(), OrbitError> {
-    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
+    let leaf = current_claimed_leaf(runtime)?;
     if handoff.task_id != leaf.claim.task_id
         || handoff.claim_id != leaf.claim.claim_id
         || handoff.run_id != leaf.binding.bound_run_id
@@ -156,7 +154,7 @@ pub(super) fn insert_job_run(
     retry_source_run_id: Option<String>,
 ) -> Result<orbit_types::workflow::JobRun, OrbitError> {
     let mut trigger = orbit_types::workflow::JobRunTrigger::cli();
-    crate::app::run::stamp_run_starter(&mut trigger, || runtime.local_record_actor());
+    stamp_run_starter(&mut trigger, || runtime.local_record_actor());
     runtime
         .stored()
         .stores()
@@ -195,7 +193,7 @@ pub(super) fn finalize_job_run(
     finished_at: chrono::DateTime<chrono::Utc>,
     duration_ms: Option<u64>,
 ) -> Result<bool, OrbitError> {
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         runtime,
         run_id,
         state,
@@ -209,7 +207,7 @@ pub(super) fn get_job_run(
     runtime: &Run,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
-    match crate::app::run::show_job_run(runtime, run_id) {
+    match show_job_run(runtime, run_id) {
         Ok(run) => Ok(Some(run)),
         Err(OrbitError::NotFound {
             kind: orbit_common::NotFoundKind::JobRun,
@@ -238,6 +236,6 @@ pub(super) fn record_direct_landing(
     runtime: &Run,
     request: &orbit_types::workflow::automation::DirectLandingRequest,
 ) -> Result<(), OrbitError> {
-    crate::app::codebase::record_direct_landing_diff_stats(runtime, request);
+    record_direct_landing_diff_stats(runtime, request);
     Ok(())
 }

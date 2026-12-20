@@ -40,9 +40,11 @@ use super::attempt;
 use super::dispatch;
 use super::{LANDING_JOB, LandingDispatch};
 use crate::app::review::operator_input;
+use crate::app::run::submit_automation_pipeline_run;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
+use crate::unit::distributed::observe_accepted_claim_handoff;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
 /// trusted operator authority. The store proves exact terminal owner-job
@@ -128,7 +130,7 @@ pub(super) fn reserve_landing_retry(
             "a landing job is still live; retry refused".into(),
         ));
     }
-    let observation = crate::unit::distributed::observe_accepted_claim_handoff(rt, &accepted)?;
+    let observation = observe_accepted_claim_handoff(rt, &accepted)?;
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
         claim.claim.claim_id.clone(),
@@ -167,7 +169,7 @@ pub(super) fn reserve_landing_retry(
     // another request cannot turn this request into a later attempt.
     #[cfg(feature = "test-support")]
     retry_reservation_hook::notify();
-    let result = crate::app::run::submit_automation_pipeline_run(
+    let result = submit_automation_pipeline_run(
         rt,
         LANDING_JOB,
         serde_json::json!({"handoff_id": request.handoff_id, "task_id": claim.claim.task_id}),

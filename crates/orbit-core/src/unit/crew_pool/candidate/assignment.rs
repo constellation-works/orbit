@@ -15,6 +15,7 @@ use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
 use crate::unit::crew_pool::admission::task_crew_has_admitted_delivery;
+use crate::unit::crew_pool::auto_effort::creation_auto_effort_subject;
 use crate::unit::crew_pool::auto_effort::reresolve_auto_candidates;
 use crate::unit::crew_pool::draw::{
     permitted_candidates, random_crew_ticket, weighted_candidates, weighted_draw,
@@ -23,6 +24,7 @@ use crate::unit::crew_pool::pool::PoolHost;
 use crate::unit::crew_pool::purpose::purpose_pool_candidates;
 use crate::unit::crew_pool::purpose::task_crew_purpose;
 use crate::unit::crew_pool::task_type::{task_type_pool_route, type_pool_candidates};
+use crate::unit::host_label::{effective_task_host_labels, label_carrier_oses};
 
 /// Recover legacy assignment provenance only from the latest assignment
 /// that names the current crew. Missing evidence preserves an explicit pin.
@@ -177,10 +179,7 @@ pub(crate) fn creation_crew_assignment(
     }
     // A `<crew>@auto` member resolves from the tier and footprint this
     // write leaves the task with; admission resolves it again.
-    let subject = crate::unit::crew_pool::auto_effort::creation_auto_effort_subject(
-        complexity,
-        context_files,
-    );
+    let subject = creation_auto_effort_subject(complexity, context_files);
     if let Some(purpose) = task_crew_purpose(tags)
         && let Some((candidates, _)) = purpose_pool_candidates(rt, purpose, false)?
     {
@@ -198,8 +197,7 @@ pub(crate) fn creation_crew_assignment(
             source,
         }));
     }
-    let required =
-        crate::unit::host_label::effective_task_host_labels(rt.base(), tags, requires_labels);
+    let required = effective_task_host_labels(rt.base(), tags, requires_labels);
     let task_os = label_narrowed_os(rt.stored(), TaskOsRequirement::from_tags(tags), &required);
     if let Some(route) = task_type_pool_route(rt, complexity, tags, context_files)
         && let Some((candidates, _)) =
@@ -273,7 +271,7 @@ fn label_narrowed_os(
     task_os: TaskOsRequirement,
     requires_labels: &[String],
 ) -> TaskOsRequirement {
-    let Some(carriers) = crate::unit::host_label::label_carrier_oses(rt, requires_labels) else {
+    let Some(carriers) = label_carrier_oses(rt, requires_labels) else {
         return task_os;
     };
     if !task_os.invalid.is_empty() {

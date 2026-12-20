@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use super::owner::{self, GET, PUT, artifact_put_input, put_content, require_claimed_task};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly;
 
 pub(super) use orbit_types::workflow::is_reserved_review_artifact as is_review_artifact;
 
@@ -272,11 +273,9 @@ pub(super) fn execute_brokered(
     if tool == GET && !CONTRACT_READS.contains(&path.as_str()) && !evidence_path(&path) {
         return Err(read_refused());
     }
-    runtime.host().authorize_tool_operation(
-        tool,
-        &session,
-        crate::runtime::tool_exec::CapabilityEnforcement::McpSessionOnly,
-    )?;
+    runtime
+        .host()
+        .authorize_tool_operation(tool, &session, McpSessionOnly)?;
     if tool == GET {
         if !CONTRACT_READS.contains(&path.as_str())
             && !scope.hold_names(runtime, &path, &session)?

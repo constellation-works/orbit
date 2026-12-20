@@ -8,6 +8,7 @@ use orbit_store::contract::{LocalPullAdmission, LocalPullPhase};
 use serde::Serialize;
 
 use crate::app::run::SETTLEMENT_REFUSAL_REMEDY;
+use crate::unit::distributed::is_delivery_refusal_code;
 
 pub use crate::app::run::{PullLeafClaim, RefusedPullSettlement};
 
@@ -53,7 +54,7 @@ impl RefusedPullSettlement {
     /// this settlement, so a pass may still claim other work.
     #[must_use]
     pub fn is_delivery_refusal(&self) -> bool {
-        crate::unit::distributed::is_delivery_refusal_code(self.code.as_deref())
+        is_delivery_refusal_code(self.code.as_deref())
     }
 
     /// Whether this refusal holds new claims for its owner: every refusal

@@ -20,9 +20,11 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::app::run::read_run_state;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::read_pull_request_status;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 
@@ -128,7 +130,7 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(runtime.stored(), &current.run_id)? else {
+    let Some(state) = read_run_state(runtime.stored(), &current.run_id)? else {
         return Ok(None);
     };
     if state.run_id != current.run_id || state.job_id != current.job_id {
@@ -171,7 +173,7 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
     let mut publication_recorded = !numbers.is_empty();
     let mut pushed_branches = BTreeSet::new();
     for run in &runs {
-        if let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)? {
+        if let Some(state) = read_run_state(runtime.stored(), &run.run_id)? {
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }
@@ -241,7 +243,7 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
     let mut observed_branches = BTreeSet::new();
     let mut open_publication = false;
     for number in numbers {
-        let status = crate::app::task::read_pull_request_status(runtime, &number)?;
+        let status = read_pull_request_status(runtime, &number)?;
         if status.number.map(|value| value.to_string()).as_deref() != Some(number.as_str())
             || status.url.as_deref()
                 != Some(format!("https://{remote_identity}/pull/{number}").as_str())

@@ -19,10 +19,15 @@ use super::snapshot::backlog_snapshot_in_mode;
 use super::{
     BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason, workspace_ship_mode,
 };
+use crate::app::automation::{FootprintPilots, active_task_pilot_preparations};
 use crate::app::gc;
+use crate::app::port::TaskWorkspaceAuto;
+use crate::app::review::input_run_review_admission;
+use crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
+use crate::app::task::pilot::record_backlog_pilot_operator_handoffs;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -153,11 +158,12 @@ fn list_backlog_tasks_impl(
             })?,
             None => workspace_ship_mode(runtime.base()),
         };
-        let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
-            .map_err(|error| DispatchError::DeterministicActionFailed {
+        let review = input_run_review_admission(runtime.stored(), input).map_err(|error| {
+            DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: error.to_string(),
-            })?;
+            }
+        })?;
         let mut snapshot = backlog_snapshot_in_mode(
             runtime,
             action,
@@ -173,7 +179,7 @@ fn list_backlog_tasks_impl(
         // with no footprint to the drain's rule: it waits for its pilot, or
         // goes alone. Other live leaves carrying tasks are the work in flight;
         // this run carries none yet.
-        let live_tasks = crate::app::port::TaskWorkspaceAuto(runtime.stored())
+        let live_tasks = TaskWorkspaceAuto(runtime.stored())
             .live_leaf_task_ids()
             .map_err(|error| DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
@@ -230,11 +236,12 @@ fn list_backlog_tasks_impl(
         // Discovery records handoffs inside the admission snapshot. An
         // explicit ship never builds that snapshot, so it records here.
         if !preview {
-            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime.host())
-                .map_err(|error| DispatchError::DeterministicActionFailed {
+            record_backlog_pilot_operator_handoffs(runtime.host()).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
                     action: action.into(),
                     message: format!("record pilot operator handoffs: {error}"),
-                })?;
+                }
+            })?;
         }
         let mut tasks = Vec::new();
         let mut excluded = Vec::new();
@@ -272,13 +279,13 @@ fn list_backlog_tasks_impl(
         // An operator's explicit ship overrides the drain's readiness gates
         // (see `operator_override`); a drain child carrying task ids does not.
         let operator_override = input
-            .get(crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT)
+            .get(OPERATOR_READINESS_OVERRIDE_INPUT)
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let pilot = if preview || operator_override {
             TaskPilotState::Enabled
         } else {
-            crate::app::automation::FootprintPilots::load(runtime.stored()).state()
+            FootprintPilots::load(runtime.stored()).state()
         };
         let ci_resolution = LazyCell::new(|| CiSweepResolution::load(runtime.stored()));
         let selecting_run = LazyCell::new(|| {
@@ -593,6 +600,6 @@ pub(super) fn active_pilot_preparations(
     runtime: &Run,
     action: &str,
 ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, PassError> {
-    crate::app::automation::active_task_pilot_preparations(runtime)
+    active_task_pilot_preparations(runtime)
         .map_err(|error| PassError::store(action, "read active pilot preparations", error))
 }
