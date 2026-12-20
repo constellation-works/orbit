@@ -669,11 +669,12 @@ pub fn verify_recorded_grants(
 ///
 /// The witness does not cover the path (module docs), so this is what stops a
 /// row-writing backend from pointing its authorized grant names at a tree of
-/// its own: the path must resolve strictly beneath
-/// `<global_root>/plugins/<name>/`, which is read-only to a confined backend.
-/// Resolution is physical when the path exists — a `..` or a link cannot
-/// place a path beneath a directory it does not live under — and lexical when
-/// it does not, so a vanished install is still reported as vanished by the
+/// its own: the namespace must be valid, its directory must resolve strictly
+/// beneath `<global_root>/plugins`, and the recorded path must resolve strictly
+/// beneath `<global_root>/plugins/<name>/`, which is read-only to a confined
+/// backend. Resolution is physical when the path exists — a `..` or a link
+/// cannot place a path beneath a directory it does not live under — and lexical
+/// when it does not, so a vanished install is still reported as vanished by the
 /// loader rather than as relocated.
 ///
 /// Every consumer that reads or writes the recorded tree holds it to this
@@ -689,13 +690,9 @@ pub fn verify_recorded_grants(
 /// plugin and audits the refusal.
 pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> Result<(), String> {
     if !is_valid_namespace(&installed.name) {
-        return Err(format!(
-            "plugin '{}' is refused: its plugin namespace is invalid, so this Orbit will not \
-             read or trust its recorded install path {}. Run `orbit plugin remove {} --yes \
-             --record-only` to drop this host's record of it without touching the recorded path.",
-            installed.name, installed.install_path, installed.name,
-        ));
+        return Err(invalid_namespace_install_message(installed));
     }
+    let install_root = plugin_install_root(global_root);
     let expected = plugin_namespace_dir(global_root, &installed.name);
     let recorded = Path::new(&installed.install_path);
     // A relative path would resolve against whatever the current directory
@@ -704,11 +701,26 @@ pub fn verify_install_path(global_root: &Path, installed: &InstalledPlugin) -> R
         return Err(relocated_message(installed, &expected));
     }
     let resolved = physical_with_missing_tail(recorded);
+    let canonical_install_root = physical_with_missing_tail(&install_root);
     let root = physical_with_missing_tail(&expected);
-    if resolved == root || !resolved.starts_with(&root) {
+    if root == canonical_install_root
+        || !root.starts_with(&canonical_install_root)
+        || resolved == root
+        || !resolved.starts_with(&root)
+    {
         return Err(relocated_message(installed, &expected));
     }
     Ok(())
+}
+
+fn invalid_namespace_install_message(installed: &InstalledPlugin) -> String {
+    format!(
+        "plugin '{}' is refused: its plugin namespace is invalid, so this Orbit will not read \
+         or trust its recorded install path {}, and no plugin command will write to or delete \
+         anything under its recorded path. Run `orbit plugin remove {} --yes --record-only` to \
+         drop this host's record of it without touching the recorded path.",
+        installed.name, installed.install_path, installed.name,
+    )
 }
 
 /// The install-path counterpart of [`unauthorized_message`]: what the row
