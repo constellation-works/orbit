@@ -3,7 +3,7 @@ title: "VCS domains — Design"
 type: design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 feature: vcs-domain
 doc_role: design
@@ -30,16 +30,13 @@ For reusable examples, see [module hierarchy](../../design-patterns/module_hiera
 The [current root](../../../crates/orbit-engine/src/executor/automation/vcs/mod.rs) collects exports from several depths. A reader must follow them to tell whether a name represents an operation, a policy or a provider response. The proposed root contains a module summary and eight module declarations. Each directory below has its own `mod.rs`. Braces group separate private files. Tests and platform variants are omitted.
 
 ```text
-executor/automation/
-├── mod.rs                         deterministic action adapter
-├── composition/
-│   └── vcs.rs                     VCS wiring in the existing composition path
+automation/
+├── mod.rs                         exposes subject namespaces
+├── dispatcher/                    deterministic action dispatch
 └── vcs/
     ├── mod.rs
-    ├── provider/
-    │   ├── {operation,dispatcher,quota,diagnostics}.rs
-    │   ├── git/{client,response}.rs
-    │   └── github/{client,pull_request,checks,workflow,response,parsing}.rs
+    ├── operations/                shared values only
+    │   └── {identifier,attribution}.rs
     ├── git/
     │   └── {repository,branch,commit,diff,remote,rebase,conventions}.rs
     ├── pr/
@@ -66,7 +63,9 @@ executor/automation/
         └── completion/{completion,deadline,hold,polling,refresh,conflict,reconciliation}.rs
 ```
 
-The directories group responsibilities. Keep a cohesive implementation together until a split gives it a distinct owner. For example, move the current `required` command logic under validation, the provider decoding in `pr_answers` under the provider adapter and the check and merge decisions into `pr`. Split `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review. Move workflow polling out of `pr/complete` into delivery.
+This tree uses the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces). The current source still sits under `executor/automation`. The directories group responsibilities. Keep a cohesive implementation together until a split gives it a distinct owner. For example, move the current `required` command logic under validation, the provider decoding in `pr_answers` under the host forge adapter and the check and merge decisions into `pr`. Split `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review. Move workflow polling out of `pr/complete` into delivery.
+
+The current [operations module](../../../crates/orbit-engine/src/executor/automation/vcs/operations/mod.rs) mixes identifiers with dispatch, subprocess and quota handling. Only its shared values qualify for the proposed `operations` contract. Move dispatch to its action owner and keep transport, provider decoding and quota observations behind the host ports. Preserve audit attribution and private operation identifiers.
 
 ## Allowed dependencies
 
@@ -74,16 +73,16 @@ This table is the complete allowlist of direct production dependencies **within 
 
 | Layer | Consumer | May directly use | What crosses the boundary |
 | --- | --- | --- | --- |
-| 1 | provider | none | External operation contracts and transport |
-| 2 | git | provider | Git operation identifiers and results |
-| 2 | pr | provider | Forge operation identifiers and results |
+| 1 | operations | none | Shared identifiers and attribution only |
+| 2 | git | operations | Operation values for the Git port |
+| 2 | pr | operations | Operation values for the forge port |
 | 3 | worktree | git | Revision, checkout and integration operations |
 | 3 | validation | git | Revision and baseline facts |
 | 4 | candidate | git, pr, worktree, validation | Checkout, identity, publication and judgment |
 | 5 | review | candidate, validation, pr | Candidate facts, local evidence and hosted status |
 | 6 | delivery | candidate, review, pr, worktree | Pinned change, decision, remote merge or local integration |
 
-Each arrow points to a direct dependency. The table governs if the diagram drifts.
+Each arrow points to a direct dependency. Dashed edges grant only immutable values. Solid edges grant the listed operations. This draft redirects the two former `provider` edges to `operations`. The other 13 destinations stay the same. Composition supplies concrete adapters outside the eight subjects.
 
 ```mermaid
 flowchart TD
@@ -91,38 +90,38 @@ flowchart TD
     delivery --> candidate
     delivery --> pr
     delivery --> worktree
-    review --> candidate
-    review --> validation
-    review --> pr
+    review -.-> candidate
+    review -.-> validation
+    review -.-> pr
     candidate --> git
     candidate --> pr
     candidate --> worktree
     candidate --> validation
     worktree --> git
     validation --> git
-    git --> provider
-    pr --> provider
+    git -.-> operations
+    pr -.-> operations
 ```
 
 For example, delivery can request a candidate validation and read the candidate's summary. It cannot import validation or receive a validation service through an alias. Validation accepts a path and revision so it never needs a worktree handle. A PR check that needs a base update reports the observation. Delivery asks the candidate to refresh and then requests a fresh observation.
 
 Apply the same rule within a domain. For validation, the parent coordinates command, baseline and evidence. Baseline may use command, and command may use evidence. Evidence never calls command or baseline. A sibling may use an explicitly exposed interface in the permitted direction. Rust's `pub(super)` covers the entire parent subtree, so visibility alone cannot enforce the graph.
 
-The composition unit may name every domain to construct the graph. The action adapter may invoke its entry points. Neither is a ninth domain. Existing crate, runtime and host boundaries continue to apply.
+Core composition supplies the public ports. The engine's private assembler may name every VCS subject to construct the graph. The action dispatcher may invoke its entry points. Neither is a ninth domain. Existing crate, runtime and host boundaries continue to apply.
 
 ## Public interfaces
 
 Here public means available to the intended caller. Start private, use `pub(super)` for parent and sibling access, and `pub(crate)` for deliberate internal paths spanning multiple levels. Reserve `pub` for supported external APIs under STD-02 §R8. A parent can selectively expose a type from a private implementation file. It preserves the namespace of a child that owns a separate subject.
 
 ```rust
-// vcs/mod.rs, internal view
+// vcs/mod.rs, selected namespaces exposed to core for port binding
 pub(crate) mod candidate;
 pub(crate) mod delivery;
-pub(crate) mod git;
-pub(crate) mod pr;
-pub(crate) mod provider;
+pub mod git;
+pub mod pr;
+pub mod operations;
 pub(crate) mod review;
-pub(crate) mod validation;
+pub mod validation;
 pub(crate) mod worktree;
 ```
 
@@ -141,13 +140,15 @@ pub(crate) use criteria::Criteria;
 pub(crate) use judgment::Judgment;
 pub(crate) use scope::Scope;
 pub(crate) use validation::Validation;
+pub use command::CommandPort;
+pub use evidence::EvidencePort;
 ```
 
 The proposed interface below names the principal types and methods. A dot denotes a receiver, `::` an associated function or namespace. Requests, lifetimes and error types are abbreviated. Each row describes an interface to its permitted consumers, without requiring every listed method to be visible across the crate.
 
 | Namespace | Operations | Returned values and supporting types |
 | --- | --- | --- |
-| `provider` | `Operation::parse`, `Operation.is_mutating`, `Dispatcher.execute`, `Quota.reset_at` | Operation result, quota and attribution. Clients stay private. |
+| `operations` | `Identifier::parse`, `Attribution::new` | Shared values only. Each port owns its feature-specific request and result. |
 | `git` | `Repository.revision`, `.diff`, `.commit`, `.branch`, `.remote`, `Branch.rebase`, `Remote.fetch`, `.push` | Commit, Diff, Branch, Remote, BaseSyncMode |
 | `pr` | `PullRequests.open`, `.find`, `PullRequest.prepare`, `.promote`, `.status`, `.close` | PullRequest, Identity, Body, Status |
 | `pr::checks` | `Checks.observe`, `.required`, `RequiredChecks.verify`, `Failure.classify`, `Rerun.execute` | Check, State, RequiredChecks, Failure, rerun outcome |
@@ -167,7 +168,7 @@ The proposed interface below names the principal types and methods. A dot denote
 
 ### Dispatcher contract
 
-Keep [the dispatcher](../../../crates/orbit-engine/src/executor/automation/mod.rs) as the adapter between existing JSON action payloads and typed requests. Resolve one owner per action. Keep provider wire decoding at the external boundary. Domain methods take typed inputs and return typed outcomes or errors.
+Keep translation of existing JSON action payloads at [the dispatcher boundary](../../../crates/orbit-engine/src/executor/automation/mod.rs). The dispatch workflow routes typed requests. Resolve one owner per action. Keep provider wire decoding at the external boundary. Domain methods take typed inputs and return typed outcomes or errors.
 
 | Existing action | Proposed receiver and method, in matching order |
 | --- | --- |
@@ -181,25 +182,17 @@ Keep [the dispatcher](../../../crates/orbit-engine/src/executor/automation/mod.r
 
 ## Construction and injection
 
-Build the dependencies needed for the current action in one execution scope. The composition code constructs objects and supplies them to the dispatcher. It makes no policy decisions. The example shows the full graph for review. A read-only status request needs only the forge path.
+Core composition binds a run-scoped [EngineHost](../run-execution/2_design.md#host-adapter-layout-and-interfaces) to the engine's public port traits through `automation::vcs`. Expose only those traits and the values their signatures need across the crate boundary. The engine assembles the private collaborators for the chosen action. Construction decides no business outcome.
 
-```rust
-// Illustrative wiring. Adapters borrow the existing host and preserve its audit path.
-let git_port = GitAdapter::new(host);
-let forge_port = ForgeAdapter::new(host);
-let runner = CommandAdapter::new(host);
-let artifacts = ValidationArtifacts::new(host);
-
-let repository = git::Repository::new(&git_port);
-let pull_requests = pr::PullRequests::new(&forge_port);
-let worktree = worktree::Worktree::open(&repository, checkout)?;
-let validation = validation::Validation::new(&repository, &runner, &artifacts);
-let candidate = candidate::Candidate::new(
-    &repository, &worktree, &validation, &pull_requests, identity,
-);
-let gate = review::Gate::new(&candidate, &validation, &pull_requests);
-let delivery = delivery::Delivery::new(&candidate, &gate, &pull_requests, &worktree);
+```text
+core supplies       git::Port, pr::Port, validation command and evidence ports
+engine constructs   Repository, PullRequests, Worktree and Validation
+candidate receives  Repository, Worktree, Validation, PullRequests and pinned identity
+review receives     immutable identity, validation judgment, PR status and requirements
+delivery receives   Candidate, Gate, PullRequests and Worktree
 ```
+
+Candidate is the workflow that coordinates checkout, validation and publication. Its identity owns the pinned value. Delivery asks candidate for a summary and PR for hosted observations. It passes facts to review for each evaluation. Review can report missing evidence but cannot fetch, retry or publish. A changed candidate invalidates the previous decision.
 
 Keep the graph on the stack for the operation. Use owned handles for independently scheduled work. A shared immutable capability can use a borrowed trait object or a generic bound. Use shared ownership only where lifetimes and concurrency require it. No global registry or self-referential container is needed.
 
@@ -221,7 +214,7 @@ impl Candidate<'_> {
 
 Keep long-lived collaborators in the constructor. Pass per-call scope, head, deadlines and requests to methods. Rebuild a pinned view after a head change. Keep claim authority in the runtime binding, never in caller-supplied JSON.
 
-Under STD-02 §R42, git owns its Git port and pr owns its forge port. Composition adapters implement them using provider operations through the existing host. Provider never imports a consumer's types. The allowed provider edges cover shared operation contracts. External command execution and clocks are also suitable ports. Keep project storage concrete while there is one backend. Give retention a narrow handle to the existing artifact capability. Keep domain logic concrete and substitute external adapters in tests.
+Under STD-02 §R42, git owns its Git port and pr owns its forge port. The host adapters implement these ports through the existing audited path. The operations contract imports neither consumer. External command execution and clocks are also suitable ports. Keep project storage concrete while there is one backend. Give retention a narrow handle to the existing artifact capability. Keep domain logic concrete and substitute external adapters in tests.
 
 ## Two execution paths
 
@@ -255,7 +248,7 @@ These are proposed additions to the Rust visibility and dependencies section of 
 | VCS-4 Direct edges | Domains MUST declare allowed direct dependencies and keep their graph acyclic, recursively. Transitive reachability grants no additional edge. | Reject `delivery → validation` even though candidate uses validation. Reject any reverse edge or sibling cycle. Inspect signature types, qualified calls, imports, aliases and re-exports. |
 | VCS-5 Injection | Composition MUST supply narrow dependencies at construction. Methods MUST take operation inputs separately. One-call capabilities MAY be passed directly. A domain MUST NOT resolve a universal host or use a callback to invoke a forbidden domain. | Review constructor fields and callback targets against the allowlist. Reject a forge adapter that calls delivery or creates its own unaudited client. |
 
-For mechanical checks, extend the [existing dependency gate](../../../scripts/architecture/check-dependency-direction.sh) with resolved module ownership and test both permitted and rejected examples above. Include nested imports, aliases and fully qualified paths. A text match alone cannot establish ownership. Keep judgments about cohesive types, utility leaves and capability scope in review. Report the rule, source path, line and offending dependency. The proposal adds no active gate.
+Use the §R6 enforcement order. Begin with crate edges and visibility, then Clippy restrictions and the [existing dependency gate](../../../scripts/architecture/check-dependency-direction.sh) for remaining module rules. Keep callback behavior and decisions duplicated behind permitted interfaces in review. The proposal adds no active gate.
 
 ## Acceptance and compatibility
 
@@ -272,4 +265,4 @@ The review question is whether these boundaries hold for both delivery routes an
 
 ## Task References
 
-None.
+- ORB-39570 aligns VCS contracts and host wiring with the run execution proposal.

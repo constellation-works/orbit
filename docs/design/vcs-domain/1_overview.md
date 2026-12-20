@@ -3,7 +3,7 @@ title: "VCS domains — Overview"
 type: design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 stage: designing
 next: "Review the domain boundaries, composition and proposed Rust rules before authorizing implementation."
@@ -21,7 +21,7 @@ The [runtime entry point](../../../crates/orbit-runtime/src/lib.rs) gives reader
 
 | Question | Owner |
 | --- | --- |
-| How does an audited operation reach Git or GitHub? | `provider` |
+| Which values identify an audited external operation? | `operations` |
 | What changed between two revisions? | `git` |
 | Which checks passed and which merge methods does the forge permit? | `pr` |
 | Which isolated checkout can this run use or reclaim? | `worktree` |
@@ -30,10 +30,10 @@ The [runtime entry point](../../../crates/orbit-runtime/src/lib.rs) gives reader
 | Does that change meet the review requirements? | `review` |
 | May the owner land it now, and how does the task settle? | `delivery` |
 
-Read the [design](2_design.md) for the proposed module tree, interfaces, dependency rules and construction example. The [decision record](4_decisions.md) is reserved for accepted choices.
+Git and PR own their ports. The [host adapter](../run-execution/2_design.md#host-adapter-layout-and-interfaces) supplies transport. Read the [design](2_design.md) for the proposed module tree, interfaces, dependency rules and construction example. The [decision record](4_decisions.md) is reserved for accepted choices.
 
 The proposal covers `crates/orbit-engine/src/executor/automation/vcs`, its construction and its callers. It preserves deterministic action names, authorization, wire formats, persisted evidence and externally supported APIs. It authorizes no code movement, new CI gate, release or standards adoption.
 
 ## Task References
 
-None.
+- ORB-39570 aligns VCS contracts and host wiring with the run execution proposal.
