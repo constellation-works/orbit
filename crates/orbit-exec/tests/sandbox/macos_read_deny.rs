@@ -237,24 +237,31 @@ fn read_boundary_holds_a_denied_tree_in_a_writable_tree_at_its_name() {
         read: vec![format!("{}/**", root.display())],
         modify: vec![format!("{}/**", root.display())],
     };
+    let host_env = orbit_common::Env::capture();
     let mut profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "plugin")
-            .expect("compile");
+        compile_macos_sandbox_profile(&host_env, &profile, "plugin").expect("compile");
     append_macos_read_boundary(
         &mut profile_text,
+        &host_env,
+        &profile,
         std::slice::from_ref(&plugins),
         &[plugins.join("demo")],
         &[],
-    );
+    )
+    .expect("append SBPL read boundary");
+    std::fs::create_dir(root.join("open")).expect("writable sibling");
 
     let script = r#"
 probe() { if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }
 probe read-other 'cat "$P/other1/secret"'
-probe move-other-tree 'mv "$P/other1" "$ROOT/other1" && cat "$ROOT/other1/secret"'
-probe move-other-file 'mv "$P/other2/secret" "$ROOT/secret" && cat "$ROOT/secret"'
+probe move-other-tree 'mv "$P/other1" "$ROOT/other1"'
+probe move-other-file 'mv "$P/other2/secret" "$ROOT/secret"'
 probe replace-own-by-rename 'printf new > "$P/demo/next" && mv "$P/demo/next" "$P/demo/secret"'
 probe delete-own 'rm "$P/demo/secret"'
-probe move-boundary 'mv "$P" "$ROOT/plugins" && cat "$ROOT/plugins/other3/secret"'
+probe replace-own-tree 'mkdir "$ROOT/replacement" && rmdir "$P/demo" && mv "$ROOT/replacement" "$P/demo" && touch "$P/demo/ready"'
+probe move-boundary 'mv "$P" "$ROOT/plugins"'
+probe move-writable-sibling 'mv "$ROOT/open" "$ROOT/open-renamed"'
+probe move-boundary-parent 'mv "$ROOT/state" "$ROOT/state-renamed"'
 "#;
     let env = [
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),
@@ -284,7 +291,10 @@ probe move-boundary 'mv "$P" "$ROOT/plugins" && cat "$ROOT/plugins/other3/secret
             "move-other-file:denied",
             "replace-own-by-rename:allowed",
             "delete-own:allowed",
+            "replace-own-tree:allowed",
             "move-boundary:denied",
+            "move-writable-sibling:allowed",
+            "move-boundary-parent:denied",
         ],
         "kernel verdicts under the read boundary\nstderr:\n{stderr}\nprofile:\n{profile_text}"
     );

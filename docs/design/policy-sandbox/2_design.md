@@ -450,9 +450,11 @@ the same filter, after every write allow. Each of those moves needs
 stay at their names, while appending to a denied file or creating a name inside
 a denied directory keeps the answer of the write rules. The cost: a read-denied
 entry cannot be deleted or replaced by a rename onto it, so an editor that saves
-a read-denied `.env` by rename fails. A plugin's own re-allowed state tree is
-left out of its read boundary's unlink deny, so it stays deletable where the
-plugin may write it.
+a read-denied `.env` by rename fails. The plugin read boundary pins existing
+writable ancestors of its denied trees with literal write denies, using the
+plugin's modify rules and implicit directory grants. A plugin's own re-allowed
+state tree stays out of the unlink deny, so it stays deletable where the plugin
+may write it.
 
 On Linux, the private `/tmp` mount hides host scratch, including metadata for a
 primary repository located there. For linked checkouts the compiler resolves the
