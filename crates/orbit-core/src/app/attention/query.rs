@@ -66,6 +66,11 @@ const ATTENTION_WORKSPACE_READ_WORKERS: usize = 16;
 /// returns completed workspaces before the outer deadline.
 const ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS: u64 = 12;
 
+/// Reserve held back from the workspace outer deadline so a timed-out `ci_red`
+/// provider read still returns all healthy non-CI items instead of expiring
+/// the whole workspace worker.
+const ATTENTION_CI_RETURN_RESERVE: Duration = Duration::from_millis(500);
+
 /// Read-only candidate attention query for resident due checks: reads runtime
 /// sources for covered workspaces and reads forge-backed kinds (`ci_red`,
 /// `review_delivery_stalled`) only from cached observations, without calling
@@ -102,10 +107,20 @@ impl ResidentDueAttention<'_> {
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-            Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+            AttentionReadTimeouts {
+                workspace_read_timeout: Duration::from_secs(
+                    ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS,
+                ),
+                ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+            },
             now,
         )
     }
+}
+
+struct AttentionReadTimeouts {
+    workspace_read_timeout: Duration,
+    ci_source_timeout: Duration,
 }
 
 struct AttentionQueryExec<'a>(&'a Run);
@@ -117,13 +132,17 @@ impl AttentionQueryExec<'_> {
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         workspace_read_timeout: Duration,
+        ci_source_timeout: Duration,
     ) -> Result<Value, OrbitError> {
         let response = self.envelope(
             input,
             session_context,
             resident_scope,
             source::ProviderRead::Live,
-            workspace_read_timeout,
+            AttentionReadTimeouts {
+                workspace_read_timeout,
+                ci_source_timeout,
+            },
             Utc::now(),
         )?;
         serde_json::to_value(response).map_err(|error| {
@@ -137,9 +156,13 @@ impl AttentionQueryExec<'_> {
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
-        workspace_read_timeout: Duration,
+        timeouts: AttentionReadTimeouts,
         now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
+        let AttentionReadTimeouts {
+            workspace_read_timeout,
+            ci_source_timeout,
+        } = timeouts;
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
         let operator = resolved_caller_capabilities(runtime.base().env(), session_context)
@@ -317,6 +340,8 @@ impl AttentionQueryExec<'_> {
         // deadline; a stalled workspace cannot withhold completed siblings
         // through the outer federated fan-out deadline. Everything that depends
         // on read order runs below, in target order.
+        let deadline = Instant::now() + workspace_read_timeout;
+        let ci_return_reserve = ATTENTION_CI_RETURN_RESERVE.min(workspace_read_timeout / 4);
         let reader = Arc::new(WorkspaceRead {
             runtime: runtime.clone(),
             current: current.clone(),
@@ -327,8 +352,10 @@ impl AttentionQueryExec<'_> {
             now,
             operator,
             provider_read,
+            workspace_deadline: deadline,
+            ci_source_timeout,
+            ci_return_reserve,
         });
-        let deadline = Instant::now() + workspace_read_timeout;
         let reads = crate::fan_out::fan_out_until_with_workers(
             targets.clone(),
             ATTENTION_WORKSPACE_READ_WORKERS,
@@ -485,6 +512,9 @@ struct WorkspaceRead {
     now: chrono::DateTime<Utc>,
     operator: bool,
     provider_read: source::ProviderRead,
+    workspace_deadline: Instant,
+    ci_source_timeout: Duration,
+    ci_return_reserve: Duration,
 }
 
 impl WorkspaceRead {
@@ -499,6 +529,9 @@ impl WorkspaceRead {
             now,
             operator,
             provider_read,
+            workspace_deadline,
+            ci_source_timeout,
+            ci_return_reserve,
         } = self;
         let workspace = AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
         let opened;
@@ -575,13 +608,9 @@ impl WorkspaceRead {
             &open_tasks,
         );
         super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
-        provider_source::read_ci_attention(
-            &source_context,
-            session_context,
-            &mut candidates,
-            &open_tasks,
-            *provider_read == source::ProviderRead::CacheOnly,
-        );
+        // Read local host health before the live provider call so a slow CI
+        // provider cannot starve local checks or exhaust the outer workspace
+        // deadline before healthy items are collected.
         if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
             let owner = selected.stored().task().reads_visible();
             match host::read_doctor_host_item(runtime, selected, &workspace, host, owner) {
@@ -595,6 +624,18 @@ impl WorkspaceRead {
                 )),
             }
         }
+        let ci_provider_timeout = workspace_deadline
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(*ci_return_reserve)
+            .min(*ci_source_timeout);
+        provider_source::read_ci_attention(
+            &source_context,
+            session_context,
+            &mut candidates,
+            &open_tasks,
+            *provider_read == source::ProviderRead::CacheOnly,
+            ci_provider_timeout,
+        );
         WorkspaceCandidates::Read {
             candidates,
             reads_runtime,
@@ -659,6 +700,7 @@ pub(crate) fn attention_query(
         session_context,
         resident_scope,
         Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+        Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
     )
 }
 
@@ -670,7 +712,31 @@ pub fn query_with_workspace_timeout_for_test(
     session_context: &ToolSessionContext,
     workspace_read_timeout: Duration,
 ) -> Result<Value, OrbitError> {
-    AttentionQueryExec(&runtime).query_json(input, session_context, None, workspace_read_timeout)
+    AttentionQueryExec(&runtime).query_json(
+        input,
+        session_context,
+        None,
+        workspace_read_timeout,
+        Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+    )
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn query_with_timeouts_for_test(
+    runtime: Run,
+    input: Value,
+    session_context: &ToolSessionContext,
+    workspace_read_timeout: Duration,
+    ci_source_timeout: Duration,
+) -> Result<Value, OrbitError> {
+    AttentionQueryExec(&runtime).query_json(
+        input,
+        session_context,
+        None,
+        workspace_read_timeout,
+        ci_source_timeout,
+    )
 }
 
 /// The candidate read: every post-filter item, bounded only by the

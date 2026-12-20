@@ -112,8 +112,20 @@ Notes that bind implementations:
   the same live-claim meaning for `detail.held_claim` and does not carry `claimed_leaf`.
 - **Network sources degrade, they do not fail.** `ci_red` needs provider authentication
   (`github.auth.status`); with none, or on timeout, it yields `degraded` code
-  `source_unavailable`. On the workspace owner, a workspace with no recognisable remote
-  contributes no `ci_red` and no degradation. When the 100-run branch listing is full
+  `source_unavailable` with redacted, phase-qualified diagnostics distinguishing
+  `phase=auth`, `phase=list`, `phase=history`, `phase=budget`, `phase=worker_cap`,
+  and `in_flight=true` (plus `auth_ms`, `list_ms`, `history_ms`, and history counts
+  where measured). Each workspace runs at most one active `attention-ci-read` worker
+  (capped process-wide at 16), checks the deadline before every phase, and clamps
+  its timeout inside the 12-second workspace read deadline with a 500ms return reserve;
+  host health runs before live CI so a slow provider degrades only `ci_red` and
+  preserves healthy non-CI items. Every `ci_red` item carries `detail.freshness`
+  (`live`, `cached`, or `stale_cached`, with `cached_at` and `cache_age_seconds` on
+  cached entries and `refresh_incomplete` on `stale_cached`); expired cached runs are
+  preserved only for the exact same `(base_branch, head_sha)` alongside explicit
+  `source_unavailable` degradation, never substituted for another head. On the
+  workspace owner, a workspace with no recognisable remote contributes no `ci_red`
+  and no degradation. When the 100-run branch listing is full
   and a workflow pending on the current head has no completed result in that listing,
   the source issues one filtered follow-up per such workflow — completed runs for
   that workflow's numeric provider id on the base branch — within the same 10-second
@@ -128,8 +140,10 @@ Notes that bind implementations:
   `run:<run_id>` when neither is present. A filtered lookup is attempted only when
   the workflow ID is numeric. The degraded entry remains when no numeric ID is
   available, the deadline expires first, or the filtered read fails or returns no
-  qualifying run. Recovered runs join the cached listing, so a cached read reuses
-  them without a provider call.
+  qualifying run. Complete history passes join the cached listing so a cached read
+  reuses them without a provider call; incomplete history passes (`timed_out` or
+  `skipped_deadline > 0`) are not cached so the next healthy read recovers
+  immediately.
   A direct read on a replica checkout degrades
   with `source_unavailable` before the remote is checked, so it degrades whether or not the
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
