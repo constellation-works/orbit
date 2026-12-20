@@ -889,6 +889,7 @@
         "telemetry/incident/tests/classify.rs::deferral_rows_and_provider_usage_limits_classify_as_deferred",
         "telemetry/incident/tests/classify.rs::doctor_findings_are_expected_but_a_doctor_crash_stays_unexpected",
         "telemetry/incident/tests/classify.rs::draft_pr_holds_are_expected_but_unrecognized_pr_complete_failures_stay_unexpected",
+        "telemetry/incident/tests/classify.rs::handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected",
         "telemetry/incident/tests/classify.rs::stale_base_refusals_are_expected_but_unrelated_setup_failures_stay_unexpected",
         "telemetry/incident/tests/classify.rs::superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected",
