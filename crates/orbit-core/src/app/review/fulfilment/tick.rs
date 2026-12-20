@@ -16,7 +16,11 @@ use super::{
     HOLD_KEY_FIELD, MAX_ACTIVE_EVIDENCE_FULFILMENTS, MAX_FULFILMENT_ATTEMPTS,
     REVIEW_EVIDENCE_FULFILMENT_JOB, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME,
 };
+use crate::app::review::TaskPort;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
+use crate::app::run::read_run_state;
+use crate::app::run::resolved_job_spec;
+use crate::app::run::submit_keyed_pipeline_run;
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::app::task;
 use crate::app::task::RetryKey;
@@ -121,12 +125,11 @@ pub fn run_review_evidence_fulfilment_tick(
     }
     // Defer rather than spend a hold's attempts on a run that would only
     // refuse for disk; the run re-checks against its own threshold.
-    let min_free_mib =
-        crate::app::run::resolved_job_spec(rt.host(), REVIEW_EVIDENCE_FULFILMENT_JOB)?
-            .default_input
-            .as_ref()
-            .and_then(min_free_mib_of)
-            .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
+    let min_free_mib = resolved_job_spec(rt.host(), REVIEW_EVIDENCE_FULFILMENT_JOB)?
+        .default_input
+        .as_ref()
+        .and_then(min_free_mib_of)
+        .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
     let free = free_mib(&rt.base().paths().state_dir)?;
     if free < min_free_mib {
         tick.skipped = Some(format!(
@@ -193,7 +196,7 @@ pub fn run_review_evidence_fulfilment_tick(
                 Some(SYSTEM_ACTOR_LABEL),
             )
         };
-        match crate::app::run::submit_keyed_pipeline_run(rt, submission) {
+        match submit_keyed_pipeline_run(rt, submission) {
             Ok((result, _)) => {
                 tick.dispatched.push((task.id.to_string(), result.run_id));
                 capacity -= 1;
@@ -236,7 +239,7 @@ fn next_fulfilment_attempt(
         if !run.state.is_terminal() {
             return Ok(None);
         }
-        let retryable = crate::app::run::read_run_state(rt, &run.run_id)?
+        let retryable = read_run_state(rt, &run.run_id)?
             .and_then(|state| state.pipeline.get(FULFIL_STEP).cloned())
             .is_none_or(|output| output.get("retryable").and_then(Value::as_bool) == Some(true));
         if !retryable {
@@ -267,10 +270,8 @@ pub(super) fn fulfilable_hold(
         // [ORB-29978] The review blocked on an owner question. The Linux
         // host tests are still owed and run while that decision is open.
         TaskStatus::Blocked => {
-            TaskReviewPort::owner_question_evidence(
-                &crate::app::review::TaskPort(runtime),
-                task.id.as_str(),
-            )? == OwnerQuestionEvidence::Pending
+            TaskReviewPort::owner_question_evidence(&TaskPort(runtime), task.id.as_str())?
+                == OwnerQuestionEvidence::Pending
         }
         _ => false,
     };

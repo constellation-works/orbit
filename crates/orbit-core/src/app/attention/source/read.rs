@@ -17,10 +17,14 @@ use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
 use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, SharedOpenTasks, item};
 use crate::app::attention::ATTENTION_SOURCE_TIMEOUT_SECONDS;
+use crate::app::attention::drain_keeper_source::drain_keeper_items;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
 };
+use crate::app::attention::routine_source::routine_tripped_items;
 use crate::app::task;
+use crate::app::task::TaskRow;
+use crate::app::task::pilot::observe_task_pilot_comments;
 use crate::runtime::Stored;
 
 struct PreparedTaskCandidates<'a> {
@@ -122,12 +126,7 @@ fn read_non_task_and_guard_sources(
     // so a pending task commit does not hold it.
     if filter.selected(K::RoutineTripped) {
         let started = Instant::now();
-        match crate::app::attention::routine_source::routine_tripped_items(
-            runtime.stored(),
-            workspace,
-            host,
-            now,
-        ) {
+        match routine_tripped_items(runtime.stored(), workspace, host, now) {
             Ok(items) => result.items.extend(items),
             Err(error) => result.degraded.push(item::workspace_degraded(
                 workspace,
@@ -226,13 +225,7 @@ fn read_non_task_and_guard_sources(
     );
     if keeper_kinds.0 || keeper_kinds.1 {
         let started = Instant::now();
-        match crate::app::attention::drain_keeper_source::drain_keeper_items(
-            runtime.host(),
-            workspace,
-            host,
-            keeper_kinds,
-            now,
-        ) {
+        match drain_keeper_items(runtime.host(), workspace, host, keeper_kinds, now) {
             Ok(items) => result.items.extend(items),
             Err(error) => {
                 for (selected, kind) in [
@@ -692,17 +685,14 @@ fn hydrate_task_subject(
     // former `get_task` not-found did.
     let row = task::observe_listed_task_row(context.runtime.stored(), &metadata.id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, metadata.id.clone()))?;
-    let crate::app::task::TaskRow {
+    let TaskRow {
         task,
         comments: raw_comments,
         history: row_history,
         ..
     } = row;
-    let comments = crate::app::task::pilot::observe_task_pilot_comments(
-        context.runtime.stored(),
-        &metadata.id,
-        &raw_comments,
-    )?;
+    let comments =
+        observe_task_pilot_comments(context.runtime.stored(), &metadata.id, &raw_comments)?;
     let requests = if needs_decisions {
         task::task_decision_requests_in(
             context.runtime,

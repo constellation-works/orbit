@@ -9,8 +9,10 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirement_name};
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::CreationCrewAssignment;
+use crate::app::task::refuse_filed_readiness_waiver;
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskCrewPoolPort, TaskDispatchPort,
     TaskRecordUpdateParams as StoreTaskUpdateParams, TaskRecords, authored_role_value,
@@ -20,6 +22,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::host_label::refuse_unservable_labels;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
 
@@ -93,14 +96,11 @@ pub fn validate_required_tools(
             )));
         }
     }
-    let Some(disallow_list) =
-        crate::app::port::TaskJob(rt).required_tool_implementer_disallow_list()?
-    else {
+    let Some(disallow_list) = TaskJob(rt).required_tool_implementer_disallow_list()? else {
         return Ok(warnings);
     };
     for name in normalize_required_tools(required_tools.to_vec()) {
-        if let Some(message) =
-            crate::app::port::TaskJob(rt).unliftable_implementer_requirement(&disallow_list, &name)
+        if let Some(message) = TaskJob(rt).unliftable_implementer_requirement(&disallow_list, &name)
         {
             return Err(OrbitError::InvalidInput(message));
         }
@@ -246,16 +246,12 @@ pub fn add_task_with_options(
         }
     }
     validate_os_tags(&normalized_tags)?;
-    crate::app::task::refuse_filed_readiness_waiver(&normalized_tags)?;
+    refuse_filed_readiness_waiver(&normalized_tags)?;
     // A label requirement no registered serving host carries is refused
     // before anything is stored, naming the labels and the known sets.
     let requires_labels =
         normalize_host_labels(params.requires_labels.clone(), REQUIRES_LABELS_FIELD)?;
-    crate::unit::host_label::refuse_unservable_labels(
-        rt.stored(),
-        &normalized_tags,
-        &requires_labels,
-    )?;
+    refuse_unservable_labels(rt.stored(), &normalized_tags, &requires_labels)?;
     let provenance_prefix = provenance_title_prefix(&normalized_tags);
     // A system filer, or a sweep finding its provenance tag marks, is
     // automation unless the caller stated an origin. Any other filing
@@ -292,7 +288,7 @@ pub fn add_task_with_options(
     // transition. A caller-supplied crew is kept verbatim; otherwise the
     // purpose pool its tags name, then the complexity pools (then
     // `default_crew`), choose one for this task.
-    let mut crew_assignment = crate::app::port::TaskJob(rt).creation_crew(
+    let mut crew_assignment = TaskJob(rt).creation_crew(
         Some(params.complexity),
         params.crew.as_deref(),
         &normalized_tags,
@@ -473,12 +469,11 @@ fn creation_crew_ticket<'a>(
     runtime: &'a Run,
     action_key: Option<&str>,
 ) -> impl FnMut() -> Result<u64, OrbitError> + use<'a> {
-    let mut keyed = action_key.map(|key| {
-        crate::app::port::TaskJob(runtime).seeded_crew_draw_tickets(format!("crew:{key}"))
-    });
+    let mut keyed =
+        action_key.map(|key| TaskJob(runtime).seeded_crew_draw_tickets(format!("crew:{key}")));
     move || match &mut keyed {
         Some(ticket) => ticket(),
-        None => crate::app::port::TaskJob(runtime).random_crew_draw_ticket(),
+        None => TaskJob(runtime).random_crew_draw_ticket(),
     }
 }
 

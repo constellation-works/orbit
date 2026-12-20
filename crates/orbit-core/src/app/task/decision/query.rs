@@ -6,6 +6,11 @@ use orbit_types::task::{
 };
 
 use crate::app::task;
+use crate::app::task::pilot::latest_pilot_operation_id;
+use crate::app::task::pilot::observe_task_pilot_audit;
+use crate::app::task::pilot::pilot_admission_hold_with_audit;
+use crate::app::task::pilot::task_pilot_audit;
+use crate::app::task::pilot::task_pilot_audit_with_reader;
 use crate::runtime::Run;
 
 /// Where a decision read takes artifact manifests from (the manifest it has
@@ -129,20 +134,19 @@ pub(crate) fn get_task_decision_requests_for_scan(
                 derive,
             },
             &|receipt| {
-                crate::app::task::pilot::task_pilot_audit_with_reader(
-                    rt.base(),
-                    id,
-                    receipt,
-                    &|path| match row.artifacts.iter().find(|file| file.path == path) {
-                        Some(file) => rt
-                            .stored()
-                            .stores()
-                            .task_artifacts()
-                            .read_manifest_artifact(id, file)
-                            .map(Some),
-                        None => Ok(None),
-                    },
-                )
+                task_pilot_audit_with_reader(rt.base(), id, receipt, &|path| match row
+                    .artifacts
+                    .iter()
+                    .find(|file| file.path == path)
+                {
+                    Some(file) => rt
+                        .stored()
+                        .stores()
+                        .task_artifacts()
+                        .read_manifest_artifact(id, file)
+                        .map(Some),
+                    None => Ok(None),
+                })
             },
         )?;
         Ok((requests, observed_at))
@@ -169,7 +173,7 @@ pub(crate) fn task_decision_requests_in(
             manifest: None,
             derive: true,
         },
-        &|receipt| crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt),
+        &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )
 }
 
@@ -196,7 +200,7 @@ pub(crate) fn local_task_decision_requests(
             manifest: None,
             derive: false,
         },
-        &|receipt| crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt),
+        &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )?;
     Ok(LocalDecisions {
         requests,
@@ -224,9 +228,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
             manifest: Some(artifacts),
             derive: false,
         },
-        &|receipt| {
-            crate::app::task::pilot::observe_task_pilot_audit(rt.stored(), &task.id, receipt)
-        },
+        &|receipt| observe_task_pilot_audit(rt.stored(), &task.id, receipt),
     )
 }
 
@@ -241,7 +243,7 @@ fn task_decision_requests_with_audit(
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
     let ArtifactReads { manifest, derive } = reads;
     let pilot_operation = if task.status == TaskStatus::Backlog
-        && crate::app::task::pilot::pilot_admission_hold_with_audit(
+        && pilot_admission_hold_with_audit(
             rt.host(),
             task,
             comments,
@@ -250,7 +252,7 @@ fn task_decision_requests_with_audit(
         )?
         .is_some()
     {
-        crate::app::task::pilot::latest_pilot_operation_id(comments)
+        latest_pilot_operation_id(comments)
     } else {
         None
     };

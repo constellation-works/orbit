@@ -21,9 +21,11 @@ use super::{
     CandidateRequeue, DISCARDED_SUFFIX, OPERATOR_REQUEUE_LABEL, OPERATOR_REQUEUED_EVENT,
     RESIDENT_REQUEUE_LABEL,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
+use crate::app::task::live_local_run_owning;
 use crate::app::task::{TaskRecords, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -136,7 +138,7 @@ pub(crate) fn unsettled_run_with(
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let Some(run) = crate::app::port::TaskJob(rt).stored_job_run(run_id)? else {
+    let Some(run) = TaskJob(rt).stored_job_run(run_id)? else {
         // Not in this store: a follower's leaf, fenced by its settled claim.
         return Ok(None);
     };
@@ -146,7 +148,7 @@ pub(crate) fn unsettled_run_with(
     };
     if !run.state.is_terminal()
         || run.finished_at.is_none()
-        || (!foreign && !crate::app::port::TaskJob(rt).run_owner_stopped(&run))
+        || (!foreign && !TaskJob(rt).run_owner_stopped(&run))
     {
         return Ok(Some(format!(
             "run `{run_id}` has not conclusively stopped, so its failure handoff may still \
@@ -603,10 +605,7 @@ fn ensure_requeueable(
             },
         ));
     }
-    if discard
-        && let Some((run_id, state)) =
-            crate::app::task::live_local_run_owning(rt.stored(), &task.id)?
-    {
+    if discard && let Some((run_id, state)) = live_local_run_owning(rt.stored(), &task.id)? {
         return Err(OrbitError::InvalidInput(format!(
             "{} cannot be requeued yet: run `{run_id}` is {state}. Nothing was changed; \
              requeue it once the run has stopped.",

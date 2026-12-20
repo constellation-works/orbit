@@ -15,6 +15,10 @@ use std::path::PathBuf;
 use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
+use crate::app::run::ClaimedLeaf;
+use crate::app::run::current_claimed_leaf;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_owner_publication_binding;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -141,7 +145,7 @@ impl GateContext {
             tasks.push(task);
         }
         let claimed_leaf = if runtime.base().role().is_worker() {
-            Some(crate::app::run::current_claimed_leaf(runtime)?)
+            Some(current_claimed_leaf(runtime)?)
         } else {
             None
         };
@@ -243,7 +247,7 @@ impl GateContext {
 /// a claim-sourced [`ReviewTiming::None`] admission without reading follower
 /// configuration.
 pub(super) fn reconcile_claimed_review_admission(
-    leaf: Option<&crate::app::run::ClaimedLeaf>,
+    leaf: Option<&ClaimedLeaf>,
     run_id: &str,
     persisted: Option<ReviewAdmission>,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
@@ -322,7 +326,7 @@ fn claimed_leaf_claim(
     if !runtime.base().role().is_worker() {
         return Ok(None);
     }
-    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
+    let leaf = current_claimed_leaf(runtime)?;
     if leaf.binding.bound_run_id != run_id || task_ids != [leaf.claim.task_id.clone()] {
         return Err(OrbitError::PolicyDenied(format!(
             "review gate: a claimed leaf reviews only its claimed task as its bound run; run \
@@ -342,13 +346,11 @@ pub(in crate::app::review) fn lineage_root(
     for _ in 0..MAX_RESUME_CHAIN {
         // A fresh admission carrying a published owner candidate spends the
         // original lineage's review budget; adoption conveys no green verdict.
-        let adopted = crate::app::run::read_owner_publication_binding(runtime, &root, false)?;
+        let adopted = read_owner_publication_binding(runtime, &root, false)?;
         let source = adopted
             .map(|binding| binding.source_run_id)
-            .or(
-                crate::app::run::get_job_run_backend(runtime.stored(), &root)?
-                    .and_then(|run| run.retry_source_run_id),
-            )
+            .or(get_job_run_backend(runtime.stored(), &root)?
+                .and_then(|run| run.retry_source_run_id))
             .filter(|source| !source.trim().is_empty() && *source != root);
         match source {
             Some(source) => root = source,

@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::TaskRecordUpdateParams;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::FINDING_VERIFICATION_JOB;
 use crate::app::task::InspectionPool;
@@ -147,7 +148,7 @@ pub(crate) fn draw_finding_verifier(
 ) -> Result<Option<VerifierAssignment>, OrbitError> {
     let Some(InspectionPool {
         tier, candidates, ..
-    }) = crate::app::port::TaskJob(rt).inspection_pool(tier)?
+    }) = TaskJob(rt).inspection_pool(tier)?
     else {
         return Ok(None);
     };
@@ -166,9 +167,9 @@ pub(crate) fn draw_finding_verifier(
         preferred
     };
     let source = format!("pool:{tier}");
-    let mut ticket = crate::app::port::TaskJob(rt)
+    let mut ticket = TaskJob(rt)
         .seeded_crew_draw_tickets(format!("{FINDING_VERIFICATION_JOB}:{}:{tier}", task.id));
-    let draw = crate::app::port::TaskJob(rt).crew_pool_draw(candidates, &source, &mut *ticket)?;
+    let draw = TaskJob(rt).crew_pool_draw(candidates, &source, &mut *ticket)?;
     Ok(Some(VerifierAssignment {
         crew: draw.crew.name,
         tier,

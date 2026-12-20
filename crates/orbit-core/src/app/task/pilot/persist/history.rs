@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use crate::app::port::TaskAutomation;
 use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
+use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::{TaskAutomationPort, legacy_decision};
 use crate::runtime::Run;
 
@@ -42,7 +44,7 @@ pub(in crate::app::task::pilot) fn no_target_pilot_assessment(
     // As in atomic::applied_material, the first receipt sealed by the
     // operation wins over later comments that happen to reuse its id.
     if let Some(operation_id) = applied.receipt()
-        && let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(comments)
+        && let Some((_, receipt)) = pilot_receipts(comments)
             .rev()
             .find(|(_, receipt)| receipt.operation_id == operation_id)
     {
@@ -96,7 +98,7 @@ pub(super) fn status_only_fingerprint(
 ) -> Option<String> {
     let (_, revision) = snapshot.material.as_ref()?;
     let neutral = snapshot.status_neutral_fingerprint.as_ref()?;
-    let fresh = crate::app::port::TaskAutomation(runtime)
+    let fresh = TaskAutomation(runtime)
         .task_pilot_fingerprints(current, revision, policy)
         .ok()?;
     if &fresh.status_neutral != neutral {
@@ -121,8 +123,7 @@ pub(super) fn material_change_detail(
     let Some((_, revision)) = snapshot.material.as_ref() else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };
-    let Ok(fresh) =
-        crate::app::port::TaskAutomation(runtime).task_freshness_digests(current, revision, policy)
+    let Ok(fresh) = TaskAutomation(runtime).task_freshness_digests(current, revision, policy)
     else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };

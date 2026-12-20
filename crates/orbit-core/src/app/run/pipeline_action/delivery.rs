@@ -4,6 +4,8 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
 
+use crate::app::run::PrForgeCheck;
+use crate::app::run::resolve_admitted_delivery_route;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::stored::locks::parse_task_ids;
@@ -36,13 +38,8 @@ pub(crate) fn resolve_delivery_job(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let route = crate::app::run::resolve_admitted_delivery_route(
-        runtime,
-        &tasks,
-        mode,
-        &crate::app::run::PrForgeCheck::default(),
-    )
-    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let route = resolve_admitted_delivery_route(runtime, &tasks, mode, &PrForgeCheck::default())
+        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let mut output = serde_json::json!({
         "job_name": route.job_name,
         "selected": route.selected,

@@ -48,6 +48,7 @@ use std::time::Instant;
 use super::baseline_repair::{RepairIndex, RepairLink};
 use super::final_recovery::wait::RecoveryWaitMaintenance;
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskDispatchPort, TaskRecords};
@@ -161,7 +162,7 @@ pub fn run_baseline_hold_tick(
     if !needs_refresh || baseline_hold_refresh_live(rt.stored())? {
         return Ok(refresh);
     }
-    let run_id = crate::app::port::TaskJob(rt).submit_routine_run(
+    let run_id = TaskJob(rt).submit_routine_run(
         BASELINE_HOLD_REFRESH_JOB,
         json!({}),
         SYSTEM_ACTOR_LABEL,

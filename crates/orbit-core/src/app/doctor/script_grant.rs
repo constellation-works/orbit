@@ -10,6 +10,7 @@
 //! refuses every step on this host.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::app::run::script_sandbox_report;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantState;
@@ -111,7 +112,7 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
 }
 
 fn script_sandbox_row(runtime: &Base) -> WorkspaceDoctorResult {
-    let report = crate::app::run::script_sandbox_report(runtime);
+    let report = script_sandbox_report(runtime);
     let (status, message, remediation) = match report.profile {
         Err(reason) => (
             WorkspaceDoctorStatus::Warning,

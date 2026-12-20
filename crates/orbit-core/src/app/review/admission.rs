@@ -28,10 +28,14 @@ use serde_json::Value;
 
 use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
+use crate::app::review::gate::best_effort_release_run_review_attempts;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::get_job_run_backend;
 #[cfg(feature = "test-support")]
 use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
+use crate::app::task::delivery_target_branch;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -78,11 +82,7 @@ impl ReviewAdmissionHook for JobPort<'_> {
         run_id: &str,
         finished_at: chrono::DateTime<chrono::Utc>,
     ) {
-        crate::app::review::gate::best_effort_release_run_review_attempts(
-            self.0,
-            run_id,
-            finished_at,
-        );
+        best_effort_release_run_review_attempts(self.0, run_id, finished_at);
     }
 
     fn upgrade_resume_review_mismatch(
@@ -114,7 +114,7 @@ pub(super) enum HeadRefresh<'a> {
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
 /// captured no review admission.
 pub fn run_review_layer(rt: &Stored, run_id: &str) -> Result<Value, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(run) = get_job_run_backend(rt, run_id)? else {
         return Ok(Value::Null);
     };
     let admission = run
@@ -241,7 +241,7 @@ pub(super) fn handoff_landing_review_ready_with(
         let refreshed = match refresh {
             HeadRefresh::Exact(_) => false,
             HeadRefresh::Remote => {
-                let base_branch = crate::app::task::delivery_target_branch(rt, task);
+                let base_branch = delivery_target_branch(rt, task);
                 let pr_number = task
                     .external_refs
                     .iter()
@@ -351,7 +351,7 @@ fn install_review_admission(
         }
         return Ok(());
     }
-    if request.is_some() && job_name == crate::app::run::PULL_DRAIN_JOB {
+    if request.is_some() && job_name == PULL_DRAIN_JOB {
         return Err(OrbitError::InvalidInput(
             pull_review_request_refusal().to_string(),
         ));
@@ -421,7 +421,7 @@ fn parent_review_admission(
     runtime: &Stored,
     parent_run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
-    let Some(parent) = crate::app::run::get_job_run_backend(runtime, parent_run_id)? else {
+    let Some(parent) = get_job_run_backend(runtime, parent_run_id)? else {
         return Ok(None);
     };
     parent
@@ -711,7 +711,7 @@ pub(crate) fn run_review_admission(
     runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
+    let Some(run) = get_job_run_backend(runtime, run_id)? else {
         return Ok(None);
     };
     run.input

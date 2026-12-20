@@ -6,6 +6,10 @@ use super::GlobalSearchHit;
 use super::candidate::BranchContext;
 use super::filter::ExcludeTags;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
+use crate::unit::friction::ReadScope;
+use crate::unit::friction::render_applicability;
+use crate::unit::friction::workspace_names;
 
 /// Friction hits the filters admit, and whether more matched than
 /// `limit`. A listing spans every status unless a `friction:` status
@@ -16,7 +20,7 @@ use crate::runtime::Stored;
 pub(super) fn friction_branch(
     rt: &Stored,
     ctx: BranchContext<'_>,
-    scope: Option<(&crate::unit::friction::ReadScope, usize)>,
+    scope: Option<(&ReadScope, usize)>,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
     let BranchContext {
         params,
@@ -50,7 +54,7 @@ pub(super) fn friction_branch(
         filter.offset = offset;
         return shared_hits(rt, scope, filter, &tags, exclusion, listing, limit);
     }
-    let store = crate::runtime::stored::friction::store_for(rt)?;
+    let store = store_for(rt)?;
     let mut hits = Vec::new();
     let mut names = None;
     loop {
@@ -89,13 +93,8 @@ pub(super) fn friction_branch(
                 value["title"] = serde_json::json!(title);
                 value["canonical_id"] = serde_json::json!(canonical_id);
                 if !stored.applicable_workspace_ids.is_empty() {
-                    let names =
-                        names.get_or_insert_with(|| crate::unit::friction::workspace_names(rt));
-                    crate::unit::friction::render_applicability(
-                        &mut value,
-                        &stored.applicable_workspace_ids,
-                        names,
-                    );
+                    let names = names.get_or_insert_with(|| workspace_names(rt));
+                    render_applicability(&mut value, &stored.applicable_workspace_ids, names);
                 }
                 Some(value)
             } else {
@@ -124,7 +123,7 @@ pub(super) fn friction_branch(
 
 fn shared_hits(
     rt: &crate::runtime::Stored,
-    scope: &crate::unit::friction::ReadScope,
+    scope: &ReadScope,
     page: FrictionListFilter,
     tags: &[String],
     exclusion: &ExcludeTags,

@@ -51,8 +51,12 @@ use orbit_types::task::{
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, LandingObservationStatus};
 use serde_json::{Value, json};
 
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::update_task_as_system;
 use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort, review_filed};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -236,7 +240,7 @@ impl VerifiedNoDiff {
         if self.cited_commits.is_empty() {
             return Err("the assessment cites no commit".into());
         }
-        let automation = crate::app::port::TaskAutomation(runtime);
+        let automation = TaskAutomation(runtime);
         let source = automation.bounded_source();
         let source = source.as_ref();
         let base = runtime.base().workspace_base_branch();
@@ -350,7 +354,7 @@ pub(crate) fn verified_no_diff(
     else {
         return Ok(None);
     };
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, task_id)?;
+    let comments = get_task_pilot_comments(rt, task_id)?;
     // Newest receipt for this operation. An unreadable audit is not
     // evidence; the task keeps its other hold reasons. A bad operation
     // id is not rejected here: the history receipt already named it.
@@ -430,7 +434,7 @@ pub(crate) fn close_verified_no_diff(
                             covering_commits.join(", "),
                             finding.evidence,
                         );
-                        crate::app::task::update_task_as_system(rt,
+                        update_task_as_system(rt,
                             task_id,
                             TaskUpdateParams {
                                 comment: Some(comment),
@@ -527,18 +531,17 @@ fn named_commits(
         if relation.relation_type != TaskRelationType::RegressionFrom {
             continue;
         }
-        let observation = match crate::app::port::TaskJob(runtime)
-            .delivery_observation(relation.target.as_str(), None)
-        {
-            Ok(observation) => observation,
-            Err(OrbitError::TaskDeliveryUnavailable(_)) => continue,
-            Err(error) => {
-                return Err(format!(
-                    "the delivery of regression culprit {} could not be read: {error}",
-                    relation.target
-                ));
-            }
-        };
+        let observation =
+            match TaskJob(runtime).delivery_observation(relation.target.as_str(), None) {
+                Ok(observation) => observation,
+                Err(OrbitError::TaskDeliveryUnavailable(_)) => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "the delivery of regression culprit {} could not be read: {error}",
+                        relation.target
+                    ));
+                }
+            };
         match observation.landing.status {
             LandingObservationStatus::Merged => {}
             // Unreadable landing evidence (a malformed checkpoint, say) could

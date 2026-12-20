@@ -14,6 +14,7 @@ use super::row::{
     CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, file_sections,
     fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
+use crate::app::review;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -217,7 +218,7 @@ pub fn effective_view(runtime: &Run) -> Result<JsonValue, OrbitError> {
         "workspace_file_exists": workspace_file_exists,
         // The runtime may have been opened before the last config write, so
         // the review switches resolve from the files this view just read.
-        "review": crate::app::review::review_switches_view(
+        "review": review::review_switches_view(
             runtime,
             &runtime.base().environment().config().resolve_layers(&config_roots(runtime.base()),
             )?

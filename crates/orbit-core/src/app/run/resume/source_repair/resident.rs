@@ -14,6 +14,9 @@ use std::path::Path;
 
 use super::admission::{digest, field, refuse};
 use super::{authenticate_quota_completion, owner_source_identity, source_repair_definition};
+use crate::app::run;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::run::resume::{plan_job_run_resume, submit_planned_resume};
 use crate::app::task;
 use crate::app::task::resident_triage_refusal;
@@ -36,7 +39,7 @@ pub(crate) fn record_completion_core_quota_hold(
     step_id: &str,
     quota: &GithubCoreQuotaHold,
 ) -> Result<bool, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
+    let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(false);
     };
     let Some(input) = run.input.as_ref() else {
@@ -65,8 +68,8 @@ pub(crate) fn record_completion_core_quota_hold(
     if pr_completion_has_mutation_provenance(&history) {
         return Ok(false);
     }
-    let state = crate::app::run::read_run_state(rt.stored(), run_id)?
-        .ok_or_else(|| refuse("completion state missing"))?;
+    let state =
+        read_run_state(rt.stored(), run_id)?.ok_or_else(|| refuse("completion state missing"))?;
     let job = source_repair_definition(rt, &run)?;
     if !is_completion_prefix(&job, &state, step_id) {
         return Ok(false);
@@ -120,7 +123,7 @@ pub(super) fn submit_resident_quota_completion(
     }
     let mut plan = plan_job_run_resume(rt, source_id)?;
     if !matches!(
-        crate::app::run::held_refusal(&plan.source),
+        run::held_refusal(&plan.source),
         Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
     ) || plan.checkpoint_batch_id.as_deref() != Some(source_id)
     {

@@ -5,6 +5,7 @@ use orbit_common::OrbitError;
 
 use super::{FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT};
 use crate::app::task;
+use crate::app::task::blocked_recovery::BLOCKED_TASK_TRIAGE_RESUMED_EVENT;
 use crate::runtime::Stored;
 
 #[cfg(test)]
@@ -36,7 +37,7 @@ pub(crate) fn recent_requeues(
                 entry.event.as_str(),
                 FINAL_RECOVERY_REQUEUED_EVENT
                     | FINAL_RECOVERY_RESUMED_EVENT
-                    | crate::app::task::blocked_recovery::BLOCKED_TASK_TRIAGE_RESUMED_EVENT
+                    | BLOCKED_TASK_TRIAGE_RESUMED_EVENT
             ) && entry.at >= since
         })
         .count())

@@ -12,12 +12,22 @@ use serde_json::{Value, json};
 
 use super::begin::crew_supports_continuity;
 use crate::app::resident::ResidentEffectiveAuthority;
+use crate::app::resident::due::resident_notices;
+use crate::app::resident::due::resident_wake_tasks;
+use crate::app::resident::due::resident_watched_tasks;
+use crate::app::resident::due::resumable_conversation;
 use crate::app::resident::due::{
     checkpoint_with_time, checkpoints, resident_wake_baseline, started_cycles,
 };
 use crate::app::resident::guard::action_rows;
+use crate::app::resident::notice_brief::brief_notices;
+use crate::app::resident::shift_handoff::ShiftHandoffs;
+use crate::app::resident::shortfall::ShortfallHolds;
+use crate::app::resident::standing_warn::StandingWarns;
 use crate::app::resident::wake::ResidentWakeObservation;
 use crate::app::resident::would_wake::ConditionWakeBrief;
+use crate::app::resident::would_wake::ResidentWouldWake;
+use crate::app::resident::would_wake::apply_condition_wakes;
 use crate::app::task;
 use crate::runtime::Run;
 
@@ -94,7 +104,7 @@ pub(super) fn resident_brief(
     let (continuity, conversation_ref, continuity_reason) = match mandate.continuity {
         orbit_types::workflow::ResidentContinuity::Off => ("off", None, None),
         orbit_types::workflow::ResidentContinuity::Prefer => {
-            match crate::app::resident::due::resumable_conversation(
+            match resumable_conversation(
                 mandate,
                 crew_supports_continuity(rt.host(), &mandate.crew),
                 history,
@@ -166,22 +176,17 @@ pub(super) fn resident_brief(
     let mut shift_handoff = None;
     if mandate.seat.is_some() {
         let assignment = task::get_task(rt.stored(), task_id)?;
-        if let Some(previous) = crate::app::resident::shift_handoff::ShiftHandoffs(rt)
-            .previous_shift(&assignment, mandate.seat.as_deref())?
+        if let Some(previous) =
+            ShiftHandoffs(rt).previous_shift(&assignment, mandate.seat.as_deref())?
         {
             if since.is_none() {
                 let inherited = previous.acted_on();
-                let watched_tasks: Vec<_> = crate::app::resident::due::resident_wake_tasks(
-                    rt.stored(),
-                    mandate,
-                    None,
-                    None,
-                    &inherited,
-                )?
-                .into_iter()
-                .map(|(task, _)| task.id)
-                .filter(|id| inherited.contains(&id.as_str()))
-                .collect();
+                let watched_tasks: Vec<_> =
+                    resident_wake_tasks(rt.stored(), mandate, None, None, &inherited)?
+                        .into_iter()
+                        .map(|(task, _)| task.id)
+                        .filter(|id| inherited.contains(&id.as_str()))
+                        .collect();
                 let checkpoint = previous.checkpoint();
                 let requests: Vec<_> = previous
                     .requests
@@ -245,14 +250,13 @@ pub(super) fn resident_brief(
     let in_scope_notices = match notices {
         Some(notices) => notices,
         None => {
-            resolved_notices = crate::app::resident::due::resident_notices(rt.stored(), mandate)
-                .unwrap_or_default();
+            resolved_notices = resident_notices(rt.stored(), mandate).unwrap_or_default();
             &resolved_notices
         }
     };
     // Bound only what the model reads: the standing-warn read below keeps
     // the complete in-scope listing.
-    let quoted_notices = crate::app::resident::notice_brief::brief_notices(in_scope_notices);
+    let quoted_notices = brief_notices(in_scope_notices);
     // Core's synthesized `incomplete` checkpoint says nothing about any ask;
     // one the agent wrote itself is an observation and stays in the streak.
     let synthesized = synthesized_cycles(task_id, &comments);
@@ -261,15 +265,11 @@ pub(super) fn resident_brief(
         .copied()
         .filter(|checkpoint| !synthesized.contains(checkpoint.cycle.as_str()))
         .collect();
-    let warns = crate::app::resident::standing_warn::StandingWarns(rt);
+    let warns = StandingWarns(rt);
     let standing_warns = warns.brief_entries(&observed, in_scope_notices)?;
     let open_warns = warns.open_entries(task_id, in_scope_notices)?;
-    let shortfall_holds = crate::app::resident::shortfall::ShortfallHolds(rt).brief_entries(
-        task_id,
-        grant,
-        &observed,
-        in_scope_notices,
-    )?;
+    let shortfall_holds =
+        ShortfallHolds(rt).brief_entries(task_id, grant, &observed, in_scope_notices)?;
     let resolved_conditions;
     let condition_items = match condition_items {
         Some(items) => items,
@@ -355,13 +355,11 @@ fn rebuild_resumed_condition_brief(
         .rev()
         .find(|checkpoint| checkpoint.cycle != grant.cycle)
         .and_then(|checkpoint| resident_wake_baseline(history, &checkpoint.cycle));
-    let Ok(attention) = crate::app::resident::would_wake::ResidentWouldWake(rt)
-        .qualifying_attention_at(effective, now)
-    else {
+    let Ok(attention) = ResidentWouldWake(rt).qualifying_attention_at(effective, now) else {
         return ConditionWakeBrief::default();
     };
     let mut scratch = ResidentWakeObservation::default();
-    crate::app::resident::would_wake::apply_condition_wakes(
+    apply_condition_wakes(
         &attention.items,
         attention.complete,
         previous_baseline.as_ref(),
@@ -390,8 +388,7 @@ pub(in crate::app::resident) fn resident_open_requests(
             _ => {}
         }
     }
-    let watched =
-        crate::app::resident::due::resident_watched_tasks(rt.stored(), mandate, last_checkpoint)?;
+    let watched = resident_watched_tasks(rt.stored(), mandate, last_checkpoint)?;
     let mut task_ids = Vec::new();
     let mut seen_tasks = std::collections::BTreeSet::new();
     for id in std::iter::once(task_id.to_string())

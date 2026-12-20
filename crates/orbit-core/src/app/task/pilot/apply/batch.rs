@@ -8,6 +8,13 @@ use super::input::{self, ApplyInput};
 use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
+use crate::app::task::admitted_pilot_notes_at;
+use crate::app::task::pilot::auto_effort::FIRST_ROUND;
+use crate::app::task::pilot::auto_effort::PILOT_ROUND;
+use crate::app::task::pilot::auto_effort::REPAIR_ROUND;
+use crate::app::task::pilot::auto_effort::partition_draw_key;
 use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::requested_workspace_root;
 use crate::app::task::pilot::source::SourceSnapshot;
@@ -23,13 +30,13 @@ pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value,
             "The prepared assessment does not cover the current task-pilot feasibility rules. Verify that the task-pilot activity is current, then start a fresh pilot.",
         ));
     }
-    let claim = crate::app::port::TaskAutomation(runtime)
+    let claim = TaskAutomation(runtime)
         .state_claim(&envelope.prepared)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // The same consumer policy prepare fingerprinted under; a run without a
     // claim evaluates the default eligibility and configured freshness
     // [ORB-12745, ORB-13638].
-    let policy = crate::app::port::TaskAutomation(runtime)
+    let policy = TaskAutomation(runtime)
         .claim_preparation_policy(claim.as_ref())
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let source = SourceSnapshot::from_prepared(&envelope.prepared, action)?;
@@ -45,7 +52,7 @@ pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value,
     // superseded, whatever their pilot returned, so their members are claimed
     // afresh at the head; disjoint siblings still apply [ORB-14476].
     let source_superseded = match &claim {
-        Some(claim) => crate::app::port::TaskAutomation(runtime)
+        Some(claim) => TaskAutomation(runtime)
             .stale_claimed_tasks(
                 claim,
                 &policy,
@@ -75,37 +82,24 @@ pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value,
         .authority
         .run_id
         .as_deref()
-        .and_then(|run_id| {
-            crate::app::port::TaskJob(runtime)
-                .stored_job_run(run_id)
-                .ok()
-                .flatten()
-        })
+        .and_then(|run_id| TaskJob(runtime).stored_job_run(run_id).ok().flatten())
         .and_then(|run| run.resolved_crew);
     let round = envelope
         .prepared
-        .get(crate::app::task::pilot::auto_effort::PILOT_ROUND)
+        .get(PILOT_ROUND)
         .and_then(Value::as_str)
-        .filter(|round| *round == crate::app::task::pilot::auto_effort::REPAIR_ROUND)
-        .unwrap_or(crate::app::task::pilot::auto_effort::FIRST_ROUND);
+        .filter(|round| *round == REPAIR_ROUND)
+        .unwrap_or(FIRST_ROUND);
     let partition_draws = envelope
         .authority
         .run_id
         .as_deref()
-        .and_then(|run_id| {
-            crate::app::port::TaskJob(runtime)
-                .stored_run_state(run_id)
-                .ok()
-                .flatten()
-        })
+        .and_then(|run_id| TaskJob(runtime).stored_run_state(run_id).ok().flatten())
         .map(|state| {
             partitions
                 .iter()
                 .filter_map(|partition| {
-                    let key = crate::app::task::pilot::auto_effort::partition_draw_key(
-                        round,
-                        partition.index,
-                    );
+                    let key = partition_draw_key(round, partition.index);
                     let draw = state.activity_crew_draws.get(&key)?;
                     Some((partition.index, draw.clone()))
                 })
@@ -115,7 +109,7 @@ pub(crate) fn apply(runtime: &Run, action: &str, input: &Value) -> Result<Value,
     let pilot_notes = source
         .as_ref()
         .map(|source| {
-            crate::app::task::admitted_pilot_notes_at(
+            admitted_pilot_notes_at(
                 &runtime.base().paths().repo_root,
                 runtime.base().pilot_note_settings(),
                 &source.source_revision,

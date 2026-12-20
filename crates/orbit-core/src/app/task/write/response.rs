@@ -39,8 +39,13 @@ use serde_json::{Map, Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::BLOCKED_TASK_RECOVERY_JOB;
 use crate::app::task::DeliveryAttentionRead;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
+use crate::app::task::query::task_reference_targets;
 use crate::app::task::screened::ScreenedTaskWrite;
 use crate::app::task::{
     PullRequestLinks, TaskAutomationPort, TaskOsReadout, TaskRow, TaskRunReadPort,
@@ -261,7 +266,7 @@ pub(crate) fn task_write_response_from_row(
             let mut object = task_base_json(
                 task,
                 &status_by_id,
-                crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+                TaskAutomation(runtime).task_pilot_state(),
             );
             TaskOsReadout::new(runtime.host())?.insert_into(task, &mut object);
             runtime.host().task_crew_read(task).insert_into(&mut object);
@@ -387,7 +392,7 @@ pub(crate) fn task_reference_status_index(
     runtime: &Stored,
     task: &Task,
 ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
-    let referenced_ids = crate::app::task::query::task_reference_targets([task]);
+    let referenced_ids = task_reference_targets([task]);
     let mut status_by_id = task::task_status_index_for(runtime, &referenced_ids)?;
     task::satisfy_completed_archived_dependencies(runtime, &mut status_by_id, [task]);
     Ok(status_by_id)
@@ -481,7 +486,7 @@ pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task)
 /// flag is decoration on a read: a job store that cannot be read leaves every
 /// task unmarked rather than failing the task read.
 pub fn tasks_in_pilot_preparation(runtime: &Run) -> BTreeSet<String> {
-    crate::app::port::TaskAutomation(runtime)
+    TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map(|holders| holders.into_keys().collect())
         .unwrap_or_else(|error| {
@@ -540,7 +545,7 @@ pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, 
     // lenient page read would treat unreadable JSON as absent and fall back to
     // submitted bindings. An unreadable state fails only this decoration, so
     // every task stays unmarked, the way `tasks_in_pilot_preparation` degrades.
-    let states = match crate::app::port::TaskJob(runtime).stored_run_states_exact(&run_ids) {
+    let states = match TaskJob(runtime).stored_run_states_exact(&run_ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!(%error, "task triage: active run states unreadable");
@@ -558,11 +563,11 @@ pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, 
             // Pending runs can be visible before their worker creates
             // pipeline state. Only explicit submitted bindings count.
             if let Some(input) = run.input.as_ref() {
-                if run.job_id == crate::app::task::BLOCKED_TASK_RECOVERY_JOB {
+                if run.job_id == BLOCKED_TASK_RECOVERY_JOB {
                     if let Some(id) = input.get("task_id").and_then(Value::as_str) {
                         bind(id, None);
                     }
-                } else if run.job_id == crate::app::task::ESCALATION_TRIAGE_JOB
+                } else if run.job_id == ESCALATION_TRIAGE_JOB
                     && let Some(ids) = input.get("task_ids").and_then(Value::as_array)
                 {
                     for id in ids.iter().filter_map(Value::as_str) {
@@ -583,7 +588,7 @@ pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, 
         {
             bind(&recovery.task_id, recovery_crew);
         }
-        if run.job_id == crate::app::task::BLOCKED_TASK_RECOVERY_JOB {
+        if run.job_id == BLOCKED_TASK_RECOVERY_JOB {
             // The run is bound on submission, including while prepare is
             // pending. Its output names the same task after preparation.
             let prepared = state.step_outputs.iter().find_map(|(index, output)| {
@@ -601,7 +606,7 @@ pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, 
             {
                 bind(task_id, recovery_crew);
             }
-        } else if run.job_id == crate::app::task::ESCALATION_TRIAGE_JOB {
+        } else if run.job_id == ESCALATION_TRIAGE_JOB {
             let prepared = state.step_outputs.iter().find_map(|(index, output)| {
                 (state.step_states.get(index) == Some(&JobRunState::Success)
                     && output.get("partitions").is_some()
@@ -724,7 +729,7 @@ pub fn task_detail_with_dashboard_extras(
         match page.delivery_attention {
             Some(read) => insert_delivery_attention(object, &row.task.id, Some(read)),
             None => {
-                let read = crate::app::port::TaskJob(runtime).task_row_delivery_attention(row)?;
+                let read = TaskJob(runtime).task_row_delivery_attention(row)?;
                 insert_delivery_attention(object, &row.task.id, Some(&read));
             }
         }

@@ -42,6 +42,7 @@ use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+use crate::unit::distributed::owner_binary_version;
 use dependent::{host_dependents, replica_owners};
 
 pub use dashboard::{DashboardHostEdit, admit_dashboard_edit, dashboard_edit};
@@ -345,7 +346,7 @@ pub fn run(
 
 /// This machine's Orbit version, as a probe compares it.
 pub fn local_binary_version() -> &'static str {
-    crate::unit::distributed::owner_binary_version()
+    owner_binary_version()
 }
 
 /// This machine's distributed-drain protocol fingerprint.

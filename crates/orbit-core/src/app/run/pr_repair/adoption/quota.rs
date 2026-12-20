@@ -17,6 +17,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use super::scan::{delivery_candidate_tasks, newest_own_delivery_leaf};
+use crate::app::run::delivery_attention::active_review_deliveries;
+use crate::app::run::is_claimed_execution;
+use crate::app::run::read_run_state;
+use crate::app::run::read_run_states_exact;
 use crate::app::run::resume::{MergeQuotaRecovery, merge_quota_recovery_now};
 use crate::app::run::{AdoptionAuthority, PipelineInvokeResult, held_refusal};
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL};
@@ -163,7 +167,7 @@ fn admit(
     }
     if !rt.task_run_is_local(task)
         || run.input.as_ref().is_some_and(is_claimed_run)
-        || crate::app::run::is_claimed_execution(rt, &run.run_id).map_err(unreadable)?
+        || is_claimed_execution(rt, &run.run_id).map_err(unreadable)?
     {
         return Err((
             "claimed_execution",
@@ -204,7 +208,7 @@ fn admit(
             "the checkpoint does not bind the task's current pull request to its worktree".into(),
         )
     };
-    let state = crate::app::run::read_run_state(rt, &run.run_id)
+    let state = read_run_state(rt, &run.run_id)
         .map_err(unreadable)?
         .ok_or_else(missing_publication)?;
     let worktree = &state.pipeline["worktree"];
@@ -339,12 +343,12 @@ fn active_pr_owner(rt: &Stored, pr: &str) -> Result<Option<String>, OrbitError> 
         ..Default::default()
     })?;
     let ids: Vec<_> = runs.iter().map(|run| run.run_id.clone()).collect();
-    for (id, state) in crate::app::run::read_run_states_exact(rt, &ids)? {
+    for (id, state) in read_run_states_exact(rt, &ids)? {
         if state.is_some_and(|state| state.pipeline["pr_open"]["pr_number"].as_str() == Some(pr)) {
             return Ok(Some(id));
         }
     }
-    let active = crate::app::run::delivery_attention::active_review_deliveries(rt)?;
+    let active = active_review_deliveries(rt)?;
     let tasks = task::list_task_metadata_for_ids(rt, &active)?;
     Ok(tasks
         .into_iter()

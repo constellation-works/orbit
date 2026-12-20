@@ -21,6 +21,9 @@ use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::port::AutomationAutoTask;
+use crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD;
+use crate::app::run::submit_automation_pipeline_run;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Run;
@@ -288,8 +291,8 @@ impl Host<'_> {
         definition: &AutoTaskDefinition,
         fire: &ConditionFire,
     ) -> Result<String, OrbitError> {
-        let mut params = crate::app::port::AutomationAutoTask(self.runtime.host())
-            .auto_task_mint_task_params(definition)?;
+        let mut params =
+            AutomationAutoTask(self.runtime.host()).auto_task_mint_task_params(definition)?;
         params.title = render_placeholders(&params.title, Some(fire));
         params.description = render_placeholders(&params.description, Some(fire));
         let captured = serde_json::to_string_pretty(&fire.captured)
@@ -357,13 +360,13 @@ impl ConditionHost for Host<'_> {
             // Wait without spending an admission attempt. A failed fire would
             // not retry after the body is reconciled; mint refuses again if a
             // pass reaches it anyway.
-            if let Err(error) = crate::app::port::AutomationAutoTask(self.runtime.host())
-                .auto_task_stale_contract_hold(definition)
+            if let Err(error) =
+                AutomationAutoTask(self.runtime.host()).auto_task_stale_contract_hold(definition)
             {
                 return Ok(Some(error.to_string()));
             }
             if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(open) = crate::app::port::AutomationAutoTask(self.runtime.host())
+                && let Some(open) = AutomationAutoTask(self.runtime.host())
                     .open_auto_task_instance_id(definition)?
             {
                 return Ok(Some(format!("open_instance {open}")));
@@ -389,9 +392,9 @@ impl ConditionHost for Host<'_> {
                         "revision": fire.revision,
                     },
                 });
-                input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
+                input[ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
                     json!(self.runtime.base().shared_root().to_string_lossy());
-                crate::app::run::submit_automation_pipeline_run(
+                submit_automation_pipeline_run(
                     self.runtime,
                     definition.target.job_name(),
                     input,

@@ -25,7 +25,9 @@ use super::model::{
     GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
 };
 use crate::fan_out::fan_out;
+use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
@@ -66,9 +68,7 @@ pub(super) fn federated_search(
     foreign_frictions_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     ensure_federated_scope_supported(&params)?;
-    ensure_federated_scope_permitted(crate::runtime::run_input::managed_run_context_from_env(
-        rt.base().env(),
-    ))?;
+    ensure_federated_scope_permitted(managed_run_context_from_env(rt.base().env()))?;
 
     let catalog = rt.workspace_catalog().ok_or_else(federation_unavailable)?;
 
@@ -144,7 +144,7 @@ fn query_one_workspace(
             });
         };
 
-    let runtime = match catalog.open(target).and_then(crate::runtime::Run::open) {
+    let runtime = match catalog.open(target).and_then(Run::open) {
         Ok(run) => run,
         Err(error) => {
             record_note(&mut report, &mut notes, format!("skipped: {error}"));

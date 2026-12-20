@@ -6,12 +6,15 @@ use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams}
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
 };
 use crate::app::task::pilot::auto_effort::PILOT_CREW_FIELD;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::pilot::pilot_receipts;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -54,7 +57,7 @@ pub(super) fn resulting_fingerprint(
         return Ok(None);
     };
     let current = task::get_task(runtime.stored(), task_id)?;
-    crate::app::port::TaskAutomation(runtime)
+    TaskAutomation(runtime)
         .task_material_fingerprint(&current, revision, policy)
         .map(Some)
         .map_err(orbit_automation::automation_error_to_orbit)
@@ -70,8 +73,8 @@ pub(super) fn applied_material(
     // Oldest match. `pilot_receipts` is newest first; reversing it preserves
     // the previous selection when two comments share an operation id. A bad
     // id is not rejected here, and an undecodable body fails the read.
-    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, task_id)?;
-    for (_, receipt) in crate::app::task::pilot::pilot_receipts(&comments).rev() {
+    let comments = get_task_pilot_comments(runtime, task_id)?;
+    for (_, receipt) in pilot_receipts(&comments).rev() {
         if receipt.operation_id != operation_id {
             continue;
         }

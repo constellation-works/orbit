@@ -8,6 +8,7 @@ use super::lifecycle::delivery;
 use super::listing::projection_fields;
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::app::task::pilot::task_pilot_warning_findings;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::stored::task_access::ListedRow;
@@ -80,11 +81,9 @@ fn show_task_row(runtime: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
 }
 
 fn pilot_assessment_unavailable(runtime: &Stored, row: &TaskRow) -> bool {
-    crate::app::task::pilot::task_pilot_warning_findings(runtime, &row.task, &row.comments, &|_| {
-        false
-    })
-    .iter()
-    .any(|finding| finding.kind == "pilot_assessment_unavailable")
+    task_pilot_warning_findings(runtime, &row.task, &row.comments, &|_| false)
+        .iter()
+        .any(|finding| finding.kind == "pilot_assessment_unavailable")
 }
 
 fn is_show_not_found(error: &OrbitError) -> bool {

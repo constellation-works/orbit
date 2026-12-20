@@ -8,8 +8,13 @@ use orbit_store::contract::FrictionAddParams;
 use serde_json::Value;
 
 use super::record::record_to_json_with_tag_normalizations;
+use crate::app::task::record_actor::write_provenance;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::WorkspaceFrictions;
+use crate::runtime::stored::friction::store_for;
 use crate::unit::friction::identify;
+use crate::unit::friction::render_applicability;
+use crate::unit::friction::workspace_names;
 
 pub(super) fn add(
     runtime: &Stored,
@@ -20,8 +25,7 @@ pub(super) fn add(
     // execution model. Match task writes by using the receiving process's
     // resolved actor instead of requiring a caller to supply provenance.
     runtime.base().ensure_registered_record_workspace()?;
-    let actor =
-        crate::app::task::record_actor::write_provenance(runtime.base().actor_label()).actor;
+    let actor = write_provenance(runtime.base().actor_label()).actor;
     let model = model.or_else(|| {
         actor
             .as_ref()
@@ -32,7 +36,7 @@ pub(super) fn add(
     if let Some(task_id) = params.during_task.as_deref() {
         runtime.ensure_friction_task_exists(task_id)?;
     }
-    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let frictions = store_for(runtime)?;
     resolve_applicability(runtime, &mut params, &frictions.tags()?)?;
     let stored = frictions.add(params)?;
     submitted_record_json(runtime, &frictions, stored, substitutions)
@@ -40,7 +44,7 @@ pub(super) fn add(
 
 pub(crate) fn submitted_record_json(
     runtime: &crate::runtime::Stored,
-    frictions: &crate::runtime::stored::friction::WorkspaceFrictions,
+    frictions: &WorkspaceFrictions,
     stored: orbit_store::contract::StoredFrictionRecord,
     substitutions: Vec<(String, String)>,
 ) -> Result<Value, OrbitError> {
@@ -50,11 +54,7 @@ pub(crate) fn submitted_record_json(
     let targets = stored.applicable_workspace_ids.clone();
     let mut record = record_to_json_with_tag_normalizations(stored, substitutions)?;
     if !targets.is_empty() {
-        crate::unit::friction::render_applicability(
-            &mut record,
-            &targets,
-            &crate::unit::friction::workspace_names(runtime),
-        );
+        render_applicability(&mut record, &targets, &workspace_names(runtime));
     }
     Ok(identify(
         record,

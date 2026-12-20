@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 
 use super::published_owner::{failure_handoff_requeue_record_with, preservation_to_append_with};
 use super::refuse_active_task_deliveries;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::runtime::Run;
@@ -86,9 +88,7 @@ impl RefusedRecovery<'_> {
         } = *self;
         let stored = rt.stored();
         let task = task::get_task(stored, task_id).ok()?;
-        let source = crate::app::run::get_job_run_backend(stored, source_id)
-            .ok()
-            .flatten()?;
+        let source = get_job_run_backend(stored, source_id).ok().flatten()?;
         let local = stored.automation_machine_identity()?;
         let owner_local_run = task.status == TaskStatus::Blocked
             && task.job_run_id.as_deref() == Some(source_id)
@@ -119,9 +119,7 @@ impl RefusedRecovery<'_> {
         ) {
             return None;
         }
-        let state = crate::app::run::read_run_state(stored, source_id)
-            .ok()
-            .flatten()?;
+        let state = read_run_state(stored, source_id).ok().flatten()?;
         if blocked_handoff_pull_request(&state) {
             return self
                 .adoptable_failure_handoff(&task)

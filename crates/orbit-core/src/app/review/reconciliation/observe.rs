@@ -15,9 +15,13 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeSet;
 
+use crate::app::review::crew::draw_review_crew;
+use crate::app::review::crew::review_crew_candidates;
 use crate::app::review::crew::{configured_pool_members, pool_source};
 use crate::app::task;
 use crate::app::task::HandoffPullRequest;
+use crate::app::task::desktop_foreign_execution;
+use crate::app::task::observe_handoff_pull_request;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::unit::crew_pool::seeded_crew_ticket;
@@ -85,14 +89,13 @@ pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, Orbit
             task.status
         )));
     }
-    let foreign = crate::app::task::desktop_foreign_execution(runtime.stored(), &task)?
-        .ok_or_else(|| {
-            refused(
-                "the task's linked run was not executed on another machine; reconciliation applies \
+    let foreign = desktop_foreign_execution(runtime.stored(), &task)?.ok_or_else(|| {
+        refused(
+            "the task's linked run was not executed on another machine; reconciliation applies \
              only to a recovered follower delivery; a local delivery uses its own run or an \
              explicit operator completion transition",
-            )
-        })?;
+        )
+    })?;
     foreign.ensure_stopped()?;
     let (number, accepted) = foreign.pull_request_handoff().ok_or_else(|| {
         refused(
@@ -101,7 +104,7 @@ pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, Orbit
         )
     })?;
     let accepted = accepted.clone();
-    let pull_request = crate::app::task::observe_handoff_pull_request(runtime, number, &accepted)?;
+    let pull_request = observe_handoff_pull_request(runtime, number, &accepted)?;
     let handoff = &accepted.handoff;
     if !pull_request.merged() {
         return Err(refused(format!(
@@ -263,14 +266,13 @@ pub(super) fn contract(
                     orbit_config::REVIEW_CREW_KEY
                 )
             };
-            let candidates = crate::app::review::crew::review_crew_candidates(runtime, members)
-                .map_err(unavailable)?;
+            let candidates = review_crew_candidates(runtime, members).map_err(unavailable)?;
             let implementers = task::get_task(runtime.stored(), &accepted.handoff.task_id)
                 .ok()
                 .and_then(|task| task.crew)
                 .into_iter()
                 .collect::<BTreeSet<_>>();
-            let chosen = crate::app::review::crew::draw_review_crew(
+            let chosen = draw_review_crew(
                 runtime,
                 candidates,
                 &implementers,

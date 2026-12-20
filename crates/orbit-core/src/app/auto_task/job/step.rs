@@ -30,8 +30,13 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
+use crate::app::auto_task::crud::auto_task_show;
+use crate::app::auto_task::read::auto_task_read_source;
 use crate::app::auto_task::{completion, cursor_state_path, scheduler};
 use crate::app::automation::condition::render_placeholders;
+use crate::app::automation::source::Source;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -63,7 +68,7 @@ pub(crate) fn freeze_auto_task_run(
     };
     let source_revision = if checked.pinned_revision {
         let branch = runtime.base().workflow_base_branch().to_string();
-        let revision = crate::app::automation::source::Source::new(
+        let revision = Source::new(
             &runtime.base().paths().repo_root,
             runtime.base().environment().delivery_environment(),
         )
@@ -111,7 +116,7 @@ pub(crate) fn freeze_auto_task_run(
     }
     // A keyed or child admission is not seeded until its worker runs: the
     // checkpoint is its first state, unless another writer got there first.
-    let run = crate::app::run::get_job_run_backend(runtime, run_id)?
+    let run = get_job_run_backend(runtime, run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let mut state = PipelineState::new(
         run.run_id.clone(),
@@ -154,7 +159,7 @@ pub(crate) fn checkpoint_step_record(
     step_id: &str,
     record: &AutoTaskStepRecord,
 ) -> Result<(), OrbitError> {
-    let frozen = crate::app::run::read_run_state(runtime, run_id)?
+    let frozen = read_run_state(runtime, run_id)?
         .and_then(|state| state.auto_task)
         .filter(|checkpoint| !checkpoint.frozen_targets.contains_key(&record.auto_task))
         .map(|_| resolve_target(runtime.base(), &record.auto_task, Utc::now()))
@@ -416,7 +421,7 @@ pub(crate) fn step_bound_admission_hold(
             invocation.run_id, invocation.step_id
         ))
     };
-    let run = match crate::app::run::get_job_run_backend(runtime.stored(), &invocation.run_id) {
+    let run = match get_job_run_backend(runtime.stored(), &invocation.run_id) {
         Ok(Some(run)) => run,
         Ok(None) => return hold("its run no longer exists".into()),
         Err(error) => return hold(format!("its run is unreadable: {error}")),
@@ -537,7 +542,7 @@ fn live_invocation_continuation(
             let Some(parent) = cursor.retry_source_run_id else {
                 break;
             };
-            cursor = crate::app::run::get_job_run_backend(runtime, &parent)?.ok_or_else(|| {
+            cursor = get_job_run_backend(runtime, &parent)?.ok_or_else(|| {
                 OrbitError::InvalidInput("retry lineage has a missing parent".into())
             })?;
         }
@@ -652,12 +657,12 @@ pub(super) fn resolve_target(
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<(AutoTaskDefinition, FrozenAutoTaskTarget)>, OrbitError> {
-    let Some((_, path)) = crate::app::auto_task::read::auto_task_read_source(runtime, name)? else {
+    let Some((_, path)) = auto_task_read_source(runtime, name)? else {
         return Ok(None);
     };
     let bytes = std::fs::read(&path)
         .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
-    let Some(definition) = crate::app::auto_task::crud::auto_task_show(runtime, name)? else {
+    let Some(definition) = auto_task_show(runtime, name)? else {
         return Ok(None);
     };
     let source = serde_json::to_string(&definition)

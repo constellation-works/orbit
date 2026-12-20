@@ -17,12 +17,13 @@ use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::app::port::TaskJob;
 use crate::app::task::{
     AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
 };
 
 /// The crew pools an admitting pipeline captured, as task code names them.
-pub(crate) type CrewPools = <crate::app::port::TaskJob<'static> as TaskCrewPoolPort>::CrewPools;
+pub(crate) type CrewPools = <TaskJob<'static> as TaskCrewPoolPort>::CrewPools;
 
 /// The crew-pool operations task code calls, implemented by `job`.
 pub(crate) trait TaskCrewPoolPort {

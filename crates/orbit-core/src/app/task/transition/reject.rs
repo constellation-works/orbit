@@ -1,6 +1,7 @@
 use orbit_types::task::TaskHistoryEntry;
 
 use super::*;
+use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Host;
@@ -98,8 +99,7 @@ fn reject_task_in_status(
             append_history: Vec::new(),
         },
     )?;
-    crate::app::port::TaskNotice(rt.stored())
-        .close_resident_status_line_for_ended_mandate(result.id.as_str());
+    TaskNotice(rt.stored()).close_resident_status_line_for_ended_mandate(result.id.as_str());
     task::close_task_prs_after_transition(rt, previous_status, &result, Some(&reason));
 
     Ok(result)

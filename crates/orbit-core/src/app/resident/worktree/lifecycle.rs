@@ -11,6 +11,8 @@ use super::ownership::{
     record_created_directory, rollback_empty_created_directory,
 };
 use super::porcelain::{RegisteredWorktree, registered_worktree_state, worktree_is_registered};
+use crate::app::task::commit_at;
+use crate::app::task::fetched_base_commit;
 use crate::runtime::Base;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,10 +77,8 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
     }
     let branch = rt.workspace_base_branch();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    let head = crate::app::task::fetched_base_commit(rt)
-        .or_else(|| {
-            crate::app::task::commit_at(&rt.paths().repo_root, &format!("refs/heads/{branch}")).ok()
-        })
+    let head = fetched_base_commit(rt)
+        .or_else(|| commit_at(&rt.paths().repo_root, &format!("refs/heads/{branch}")).ok())
         .ok_or_else(|| {
             OrbitError::Execution(format!(
                 "resolve workspace integration base: neither refs/remotes/origin/{branch} \

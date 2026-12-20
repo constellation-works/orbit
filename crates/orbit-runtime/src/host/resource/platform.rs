@@ -130,12 +130,16 @@ impl NativeProbe {
     fn cpu_percent_with(
         &self,
         history: &mut HostCpuTickHistory,
-        current: Option<CpuTickSample>,
+        read_ticks: impl FnOnce() -> Option<CpuTickSample>,
     ) -> Option<f64> {
+        // Hold `cpu_ticks` across the tick read so a concurrent preparation
+        // cannot publish a newer window between reading `current` and
+        // observing it.
         let mut local = self
             .cpu_ticks
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let current = read_ticks();
         if let Some(current) = current.as_ref() {
             local.adopt_newer_at(history.clone(), current.sampled_at);
         }
@@ -153,7 +157,7 @@ impl NativeProbe {
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
         #[cfg(test)]
         if let Some(seam) = &self.cpu_tick_seam {
-            let cpu = self.cpu_percent_with(history, seam.read_ticks());
+            let cpu = self.cpu_percent_with(history, || seam.read_ticks());
             return (cpu, cpu, None);
         }
         let cpu =
@@ -210,7 +214,7 @@ impl NativeProbe {
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
         #[cfg(test)]
         if let Some(seam) = &self.cpu_tick_seam {
-            let cpu = self.cpu_percent_with(history, seam.read_ticks());
+            let cpu = self.cpu_percent_with(history, || seam.read_ticks());
             return (cpu, cpu, None);
         }
         with_mach_host(|host| {
@@ -229,7 +233,7 @@ impl NativeProbe {
         host: libc::mach_port_t,
         history: &mut HostCpuTickHistory,
     ) -> Option<f64> {
-        self.cpu_percent_with(history, read_mach_ticks(host))
+        self.cpu_percent_with(history, || read_mach_ticks(host))
     }
 }
 
@@ -241,7 +245,7 @@ impl NativeProbe {
     ) -> (Option<f64>, Option<f64>, Option<f64>) {
         #[cfg(test)]
         if let Some(seam) = &self.cpu_tick_seam {
-            let cpu = self.cpu_percent_with(_history, seam.read_ticks());
+            let cpu = self.cpu_percent_with(_history, || seam.read_ticks());
             return (cpu, cpu, None);
         }
         (None, None, None)

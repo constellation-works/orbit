@@ -12,6 +12,8 @@ use super::admission::{PreparedTaskSnapshot, PromotionAuthority, ValidatedTask};
 use super::{Applied, ApplyContext, assess, scope, write};
 use crate::app::task;
 use crate::app::task::pilot::PostDeployRequirement;
+use crate::app::task::pilot::auto_effort::AUTO_EFFORT_ESCALATION;
+use crate::app::task::pilot::auto_effort::FIRST_ROUND;
 use crate::app::task::pilot::persist::{
     source_superseded, superseded_with_current, task_operation_id, task_outcome,
 };
@@ -172,7 +174,7 @@ fn escalation(
     snapshot: &PreparedTaskSnapshot,
     assessed: &Assessed,
 ) -> Option<Value> {
-    if context.round != crate::app::task::pilot::auto_effort::FIRST_ROUND {
+    if context.round != FIRST_ROUND {
         return None;
     }
     let choice = context
@@ -203,7 +205,7 @@ fn escalation(
             crew.name,
         )),
     );
-    outcome[crate::app::task::pilot::auto_effort::AUTO_EFFORT_ESCALATION] = json!({
+    outcome[AUTO_EFFORT_ESCALATION] = json!({
         "effort": effort,
         "from": choice.resolved,
     });

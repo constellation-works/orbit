@@ -62,6 +62,7 @@ use super::council_line::{
     CouncilLine, CouncilLineRuns, council_line_runs, name_above_ceiling, run_council_line,
 };
 use super::step::{Refusal, refuse};
+use crate::app::task::live_allowed_line;
 use crate::runtime::{Base, Stored};
 
 /// What the card says the `host` capability gives a line.
@@ -707,16 +708,15 @@ fn still_allowed(
     line: &ScriptStepLine,
     allowed: &ActAllowCitation,
 ) -> Result<(), Refusal> {
-    let live =
-        crate::app::task::live_allowed_line(rt, &line.command, &line.cwd).map_err(|why| {
-            refuse(
-                script_refusal::ACT_UNAVAILABLE,
-                format!(
-                    "`{}` no longer releases the line: {why}; nothing was run",
-                    allowed.entry
-                ),
-            )
-        })?;
+    let live = live_allowed_line(rt, &line.command, &line.cwd).map_err(|why| {
+        refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "`{}` no longer releases the line: {why}; nothing was run",
+                allowed.entry
+            ),
+        )
+    })?;
     if live.entry.name() != allowed.entry || live.words != allowed.words {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,

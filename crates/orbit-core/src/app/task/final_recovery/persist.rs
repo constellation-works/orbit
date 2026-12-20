@@ -13,6 +13,7 @@ use orbit_types::workflow::{
 
 use super::plan::{Plan, RaisedDecision};
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::requeue::{
@@ -52,7 +53,7 @@ pub(super) fn write_plan(
             }))
     });
     let published = if matches!(plan.outcome, FinalRecoveryOutcome::Requeued) && !plan.readmitted {
-        crate::app::port::TaskJob(rt).published_owner_preservation(task, &request.run_id)?
+        TaskJob(rt).published_owner_preservation(task, &request.run_id)?
     } else {
         None
     };

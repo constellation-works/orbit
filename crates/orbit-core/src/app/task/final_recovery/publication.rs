@@ -9,6 +9,7 @@ use orbit_types::workflow::FinalRecoveryAct;
 use super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT;
 use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
+use crate::app::port::TaskJob;
 use crate::app::task::{OwnerSourceIdentityRefusal, SYSTEM_ACTOR_LABEL, TaskPublicationPort};
 use crate::runtime::Run;
 
@@ -43,8 +44,7 @@ pub(super) fn unresumable_publication(
             ),
         )));
     }
-    let Some(reason) =
-        crate::app::port::TaskJob(rt).published_requeue_identity_refusal(task, &request.run_id)?
+    let Some(reason) = TaskJob(rt).published_requeue_identity_refusal(task, &request.run_id)?
     else {
         return Ok(None);
     };

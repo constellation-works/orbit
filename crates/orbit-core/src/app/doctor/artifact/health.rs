@@ -64,6 +64,7 @@ use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
 };
 use crate::app::routine::DEFAULT_ROUTINE_FILES;
+use crate::app::routine::is_orbit_written_routine;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{
     DEFAULT_SKILL_FILES, dangling_client_skill_links, inject_skill_template_tokens,
@@ -72,11 +73,13 @@ use crate::app::skill::{
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
+use crate::unit::managed_asset::write_managed_asset_manifest;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
     load_managed_asset_manifest, preserve_modified_retired_asset, resolve_confined_asset_path,
 };
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
+use crate::unit::seeding_policy::runtime_seeding_policies;
 
 /// The five definition-artifact kinds Orbit ships defaults for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,7 +458,7 @@ fn managed_catalogs(runtime: &Base) -> Vec<ManagedCatalog> {
     let local_dir = runtime.paths().local_dir.clone();
     // An unreadable policy is a config fault the config check reports; the
     // artifact pass judges the catalog as the default policy would.
-    let left_out = crate::unit::seeding_policy::runtime_seeding_policies(runtime)
+    let left_out = runtime_seeding_policies(runtime)
         .map(|policies| SeedingPolicyExclusions::of(&policies))
         .unwrap_or_default();
     let auto_task_base_branch = catalog_auto_task_base_branch(runtime);
@@ -544,8 +547,7 @@ pub(in crate::app::doctor) fn provenance(
             ArtifactProvenance::OrbitWritten
         }
         Some(digest)
-            if kind == ArtifactKind::Routine
-                && crate::app::routine::is_orbit_written_routine(name, digest, on_disk) =>
+            if kind == ArtifactKind::Routine && is_orbit_written_routine(name, digest, on_disk) =>
         {
             ArtifactProvenance::OrbitWritten
         }
@@ -636,7 +638,7 @@ fn retire_catalog(catalog: &ManagedCatalog) -> Result<usize, OrbitError> {
         for name in &settled {
             next.assets.remove(name);
         }
-        crate::unit::managed_asset::write_managed_asset_manifest(&manifest_path, &next)?;
+        write_managed_asset_manifest(&manifest_path, &next)?;
     }
     Ok(retired)
 }

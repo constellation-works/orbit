@@ -18,7 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
+use crate::app::port::AutomationAutoTask;
+use crate::app::port::AutomationBoard;
 use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -62,9 +65,7 @@ pub(crate) fn with_accepted_history(
     let Some(definition) = definition.filter(|definition| definition.completion.is_some()) else {
         return facts;
     };
-    match crate::app::port::AutomationAutoTask(runtime)
-        .auto_task_completion_history(&definition.name)
-    {
+    match AutomationAutoTask(runtime).auto_task_completion_history(&definition.name) {
         AutoTaskAcceptedHistory::Latest(receipt) => {
             facts.last_succeeded_at = Some(receipt.accepted_at)
         }
@@ -105,18 +106,17 @@ fn accepted_history_of(runtime: &Host, name: &str) -> AcceptedHistoryFacts {
         last_succeeded_at: None,
         unavailable: Some(why),
     };
-    let definition =
-        match crate::app::port::AutomationAutoTask(runtime).validated_auto_task_definition(name) {
-            Ok(Some(definition)) => definition,
-            Ok(None) => return unavailable(format!("no auto-task `{name}` is defined here")),
-            Err(error) => return unavailable(format!("auto-task `{name}` does not load: {error}")),
-        };
+    let definition = match AutomationAutoTask(runtime).validated_auto_task_definition(name) {
+        Ok(Some(definition)) => definition,
+        Ok(None) => return unavailable(format!("no auto-task `{name}` is defined here")),
+        Err(error) => return unavailable(format!("auto-task `{name}` does not load: {error}")),
+    };
     if definition.completion.is_none() {
         return unavailable(format!(
             "auto-task `{name}` declares no completion contract, so it has no accepted results"
         ));
     }
-    match crate::app::port::AutomationAutoTask(runtime).auto_task_completion_history(name) {
+    match AutomationAutoTask(runtime).auto_task_completion_history(name) {
         AutoTaskAcceptedHistory::Latest(receipt) => AcceptedHistoryFacts {
             last_succeeded_at: Some(receipt.accepted_at),
             unavailable: None,
@@ -211,9 +211,7 @@ pub(crate) fn passes_prefilter(task: &Task, prefilter: &TaskPrefilter) -> bool {
 pub(crate) fn origin_of(history: &[TaskHistoryEntry]) -> Option<ConditionOrigin> {
     history
         .iter()
-        .filter(|entry| {
-            entry.event == CONDITION_FIRED_EVENT && entry.by == crate::app::task::SYSTEM_ACTOR_LABEL
-        })
+        .filter(|entry| entry.event == CONDITION_FIRED_EVENT && entry.by == SYSTEM_ACTOR_LABEL)
         .find_map(|entry| entry.note.as_deref().and_then(ConditionOrigin::from_note))
 }
 
@@ -308,7 +306,7 @@ fn board_facts(
     let count_of = |status: TaskStatus| by_status.get(&serde_name(&status)).copied();
     let board = &reads.board;
     let eligible = if board.contains("eligible") {
-        match crate::app::port::AutomationBoard(runtime).eligible_task_ids() {
+        match AutomationBoard(runtime).eligible_task_ids() {
             Ok(ids) => Some(
                 i64::try_from(ids.iter().filter(|id| !own_tasks.contains(*id)).count())
                     .unwrap_or(i64::MAX),
@@ -363,7 +361,7 @@ fn open_runs(runtime: &Run) -> Result<(i64, bool), OrbitError> {
         })?;
     Ok((
         i64::try_from(runs.len()).unwrap_or(i64::MAX),
-        crate::app::port::AutomationBoard(runtime).local_drain_running()?,
+        AutomationBoard(runtime).local_drain_running()?,
     ))
 }
 

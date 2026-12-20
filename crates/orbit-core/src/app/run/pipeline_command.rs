@@ -12,6 +12,11 @@ use super::fields::{
     require_object_field,
 };
 use super::{Command, Operation};
+use crate::app::run::normalize_pipeline_wait_poll_interval;
+use crate::app::run::normalize_pipeline_wait_timeout;
+use crate::app::run::submit_catalog_job_run_with_priority;
+use crate::app::run::submit_child_pipeline_run;
+use crate::app::run::wait_pipeline_runs;
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
     PipelineSubmissionProfile,
@@ -52,10 +57,9 @@ impl<'a> Command<'a, Value> {
                 ],
             )?;
             let run_ids = parse_string_array_field(&input, "run_ids")?;
-            let timeout_seconds = crate::app::run::normalize_pipeline_wait_timeout(
-                parse_optional_timeout_seconds(&input)?,
-            )?;
-            let poll_interval_seconds = crate::app::run::normalize_pipeline_wait_poll_interval(
+            let timeout_seconds =
+                normalize_pipeline_wait_timeout(parse_optional_timeout_seconds(&input)?)?;
+            let poll_interval_seconds = normalize_pipeline_wait_poll_interval(
                 parse_optional_poll_interval_seconds(&input)?,
             );
             let actor = Some(
@@ -66,7 +70,7 @@ impl<'a> Command<'a, Value> {
                 .unwrap_or_else(|| runtime.base().actor_label().to_string()),
             )
             .filter(|value| !value.trim().is_empty());
-            serde_json::to_value(crate::app::run::wait_pipeline_runs(
+            serde_json::to_value(wait_pipeline_runs(
                 runtime,
                 &run_ids,
                 timeout_seconds,
@@ -227,7 +231,7 @@ fn invoke(
     )
     .filter(|value| !value.trim().is_empty());
     let result = match child_admission(reservation_owner) {
-        Some(admission) => crate::app::run::submit_child_pipeline_run(
+        Some(admission) => submit_child_pipeline_run(
             runtime,
             &job_name,
             payload,
@@ -235,7 +239,7 @@ fn invoke(
             actor.as_deref(),
             &admission,
         )?,
-        None => ChildSubmission::Submitted(crate::app::run::submit_catalog_job_run_with_priority(
+        None => ChildSubmission::Submitted(submit_catalog_job_run_with_priority(
             runtime,
             &job_name,
             payload,

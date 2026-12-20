@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use super::execution::{RunPlan, ScriptScratch, run_in_scratch, script_passed_env};
 use super::input::{ScriptInputSources, admit_script_inputs};
 use super::output::keep_declared_outputs;
+use crate::app::run::raise_script_grant_request;
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
 use crate::runtime::{Base, Run};
 
@@ -135,7 +136,7 @@ fn with_grant_request(
     code: &'static str,
     message: String,
 ) -> String {
-    match crate::app::run::raise_script_grant_request(
+    match raise_script_grant_request(
         runtime,
         snapshot,
         code,

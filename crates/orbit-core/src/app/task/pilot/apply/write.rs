@@ -9,12 +9,17 @@ use super::admission::{
 };
 use super::task::{Settled, refused};
 use super::{Applied, ApplyContext, invalid_finding};
+use crate::app::port::TaskSweepFiling;
 use crate::app::task;
+use crate::app::task::pilot::StableTierBreakingHold;
+use crate::app::task::pilot::blockers::PilotDependencyGraph;
 use crate::app::task::pilot::drain_promotion;
 use crate::app::task::pilot::persist::{
     ApplyTaskOutcome, apply_task, operation_was_applied, record_applied_assessment, stale_task,
     task_outcome,
 };
+use crate::app::task::pilot::stable_tier_breaking_hold;
+use crate::app::task::pilot::superseded_outcome;
 use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
 
 /// The promotion decision the apply's authority makes for this task.
@@ -23,7 +28,7 @@ fn admit(
     snapshot: &PreparedTaskSnapshot,
     current: &Task,
     assessed: &ValidatedTask,
-    graph: &crate::app::task::pilot::blockers::PilotDependencyGraph,
+    graph: &PilotDependencyGraph,
 ) -> Settled<Option<Admission>> {
     // Only edges in the locked mutation (or already stored on replay) can
     // cover a prerequisite. The done lookup reads that same locked graph.
@@ -40,11 +45,9 @@ fn admit(
                 Ok(Some(target)) if target.status == TaskStatus::Done
             )
     };
-    let stable_tier_hold = crate::app::task::pilot::stable_tier_breaking_hold(
-        context.runtime.host(),
-        current,
-        &|| task::get_task_history(context.runtime.stored(), task_id),
-    )
+    let stable_tier_hold = stable_tier_breaking_hold(context.runtime.host(), current, &|| {
+        task::get_task_history(context.runtime.stored(), task_id)
+    })
     .map_err(refused(task_id, "apply_failed"))?;
     let admission = match context.authority {
         PromotionAuthority::CiSweep(filing, authorized) => {
@@ -62,7 +65,7 @@ fn admit(
                     // Another pilot, a drain or the operator already admitted
                     // the filed task: the sweep's purpose is met, so its stale
                     // assessment is dropped without failing the sweep.
-                    return Err(crate::app::task::pilot::superseded_outcome(
+                    return Err(superseded_outcome(
                         task_id,
                         "promoted_elsewhere",
                         current.status,
@@ -70,7 +73,7 @@ fn admit(
                     ));
                 }
             }
-            crate::app::port::TaskSweepFiling(context.runtime.base())
+            TaskSweepFiling(context.runtime.base())
                 .ci_sweep_admission(CiSweepAdmissionRequest {
                     action: context.action,
                     task_id,
@@ -83,7 +86,7 @@ fn admit(
                     is_done: &is_done,
                     stable_tier_hold: stable_tier_hold
                         .as_ref()
-                        .map(crate::app::task::pilot::StableTierBreakingHold::detail),
+                        .map(StableTierBreakingHold::detail),
                 })
                 .map(|outcome| match outcome {
                     CiSweepAdmission::Decision(decision) => {

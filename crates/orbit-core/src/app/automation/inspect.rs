@@ -12,8 +12,11 @@ use orbit_types::workflow::{
 };
 
 use super::{SourceCache, ownership};
+use crate::app::automation;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::members::evaluate_with_cache;
 use crate::app::automation::source::Source;
+use crate::app::port::AutomationAutoTask;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -148,9 +151,7 @@ pub fn unresolvable_delivery_branches(
         runtime.base().environment().delivery_environment(),
     );
     let mut unresolvable = Vec::new();
-    for definition in
-        crate::app::port::AutomationAutoTask(runtime).listed_auto_task_definitions()?
-    {
+    for definition in AutomationAutoTask(runtime).listed_auto_task_definitions()? {
         let AutoTaskSchedule::Deliveries {
             deliveries_landed: declared,
             ..
@@ -213,7 +214,7 @@ pub(crate) fn delivery_ownership_refusal(
 pub fn unadmittable_delivery_definitions(
     runtime: &Host,
 ) -> Result<Vec<UnadmittableDefinition>, OrbitError> {
-    Ok(crate::app::port::AutomationAutoTask(runtime)
+    Ok(AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .iter()
         .filter_map(|definition| delivery_ownership_refusal(runtime.stored(), definition))
@@ -231,9 +232,7 @@ pub fn wedged_delivery_consumers(
     }
     let store = runtime.stored().sqlite_store()?;
     let mut wedged = Vec::new();
-    for definition in
-        crate::app::port::AutomationAutoTask(runtime.host()).listed_auto_task_definitions()?
-    {
+    for definition in AutomationAutoTask(runtime.host()).listed_auto_task_definitions()? {
         if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
             continue;
         }
@@ -247,9 +246,7 @@ pub fn wedged_delivery_consumers(
             continue;
         }
         if let Some(active) = state.and_then(|state| state.active) {
-            let Some(action_id) =
-                crate::app::automation::task::action_id(runtime.stored(), &active)?
-            else {
+            let Some(action_id) = automation::task::action_id(runtime.stored(), &active)? else {
                 continue;
             };
             let terminal_status = match task::get_task(runtime.stored(), &action_id) {
@@ -363,13 +360,7 @@ fn inspect_routine_status(
     cache: &SourceCache,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     if definition.trigger.state.is_some() {
-        return crate::app::automation::members::evaluate_with_cache(
-            runtime,
-            definition,
-            true,
-            now,
-            Some(cache),
-        );
+        return evaluate_with_cache(runtime, definition, true, now, Some(cache));
     }
 
     let (ownership, effective_trigger, epoch) =

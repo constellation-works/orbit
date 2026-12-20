@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 
 use super::pilot_steps::{PilotStep, PilotSteps, checkpoint, is_apply_output, member_evidence};
 use crate::app::automation::members::{Host, stale_tasks};
+use crate::app::run::RunOwnerLiveness;
+use crate::app::run::read_run_state;
+use crate::app::run::run_owner_liveness;
+use crate::app::run::show_job_run;
 use crate::app::task::SUPERSEDED_BY_SOURCE;
 
 impl Host<'_> {
@@ -21,7 +25,7 @@ impl Host<'_> {
             return Ok(MemberOutcome::Pending);
         };
 
-        let run = crate::app::run::show_job_run(self.runtime, id)?;
+        let run = show_job_run(self.runtime, id)?;
         let expected =
             serde_json::to_value(attempt).map_err(|e| AutomationError::Evidence(e.to_string()))?;
 
@@ -35,9 +39,8 @@ impl Host<'_> {
             return Err(AutomationError::Evidence("job_input_mismatch".into()));
         }
 
-        let stopped = run.state.is_terminal()
-            && crate::app::run::run_owner_liveness(&run)
-                == crate::app::run::RunOwnerLiveness::Stopped;
+        let stopped =
+            run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped;
 
         // The triager records each decision itself; its durable marker, not
         // the agent's final message, settles the member.
@@ -84,7 +87,7 @@ impl Host<'_> {
         // Only the exact canonical deterministic apply steps can provide this
         // record. Agent prose and unrelated output keys are never searched.
         let steps = PilotSteps::of(self.runtime.host(), &run, self.trigger.kind)?;
-        let state = crate::app::run::read_run_state(self.runtime.stored(), id)?;
+        let state = read_run_state(self.runtime.stored(), id)?;
         let checkpoint = |step: Option<PilotStep>| checkpoint(state.as_ref(), step);
         let Some(initial) = checkpoint(steps.apply).filter(|output| is_apply_output(output)) else {
             if !stopped {

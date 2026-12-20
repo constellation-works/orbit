@@ -20,6 +20,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use super::REVIEW_AUDIT;
+use crate::app::run::record_pipeline_audit;
 use crate::app::task;
 use crate::runtime::Stored;
 
@@ -72,7 +73,7 @@ pub(crate) fn record_review_landing(
         ),
     };
     store.write(|tx| tx.review().insert_landing(&landing))?;
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         runtime,
         REVIEW_AUDIT,
         Some(&request.run_id),

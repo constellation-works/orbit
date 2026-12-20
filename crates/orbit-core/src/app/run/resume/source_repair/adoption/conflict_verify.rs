@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use super::conflict::*;
+use crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::runtime::Stored;
@@ -28,13 +29,13 @@ pub(super) fn verify_no_post_adoption_steps(
     adoption: usize,
     failed_step_id: &str,
 ) -> Result<(), OrbitError> {
-    if crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS
+    if PUBLICATION_KEYS
         .iter()
         .any(|key| state.pipeline.get(key).is_some_and(|v| !v.is_null()))
-        || run.steps.iter().any(|step| {
-            crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS
-                .contains(&step.target_id.as_str())
-        })
+        || run
+            .steps
+            .iter()
+            .any(|step| PUBLICATION_KEYS.contains(&step.target_id.as_str()))
     {
         return Err(refuse(
             "newer execution has candidate/publication evidence; reconcile it explicitly",

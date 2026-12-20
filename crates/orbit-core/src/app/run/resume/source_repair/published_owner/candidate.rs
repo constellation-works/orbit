@@ -10,9 +10,19 @@ use super::{
     footprint_held_adopted_source, owner_source_identity, owner_source_identity_with,
     published_source_through_footprint_hold,
 };
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
+use crate::app::run::resume::source_repair::adoption::admitted_repair_crew;
+use crate::app::run::resume::source_repair::adoption::admitted_task_matches;
+use crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws;
+use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
+use crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS;
+use crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
+use crate::app::task::FinalRecoveryOutcome;
+use crate::app::task::RetainedCandidate;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -48,10 +58,10 @@ pub(crate) fn read_owner_publication_binding_with(
     observational: bool,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
+    let Some(run) = get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), run_id)? else {
         return Ok(None);
     };
     let Some(output) = state.pipeline.get("resume_candidate") else {
@@ -103,14 +113,14 @@ pub(crate) fn read_owner_publication_binding_with(
                         &loaded_entries
                     }
                 };
-                !crate::app::run::resume::source_repair::adoption::admitted_task_matches(
+                !admitted_task_matches(
                     &task,
                     entries,
                     run_id,
                     run.created_at,
                     &binding.task_digest,
                     run.created_at,
-                    crate::app::run::resume::source_repair::adoption::admitted_repair_crew(&run),
+                    admitted_repair_crew(&run),
                 )?
             })
             || output["phase"] != "candidate_resume"
@@ -129,9 +139,9 @@ pub(crate) fn read_owner_publication_binding_with(
     {
         return Err(refuse("published adoption authority changed"));
     }
-    let source = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let source_state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
+    let source_state = read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt, &source)?;
     if binding.workspace_id != rt.base().workspace_id()?
@@ -152,7 +162,7 @@ fn resolve_owner_published_candidate(
         return Ok(None);
     }
     let current = match &task.job_run_id {
-        Some(id) => crate::app::run::get_job_run_backend(rt.stored(), id)?,
+        Some(id) => get_job_run_backend(rt.stored(), id)?,
         None => None,
     };
     // Claimed and local-only deliveries retain their existing candidate
@@ -185,9 +195,7 @@ fn resolve_owner_published_candidate(
             .list_job_runs_filtered(&JobRunQuery {
                 job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
                 task_id: Some(task_id.into()),
-                limit: Some(
-                    crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW,
-                ),
+                limit: Some(SUCCESSOR_CHAIN_WINDOW),
                 include_steps: false,
                 ..Default::default()
             })?;
@@ -201,7 +209,7 @@ fn resolve_owner_published_candidate(
         // they adopted, and must all name it [ORB-24993].
         let mut adopted = Vec::new();
         for run in runs.iter().skip(1) {
-            let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &run.run_id)? else {
+            let Some(run) = get_job_run_backend(rt.stored(), &run.run_id)? else {
                 return Err(refuse("published predecessor is missing"));
             };
             if let Some(source) = footprint_held_adopted_source(rt.host(), &run)? {
@@ -230,7 +238,7 @@ fn resolve_owner_published_candidate(
             if let Ok(pred_id) = predecessor()
                 && pred_id != recovered_source
                 && records.iter().any(|(_, r)| r.source_run_id == pred_id)
-                && let Some(pred) = crate::app::run::get_job_run_backend(rt.stored(), &pred_id)?
+                && let Some(pred) = get_job_run_backend(rt.stored(), &pred_id)?
                 && super::held_for_review_decision(&pred)
                 && let Some(lineage) = held_completion_retry_lineage(
                     rt.stored(),
@@ -246,20 +254,18 @@ fn resolve_owner_published_candidate(
         }
         None if !records.is_empty() || task.github_pr_number().is_some() => {
             recovered_source = predecessor()?;
-            if let Some(pred) =
-                crate::app::run::get_job_run_backend(rt.stored(), &recovered_source)?
+            if let Some(pred) = get_job_run_backend(rt.stored(), &recovered_source)?
                 && super::held_for_review_decision(&pred)
-                && let Some(owner_id) =
-                    crate::app::run::read_run_state(rt.stored(), &recovered_source)?
-                        .and_then(|state| {
-                            state
-                                .pipeline
-                                .get("worktree")?
-                                .get("job_run_id")?
-                                .as_str()
-                                .map(str::to_string)
-                        })
-                        .filter(|owner| owner != &recovered_source)
+                && let Some(owner_id) = read_run_state(rt.stored(), &recovered_source)?
+                    .and_then(|state| {
+                        state
+                            .pipeline
+                            .get("worktree")?
+                            .get("job_run_id")?
+                            .as_str()
+                            .map(str::to_string)
+                    })
+                    .filter(|owner| owner != &recovered_source)
             {
                 held_retry_lineage =
                     held_completion_retry_lineage(rt.stored(), &pred, &task, Some(&owner_id))?;
@@ -268,7 +274,7 @@ fn resolve_owner_published_candidate(
         }
         None => return Ok(None),
     };
-    let source = crate::app::run::get_job_run_backend(rt.stored(), source_id)?;
+    let source = get_job_run_backend(rt.stored(), source_id)?;
     if source.as_ref().is_some_and(|run| {
         run.job_id
             .starts_with(workflow::CLAIMED_DELIVERY_LEAF_PREFIX)
@@ -276,7 +282,7 @@ fn resolve_owner_published_candidate(
     }) {
         return Ok(None);
     }
-    let state = crate::app::run::read_run_state(rt.stored(), source_id)?;
+    let state = read_run_state(rt.stored(), source_id)?;
     let published = state
         .as_ref()
         .is_some_and(PipelineState::published_through_pipeline);
@@ -346,9 +352,9 @@ fn resolve_owner_published_candidate(
     owner_source_identity(rt.stored(), &source, &task)?;
     if !adoptable_published_source(&source)
         || task::recorded_final_recovery(rt.stored(), task_id, source_id)?
-            != Some(crate::app::task::FinalRecoveryOutcome::Requeued)
+            != Some(FinalRecoveryOutcome::Requeued)
         || matching[0].1.schema_version != 1
-        || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
+        || !task_matches_before_crew_redraws(
             &task,
             &entries,
             matching[0].0,
@@ -363,7 +369,7 @@ fn resolve_owner_published_candidate(
         ));
     }
     if matching[0].1.failure_handoff {
-        let state = crate::app::run::read_run_state(rt.stored(), source_id)?
+        let state = read_run_state(rt.stored(), source_id)?
             .ok_or_else(|| refuse("source checkpoints missing"))?;
         if state.failure_activity_checkpoint.is_none() {
             return Err(refuse("preserved failure-handoff receipt disappeared"));
@@ -413,7 +419,7 @@ fn discard_survives_unpublished_successors(
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
             task_id: Some(task.id.clone()),
-            limit: Some(crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW),
             include_steps: false,
             ..Default::default()
         })?
@@ -429,8 +435,7 @@ fn discard_survives_unpublished_successors(
         let [member, older] = pair else {
             return Ok(false);
         };
-        let Some(member) = crate::app::run::get_job_run_backend(rt.stored(), &member.run_id)?
-        else {
+        let Some(member) = get_job_run_backend(rt.stored(), &member.run_id)? else {
             return Ok(false);
         };
         let Some(resumed) = unpublished_fresh_attempt(rt, task, &member, &older.run_id, records)?
@@ -449,14 +454,12 @@ fn discard_survives_unpublished_successors(
             && resumed["source_run_id"] == older.run_id.as_str();
         let found_none =
             resumed["reason_code"] == "no_candidate" && resumed["source_run_id"].is_null();
-        let Some(publisher) = crate::app::run::get_job_run_backend(rt.stored(), &older.run_id)?
-        else {
+        let Some(publisher) = get_job_run_backend(rt.stored(), &older.run_id)? else {
             return Ok(false);
         };
-        let published = crate::app::run::read_run_state(rt.stored(), &publisher.run_id)?
-            .is_some_and(|state| {
-                state.run_id == publisher.run_id && state.published_through_pipeline()
-            });
+        let published = read_run_state(rt.stored(), &publisher.run_id)?.is_some_and(|state| {
+            state.run_id == publisher.run_id && state.published_through_pipeline()
+        });
         return Ok((names_discarded || found_none)
             && published
             && owner_source_identity(rt.stored(), &publisher, task).is_ok()
@@ -490,7 +493,7 @@ fn unpublished_fresh_attempt(
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), &member.run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), &member.run_id)? else {
         return Ok(None);
     };
     // A failure handoff commits and publishes whatever the run left; only
@@ -499,13 +502,13 @@ fn unpublished_fresh_attempt(
     // so it fails the same bar `observe_successor_member` applies.
     if state.run_id != member.run_id
         || state.job_id != member.job_id
-        || crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS
+        || PUBLICATION_KEYS
             .iter()
             .any(|k| state.pipeline.get(k).is_some_and(|v| !v.is_null()))
-        || member.steps.iter().any(|s| {
-            crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS
-                .contains(&s.target_id.as_str())
-        })
+        || member
+            .steps
+            .iter()
+            .any(|s| PUBLICATION_KEYS.contains(&s.target_id.as_str()))
         || state
             .failure_activity_checkpoint
             .as_ref()
@@ -516,23 +519,15 @@ fn unpublished_fresh_attempt(
     // Work the attempt left uncommitted is a resume candidate the next
     // run's new worktree would not carry; unreadable changes are unproven.
     match task::retained_candidate(rt, task, Some(&member.run_id), Some(member)) {
-        crate::app::task::RetainedCandidate::Present {
+        RetainedCandidate::Present {
             changed_paths: Ok(paths),
             ..
         } if paths.is_empty() => {}
-        crate::app::task::RetainedCandidate::Absent { .. } => {}
-        crate::app::task::RetainedCandidate::Present { .. } => return Ok(None),
+        RetainedCandidate::Absent { .. } => {}
+        RetainedCandidate::Present { .. } => return Ok(None),
     }
     let definition = source_repair_definition(rt.host(), member)?;
-    let checkpoint = |id, action| {
-        crate::app::run::resume::source_repair::observation::authenticated_checkpoint(
-            &definition,
-            &state,
-            id,
-            action,
-        )
-        .ok()
-    };
+    let checkpoint = |id, action| authenticated_checkpoint(&definition, &state, id, action).ok();
     let (Some(worktree), Some(resumed)) = (
         checkpoint("worktree", "worktree_setup"),
         checkpoint("resume_candidate", "candidate_resume"),

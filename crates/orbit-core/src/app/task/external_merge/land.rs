@@ -23,6 +23,9 @@ use super::candidate::{
 };
 use super::entry::settle_externally_merged_task_as;
 use super::model::{HeadObservedEvidence, LandedPullRequest};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskReview;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::{
     TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
@@ -30,6 +33,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::task_pr_forge::HandoffLandingPullRequest;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
@@ -225,7 +229,7 @@ pub fn land_task_pull_request(
     } else {
         task
     };
-    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     // A partial owed to the required checks or the merge does not refuse:
     // this call checks both before it settles.
     let anticipated = anticipated_landing_evidence(&task::get_task_history(rt.stored(), id)?);
@@ -273,8 +277,7 @@ pub fn land_task_pull_request(
             "an earlier operator merge may still be in flight; check its outcome before retrying",
         ));
     }
-    let publication =
-        crate::app::port::TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    let publication = TaskJob(rt).stopped_publication_identity(&candidate.task)?;
     if candidate.interrupted_completion && publication.is_none() {
         return Err(landing_refused(
             id,
@@ -348,12 +351,12 @@ pub(super) fn anticipated_landing_evidence(history: &[TaskHistoryEntry]) -> Vec<
 pub(crate) fn preflight_handoff_landing(
     rt: &Run,
     task: &Task,
-    pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,
+    pull: &HandoffLandingPullRequest,
 ) -> Result<(), OrbitError> {
     let candidate = settlement_candidate(
         rt,
         task.clone(),
-        &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+        &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
         &[],
         SettlementStage::PreMerge,
     )
@@ -504,11 +507,7 @@ pub(super) fn merge_delivery_pull_request(
         return Ok(DeliveryMergeOutcome::Conflicting);
     }
     let task = task::get_task(rt.stored(), id)?;
-    if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
-        &task,
-        Some(&blockers.head_sha),
-        None,
-    )? {
+    if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&blockers.head_sha), None)? {
         return Ok(DeliveryMergeOutcome::ReviewNotSettled);
     }
     let refreshed_head =
@@ -520,7 +519,7 @@ pub(super) fn merge_delivery_pull_request(
     // [ORB-34907] Branch protection counts a skipped or neutral required
     // check as satisfied. A hosted job the review owed the pull request
     // must have run: until it reports an explicit success, landing waits.
-    let owed = crate::app::port::TaskReview(rt).landing_owed_hosted_checks(&task)?;
+    let owed = TaskReview(rt).landing_owed_hosted_checks(&task)?;
     let unproven = unproven_owed_checks(&owed, &blockers);
     if !unproven.is_empty() {
         return Ok(DeliveryMergeOutcome::ChecksNotReady {

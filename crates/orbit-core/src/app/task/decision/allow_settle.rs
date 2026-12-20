@@ -27,6 +27,7 @@ use orbit_types::task::{
 use std::path::Path;
 
 use super::approval::host_acts;
+use crate::app::port::TaskJob;
 use crate::app::task::TaskDispatchPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
@@ -150,7 +151,7 @@ impl ActAllows<'_> {
                 entry.name()
             ));
         }
-        if crate::app::port::TaskJob(self.0).free_form_cwd_in_own_checkout(&act.cwd)? {
+        if TaskJob(self.0).free_form_cwd_in_own_checkout(&act.cwd)? {
             Ok(())
         } else {
             Err(format!(

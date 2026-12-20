@@ -37,6 +37,7 @@ use orbit_types::workflow::{
 
 use super::context::GateContext;
 use super::judgement::{Judgement, extend_note};
+use crate::app::review::evidence::asks_owner_question;
 use crate::runtime::Host;
 
 impl Judgement {
@@ -44,7 +45,7 @@ impl Judgement {
     /// no open finding, no owner question, and only `hosted_ci` evidence.
     pub(super) fn only_hosted_ci_gaps(&self) -> bool {
         !self.has_open_findings()
-            && !crate::app::review::evidence::asks_owner_question(self.escalation.as_deref())
+            && !asks_owner_question(self.escalation.as_deref())
             && !self.external_evidence.is_empty()
             && self
                 .external_evidence

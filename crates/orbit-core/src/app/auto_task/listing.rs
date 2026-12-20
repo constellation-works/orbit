@@ -13,6 +13,7 @@ use super::schedule::next_scheduled_slot;
 use super::scheduler::ListedAutoTask;
 use super::state::{AutoTaskCursor, cursor_state_path, cursor_store};
 use crate::app::auto_task::ScheduleDisplayState;
+use crate::app::automation::auto_task_enabled;
 use crate::app::automation::delivery_ownership_refusal;
 use crate::app::plugin::is_listed;
 use crate::runtime::Host;
@@ -158,8 +159,7 @@ fn listing_row(
     cursor_state_unavailable: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListingRow {
-    let effective_enabled =
-        crate::app::automation::auto_task_enabled(rt.base(), &listed.definition);
+    let effective_enabled = auto_task_enabled(rt.base(), &listed.definition);
     let (skip, skipped_reason) = match &listed.skipped_reason {
         Some(reason) => (Some(AutoTaskSkip::PluginInactive), Some(reason.clone())),
         None => match delivery_ownership_refusal(rt, &listed.definition) {

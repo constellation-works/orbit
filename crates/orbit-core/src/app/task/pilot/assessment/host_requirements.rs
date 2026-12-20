@@ -6,6 +6,12 @@ use orbit_types::tool::CLAIMED_OWNER_TOOLS;
 use serde_json::Value;
 use std::path::Path;
 
+use crate::app::task::pilot::cfg_gate::CfgGateCheck;
+use crate::app::task::pilot::cfg_gate::CfgGateDecision;
+use crate::app::task::pilot::cfg_gate::admit_cfg_gate;
+use crate::app::task::pilot::guide_gate::GuideGateCheck;
+use crate::app::task::pilot::guide_gate::GuideGateDecision;
+use crate::app::task::pilot::guide_gate::admit_guide_gate;
 use crate::app::task::pilot::post_deploy::PostDeployRequirement;
 use crate::app::task::pilot::source::SourceSnapshot;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
@@ -215,33 +221,29 @@ pub(in crate::app::task::pilot) fn required_os(
             .ok_or_else(|| invalid("evidence must be a non-empty string"))?;
         // `criterion` is a checked 1-based index of `criteria`.
         if !criterion_names_native_facility(&criteria[criterion - 1]) {
-            match crate::app::task::pilot::cfg_gate::admit_cfg_gate(
-                &crate::app::task::pilot::cfg_gate::CfgGateCheck {
-                    action,
-                    task_id,
-                    criterion_index: criterion,
-                    criterion: &criteria[criterion - 1],
-                    evidence,
-                    os,
-                    workspace_root,
-                    source,
-                },
-            )? {
-                crate::app::task::pilot::cfg_gate::CfgGateDecision::NotCited => {
-                    match crate::app::task::pilot::guide_gate::admit_guide_gate(
-                        &crate::app::task::pilot::guide_gate::GuideGateCheck {
-                            action,
-                            task_id,
-                            criterion_index: criterion,
-                            evidence,
-                            os,
-                            tags,
-                            workspace_root,
-                            source,
-                        },
-                    )? {
-                        crate::app::task::pilot::guide_gate::GuideGateDecision::Admit => {}
-                        crate::app::task::pilot::guide_gate::GuideGateDecision::NotCited => {
+            match admit_cfg_gate(&CfgGateCheck {
+                action,
+                task_id,
+                criterion_index: criterion,
+                criterion: &criteria[criterion - 1],
+                evidence,
+                os,
+                workspace_root,
+                source,
+            })? {
+                CfgGateDecision::NotCited => {
+                    match admit_guide_gate(&GuideGateCheck {
+                        action,
+                        task_id,
+                        criterion_index: criterion,
+                        evidence,
+                        os,
+                        tags,
+                        workspace_root,
+                        source,
+                    })? {
+                        GuideGateDecision::Admit => {}
+                        GuideGateDecision::NotCited => {
                             return Err(invalid(&format!(
                                 "criterion {criterion} names no OS or native facility ({}); leave required_os \
                                  empty for portable criteria",
@@ -250,7 +252,7 @@ pub(in crate::app::task::pilot) fn required_os(
                         }
                     }
                 }
-                crate::app::task::pilot::cfg_gate::CfgGateDecision::Admit => {}
+                CfgGateDecision::Admit => {}
             }
         }
         let requirement = NativeOsRequirement { criterion, os };

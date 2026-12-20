@@ -13,6 +13,7 @@ use orbit_types::workflow::{JobRun, JobV2};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::app::run::load_v2_job_asset_by_name;
 use crate::runtime::Base;
 use crate::runtime::Host;
 
@@ -70,7 +71,7 @@ pub(crate) fn resolve_run_definition(
     if let Some((spec, _)) = read_run_definition_snapshot(rt.base(), &run.run_id)? {
         return Ok((snapshot, spec));
     }
-    crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)
+    load_v2_job_asset_by_name(rt, &run.job_id)
 }
 
 /// Turn a persisted run ID into a filename only after rejecting path syntax.

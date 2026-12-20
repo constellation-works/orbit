@@ -6,6 +6,9 @@ use super::{
     ValidationOutcome, Value, canonical_artifact_path, combined_task_meaning_digest,
     is_reserved_review_artifact, json, task, task_meaning_digest, validate_relative_artifact_path,
 };
+use crate::app::review::automation_error;
+use crate::app::review::fulfilment::fulfilment_artifact_paths;
+use crate::app::review::resumes_owner;
 
 /// [ORB-14450] Whether evidence checked on the task's last settled candidate
 /// counts for `head`, a candidate on `base` with another tree.
@@ -65,9 +68,7 @@ pub(crate) fn canonical_requirements(
     requirements
         .iter()
         .map(|required| {
-            let (artifact, log) =
-                crate::app::review::fulfilment::fulfilment_artifact_paths(&required.artifact)
-                    .ok()?;
+            let (artifact, log) = fulfilment_artifact_paths(&required.artifact).ok()?;
             // [ORB-14478] A host-run check must name the OS it runs on.
             if required.name.trim().is_empty()
                 || required.command.trim().is_empty()
@@ -316,9 +317,9 @@ pub(crate) fn hold_is_current(
         || hold.schema_version != 1
         || combined_task_meaning_digest(&[(
             task.id.to_string(),
-            task_meaning_digest(task).map_err(crate::app::review::automation_error)?,
+            task_meaning_digest(task).map_err(automation_error)?,
         )])
-        .map_err(crate::app::review::automation_error)?
+        .map_err(automation_error)?
             != hold.task_meaning_digest
     {
         return Ok(false);
@@ -330,8 +331,7 @@ pub(crate) fn hold_is_current(
     // may walk the held run's chain in this store; a foreign binding must match
     // the held run exactly, so a same-ID local run never stands in for it.
     if owner != hold.run_id
-        && (!runtime.task_run_is_local(task)
-            || !crate::app::review::resumes_owner(runtime, &hold.run_id, owner)?)
+        && (!runtime.task_run_is_local(task) || !resumes_owner(runtime, &hold.run_id, owner)?)
     {
         return Ok(false);
     }

@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::template::sync_retires_routine;
+use crate::app::plugin::PluginActivity;
+use crate::app::run::V2JobExecutionMembership;
+use crate::app::run::load_v2_job_execution_membership;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -144,7 +147,7 @@ struct WorkspacePluginState {
     switched_off: BTreeSet<String>,
 }
 
-impl crate::app::plugin::PluginActivity for WorkspacePluginState {
+impl PluginActivity for WorkspacePluginState {
     fn is_active(&self, namespace: &str) -> bool {
         self.active.contains(namespace)
     }
@@ -159,7 +162,7 @@ impl crate::app::plugin::PluginActivity for WorkspacePluginState {
 /// applies.
 struct HostPluginActivity<'a>(&'a [WorkspacePluginState]);
 
-impl crate::app::plugin::PluginActivity for HostPluginActivity<'_> {
+impl PluginActivity for HostPluginActivity<'_> {
     fn is_active(&self, namespace: &str) -> bool {
         self.0.iter().any(|state| state.active.contains(namespace))
     }
@@ -465,7 +468,7 @@ fn narrow_retired_advice(sources: &[RoutineSource], collection: &mut RoutineColl
 
 fn collect_from_sources(
     sources: &[RoutineSource],
-    job_names_by_root: &BTreeMap<PathBuf, std::rc::Rc<crate::app::run::V2JobExecutionMembership>>,
+    job_names_by_root: &BTreeMap<PathBuf, std::rc::Rc<V2JobExecutionMembership>>,
     skip: &orbit_automation::routines::loader::RoutineSkipRule<'_>,
 ) -> RoutineCollection {
     orbit_automation::routines::loader::collect_routines_with_skips(
@@ -515,20 +518,16 @@ fn membership_share_key(runtime: &Host) -> (PathBuf, Option<PathBuf>, Vec<PathBu
 
 fn preload_job_execution_names(
     workspaces: &[&(Workspace, Run)],
-) -> BTreeMap<PathBuf, std::rc::Rc<crate::app::run::V2JobExecutionMembership>> {
+) -> BTreeMap<PathBuf, std::rc::Rc<V2JobExecutionMembership>> {
     let mut job_names_by_root = BTreeMap::new();
     let mut shared: BTreeMap<
         (PathBuf, Option<PathBuf>, Vec<PathBuf>),
-        std::rc::Rc<crate::app::run::V2JobExecutionMembership>,
+        std::rc::Rc<V2JobExecutionMembership>,
     > = BTreeMap::new();
     for (_, runtime) in workspaces {
         let membership = shared
             .entry(membership_share_key(runtime.host()))
-            .or_insert_with(|| {
-                std::rc::Rc::new(crate::app::run::load_v2_job_execution_membership(
-                    runtime.host(),
-                ))
-            })
+            .or_insert_with(|| std::rc::Rc::new(load_v2_job_execution_membership(runtime.host())))
             .clone();
         job_names_by_root
             .entry(runtime.base().shared_root())

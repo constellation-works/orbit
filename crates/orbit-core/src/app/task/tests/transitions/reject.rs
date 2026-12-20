@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::run;
 use crate::app::task;
 
 #[test]
@@ -58,7 +59,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "the forced archive is recorded as forced"
     );
     assert!(
-        !crate::app::run::show_job_run(&runtime, &run_id)
+        !run::show_job_run(&runtime, &run_id)
             .expect("owning run")
             .state
             .is_terminal(),

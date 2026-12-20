@@ -23,6 +23,7 @@ use super::{
 use crate::app::review::evidence::{
     canonical_requirements, evidence_artifact_path, route_evidence_findings,
 };
+use crate::app::run::record_pipeline_audit;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::recovery_checkout_path;
@@ -92,7 +93,7 @@ pub(crate) fn fulfil_evidence(rt: &Run, input: &Value, run_id: &str) -> Result<V
         "retryable": refusal.is_some_and(FulfilmentRefusal::retryable),
         "requeued": requeued,
     });
-    crate::app::run::record_pipeline_audit(
+    record_pipeline_audit(
         rt.stored(),
         EVIDENCE_FULFILMENT_AUDIT,
         Some(run_id),

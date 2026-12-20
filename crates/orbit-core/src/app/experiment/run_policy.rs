@@ -5,6 +5,7 @@ use orbit_config::{CrewPoolEntry, canonical_crew_pool_entries};
 use serde_json::Value;
 
 use super::definition::ExperimentOverlay;
+use crate::app::run::current_claimed_leaf;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::unit::crew_pool;
@@ -16,7 +17,7 @@ pub(crate) fn install_claimed_experiment_crew(
     rt: &Run,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
-    let leaf = crate::app::run::current_claimed_leaf(rt)?;
+    let leaf = current_claimed_leaf(rt)?;
     let task = leaf
         .admission
         .receipt

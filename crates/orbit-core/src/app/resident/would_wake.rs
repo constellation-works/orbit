@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use super::ResidentEffectiveAuthority;
 use super::attention_port::ResidentAttentionPort;
 use super::wake::{ResidentWakeItemKey, ResidentWakeObservation};
+use crate::app::port::ResidentAttention;
 use crate::runtime::Run;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -190,8 +191,7 @@ impl ResidentWouldWake<'_> {
         if self.0.stored().workspace_catalog().is_some() && !selectors.is_empty() {
             input["workspace"] = json!(selectors);
         }
-        let envelope = crate::app::port::ResidentAttention(self.0)
-            .resident_due_attention(input, &covered, now)?;
+        let envelope = ResidentAttention(self.0).resident_due_attention(input, &covered, now)?;
         let degraded = envelope.degraded.len();
         let truncated = envelope.counts.truncated || envelope.cursor.truncated == Some(true);
         let complete = degraded == 0 && !truncated && !unresolved_workspace;

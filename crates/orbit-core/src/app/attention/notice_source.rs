@@ -13,10 +13,14 @@ use serde_json::json;
 use super::source::{
     SharedOpenTasks, Subject, attention_reason, attention_task, finalize_attention_item,
 };
+use crate::app::notice::list_notices;
+use crate::app::notice::notice_linked_task;
 use crate::app::resident;
+use crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::friction::store_for;
 
 fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSeverity {
     use AttentionSeverity as S;
@@ -56,7 +60,7 @@ pub(super) fn notice_attention_items(
     now: DateTime<Utc>,
 ) -> Result<Vec<AttentionItem>, OrbitError> {
     use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
-    let listing = crate::app::notice::list_notices(
+    let listing = list_notices(
         runtime,
         &NoticeListFilter {
             status: NoticeStatusFilter::Open,
@@ -77,8 +81,7 @@ pub(super) fn notice_attention_items(
         let mut refs = json!({"notice_id": notice.id});
         let task = notice.linked_task.as_ref().and_then(|linked| {
             refs["task_id"] = json!(linked.id);
-            crate::app::notice::notice_linked_task(runtime, &linked.id)
-                .map(|task| attention_task(&task))
+            notice_linked_task(runtime, &linked.id).map(|task| attention_task(&task))
         });
         let ws = workspace.id.replace('\'', "'\\''");
         let show = AttentionNext {
@@ -145,7 +148,7 @@ pub(super) fn friction_attention_items(
 ) -> Result<Vec<AttentionItem>, OrbitError> {
     use orbit_store::contract::FrictionListFilter;
     use orbit_types::record::FrictionStatus;
-    let store = crate::runtime::stored::friction::store_for(runtime)?;
+    let store = store_for(runtime)?;
     let records = store.list(&FrictionListFilter {
         statuses: vec![FrictionStatus::Open],
         ..Default::default()
@@ -286,14 +289,12 @@ pub(super) fn resident_stalled_items(
                 "name": routine_name,
                 "expected_enabled": false,
                 "enabled": true,
-                "target": crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET,
+                "target": RESIDENT_CYCLE_ROUTINE_TARGET,
             }));
             enable.needs = Vec::new();
             enable.command = format!(
                 "orbit tool run orbit.routine.control --input '{{\"workspace\":\"{}\",\"action\":\"toggle\",\"name\":\"{}\",\"expected_enabled\":false,\"enabled\":true,\"target\":\"{}\"}}'",
-                workspace.id,
-                routine_name,
-                crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET,
+                workspace.id, routine_name, RESIDENT_CYCLE_ROUTINE_TARGET,
             );
             enable
         } else {

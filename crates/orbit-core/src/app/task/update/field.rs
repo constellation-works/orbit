@@ -10,14 +10,20 @@ use orbit_types::task::{
 
 use super::artifacts::validate_pr_status;
 use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskResident;
 use crate::app::task;
+use crate::app::task::ContextCreationAuthorization;
 use crate::app::task::CreationCrewAssignment;
+use crate::app::task::pilot::refuse_unauthorized_pilot_skip;
+use crate::app::task::refuse_unauthorized_readiness_waiver;
 use crate::app::task::{
     TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::host_label::refuse_unservable_labels;
 
 /// Re-check, under the task lock, the creation intent an operator
 /// surface's screening derived before the write: every newly authorized
@@ -28,7 +34,7 @@ use crate::runtime::Stored;
 pub(super) fn ensure_context_creation_current(
     rt: &Stored,
     task: &Task,
-    creation: &crate::app::task::ContextCreationAuthorization,
+    creation: &ContextCreationAuthorization,
     context_files: &[String],
 ) -> Result<(), OrbitError> {
     if let Some(outside) = creation
@@ -68,7 +74,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     // boundary, including CLI/dashboard callers that bypass tool-host
     // sanitization. Scrub prose before it enters a bundle or write journal.
     if let Some(comment) = &params.comment {
-        crate::app::port::TaskResident(rt).refuse_resident_comment_needing_redaction(comment)?;
+        TaskResident(rt).refuse_resident_comment_needing_redaction(comment)?;
     }
     for value in [
         &mut params.title,
@@ -184,10 +190,10 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         }
         // [ORB-21238] `no-pilot` on an assessed or preparing task
         // bypasses the pilot gate: an operator decision.
-        crate::app::task::pilot::refuse_unauthorized_pilot_skip(rt, task, &tags, writer)?;
+        refuse_unauthorized_pilot_skip(rt, task, &tags, writer)?;
         // [ORB-25084] The readiness waiver lifts admission gates: an
         // operator act. Removing it stays open to every writer.
-        crate::app::task::refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
+        refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
         params.tags = Some(tags);
     }
     // [granted-tools §1] An unchanged grant is no change, so it needs no
@@ -217,7 +223,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         .as_deref()
         .is_some_and(|tags| tags != task.tags.as_slice());
     if tags_changed || params.requires_labels.is_some() {
-        crate::unit::host_label::refuse_unservable_labels(
+        refuse_unservable_labels(
             rt.stored(),
             params.tags.as_deref().unwrap_or(&task.tags),
             params
@@ -236,7 +242,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     if let Some(crew) = &mut params.crew {
         *crew = rt.host().canonical_task_crew_name(crew.as_deref())?;
         if crew.is_none() {
-            crew_assignment = crate::app::port::TaskJob(rt).creation_crew(
+            crew_assignment = TaskJob(rt).creation_crew(
                 params.complexity.or(task.complexity),
                 None,
                 params.tags.as_deref().unwrap_or(&task.tags),
@@ -248,7 +254,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
                     .context_files
                     .as_deref()
                     .unwrap_or(&task.context_files),
-                &mut || crate::app::port::TaskJob(rt).random_crew_draw_ticket(),
+                &mut || TaskJob(rt).random_crew_draw_ticket(),
             )?;
             *crew = crew_assignment
                 .as_ref()
@@ -292,8 +298,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         if let Some(context_files) = &params.context_files {
             rerated.context_files.clone_from(context_files);
         }
-        crew_redraw_history =
-            crate::app::port::TaskJob(rt).rerated_crew(&mut rerated, complexity)?;
+        crew_redraw_history = TaskJob(rt).rerated_crew(&mut rerated, complexity)?;
         if crew_redraw_history.is_some() {
             params.crew = Some(rerated.crew);
             crew_source = Some(rerated.crew_source);

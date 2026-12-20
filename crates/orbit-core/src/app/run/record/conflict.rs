@@ -57,6 +57,8 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
 
+use crate::app::port::JobPullSettlement;
+use crate::app::port::JobReview;
 use crate::app::run::{JobPullSettlementPort, ReviewAdmissionHook};
 use crate::runtime::Run;
 
@@ -209,15 +211,11 @@ fn cleanup_after_terminal_write(
                 provenance.source.as_deref() == Some(super::action::TASK_CLOSE_CANCEL_SOURCE)
             });
     if !task_close {
-        crate::app::port::JobPullSettlement(rt).settle_terminalized_leaf(run_id, diagnostic);
+        JobPullSettlement(rt).settle_terminalized_leaf(run_id, diagnostic);
     }
     // [ORB-13890] A run never ends holding a review attempt open.
     // Idempotent, so not gated on `Finalized` either.
-    ReviewAdmissionHook::release_run_review_attempts(
-        &crate::app::port::JobReview(rt.stored()),
-        run_id,
-        finished_at,
-    );
+    ReviewAdmissionHook::release_run_review_attempts(&JobReview(rt.stored()), run_id, finished_at);
 }
 
 /// Record that `reported` arrived for a run already terminal in `recorded`.

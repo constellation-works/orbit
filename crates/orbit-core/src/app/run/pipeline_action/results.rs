@@ -13,6 +13,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::app::run::PipelineWaitStatus;
+use crate::app::run::record_run_root_cause;
+use crate::app::run::run_root_cause;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -319,7 +321,7 @@ pub(crate) fn pipeline_success_guard(
     }
     if !failures.is_empty() {
         if let (Some(parent), Some(cause)) = (parent_run_id(input), root_causes.first()) {
-            crate::app::run::record_run_root_cause(runtime, parent, cause);
+            record_run_root_cause(runtime, parent, cause);
         }
         return Err(DispatchError::action_failed(
             action,
@@ -356,7 +358,7 @@ fn entry_root_cause(runtime: &Stored, entry: &CheckedEntry) -> Option<RunRootCau
         return None;
     }
     let run_id = entry.run_id()?;
-    let recorded = crate::app::run::run_root_cause(runtime, run_id).unwrap_or_else(|error| {
+    let recorded = run_root_cause(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(run_id, %error, "could not read a failed child's root cause");
         None
     });

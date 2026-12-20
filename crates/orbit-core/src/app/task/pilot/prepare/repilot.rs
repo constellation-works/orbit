@@ -6,7 +6,17 @@ use std::collections::BTreeSet;
 
 use super::exclusion;
 use crate::app::task;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::persist;
+use crate::app::task::pilot::pilot_receipts;
+use crate::app::task::pilot::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS;
+use crate::app::task::pilot::recheck::RecheckRequest;
+use crate::app::task::pilot::resolve_task_pilot_comments;
+use crate::app::task::pilot::reuse::pilot_held_selector_edit;
+use crate::app::task::pilot::reuse::pilot_repilot_unresolved;
+use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::superseded_outcome;
+use crate::app::task::pilot::task_pilot_scheduling_assessment;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -23,7 +33,7 @@ pub(super) const PILOT_ASSESSMENT_UNAVAILABLE: &str = "pilot_assessment_unavaila
 pub(super) fn recheck_request(
     action: &str,
     input: &Value,
-) -> Result<crate::app::task::pilot::recheck::RecheckRequest, DispatchError> {
+) -> Result<RecheckRequest, DispatchError> {
     let full = match input.get("full_pilot") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(full)) => *full,
@@ -35,7 +45,7 @@ pub(super) fn recheck_request(
         }
     };
     let hours = match input.get("recheck_max_age_hours") {
-        None | Some(Value::Null) => crate::app::task::pilot::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS,
+        None | Some(Value::Null) => DEFAULT_RECHECK_MAX_AGE_HOURS,
         Some(value) => value
             .as_u64()
             .filter(|hours| *hours <= HARD_MAX_RECHECK_AGE_HOURS)
@@ -48,7 +58,7 @@ pub(super) fn recheck_request(
                 )
             })?,
     };
-    Ok(crate::app::task::pilot::recheck::RecheckRequest {
+    Ok(RecheckRequest {
         full,
         max_age: chrono::Duration::hours(hours as i64),
         now: chrono::Utc::now(),
@@ -121,12 +131,7 @@ pub(super) fn left_automatic_selection(
     } else {
         ("task_edited", "task fields changed after selection")
     };
-    Some(crate::app::task::pilot::superseded_outcome(
-        &task.id,
-        reason,
-        task.status,
-        detail,
-    ))
+    Some(superseded_outcome(&task.id, reason, task.status, detail))
 }
 
 /// Whether `task_id`'s latest applied assessment no longer certifies its
@@ -159,13 +164,13 @@ pub(super) fn stale_repilot_candidate(
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
     // Failed repilots stay held until an applicable edit or a newer apply.
-    if crate::app::task::pilot::reuse::pilot_repilot_unresolved(&history) {
+    if pilot_repilot_unresolved(&history) {
         return Ok(Some(false));
     }
     let Some(comments) = resolved_pilot_comments(runtime.stored(), action, task_id)? else {
         return Ok(None);
     };
-    let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(&comments).next() else {
+    let Some((_, receipt)) = pilot_receipts(&comments).next() else {
         return Ok(Some(false));
     };
     if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
@@ -175,26 +180,15 @@ pub(super) fn stale_repilot_candidate(
         return Ok(Some(false));
     };
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-    if !crate::app::task::pilot::feasibility::feasibility_rules_current(&audit)
-        || crate::app::task::pilot::reuse::pilot_requirements_stale(
-            &task,
-            &audit,
-            receipt.operation_id,
-            &|| Ok(history.clone()),
-        )
-        .map_err(failed)?
+    if !feasibility_rules_current(&audit)
+        || pilot_requirements_stale(&task, &audit, receipt.operation_id, &|| Ok(history.clone()))
+            .map_err(failed)?
     {
         return Ok(Some(true));
     }
-    crate::app::task::pilot::reuse::pilot_held_selector_edit(
-        runtime,
-        &task,
-        &audit,
-        receipt.operation_id,
-        &history,
-    )
-    .map(Some)
-    .map_err(failed)
+    pilot_held_selector_edit(runtime, &task, &audit, receipt.operation_id, &history)
+        .map(Some)
+        .map_err(failed)
 }
 
 /// Whether `task_id` already carries an applied assessment; `None` when its
@@ -207,7 +201,7 @@ pub(super) fn already_piloted(
     let Some(comments) = resolved_pilot_comments(runtime, action, task_id)? else {
         return Ok(None);
     };
-    if crate::app::task::pilot::task_pilot_scheduling_assessment(runtime, task_id, &comments)
+    if task_pilot_scheduling_assessment(runtime, task_id, &comments)
         .map_err(|error| {
             DispatchError::action_failed(action, format!("read task {task_id} assessment: {error}"))
         })?
@@ -240,7 +234,7 @@ fn resolved_pilot_comments(
     let comments = task::get_task_comments(runtime, task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} comments: {error}"))
     })?;
-    match crate::app::task::pilot::resolve_task_pilot_comments(runtime, task_id, &comments) {
+    match resolve_task_pilot_comments(runtime, task_id, &comments) {
         Ok(resolved) => Ok(Some(resolved)),
         Err(error) => {
             tracing::warn!(

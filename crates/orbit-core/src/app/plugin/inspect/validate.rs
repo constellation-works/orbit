@@ -9,6 +9,10 @@ use orbit_types::plugin::{PluginSandbox, plugin_tool_name};
 use std::path::Path;
 
 use super::profile::{PluginRenderedProfile, render_backend_profile};
+use crate::app::plugin::load_plugin_definitions;
+use crate::app::plugin::manifest_preview_backend_inputs;
+use crate::app::plugin::shipped_job_names;
+use crate::app::plugin::skill::plugin_skill_link_id;
 use crate::runtime::Base;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_section;
@@ -71,10 +75,8 @@ pub fn validate_plugin_dir_for_workspace(
             runtime.shared_root(),
         ))?;
     // Validation reports the manifest's requested, unscoped grant set.
-    let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
-        &plugin,
-        runtime.environment().search_path.as_deref(),
-    );
+    let (provenance, grants, program_paths) =
+        manifest_preview_backend_inputs(&plugin, runtime.environment().search_path.as_deref());
     let backend = build_plugin_backend(
         &plugin,
         PluginBackendContext {
@@ -108,9 +110,7 @@ pub fn validate_plugin_dir_for_workspace(
         ));
     }
     for skill_dir in &plugin.skills {
-        if let Some(skill_id) =
-            crate::app::plugin::skill::plugin_skill_link_id(plugin.namespace(), skill_dir)
-        {
+        if let Some(skill_id) = plugin_skill_link_id(plugin.namespace(), skill_dir) {
             warnings.push(format!(
                 "skill '{}' will be linked into provider discovery as '{skill_id}' when enabled",
                 skill_dir.display()
@@ -158,10 +158,7 @@ pub fn validate_plugin_dir_for_workspace(
             dir.display()
         ));
     }
-    match crate::app::plugin::load_plugin_definitions(
-        &plugin,
-        &crate::app::plugin::shipped_job_names(),
-    ) {
+    match load_plugin_definitions(&plugin, &shipped_job_names()) {
         Ok(definitions) => {
             if !definitions.routines.is_empty() || !definitions.auto_tasks.is_empty() {
                 warnings.push(format!(

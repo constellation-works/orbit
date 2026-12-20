@@ -11,8 +11,10 @@ use super::candidate::{
 };
 use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
+use crate::app::port::TaskJob;
 use crate::app::task::ConflictSourceRepairRoute;
 use crate::app::task::authoritative_recovery_outcome;
+use crate::app::task::live_local_run_owning;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 use crate::runtime::Run;
 
@@ -88,15 +90,13 @@ pub(crate) fn backlog_return_refused_locally(
     task: &Task,
 ) -> Option<BacklogReturnOverride> {
     let cancel_if_live = |run_id: &str| {
-        crate::app::port::TaskJob(rt)
+        TaskJob(rt)
             .observed_job_run(run_id)
             .ok()
             .filter(|run| !run.state.is_terminal())
             .map(|_| BacklogReturnOverride::CancelLiveRun(run_id.to_string()))
     };
-    if let Ok(Some((live_run_id, _))) =
-        crate::app::task::live_local_run_owning(rt.stored(), &task.id)
-    {
+    if let Ok(Some((live_run_id, _))) = live_local_run_owning(rt.stored(), &task.id) {
         return Some(BacklogReturnOverride::CancelLiveRun(live_run_id));
     }
     if unsettled_run(rt, task).ok().flatten().is_some() {
@@ -116,7 +116,7 @@ pub(crate) fn backlog_return_refused_locally(
         if !task.spec_digest_matches(&receipt.task_spec_digest) {
             return Some(BacklogReturnOverride::DiscardCandidate);
         }
-        if let Err(err) = crate::app::port::TaskJob(rt).check_failure_handoff_requeue(task) {
+        if let Err(err) = TaskJob(rt).check_failure_handoff_requeue(task) {
             if err.source_repair_run_state_refusal().is_some()
                 && err.to_string().contains("orbit run cancel")
                 && let Some(cancel) = cancel_if_live(&receipt.run_id)
@@ -128,7 +128,7 @@ pub(crate) fn backlog_return_refused_locally(
         return None;
     }
     if run_published_through_pipeline(rt, task).ok() == Some(true) {
-        if let Err(err) = crate::app::port::TaskJob(rt).check_escalated_publication_requeue(task) {
+        if let Err(err) = TaskJob(rt).check_escalated_publication_requeue(task) {
             if err.source_repair_run_state_refusal().is_some()
                 && err.to_string().contains("orbit run cancel")
                 && let Some(run_id) = task.job_run_id.as_deref()
@@ -140,7 +140,7 @@ pub(crate) fn backlog_return_refused_locally(
         }
         return None;
     }
-    if crate::app::port::TaskJob(rt).unbound_publication(task).ok() == Some(true)
+    if TaskJob(rt).unbound_publication(task).ok() == Some(true)
         || kept_claim_requeue(rt.stored(), task).is_err()
     {
         return Some(BacklogReturnOverride::DiscardCandidate);
@@ -176,22 +176,18 @@ pub(super) fn authenticate_operator_requeue_with(
         // Every authentication refusal (an interrupted or timed-out
         // run, a newer execution, a foreign source, ...) has the same exit.
         let authenticated = match history.filter(|_| observational) {
-            Some(history) => crate::app::port::TaskJob(rt)
+            Some(history) => TaskJob(rt)
                 .observe_failure_handoff_preservation(task, history)
                 .and_then(|(entry, binding)| {
                     Ok((
-                        crate::app::port::TaskJob(rt)
-                            .observe_preservation_append(task, entry, history)?,
+                        TaskJob(rt).observe_preservation_append(task, entry, history)?,
                         binding,
                     ))
                 }),
-            None => crate::app::port::TaskJob(rt)
+            None => TaskJob(rt)
                 .failure_handoff_preservation(task)
                 .and_then(|(entry, binding)| {
-                    Ok((
-                        crate::app::port::TaskJob(rt).preservation_append(task, entry)?,
-                        binding,
-                    ))
+                    Ok((TaskJob(rt).preservation_append(task, entry)?, binding))
                 }),
         };
         return authenticated
@@ -214,22 +210,18 @@ pub(super) fn authenticate_operator_requeue_with(
     // is still open at the recorded head with every required check passed.
     if run_published_through_pipeline(rt, task)? {
         let authenticated = match history.filter(|_| observational) {
-            Some(history) => crate::app::port::TaskJob(rt)
+            Some(history) => TaskJob(rt)
                 .observe_escalated_publication_preservation(task, history)
                 .and_then(|(entry, binding)| {
                     Ok((
-                        crate::app::port::TaskJob(rt)
-                            .observe_preservation_append(task, entry, history)?,
+                        TaskJob(rt).observe_preservation_append(task, entry, history)?,
                         binding,
                     ))
                 }),
-            None => crate::app::port::TaskJob(rt)
+            None => TaskJob(rt)
                 .escalated_publication_preservation(task)
                 .and_then(|(entry, binding)| {
-                    Ok((
-                        crate::app::port::TaskJob(rt).preservation_append(task, entry)?,
-                        binding,
-                    ))
+                    Ok((TaskJob(rt).preservation_append(task, entry)?, binding))
                 }),
         };
         let error = match authenticated {
@@ -260,7 +252,7 @@ pub(super) fn authenticate_operator_requeue_with(
             // the source-repair route that the current publication
             // state and rework policy admit, or explain when unavailable.
             Some(refusal) if refusal.contains("conflicts with its base") => {
-                let route = crate::app::port::TaskJob(rt).conflict_source_repair_route(task)?;
+                let route = TaskJob(rt).conflict_source_repair_route(task)?;
                 OrbitError::InvalidInput(conflict_recovery_message(
                     task,
                     &refusal,
@@ -279,10 +271,8 @@ pub(super) fn authenticate_operator_requeue_with(
         });
     }
     let unbound = match history {
-        Some(history) => {
-            crate::app::port::TaskJob(rt).observe_unbound_publication(task, history)?
-        }
-        None => crate::app::port::TaskJob(rt).unbound_publication(task)?,
+        Some(history) => TaskJob(rt).observe_unbound_publication(task, history)?,
+        None => TaskJob(rt).unbound_publication(task)?,
     };
     if unbound {
         return Err(OrbitError::InvalidInput(format!(

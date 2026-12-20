@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runtime::Host;
+use crate::unit::host_label::fleet_label_hosts;
 use crate::unit::host_label::{FleetLabelHost, label_placement_wait};
 
 #[derive(Serialize)]
@@ -121,7 +122,7 @@ impl TaskOsReadout {
             crews,
             human_crews,
             limits: runtime.executor_host_os_limits()?,
-            fleet: crate::unit::host_label::fleet_label_hosts(runtime.stored()),
+            fleet: fleet_label_hosts(runtime.stored()),
             tag_label_requirements: runtime.base().tag_label_requirements().clone(),
         })
     }

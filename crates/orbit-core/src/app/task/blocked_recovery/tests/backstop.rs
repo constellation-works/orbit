@@ -19,8 +19,16 @@ use serde_json::{Value, json};
 use std::path::Path;
 use tempfile::tempdir;
 
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
+#[cfg(unix)]
+use crate::app::run::get_job_run_backend;
+#[cfg(unix)]
+use crate::app::run::run_job_v2_from_yaml;
+#[cfg(unix)]
+use crate::app::run::show_job_catalog_entry;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::RetainedCandidate;
 use crate::app::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
 use crate::app::task::blocked_recovery::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use crate::app::task::blocked_recovery::backstop::{
@@ -35,6 +43,8 @@ use crate::app::task::{
     EpisodeDisposition, FinalRecoveryOutcome, FinalRecoveryRecord,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::composition::tests::fixture::seed_executor;
 use crate::git_test_support::run as run_git;
 use crate::runtime::Run;
 
@@ -191,7 +201,7 @@ fn finish_run(runtime: &Run, run_id: &str, state: JobRunState) {
         jobs.mark_job_run_running(run_id, Utc::now(), std::process::id())
             .expect("mark run running");
     }
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         runtime,
         run_id,
         state,
@@ -680,7 +690,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         } else {
             ExecutorSandboxKind::MacosSandboxExec
         };
-        crate::composition::tests::fixture::seed_executor(&runtime, "claude", Some(kind));
+        seed_executor(&runtime, "claude", Some(kind));
         let sandbox = runtime
             .engine_host()
             .resolve_executor_sandbox("claude", None, Some(&prepared.checkout))
@@ -1153,7 +1163,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // uncommitted files.
     let task = in_progress_task(&runtime, "Worker lost mid-implementation");
     let failed_run_id = block_by_failed_run(&runtime, &task);
-    let failed_run = crate::app::run::get_job_run_backend(runtime.stored(), &failed_run_id)
+    let failed_run = get_job_run_backend(runtime.stored(), &failed_run_id)
         .expect("read failed run")
         .expect("failed run");
     let worktree =
@@ -1204,9 +1214,9 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
 
     let (_, inputs) = tick(&runtime);
     assert_eq!(inputs.len(), 1);
-    let job = crate::app::run::show_job_catalog_entry(runtime.host(), BLOCKED_TASK_RECOVERY_JOB)
+    let job = show_job_catalog_entry(runtime.host(), BLOCKED_TASK_RECOVERY_JOB)
         .expect("shipped recovery job");
-    let recovery = crate::app::run::run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
+    let recovery = run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
         .expect("run the recovery pipeline");
     assert!(recovery.success, "{recovery:#?}");
 
@@ -1363,7 +1373,7 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
     assert!(
         matches!(
             &prepared.retained_candidate,
-            crate::app::task::RetainedCandidate::Absent { .. }
+            RetainedCandidate::Absent { .. }
         ),
         "{:?}",
         prepared.retained_candidate

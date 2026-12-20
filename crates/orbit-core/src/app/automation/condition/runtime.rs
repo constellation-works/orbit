@@ -6,6 +6,7 @@ use super::enable::{ConditionEnablePreview, ConditionStallCleared, enable_previe
 use super::evaluate::{ConditionDefinition, condition_consumer, condition_refusal};
 use super::status::condition_definition_for;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::port::AutomationAutoTask;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -16,7 +17,7 @@ pub(crate) fn auto_task_enable_preview(
     rt: &Run,
     name: &str,
 ) -> Result<ConditionEnablePreview, OrbitError> {
-    let definition = crate::app::port::AutomationAutoTask(rt.host())
+    let definition = AutomationAutoTask(rt.host())
         .validated_auto_task_definition(name)?
         .ok_or_else(|| OrbitError::InvalidInput(format!("no such auto-task '{name}'")))?;
     let condition = ConditionDefinition::of_auto_task(&definition).ok_or_else(|| {

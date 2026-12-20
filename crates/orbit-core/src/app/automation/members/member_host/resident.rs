@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::app::automation::members::Host;
 use crate::app::automation::{AutomationResidentPort, MandateDue, MandateEvaluationMode};
+use crate::app::port::AutomationResident;
 use crate::app::task;
 
 impl Host<'_> {
@@ -23,7 +24,7 @@ impl Host<'_> {
         } else {
             MandateEvaluationMode::Live
         };
-        crate::app::port::AutomationResident(self.runtime).mandate_due(task, now, mode)
+        AutomationResident(self.runtime).mandate_due(task, now, mode)
     }
 
     /// Every active mandate that is due, or due and held by its floor or a
@@ -121,7 +122,7 @@ impl Host<'_> {
         let mut applied = Vec::new();
         let mut failed = BTreeMap::new();
         let mut superseded = BTreeMap::new();
-        let cycle = crate::app::port::AutomationResident(self.runtime).cycle_id(action_id);
+        let cycle = AutomationResident(self.runtime).cycle_id(action_id);
         for member in attempt.members() {
             let history = match task::get_task_history(self.runtime.stored(), &member.key) {
                 Ok(history) => history,

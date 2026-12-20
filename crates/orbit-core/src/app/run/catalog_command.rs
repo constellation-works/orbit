@@ -11,6 +11,15 @@ use std::collections::BTreeMap;
 use super::lineage::add_run_lineage;
 use super::task_labels::{add_tasks, task_titles};
 use super::{Command, Operation};
+use crate::app::run::count_job_runs_observed;
+use crate::app::run::job_failure_streaks;
+use crate::app::run::list_job_catalog_with_last_run;
+use crate::app::run::list_job_runs;
+use crate::app::run::list_job_runs_observed;
+use crate::app::run::read_job_run_list_states;
+use crate::app::run::show_job_run;
+use crate::app::run::submit_no_input_catalog_job_run;
+use crate::app::run::submit_resume_run;
 use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
 use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
@@ -37,14 +46,11 @@ impl Command<'static, JobCatalog> {
             Operation::command("job", "catalog-with-streaks"),
             move |core| {
                 let runtime = core.run()?;
-                let rows = crate::app::run::list_job_catalog_with_last_run(
-                    runtime.host(),
-                    true,
-                    JobCatalogFilter::All,
-                )?;
+                let rows =
+                    list_job_catalog_with_last_run(runtime.host(), true, JobCatalogFilter::All)?;
                 let job_ids: Vec<String> =
                     rows.iter().map(|(entry, _)| entry.job_id.clone()).collect();
-                let streaks = crate::app::run::job_failure_streaks(runtime, &job_ids)?;
+                let streaks = job_failure_streaks(runtime, &job_ids)?;
                 Ok(JobCatalog { rows, streaks })
             },
         )
@@ -57,16 +63,13 @@ impl<'a> Command<'a, (u32, Vec<JobFailureStreak>)> {
         Self::new(Operation::command("job", "failure-streaks"), move |core| {
             let runtime = core.run()?;
             let threshold = JOB_FAILURE_STREAK_WARN;
-            let job_ids: Vec<String> = crate::app::run::list_job_catalog_with_last_run(
-                runtime.host(),
-                true,
-                JobCatalogFilter::All,
-            )?
-            .into_iter()
-            .filter(|(entry, _)| entry.supports_no_input_submission())
-            .map(|(entry, _)| entry.job_id)
-            .collect();
-            let failing = crate::app::run::job_failure_streaks(runtime, &job_ids)?
+            let job_ids: Vec<String> =
+                list_job_catalog_with_last_run(runtime.host(), true, JobCatalogFilter::All)?
+                    .into_iter()
+                    .filter(|(entry, _)| entry.supports_no_input_submission())
+                    .map(|(entry, _)| entry.job_id)
+                    .collect();
+            let failing = job_failure_streaks(runtime, &job_ids)?
                 .into_iter()
                 .filter(|streak| streak.count >= threshold as usize)
                 .collect::<Vec<_>>();
@@ -80,12 +83,12 @@ impl<'a> Command<'a, JobRunsPage> {
     pub fn job_page(params: JobRunListParams, running: Option<JobRunListParams>) -> Self {
         Self::new(Operation::command("job", "job-page"), move |core| {
             let rt = core.run()?;
-            let runs = crate::app::run::list_job_runs(rt, params.clone())?;
-            let total = crate::app::run::count_job_runs_observed(rt.stored(), params)?;
+            let runs = list_job_runs(rt, params.clone())?;
+            let total = count_job_runs_observed(rt.stored(), params)?;
             let items = run_list_rows(rt.stored(), &runs, &task_titles(rt.stored(), &runs)?);
             let running = running
                 .map(|params| -> Result<_, OrbitError> {
-                    let runs = crate::app::run::list_job_runs_observed(rt.host(), params)?;
+                    let runs = list_job_runs_observed(rt.host(), params)?;
                     Ok(run_list_rows(
                         rt.stored(),
                         &runs,
@@ -127,8 +130,8 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
             Operation::command("job", "fleet-candidates"),
             move |first| {
                 Ok(super::fleet::read(first, others, |rt| {
-                    let runs = crate::app::run::list_job_runs_observed(rt.host(), params.clone())?;
-                    let total = crate::app::run::count_job_runs_observed(
+                    let runs = list_job_runs_observed(rt.host(), params.clone())?;
+                    let total = count_job_runs_observed(
                         rt.stored(),
                         JobRunListParams {
                             limit: None,
@@ -157,7 +160,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
     pub fn resume_dashboard(id: &'a str, claim: Option<&'a str>) -> Self {
         Self::new(Operation::command("job", "resume-dashboard"), move |core| {
             let rt = core.run()?;
-            let source = crate::app::run::show_job_run(rt, id)?;
+            let source = show_job_run(rt, id)?;
             let completion = source
                 .input
                 .as_ref()
@@ -167,14 +170,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
                 Command::new(
                     Operation::dashboard_read("job", "resume-completion")
                         .requires_if(completion, &DASHBOARD_AUTO_DRAIN_COMPLETE),
-                    move |_| {
-                        Ok(crate::app::run::submit_resume_run(
-                            rt,
-                            id,
-                            Some("dashboard"),
-                            claim,
-                        ))
-                    },
+                    move |_| Ok(submit_resume_run(rt, id, Some("dashboard"), claim)),
                 ),
             )?
             .value)
@@ -193,7 +189,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
                     Ok(id) => id,
                     Err(message) => return Ok(Err(message)),
                 };
-                Ok(Ok(crate::app::run::submit_no_input_catalog_job_run(
+                Ok(Ok(submit_no_input_catalog_job_run(
                     core.run()?,
                     id,
                     Some("dashboard"),
@@ -318,7 +314,7 @@ fn run_list_rows(
     runs: &[JobRun],
     titles: &BTreeMap<String, String>,
 ) -> Vec<Value> {
-    let states = crate::app::run::read_job_run_list_states(runtime, runs)
+    let states = read_job_run_list_states(runtime, runs)
         .inspect_err(|error| {
             tracing::warn!(%error, "run list omitted pipeline state and dispatch lineage");
         })
