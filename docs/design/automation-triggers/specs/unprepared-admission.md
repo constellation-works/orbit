@@ -184,9 +184,10 @@ Where it appears:
    with no context files when the count is zero, and never lists task ids or gaps. On a
    replica checkout the readiness payload omits the `task_pilot` block — its owner
    orders and prepares its work — so neither the CLI readiness output nor the Drain
-   card shows a pilot-off note there. A drain with more than one slot prints one line
-   at start: "Task pilot is off: backlog tasks with no context files run beside other
-   work without file locks."
+   card shows a pilot-off note there. A local drain with more than one slot prints one
+   line at start while the pilot is off: "Task pilot is off: backlog tasks with no
+   context files run beside other work without file locks." A pull drain never emits
+   that line.
 4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
    what changes for admission, and `orbit routine enable` prints that the footprint and
    complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`
