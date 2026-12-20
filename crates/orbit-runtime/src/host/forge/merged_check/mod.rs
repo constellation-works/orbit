@@ -31,7 +31,7 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::path::Path;
 
-use super::parse::{apply_configured_contexts, has_state, pull_request_blockers_from_json};
+use super::parse::{apply_configured_gates, has_state, pull_request_blockers_from_json};
 use super::{
     MergedChecksProofGap, MergedPullRequest, PullRequestBlockers, rollup, task_forge_gh_request,
 };
@@ -104,7 +104,7 @@ pub(super) fn read_merged_pull_request_checks(
     }
     blockers.requires_status_checks = Some(true);
     let names = configured_names(&configured);
-    apply_configured_contexts(&mut blockers, &pull, &names);
+    apply_configured_gates(&mut blockers, &pull, &configured);
     let mut rollup_entries = required_rollup.clone();
     for entry in &coverage_entries {
         let configured_name = names.iter().any(|name| name == &entry.name);

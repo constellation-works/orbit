@@ -114,7 +114,8 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
         target{oid}} isDraft mergeable \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \
+        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr) \
+        checkSuite{app{databaseId}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![
