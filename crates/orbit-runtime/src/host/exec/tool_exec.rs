@@ -9,6 +9,7 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -180,12 +181,13 @@ impl Host {
 }
 
 /// Memoised definitively resolved checkout roots, keyed by `(canonical cwd,
-/// canonical repo root)`. Verified ownership (whether owned or unowned) does
-/// not change for the life of a process, so a long-lived server running from
-/// another checkout pays any git fallback once per `(cwd, repo_root)` pair
-/// instead of on every tool call. Transient probe failures (timeouts, spawn
-/// errors) are never memoised, so one transient outage cannot poison the pair.
-type ActiveCheckoutRootCache = HashMap<(PathBuf, PathBuf), Option<PathBuf>>;
+/// canonical repo root, GIT_CEILING_DIRECTORIES)`. Verified ownership (whether
+/// owned or unowned) does not change for the life of a process under the same
+/// discovery ceiling, so a long-lived server running from another checkout
+/// pays any git fallback once per key instead of on every tool call. Transient
+/// probe failures (timeouts, spawn errors) are never memoised, so one transient
+/// outage cannot poison the pair.
+type ActiveCheckoutRootCache = HashMap<(PathBuf, PathBuf, Option<OsString>), Option<PathBuf>>;
 
 enum GitfileResolution {
     Owned(PathBuf),
@@ -380,8 +382,15 @@ pub(crate) fn active_git_checkout_root(
     let cwd = tool_context.cwd.as_deref()?;
     let cwd = Path::new(cwd);
     let canonical_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let cacheable = checkout_fast_paths_allowed(&tool_context.env);
-    let key = (canonical_cwd.clone(), canonical_repo_root.to_path_buf());
+    let cacheable = !git_location_override_set(&tool_context.env);
+    let key = (
+        canonical_cwd.clone(),
+        canonical_repo_root.to_path_buf(),
+        tool_context
+            .env
+            .var("GIT_CEILING_DIRECTORIES")
+            .map(OsString::from),
+    );
     if cacheable && let Some(cached) = active_checkout_root_cache().get(&key) {
         return cached.clone();
     }

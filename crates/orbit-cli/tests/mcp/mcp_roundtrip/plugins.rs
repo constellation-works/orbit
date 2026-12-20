@@ -898,8 +898,13 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
     }
     // Literal paths must also notice disappearance and repair.
     std::fs::create_dir_all(source.join("literal")).expect("literal directory");
-    std::fs::write(source.join("literal/probe.yaml"), definitions[0].1)
-        .expect("literal definition");
+    std::fs::write(
+        source.join("literal/probe.yaml"),
+        definitions[0]
+            .1
+            .replace("name: probe", "name: literal-probe"),
+    )
+    .expect("literal definition");
     manifest = manifest.replace(
         "activities/*.yaml]",
         "activities/*.yaml, literal/probe.yaml]",
