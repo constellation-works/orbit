@@ -6,7 +6,7 @@ created_date: 2026-12-20
 updated_date: 2026-12-20
 status: Draft
 stage: designing
-next: "Review replay ownership, host ports and VCS integration in ORB-39570."
+next: "Review resume routes, write ownership, host capabilities and direct dependencies."
 feature: run-execution
 doc_role: overview
 summary: "Find the owners of run admission, job execution and host effects."
@@ -22,6 +22,8 @@ A run can outlive the process that started it. When someone asks Orbit to resume
 | Step order, activity dispatch, replay or retry | [Engine](2_design.md#engine-layout-and-interfaces) |
 | Submission, authorization, ownership or observation | [Run application](2_design.md#run-application-layout-and-interfaces) |
 | A host callback, binding or external effect | [Host adapter](2_design.md#host-adapter-layout-and-interfaces) |
+| Whether to restart, continue or repair | [Resume routes](2_design.md#selecting-a-resume-route) and [which run changes](2_design.md#which-run-changes) |
+| Which calls and effects are allowed | [Consumer capabilities](2_design.md#what-each-consumer-receives) and [direct dependencies](2_design.md#direct-dependencies) |
 | How the three collaborate | [Composition](2_design.md#composition-and-dependency-direction) and [two recovery paths](2_design.md#completion-repair-and-final-recovery) |
 | Git and forge access | [VCS dependency map](../vcs-domain/2_design.md#allowed-dependencies) |
 
@@ -29,4 +31,4 @@ Review the [proposed interfaces](2_design.md) and the [placement of existing res
 
 ## Task References
 
-- ORB-39570 tracks this design and review.
+- ORB-39570 introduced the run execution design.

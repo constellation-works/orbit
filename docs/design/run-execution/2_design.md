@@ -20,13 +20,14 @@ A caller asks to repair an existing pull request. Core can decide whether the ca
 - [Run application layout and interfaces](#run-application-layout-and-interfaces)
 - [Host adapter layout and interfaces](#host-adapter-layout-and-interfaces)
 - [Composition and dependency direction](#composition-and-dependency-direction)
+- [Direct dependencies](#direct-dependencies)
 - [Completion repair and final recovery](#completion-repair-and-final-recovery)
 - [Placement of existing responsibilities](#placement-of-existing-responsibilities)
 - [Review and compatibility](#review-and-compatibility)
 
 ## Reading the proposal
 
-The starting point is Orbit at `84dcdc69bd`. Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
+The starting point is Orbit at `f3e567242b`. Links to Rust files show the current paths. Trees and signatures show a proposed destination. Braces group private files. Each directory has a module entry. The interface sketches omit lifetimes where obvious and use `Type.method` for a receiver and `Type::new` for a constructor. They describe the intended callers and return values. A later migration needs a complete export inventory and compile checks.
 
 | Boundary | Caller's question | What stays behind it |
 | --- | --- | --- |
@@ -77,7 +78,7 @@ orbit-engine/src/
 │       ├── worktree/
 │       ├── validation/
 │       ├── candidate/                     workflow
-│       │   └── identity/                  domain
+│       │   └── identity.rs                pinned value
 │       ├── review/                        policy
 │       └── delivery/                      workflow
 └── expression/                            private namespace
@@ -86,13 +87,13 @@ orbit-engine/src/
 
 ### Job entry and replay
 
-The executor borrows its collaborators for one execution. Each port is defined beside the operation that needs it. A request carries inputs, admitted run identity and resolved settings. A plan is bound to the source revision, definition, mode and authorized target attempt. Callers cannot construct one from a step index.
+The application supplies the source run's recorded input, resolved definition and optional checkpoint. It identifies the requested operation and the source hold. The engine inspects what could be reused. The application checks that the caller may do that work, then the engine builds a plan for the admitted target. Only the planner can construct a plan.
 
 ```text
 job
   Executor::new(lifecycle, checkpoints, recovery, activities) → Executor
   Executor.execute(Request) → Result<Outcome, Error>
-  Executor.resume(Request, resume::Plan) → Result<Outcome, Error>
+  Executor.resume(Request, checkpoint::Snapshot) → Result<Outcome, Error>
 
 job::catalog
   Catalog.resolve(Reference) → Result<Definition, Error>
@@ -100,20 +101,38 @@ job::catalog
   Definition.steps() → &[Step]
 
 job::resume
-  Planner::new(&catalog::Definition, &checkpoint::Snapshot) → Planner
+  Planner::new(&catalog::Definition, Source, Option<&checkpoint::Snapshot>) → Planner
   Planner.inspect(Intent) → Result<Inspection, Error>
   Planner.plan(&Inspection, AdmittedRequest) → Result<Plan, Error>
-  Intent = Continue | CompletionRepair
-  Inspection.reusable() → bool
+  Intent = Resume | CompletionRepair | MergeQuotaRecovery
+  Inspection.route() → Route
+  Route = Restart | Continue | CompletionRepair | MergeQuotaRecovery
+  Inspection.reused_worktree() → Option<&WorktreeRef>
   Inspection.task_bindings() → &[TaskBinding]
   Inspection.batch_id() → Option<&BatchId>
   Inspection.publication() → Option<&Publication>
   Inspection.promotions() → &[Promotion]
   Inspection.auto_task() → Option<&AutoTaskSummary>
-  Inspection.revision() → Revision
+  Inspection.source() → &SourceVersion
+  Plan = Restart(Restart) | Continue(Continuation)
+       | CompletionRepair(Repair) | MergeQuotaRecovery(QuotaRecovery)
+  Plan.into_seed() → checkpoint::Seed
 ```
 
-Inspection is read-only. Core may request it before granting repair. An admitted request carries the checked authority for that intent. A changed source, definition or binding invalidates the plan. The same request cannot turn a repair grant into permission to merge.
+#### Selecting a resume route
+
+Inspection is read-only. Use the pinned definition when present and otherwise resolve the catalog entry. Refuse a read error, corrupt checkpoint or mismatched run identity. Only a successful lookup can report absence. For an eligible source, apply the first matching row. A failed prerequisite ends the request without falling through.
+
+| Request and source | Route | Required behavior |
+| --- | --- | --- |
+| Authorized completion repair | `CompletionRepair` | Require reusable state and a finished prefix before the selected completion. Restore compacted outputs, rewind the suffix and reset completion deadlines on the copy. |
+| Explicit quota recovery or ordinary resume of a merge-quota hold | `MergeQuotaRecovery` | Require the unsent-merge hold and recorded PR. Match the original batch and PR for automatic recovery. Keep publication and review pins. Remove only that PR's deadline and recheck landing gates. |
+| Ordinary resume with frozen auto-task state or a successful step | `Continue` | Preserve the reusable state, including auto-task admission, definitions, deadline, bindings and completed branches even with zero successful steps. |
+| Other eligible ordinary resume | `Restart` | Start at the first step from the recorded input with a fresh checkpoint. Keep retry lineage and the resume audit. This remains distinct from a new replay submission. |
+
+See [source selection](../../../crates/orbit-core/src/app/run/resume/plan.rs#L328-L397) and [quota preparation](../../../crates/orbit-core/src/app/run/resume/submit.rs#L244-L271). The application checks input tasks on every route and adds checkpoint tasks only for a retained batch. It checks the workspace claim, source eligibility, owner liveness where required, retry lineage and task bindings. A [missing reused worktree](../../../crates/orbit-core/src/app/run/resume/plan.rs#L61-L87) refuses admission before target insertion or task readmission. A repair grant never confers merge authority.
+
+`SourceVersion` identifies the source run and attempt, resolved definition, input, relevant hold and checkpoint revision or observed absence. The inspected route is a proposal. Core binds its grant to the inspection, workspace, task bindings and intended target attempt. The planner checks agreement and consumes the grant to produce a plan with private payloads. Recheck those bindings before seeding. A checkpoint appearing after an absent read invalidates the inspection too. Reject stale work and require fresh admission.
 
 ### State and recovery
 
@@ -122,12 +141,12 @@ job::checkpoint
   Snapshot.run_id() → &RunId
   Snapshot.revision() → Revision
   Snapshot.summary() → Summary
-  Port.load(RunId) → Result<Snapshot, Error>
-  Port.commit(RunId, expected: Revision, Transition) → Result<Revision, Error>
+  Port.load() → Result<Snapshot, Error>
+  Port.commit(expected: Revision, Progress) → Result<Revision, Error>
 
 job::lifecycle
-  Port.observe(RunId) → Result<Observation, Error>
-  Port.record(RunId, Event) → Result<(), Error>
+  Port.observe() → Result<Observation, Error>
+  Port.record(Event) → Result<(), Error>
 
 job::recovery
   Recovery::new(&dyn Port) → Recovery
@@ -137,7 +156,19 @@ job::recovery
   Port.settle(SettlementRequest) → Result<Settlement, Error>
 ```
 
-`Transition` is an engine-owned value. A recovery settlement that records a decision and changes a checkpoint carries that transition in the settlement request. Persist both in the same guarded update. Do not issue a second independent checkpoint commit. The checkpoint port represents a run-bound host effect. The workspace still uses its concrete repository.
+#### Which run changes
+
+| Operation | Guard | Write and owner |
+| --- | --- | --- |
+| Seed a new attempt | `app::run::lifecycle` checks the source version and admitted target identity, including the target's initialization state | Initialize the new run from `Seed` once. Leave the source unchanged. |
+| Advance a step | The bound run matches the execution request and expected revision and still accepts progress | `checkpoint::Port.commit` applies ordinary progress to that run only. |
+| Settle final recovery | Check the bound current run, expected revision, admitted recovery key, task and decision inside the guarded write | `recovery::Port.settle` records the decision and any engine-selected rewind together on the current run. Never follow it with a separate progress commit. |
+
+Use distinct types for a new seed, ordinary progress and a recovery transition. A seed carries its source and target identities. A settlement request carries the admitted recovery key, expected revision, decision and any transition. A revision is an opaque token compared with the relevant stored state under the repository guard. A run ID alone cannot establish freshness. The concrete repository stays in core. The engine never receives a writable source handle.
+
+The application reads the optional source through its repository before a target host exists. It [seeds the target](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L46-L99) before worker handoff. Preserve target controls already recorded, including stop, cancellation, limits and window changes. [Re-key the copy](../../../crates/orbit-core/src/app/run/exec/finalize.rs#L620-L652) while retaining the original batch owner and any admitted final recovery key. Clear run-local parking, steering and interrupted-review markers. Reconcile ownership under the existing admission rules. A failure after insertion follows the [startup failure path](../../../crates/orbit-core/src/app/run/pipeline/admission.rs#L483-L508) without dispatching a worker.
+
+Both foreground and detached execution consume the initialized target. Use `execute` for fresh state and `resume` for a matching reusable target snapshot. A [replacement worker](../../../crates/orbit-core/src/app/run/pipeline/worker/execute.rs#L229-L250) continues from the target's own progress. It never reapplies the source plan.
 
 ### Activities and automation
 
@@ -154,13 +185,16 @@ automation::dispatcher
   Dispatcher.execute(ActionRequest) → Result<ActionOutcome, Error>
 
 automation::vcs
-  git::Port.execute(GitRequest) → Result<GitResult, Error>
-  pr::Port.execute(ForgeRequest) → Result<ForgeResult, Error>
+  git::Reader.observe(GitQuery) → Result<GitFacts, Error>
+  git::Writer.apply(GitChange) → Result<GitResult, Error>
+  pr::Reader.observe(ForgeQuery) → Result<ForgeFacts, Error>
+  pr::Publisher.publish(PublicationRequest) → Result<Publication, Error>
+  pr::Merger.merge(MergeRequest) → Result<MergeOutcome, Error>
   validation::CommandPort.run(ValidationRequest) → Result<Execution, Error>
   validation::EvidencePort.retain(Evidence) → Result<Receipt, Error>
 ```
 
-Each request and error belongs to its named subject. The adapter resolves sandbox and tool access through the authorized host. The [VCS design](../vcs-domain/2_design.md#allowed-dependencies) owns the complete VCS graph. Its two lowest consumers use the shared operation vocabulary and own separate ports. Core supplies the concrete adapters. Candidate coordinates validation and publication. Review evaluates immutable facts. Existing deterministic action names stay stable.
+Each request and error belongs to its named subject. The adapter resolves sandbox and tool access through the authorized host. The [VCS design](../vcs-domain/2_design.md#allowed-dependencies) owns the complete VCS graph. Git and PR share operation identifiers and attribution. Core supplies their adapters. The sketches show selected effects. Give other mutations such as rerunning checks their own operation when needed. Existing deterministic action names stay stable.
 
 ## Run application layout and interfaces
 
@@ -213,7 +247,8 @@ Command constructors abbreviate the borrow lifetime. Preserve existing typed exi
 ```text
 admission::Admission.authorize(&Request) → Result<Grant, Error>
 resume::Resume.submit(Request) → Result<Receipt, Error>
-execution::Execution.launch(AdmittedRun) → Result<Started, Error>
+lifecycle::Registration.seed(job::resume::SourceVersion, AdmittedTarget, job::checkpoint::Seed) → Result<SeededRun, Error>
+execution::Execution.launch(SeededRun) → Result<Started, Error>
 recovery::Recovery.admit(AdmissionRequest) → Result<Admission, Error>
 recovery::Recovery.settle(SettlementRequest) → Result<Settlement, Error>
 ```
@@ -253,13 +288,30 @@ EngineHost implements
   activity::shell::Port                → activity/shell.rs
   activity::script::Port               → activity/script.rs
   activity::tool::Port                 → activity/tool.rs
-  automation::vcs::git::Port           → automation/vcs/git/
-  automation::vcs::pr::Port            → automation/vcs/forge/
+  automation::vcs::git::{Reader, Writer} → automation/vcs/git/
+  automation::vcs::pr::{Reader, Publisher, Merger} → automation/vcs/forge/
   automation::vcs::validation::CommandPort  → automation/vcs/command.rs
   automation::vcs::validation::EvidencePort → automation/vcs/evidence.rs
 ```
 
 The adapter translates a typed refusal, stale revision or uncertain effect without silently retrying it. Check the bound run before a mutation. Pre-run lookups use narrower read capabilities without a fabricated run ID. Preserve current audit attribution, worker routing and the refusal of writes to terminal runs.
+
+### What each consumer receives
+
+Only composition sees the complete host. At construction, lend a trait object for the named operation or a concrete collaborator built from it. Keep the underlying adapter private. A constructor, callback or returned value that exposes `Run`, `EngineHost`, the full `RuntimeHost` or a way to obtain more ports breaks this rule.
+
+| Consumer | Supply | Exclude |
+| --- | --- | --- |
+| Resume planner | Definition, source facts and optional snapshot | Repository, launch and settlement |
+| Job executor | Lifecycle and progress ports, concrete recovery and activity dispatchers | Source writes and raw task operations |
+| Recovery | Its admission and settlement port | Ordinary checkpoint commits and launch |
+| Activity implementation | Its invocation port and resolved sandbox settings | Sibling invocation ports and automation dispatch |
+| Validation | Revision facts or a Git reader, command and evidence ports | Git writes, publication and merge |
+| Candidate publication | Pinned identity, scoped checkout, validation and publication collaborators | Merge and owner settlement |
+| VCS review | Immutable identity, evidence, status and requirements | All effect ports, including reads and clocks |
+| Authorized PR landing | Reviewed identity, decision and the PR merge operation | Raw forge client or alternate dispatch path |
+
+Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. Core still checks authority at use. Preserve the [bound-run check and merge routing](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs#L16-L24) and [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs#L111-L181), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.
 
 ## Composition and dependency direction
 
@@ -278,9 +330,63 @@ surface → run::exec → command chokepoint → run application
                           scoped store, runtime or named application operation
 ```
 
-Core composition binds the host for this run, supplies its narrow ports to the automation dispatcher, then builds the activity dispatcher and the job executor. Perform this within the invocation lifetime so borrowed collaborators outlive the call. A detached worker reconstructs the binding from its admitted run. It never persists borrowed handles. Use the existing [composition root](../../design-patterns/composition_root.md) and [dependency injection pattern](../../design-patterns/dependency_injection.md).
+Core composition binds the host for this run. Each domain's private assembler takes the selected ports, constructs its collaborators from the bottom up and hands its parent the entry point. Build the selected automation action, then the activity dispatcher and job executor within the invocation lifetime. A detached worker reconstructs the binding from its admitted run. It never persists borrowed handles. Use the existing [composition root](../../design-patterns/composition_root.md) and [dependency injection pattern](../../design-patterns/dependency_injection.md).
 
-Within the engine, job execution may dispatch activities, activities may dispatch automation, and both may consume pure expression results. Automation cannot call back into the job executor. The host callback may reach the named recovery operation, never the enclosing dispatch loop. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md). The command runtime, execution scope and job executor have separate responsibilities.
+The host callback may reach the named recovery operation, never the enclosing dispatch loop. Keep the existing [app order](../../architecture/orbit-core.md#app-order) and [crate boundaries](../../../ARCHITECTURE.md). The command runtime, execution scope and job executor have separate responsibilities.
+
+## Direct dependencies
+
+These tables list all permitted direct production dependencies **between sibling subjects** in each proposed namespace, including references in signatures, fields, aliases and callbacks. Read each row from consumer to supplier. Consumers grouped in a cell have identical permissions and no access to one another. An omitted edge is forbidden, even through an intermediary that hands back the supplier.
+
+Parents construct their immediate children through the exposed interfaces. A child cannot reach back into the parent's dispatcher or assembler. Shared inputs belong in a lower contract with no dependency on either caller. Below these tables, keep private leaves independent unless their parent declares a narrower order, as [validation does](../vcs-domain/2_design.md#allowed-dependencies). Follow STD-02 §R6 and §R39 when implementing these boundaries.
+
+### Job
+
+| Consumer | May directly use | Purpose |
+| --- | --- | --- |
+| catalog | none | Resolve and validate definitions |
+| checkpoint | none | Represent snapshots, seeds, progress and checked transitions |
+| lifecycle | none | Observe and record the bound job's events |
+| resume | catalog, checkpoint | Interpret the definition and source snapshot and produce a seed |
+| recovery | checkpoint | Select an in-run transition and request settlement |
+| pipeline | catalog, checkpoint, lifecycle | Advance steps and emit events |
+| executor | pipeline, checkpoint, lifecycle, recovery | Run the pipeline and apply recovery decisions |
+
+The job parent constructs the planner separately from the executor. Recovery never calls the resume planner. The executor gives the pipeline its activity dispatcher and handles failures returned from the pipeline. A checkpoint cannot emit lifecycle events.
+
+### Activity
+
+| Consumer | May directly use | Purpose |
+| --- | --- | --- |
+| sandbox | none | Describe the requested execution scope |
+| agent, shell, script, tool | sandbox | Use their own invocation ports under that scope |
+| dispatcher | agent, shell, script, tool | Select one invocation or forward a deterministic action to automation |
+
+The activity parent constructs each selected invocation with its own port. An agent cannot invoke the tool sibling directly. A tool requested by an agent follows the host's existing authorized tool path.
+
+### Automation
+
+| Consumer | May directly use | Purpose |
+| --- | --- | --- |
+| ci, dependabot, task, review, vcs | none | Own the action's typed request, outcome and effects |
+| dispatcher | ci, dependabot, task, review, vcs | Decode the action and call its selected entry point |
+
+The automation parent assembles the chosen action. Its review actions are distinct from the pure policy inside `vcs::review`. Only the [VCS table](../vcs-domain/2_design.md#allowed-dependencies) grants edges within VCS. Across engine namespaces, job execution may call the activity dispatcher, the activity dispatcher may call the automation dispatcher, and job and activity may use pure expression transforms. No reverse calls are allowed.
+
+### Run application
+
+| Consumer | May directly use | Purpose |
+| --- | --- | --- |
+| catalog | none | Find the definition to resolve |
+| admission | none | Check authority and bindings against supplied facts |
+| lifecycle | admission | Register an admitted target, seed it and record its lifecycle |
+| observation | catalog, lifecycle | Project definitions and recorded state through read interfaces |
+| execution | lifecycle | Launch a seeded run and handle cancellation and worker exits |
+| recovery | admission, lifecycle | Check and settle the bound attempt or report a proposed handback |
+| submission | catalog, admission, lifecycle, execution | Admit a new submission or explicit replay and launch it |
+| resume | catalog, admission, lifecycle, execution | Inspect a source through the engine, admit the target, seed and launch |
+
+The run parent wires these workflows. If delivery recovery proposes a new attempt, the parent routes that result through resume admission after the callback returns. Recovery cannot launch execution, invoke resume or re-enter the command. The adapter reaches only the named recovery methods. The app never imports the adapter.
 
 ## Completion repair and final recovery
 
@@ -293,7 +399,7 @@ The [resume planner](../../../crates/orbit-core/src/app/run/resume/plan.rs#L332-
 | Auto-task state or any successful step | Reusability and frozen auto-task summary | Preserve the original deadline, definitions and completed branches even before the first successful step. |
 | `pipeline["pr_open"]["pr_number"]` | Published PR identity or absence | Refuse a merge-quota resume without its publication. |
 | [Review checkpoints](../../../crates/orbit-core/src/app/run/resume/binding.rs#L65-L114) | Verified per-task promotions from the reusable prefix of this job and run | Restore review only for a resume that reaches completion. |
-| [Batch and task ownership](../../../crates/orbit-core/src/app/run/resume/binding.rs#L116-L156) | Batch ID, input tasks and additional checkpoint tasks only when a batch exists | Check machine and retry lineage. Refuse foreign claims before copying state or dispatching. |
+| [Batch and task ownership](../../../crates/orbit-core/src/app/run/resume/binding.rs#L116-L156) | Always include input tasks. Add checkpoint tasks only for a retained batch. | Check machine and retry lineage. Refuse foreign claims before copying state or dispatching. |
 
 Core authorizes a scoped repair. The engine expresses the [existing input changes](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs#L133-L144) through `auto_fix`, `footprint_deferred` and `out_of_run_auto_fix`. It selects the first completion after the latest recorded push, ignoring skipped pushes with null output. Preserve the existing fallback to the first completion and refusal when earlier steps are incomplete. Recheck authority and snapshot identity at commit. An operator block or a changed binding must survive a stale request.
 
@@ -308,14 +414,15 @@ The engine [requests admission](../../../crates/orbit-engine/src/activity_job/jo
 
 The difference alone does not establish a defect. Keep distinct transitions. The engine selects what survives. [PipelineState](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs#L29-L41) would own checked methods applying those changes to its representation. Move callers to those methods before making the step collections private. Preserve the wire format and [restoration of compacted outputs](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs#L755-L789). The lower contract must never import the engine. A public method on a shared value still needs review of its callers.
 
-Apply the authorized transition to the current snapshot inside the guarded write, or refuse a stale snapshot. Preserve durable intent before an idempotent task effect and record the outcome last. A claimed worker leaves task settlement to its owner.
+For a resume decision, include the transition in the settlement request. For a task effect, persist intent before the idempotent operation and record the outcome last. Use the original admitting run's key even after a restart. A claimed worker leaves task settlement to its owner. [Replay of a recorded terminal outcome](../../../crates/orbit-core/src/app/run/final_recovery.rs#L159-L205) is a read. Refuse conflicting decisions and any new write to a terminal run.
 
 ## Placement of existing responsibilities
 
 | Current location | Proposed home |
 | --- | --- |
 | `app/run/exec/entry.rs` | Application launch and audit setup in execution, job steps in the engine |
-| `app/run/resume/plan.rs` and `completion_repair.rs` | Application authority and lineage, engine inspection and replay planning |
+| `app/run/resume/plan.rs`, `submit.rs` and `completion_repair.rs` | Application authority, lineage and quota admission, engine inspection and replay planning |
+| `app/run/exec/finalize.rs` seeding | Engine prepares the seed, application lifecycle guards target initialization and ownership reconciliation |
 | `app/run/resume/source_repair` and `pr_repair` | Application delivery recovery for admission and adoption, engine VCS for execution |
 | `app/run/final_recovery.rs` | Application admission and settlement, engine transitions, state methods for field updates |
 | `app/run/pipeline/worker` | Application launch policy, runtime supervision and resource sampling |
@@ -326,11 +433,22 @@ Apply the authorized transition to the current snapshot inside the guarded write
 
 ## Review and compatibility
 
-Review three choices separately. Should replay inspection and transitions move together? Does the adapter expose only the required capability for each call? Can the existing VCS graph separate shared values from concrete transport without widening authority?
+Review the [route selection](#selecting-a-resume-route), [write ownership](#which-run-changes), [consumer capabilities](#what-each-consumer-receives) and [direct dependencies](#direct-dependencies) separately. These are proposed contracts. The [decision record](4_decisions.md) remains open.
 
 Before an implementation, inventory supported public paths and consumers, including unbound activity calls and test support. Preserve command, audit, error and persistence contracts. Keep any needed compatibility exports at the supported outer boundary. No shell command, new crate edge, serialized record or runtime behavior changes in this proposal.
 
-Future acceptance should exercise a frozen auto-task without a success, a skipped push, a compacted successful delivery, a foreign claim, an expired or stale grant, an interrupted final recovery and an ambiguous publication. Compare step selection, preserved evidence, task effects, audit rows and mutation counts against current behavior. A second recovery activity after restart, an expanded grant or a replay of stale validation blocks migration.
+Before moving code, characterize these cases through the existing entry points. Compare selected steps, stored state, task effects, audit rows and mutation counts.
+
+| Exercise | Require |
+| --- | --- |
+| No usable state, frozen auto-task before first success, unreadable state | Restart, continue with original deadline, and error respectively |
+| Skipped push and compacted successful delivery | Choose the last real publication and restore the reusable prefix |
+| [Quota recovery](../../../crates/orbit-core/tests/runtime/source_repair/completion/quota.rs#L441-L521) | Retain pins, reset only the relevant deadline and refuse changed head or base |
+| [Missing checkout](../../../crates/orbit-core/tests/runtime/source_repair/escalated_publication.rs#L446-L478), foreign claim or expired grant | No task readmission or worker dispatch |
+| Source changes before seed, target stop before startup, worker restart after progress | Reject stale inspection, retain the stop and resume from target progress respectively |
+| [Interrupted final recovery](../../../crates/orbit-core/tests/runtime/final_recovery.rs#L479-L680) | One admission, no duplicate effect and no checkpoint rewind without its recorded decision |
+| Same review facts twice, then changed head or ambiguous merge | Same decision without I/O, invalidate on change, reconcile uncertainty without repeating the merge |
+| Forbidden sibling import or a reader exposing a writer | Reject the import or constructor in the future dependency and compile checks |
 
 ## Task References
 
