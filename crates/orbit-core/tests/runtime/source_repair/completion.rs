@@ -150,9 +150,10 @@ case "$1 $2" in
  'repo view') echo '{{"nameWithOwner":"owner/repository"}}';;
  'api graphql')
     case "$*" in
-     *isRequired*) echo '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"{head}","commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":null}}}}]}}}}}}}}}}';;
+     *isRequired*) echo '{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"{head}","baseRefName":"main","baseRef":{{"target":{{"oid":"base-tip"}}}},"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"contexts":{{"pageInfo":{{"hasNextPage":false}},"nodes":[{{"__typename":"CheckRun","name":"native","status":"COMPLETED","conclusion":"SUCCESS","isRequired":false}}]}}}}}}}}]}}}}}}}}}}';;
      *) echo '{{"data":{{"repository":{{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{{"baseRefName":"main","baseRef":{{"branchProtectionRule":null}}}}}}}}}}';;
     esac;;
+ 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1;;
  'api repos/'*'/rules/branches/'*) echo '[]';;
  'api repos/'*'/pulls/'*'/merge') touch '{}'; printf '{{"merged":true,"sha":"{}"}}';;
  *) exit 99;;

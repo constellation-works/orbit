@@ -110,10 +110,12 @@ pub fn bound_branch_pull_request(branch: &str) -> ExecRequest {
 pub fn pull_request_blockers(number: u64) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){state body author{login} headRefName headRefOid baseRefName \
-        baseRef{branchProtectionRule{requiredStatusChecks{context}}} isDraft mergeable \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}} \
+        target{oid}} isDraft mergeable \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \
+        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr) \
+        checkSuite{app{databaseId}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![
@@ -278,9 +280,8 @@ pub fn review_delivery_head_activity(
     ))
 }
 
-/// Effective repository and organization rules targeting `base_branch`.
-pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
-    let encoded: String = base_branch
+fn encode_branch(base_branch: &str) -> String {
+    base_branch
         .bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
@@ -289,11 +290,32 @@ pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
                 format!("%{byte:02X}")
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Effective repository and organization rules targeting `base_branch`.
+pub fn branch_protection_rules(base_branch: &str) -> ExecRequest {
+    let encoded = encode_branch(base_branch);
     super::gh_exec_request(
         vec![
             "api".into(),
             format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded}?per_page=100"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
+/// Classic branch protection on `base_branch` (`GET .../branches/{branch}/protection`).
+///
+/// A 404 means this branch has no classic protection. Callers must not treat
+/// any other failure as an empty requirement list.
+pub fn branch_classic_protection(base_branch: &str) -> ExecRequest {
+    let encoded = encode_branch(base_branch);
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{{owner}}/{{repo}}/branches/{encoded}/protection"),
         ],
         None,
         TIMEOUT_DEFAULT_MS,

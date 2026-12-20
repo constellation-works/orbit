@@ -29,6 +29,7 @@ use crate::executor::automation::vcs::pr::complete::mutation::{
     request_merge, resolved_capabilities,
 };
 use crate::executor::automation::vcs::pr::complete::reviewed::merge_condition_sha;
+use crate::executor::automation::vcs::pr::delivery::confirm_merge_base;
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
 use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final_before,
@@ -473,6 +474,19 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             &self.pin,
         )
         .map(ToOwned::to_owned);
+        // The verdict judged the head against one base, tip and policy.
+        // Confirm all three are unchanged immediately before the merge: the
+        // merge conditions only the head sha. A retarget, advance or policy
+        // change in the seconds between this read and the merge request
+        // below is not detected; GitHub offers no base condition to close
+        // that window, so it is accepted.
+        confirm_merge_base(
+            scope.host,
+            scope.workspace(),
+            pr_number,
+            self.checks.unreported.merge_base(),
+            self.budget.observation_budget(),
+        )?;
         let requested = request_merge(
             scope.host,
             scope.input,
@@ -649,6 +663,14 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             || self.pin.candidate_sha().is_some()
             || self.merge.auto_merge_requested
         {
+            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
+        }
+        // Auto-merge waits only for what the forge enforces. A head held by
+        // a local gate (every reported check when the base requires none,
+        // a pinned source, an owed check, inconsistent evidence or an
+        // unsettled merge state) waits here, and no merge is sent until the
+        // gate passes.
+        if !self.checks.unreported.forge_holds_pending() {
             return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
         }
         // Required checks are still running. Hand the merge to GitHub's

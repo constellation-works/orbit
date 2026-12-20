@@ -4,6 +4,7 @@
 //! next pass. Anything else carries a typed follow-up instead of sitting.
 
 use orbit_core::app::task::{self, LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
+use orbit_core::runtime::task_pr_forge::ForgeMergeBase;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
@@ -32,7 +33,8 @@ crate::scenario_table!(
     a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
     an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
     an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
-    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared
+    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared,
+    a_base_that_moves_after_its_blockers_read_refuses_the_merge
 );
 
 /// A finished delivery run carrying `tasks` with `completion`, recorded at `at`.
@@ -759,4 +761,85 @@ fn an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared() {
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "a cleared report lands normally");
+}
+
+/// The blockers reads one landing pass spends on an unmoved base, the last of
+/// them being the reread immediately before the merge.
+fn reads_of_one_landing(direct: bool) -> u32 {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    if direct {
+        task::land_task_pull_request(&fx.runtime, &task, Some("operator")).unwrap();
+    } else {
+        tick(&fx, false, false);
+    }
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    forge.reads()
+}
+
+fn a_base_that_moves_after_its_blockers_read_refuses_the_merge() {
+    // The 09:10Z ruling: the base a merge was judged on is reread just
+    // before the merge. The sweep and the direct landing both send it.
+    let judged = judged_merge_base;
+    let moves = [
+        (
+            "retarget",
+            ForgeMergeBase {
+                base_branch: "other-base".into(),
+                ..judged()
+            },
+            "now targets base 'other-base'",
+        ),
+        (
+            "advance",
+            ForgeMergeBase {
+                base_sha: "moved-tip".into(),
+                ..judged()
+            },
+            "moved from base-tip to moved-tip",
+        ),
+        (
+            "policy",
+            ForgeMergeBase {
+                required_gates: vec![orbit_types::workflow::RequiredGate {
+                    context: "Lint".into(),
+                    app_id: None,
+                }],
+                ..judged()
+            },
+            "changed its required-check policy",
+        ),
+    ];
+    for direct in [false, true] {
+        let reads = reads_of_one_landing(direct);
+        for (case, moved, names) in &moves {
+            let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+            let mut bases = vec![judged(); reads as usize - 1];
+            bases.push(moved.clone());
+            forge.script_merge_base_answers(bases);
+            delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            let detail = if direct {
+                task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                    .expect_err("a moved base does not land")
+                    .to_string()
+            } else {
+                tick(&fx, false, false);
+                let recorded = follow_ups(&fx, &task);
+                assert_eq!(recorded.len(), 1, "{case}: {recorded:?}");
+                recorded[0].detail.clone()
+            };
+            assert!(
+                forge.merges().is_empty(),
+                "{case} (direct {direct}): no merge is sent"
+            );
+            assert_eq!(forge.reads(), reads, "{case}: the reread is the last read");
+            fx.assert_status(&task, TaskStatus::Review, case);
+            assert!(
+                detail.contains("delivery_evidence_stale")
+                    && detail.contains(names)
+                    && detail.contains("no merge was sent"),
+                "{case} (direct {direct}): {detail}"
+            );
+        }
+    }
 }

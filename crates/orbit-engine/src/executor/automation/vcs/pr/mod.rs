@@ -33,7 +33,8 @@ pub(crate) use auto_fix::{
 pub(crate) use complete::forge_observation_hold_message;
 pub(in crate::executor::automation) use complete::pr_complete;
 pub(in crate::executor::automation::vcs) use delivery::{
-    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
+    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, confirm_merge_base,
+    owed_hosted_checks,
 };
 pub(in crate::executor::automation) use merge::git_merge;
 pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;

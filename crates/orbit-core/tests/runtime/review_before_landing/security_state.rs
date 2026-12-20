@@ -42,6 +42,7 @@ impl TaskPrForge for SecurityReviewForge {
             conflicting: false,
             passed_required_checks: vec!["fixture check".into()],
             requires_status_checks: Some(true),
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         }))
     }

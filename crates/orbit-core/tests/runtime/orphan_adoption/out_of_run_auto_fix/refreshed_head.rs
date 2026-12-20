@@ -104,7 +104,8 @@ fn report_completion(bin: &Path, leaf: &Leaf, head: &str, landed: &str) {
     write("merge-result.json", &json!({"merged":true,"sha":landed}));
     write(
         "checks.json",
-        &json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"commits":{"nodes":[
+        &json!({"data":{"repository":{"pullRequest":{"headRefOid":head,
+            "baseRefName":"main","baseRef":{"target":{"oid":"base-tip"}},"commits":{"nodes":[
             {"commit":{"oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
                 "nodes":[{"__typename":"CheckRun","name":"Test","status":"COMPLETED",
                     "conclusion":"SUCCESS","isRequired":true}]}}}}
@@ -204,6 +205,7 @@ case "$*" in
  'repo view'*) echo '{"nameWithOwner":"owner/repository"}' ;;
  'api graphql'*isRequired*) cat checks.json ;;
  'api graphql'*) echo '{"data":{"repository":{"autoMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":false,"squashMergeAllowed":false,"pullRequest":{"baseRefName":"main","baseRef":{"branchProtectionRule":null}}}}}' ;;
+ 'api repos/'*'/protection'*) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
  'api repos/'*'/rules/branches/'*) echo '[]' ;;
  'api repos/'*'/merge'*) printf '%s\n' "$@" > merge-request; cat merge-result.json ;;
  *) exit 99 ;;

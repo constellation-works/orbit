@@ -13,6 +13,7 @@
 //! delivery PR through it (`app::task::external_merge`). No operation
 //! deletes a branch.
 
+mod branch_policy;
 mod bubblewrap_coverage;
 mod forge_type;
 mod gh;

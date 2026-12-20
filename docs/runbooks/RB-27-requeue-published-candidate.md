@@ -356,7 +356,7 @@ these cases applies:
 | Classic protection or a repository or organization ruleset is unreadable or truncated. | Refused as `required check policy is unreadable`, even if every reported check passed. |
 | Readable policy requires checks, but none is reported as passed on the head. | Refused as `the recorded head reports no required check, so none has passed`. |
 | Readable policy requires checks; at least one passed, but a configured check never reported on the head. | Refused as `required checks have not reported on the recorded head: <names>`. |
-| Readable policy positively confirms no required status checks in classic branch protection `requiredStatusChecks` or repository or organization rulesets. | Accepted with no required check reported. |
+| Readable policy positively confirms no required status checks in classic branch protection `requiredStatusChecks` or repository or organization rulesets. | Every check the head reports is required, as landing judges it, unless the forge flags a check required. Accepted when each reported check passed, or when none is reported; a failed or unfinished one refuses. |
 
 ### Understand the successor run
 

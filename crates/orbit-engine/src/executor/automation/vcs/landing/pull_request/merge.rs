@@ -17,7 +17,9 @@ use crate::executor::automation::vcs::landing::observe::observe_candidate;
 use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
 use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
+use crate::executor::automation::vcs::pr::{
+    confirm_merge_base, draft_recovery, resolve_permitted_merge,
+};
 use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
@@ -320,6 +322,27 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             .as_ref()
             .map(|coverage| PreflightBubblewrap::new(&pr_number, &head, coverage.clone()));
         self.preflight_bubblewrap = preflight.clone();
+        // The verdict judged a base, its tip and its required-check policy.
+        // Reread them now, before the intent is recorded and the merge sent,
+        // and refuse with no merge if any moved. GitHub's merge conditions
+        // only the head sha: a retarget, advance or policy change in the
+        // seconds between this read and the merge request below is not
+        // detected, and that window is accepted.
+        // A moved base needs a fresh landing, not a repair of the candidate.
+        if let Err(error) = confirm_merge_base(
+            host,
+            &self.workspace,
+            &pr_number,
+            self.unreported.merge_base(),
+            (self.max_wait_seconds > 0).then_some(self.deadline_ms),
+        ) {
+            return Err(match error {
+                OrbitError::DeliveryRefused {
+                    refusal, message, ..
+                } => self.hold(false, refusal, &message)?,
+                other => other,
+            });
+        }
         let mut intent_evidence = json!({
             "sending": "pull_request_merge",
             "pull_request": number,

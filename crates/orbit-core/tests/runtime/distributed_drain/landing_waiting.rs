@@ -727,6 +727,9 @@ elif a[:2] == ['pr','merge']:
     sys.exit(0)
 elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
+elif any(x.endswith('/protection') for x in a):
+    sys.stderr.write('gh: Branch not protected (HTTP 404)\n')
+    sys.exit(1)
 elif any('/rules/branches/' in x for x in a):
     out = []
 elif 'graphql' in a:
@@ -740,7 +743,7 @@ elif 'graphql' in a:
             sys.exit(1)
         out = {'data':{'repository':{'autoMergeAllowed':False,'mergeCommitAllowed':True,'rebaseMergeAllowed':False,'squashMergeAllowed':False,'pullRequest':{'baseRefName':c['base_branch'],'baseRef':{'branchProtectionRule':{'requiresLinearHistory':False}}}}}}
     else:
-        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
+        out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'baseRefName':c['base_branch'],'baseRef':{'target':{'oid':base}},'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}
 elif a[:2] == ['run','view']:
     # The failing job's log. The candidate and the red base fail the same way.
     sys.stdout.write('Test\tRun tests\t2026-11-08T00:00:00.0000000Z error: shutdown test timed out\n')

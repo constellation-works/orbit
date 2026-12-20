@@ -64,6 +64,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let unreported = &self.checks.unreported;
+        if unreported.refuses_configured_policy() {
+            return Ok(ControlFlow::Continue(false));
+        }
         let (Some(auto_fix), Some(candidate)) =
             (self.scope.auto_fix, self.refresh.base_candidate.as_ref())
         else {

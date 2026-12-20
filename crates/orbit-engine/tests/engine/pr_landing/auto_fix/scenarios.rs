@@ -1471,6 +1471,10 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
     };
     let contract = |commit: &str| git(&host.repo, &["show", &format!("{commit}:src/contract")]);
     match operation {
+        "pr.required_checks" if input["policy_rest_only"] == true => Some(json!({
+            "effective_rules": [],
+            "classic_protection": {"absent": true},
+        })),
         "pr.required_checks" => {
             let head = git(
                 &host.repo,
@@ -1517,12 +1521,17 @@ pub(super) fn ci_answer(host: &DeliveryHost, operation: &str, input: &Value) -> 
                     json!({"name":"test","isRequired":true,"status":status,"conclusion":conclusion}),
                 ],
             };
-            Some(
-                json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{
-                    "oid":head,
-                    "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
-                }}]}}}),
-            )
+            let base = git(
+                &host.repo,
+                &["ls-remote", "origin", &format!("refs/heads/{BASE}")],
+            );
+            let base = base.split_whitespace().next().unwrap_or_default();
+            Some(json!({"pull_request":{"headRefOid":head,"baseRefName":BASE,
+                "baseRef":{"target":{"oid":base}},
+                "commits":{"nodes":[{"commit":{
+                "oid":head,
+                "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":nodes}}
+            }}]}}}))
         }
         "ci.commit_jobs" => {
             let commit = input["commit"].as_str().unwrap();
@@ -3308,7 +3317,11 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                     ("PR check-wait identity".into(), 5_000),
                     ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
-                    ("PR required checks".into(), 5_000)
+                    ("PR required checks".into(), 5_000),
+                    // A mergeable head reads rules and classic protection before
+                    // it accepts the forge's answer.
+                    ("PR branch rules".into(), 5_000),
+                    ("PR branch protection".into(), 5_000)
                 ],
                 "all observations consume the original absolute completion deadline"
             );

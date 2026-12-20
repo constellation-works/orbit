@@ -14,7 +14,7 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
+    ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
@@ -80,7 +80,9 @@ pub(crate) const LAND_PR: u64 = 8801;
 
 pub(crate) const LAND_HEAD: &str = "0dbd8e2000000000000000000000000000000000";
 
-pub(crate) const LAND_READ_CAP: u32 = 8;
+/// Bounds a runaway mergeability loop. Each landing attempt also rereads the
+/// judged base immediately before its merge.
+pub(crate) const LAND_READ_CAP: u32 = 12;
 
 #[derive(Default)]
 pub(crate) struct ForgeState {
@@ -115,6 +117,9 @@ pub(crate) struct ForgeState {
     /// The scripted head's SHA once a test moves it; `LAND_HEAD` otherwise.
     pub(crate) head: Option<String>,
     pub(crate) head_answers: VecDeque<String>,
+    /// The judged base each `pull_request_blockers` read reports, in order;
+    /// `judged_merge_base` once exhausted.
+    pub(crate) merge_base_answers: VecDeque<ForgeMergeBase>,
     /// Refusal reason returned by `merge_pull_request` instead of merging.
     pub(crate) merge_refusal: Option<String>,
     /// Reason `merge_pull_request` reports that no merge request was sent.
@@ -226,6 +231,12 @@ impl FakeForge {
         state.head = Some(fallback.to_string());
     }
 
+    /// Script the base successive `pull_request_blockers` reads report,
+    /// falling back to `judged_merge_base` once exhausted.
+    pub(crate) fn script_merge_base_answers(&self, bases: Vec<ForgeMergeBase>) {
+        self.0.lock().unwrap().merge_base_answers = bases.into();
+    }
+
     /// Configure `merge_pull_request` to return a forge refusal reason, or
     /// `None` to allow merges.
     pub(crate) fn refuse_merge(&self, reason: Option<&str>) {
@@ -272,6 +283,7 @@ impl FakeForge {
             head_sha: LAND_HEAD.into(),
             conflicting,
             passed_required_checks: vec!["Test".into()],
+            merge_base: Some(judged_merge_base()),
             ..PullRequestBlockers::default()
         }
     }
@@ -387,6 +399,12 @@ impl TaskPrForge for FakeForge {
             .pending_check_answers
             .pop_front()
             .unwrap_or_else(|| state.pending_checks.clone());
+        blockers.merge_base = Some(
+            state
+                .merge_base_answers
+                .pop_front()
+                .unwrap_or_else(judged_merge_base),
+        );
         Ok(Some(blockers))
     }
 
@@ -1255,4 +1273,14 @@ pub(crate) fn partial_criterion_report() -> serde_json::Value {
 /// The `unmet_criteria` of [`partial_criterion_report`], as a handoff carries it.
 pub(crate) fn partial_criterion() -> Vec<UnmetCriterion> {
     serde_json::from_value(partial_criterion_report()["criteria"].clone()).expect("unmet criteria")
+}
+
+/// The base a fake forge reports for every blockers read: the same answer on
+/// the verdict's read and on the reread before the merge, so the merge goes.
+pub(crate) fn judged_merge_base() -> ForgeMergeBase {
+    ForgeMergeBase {
+        base_branch: "main".into(),
+        base_sha: "base-tip".into(),
+        required_gates: Vec::new(),
+    }
 }

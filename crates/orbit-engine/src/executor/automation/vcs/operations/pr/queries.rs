@@ -3,9 +3,13 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
-use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::prerequisite::encoded;
+use crate::executor::automation::vcs::operations::process::{
+    execute_with_transient_retry, execute_with_transient_retry_accepting,
+};
 
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
@@ -327,8 +331,13 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         fields.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?
-            .execute(process_env, "gh", args, Path::new(workspace_path), label)?
+        Deadline::from_input(input)?.execute(
+            process_env,
+            "gh",
+            args,
+            Path::new(workspace_path),
+            label,
+        )?
     } else {
         execute_with_transient_retry(
             process_env,
@@ -364,29 +373,46 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// run and its suite identity on that commit, superseded runs included, so a
 /// skipped or neutral rerun is told apart from a check that never failed.
 /// When `include_policy` is true, it also reads the base branch's classic
-/// `branchProtectionRule.requiredStatusChecks` and active repository or
-/// organization branch rulesets so callers can verify the head rollup covers
-/// every configured check. The answer carries the head commit it describes;
+/// `branchProtectionRule.requiredStatusChecks`, its REST classic protection
+/// (`classic_protection`, `{"absent": true}` on GitHub's 404) and active
+/// repository or organization branch rulesets so callers can verify the head
+/// rollup covers every configured check. The answer carries the head commit it describes;
 /// the reader in `pr_answers/answer/` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    // Landing reads rules and classic protection without a second GraphQL
+    // rollup. A policy-only GraphQL query would consume a scripted rollup
+    // fault and can be answered by a document that has no head commit.
+    if input["policy_rest_only"] == true {
+        let workspace_path = required_string(input, "workspace_path")?;
+        let base_branch = required_string(input, "base_branch")?;
+        let deadline = input_deadline(input)?;
+        return branch_check_policy(
+            process_env,
+            Path::new(workspace_path),
+            base_branch,
+            deadline,
+        );
+    }
     let (_, number) = pr_selector(input)?;
     let workspace_path = required_string(input, "workspace_path")?;
     let include_base = input["include_base"] == true;
     let include_policy = input["include_policy"] == true;
+    // Every variant reports the base branch and its tip with the head, so a
+    // merge can confirm both are unchanged since this evidence was read.
     let base = match (include_base, include_policy) {
-        (false, false) => "",
+        (false, false) => " baseRefName baseRef{target{oid}}",
         (true, false) => {
-            " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
+            " baseRefName baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
              pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
              checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
         }
         (false, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
-             context app{databaseId}}}}"
+             context app{databaseId}}} target{oid}}"
         }
         (true, true) => {
             " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
@@ -419,11 +445,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         "-f".to_string(),
         format!("query={query}"),
     ];
-    let deadline = if input.get("deadline_ms").is_some() {
-        Some(crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?)
-    } else {
-        None
-    };
+    let deadline = input_deadline(input)?;
     let answer = execute_gh_json(
         process_env,
         Path::new(workspace_path),
@@ -449,24 +471,96 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             .filter(|branch| !branch.is_empty())
         && pr.get("baseRef").is_some_and(Value::is_object)
     {
-        result["effective_rules"] = branch_rules(
+        let policy = branch_check_policy(
             process_env,
             Path::new(workspace_path),
             base_branch,
             deadline,
         )?;
+        result["effective_rules"] = policy["effective_rules"].clone();
+        result["classic_protection"] = policy["classic_protection"].clone();
     }
     Ok(result)
+}
+
+fn input_deadline(input: &Value) -> Result<Option<Deadline>, OrbitError> {
+    if input.get("deadline_ms").is_some() {
+        Ok(Some(Deadline::from_input(input)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Rulesets plus classic protection for `base_branch`.
+///
+/// GitHub's 404 answer to the protection read is an empty classic source
+/// (`absent`); the status is read from the answer, never searched for in
+/// its text. Any other protection or rules failure is returned so landing
+/// refuses.
+fn branch_check_policy(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<Deadline>,
+) -> Result<Value, OrbitError> {
+    let rules = branch_rules(process_env, workspace, base_branch, deadline)?;
+    let protection = classic_protection(process_env, workspace, base_branch, deadline)?;
+    Ok(json!({
+        "effective_rules": rules,
+        "classic_protection": protection,
+    }))
+}
+
+/// The classic protection document for `base_branch`, or `{"absent": true}`
+/// when GitHub answers the read with 404.
+fn classic_protection(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    base_branch: &str,
+    deadline: Option<Deadline>,
+) -> Result<Value, OrbitError> {
+    const LABEL: &str = "PR branch protection";
+    let encoded_base = encoded(base_branch);
+    let args = vec![
+        "api".to_string(),
+        format!("repos/{{owner}}/{{repo}}/branches/{encoded_base}/protection"),
+    ];
+    let absent = orbit_tools::github_cli::classic_protection_absent;
+    let result = match deadline {
+        Some(deadline) => {
+            deadline.execute_accepting(process_env, "gh", args, workspace, LABEL, absent)?
+        }
+        None => execute_with_transient_retry_accepting(
+            process_env,
+            "gh",
+            &args,
+            Some(workspace),
+            DEFAULT_TIMEOUT_MS,
+            LABEL,
+            absent,
+        )?,
+    };
+    if !result.success {
+        return Ok(json!({"absent": true}));
+    }
+    match serde_json::from_str::<Value>(&result.stdout) {
+        Ok(body) if body.is_object() => Ok(body),
+        Ok(_) => Err(OrbitError::Execution(
+            "classic branch protection was not an object".to_string(),
+        )),
+        Err(error) => Err(OrbitError::Execution(format!(
+            "private automation VCS {LABEL} returned invalid JSON: {error}"
+        ))),
+    }
 }
 
 fn branch_rules(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     base_branch: &str,
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
 ) -> Result<Value, OrbitError> {
-    let encoded_base =
-        crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+    let encoded_base = encoded(base_branch);
     let rules_args = vec![
         "api".to_string(),
         format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
@@ -484,7 +578,7 @@ fn execute_gh_json(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[String],
-    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    deadline: Option<Deadline>,
     operation: &str,
 ) -> Result<Value, OrbitError> {
     // [ORB-21412] An empty or truncated `gh` answer, or a failed read whose

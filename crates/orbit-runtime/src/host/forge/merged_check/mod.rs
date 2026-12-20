@@ -31,7 +31,7 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::path::Path;
 
-use super::parse::{has_state, pull_request_blockers_from_json};
+use super::parse::{apply_configured_gates, has_state, pull_request_blockers_from_json};
 use super::{
     MergedChecksProofGap, MergedPullRequest, PullRequestBlockers, rollup, task_forge_gh_request,
 };
@@ -71,7 +71,7 @@ pub(super) fn read_merged_pull_request_checks(
     if blockers.head_sha != merge.head_sha || blockers.pull.head_branch != merge.pull.head_branch {
         return Ok(None);
     }
-    let Some(rollup_entries) = parse_rollup_required(&pull) else {
+    let Some(required_rollup) = parse_rollup_required(&pull) else {
         return Ok(None);
     };
 
@@ -88,14 +88,35 @@ pub(super) fn read_merged_pull_request_checks(
         }
     };
 
-    if configured.is_empty() && rollup_entries.is_empty() {
+    let coverage_entries = parse_rollup_entries(&pull, false).unwrap_or_default();
+    // A base that requires no check, and whose forge flags none required,
+    // holds every check the head reports, as landing judges it: an unflagged
+    // failed or pending run is not green.
+    let configured = if configured.is_empty() && required_rollup.is_empty() {
+        every_reported_gate(&coverage_entries)
+    } else {
+        configured
+    };
+    if configured.is_empty() && required_rollup.is_empty() {
         blockers.requires_status_checks = Some(false);
         blockers.unreported_required_checks.clear();
         return Ok(Some(blockers));
     }
     blockers.requires_status_checks = Some(true);
+    let names = configured_names(&configured);
+    apply_configured_gates(&mut blockers, &pull, &configured);
+    let mut rollup_entries = required_rollup.clone();
+    for entry in &coverage_entries {
+        let configured_name = names.iter().any(|name| name == &entry.name);
+        let already = rollup_entries.iter().any(|existing| {
+            existing.name == entry.name && existing.check_run_id == entry.check_run_id
+        });
+        if configured_name && !already {
+            rollup_entries.push(entry.clone());
+        }
+    }
 
-    let (unreported, app_mismatches) = check_policy_coverage(&configured, &rollup_entries);
+    let (unreported, app_mismatches) = check_policy_coverage(&configured, &coverage_entries);
     blockers.unreported_required_checks = unreported;
     if !app_mismatches.is_empty() || !blockers.unreported_required_checks.is_empty() {
         let mut missing = blockers.unreported_required_checks.clone();
@@ -187,6 +208,15 @@ fn read_required_policy(
     let Some(mut gates) = parse_classic_gates(pull) else {
         return PolicyRead::Unreadable;
     };
+    let rest = match super::branch_policy::rest_classic_gates(env, repo_root, base_branch) {
+        Ok(gates) => gates,
+        Err(error) => return PolicyRead::RulesReadFailed(error),
+    };
+    for gate in rest {
+        if !gates.contains(&gate) {
+            gates.push(gate);
+        }
+    }
     let rules = task_forge_gh_request(
         env,
         orbit_tools::github_cli::branch_protection_rules_request(base_branch),
@@ -259,11 +289,41 @@ fn parse_ruleset_gates(rules: &Value) -> Option<Vec<RequiredGate>> {
     Some(gates)
 }
 
+/// Every check the head reports, by name and from any source: the requirement
+/// of a base whose rulesets and classic protection configure none.
+fn every_reported_gate(entries: &[RollupEntry]) -> Vec<RequiredGate> {
+    let mut gates = Vec::new();
+    for entry in entries {
+        let gate = RequiredGate {
+            context: entry.name.clone(),
+            app_id: None,
+        };
+        if !gates.contains(&gate) {
+            gates.push(gate);
+        }
+    }
+    gates
+}
+
+fn configured_names(gates: &[RequiredGate]) -> Vec<String> {
+    let mut names = Vec::new();
+    for gate in gates {
+        if !names.iter().any(|name| name == &gate.context) {
+            names.push(gate.context.clone());
+        }
+    }
+    names
+}
+
 fn parse_rollup_required(pull: &Value) -> Option<Vec<RollupEntry>> {
+    parse_rollup_entries(pull, true)
+}
+
+fn parse_rollup_entries(pull: &Value, required_only: bool) -> Option<Vec<RollupEntry>> {
     let head = rollup::head_rollup(pull)?;
     let mut entries = Vec::new();
     for context in head.contexts {
-        if !context.get("isRequired")?.as_bool()? {
+        if required_only && !context.get("isRequired")?.as_bool()? {
             continue;
         }
         let name = rollup::check_name(context)

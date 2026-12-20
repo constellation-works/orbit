@@ -117,7 +117,7 @@ When the newest report on an unclaimed task cannot be read, settlement fails clo
 
 ### Interrupted-completion check evidence and PR-close skips
 
-When an interrupted native completion settles an already-merged pull request, Orbit keeps all review, candidate, completion-hold, decision-request, and owed-check gates and verifies required checks against the exact merged head, base branch, merge commit, merge timestamp, and effective required-check policy (classic branch protection and active branch rulesets, including required app identity).
+When an interrupted native completion settles an already-merged pull request, Orbit keeps all review, candidate, completion-hold, decision-request, and owed-check gates and verifies required checks against the exact merged head, base branch, merge commit, merge timestamp, and effective required-check policy (classic branch protection and active branch rulesets, including required app identity). When neither source requires a check and the forge flags none required, every check reported on the merged head is required, as landing judges it. A merged head that reports no check at all settles when it is the exact published head, as landing would merge it. A replaced or refreshed head that reports none has no passing proof and stays held.
 
 The required-check rollup classifier always treats `SKIPPED` and `NEUTRAL` results as inconclusive for proof; Orbit never treats a skipped check as passed or falls back to an older green run. If a pull-request-close workflow runs after merge and skips jobs sharing required CI lane names, Orbit recovers pre-merge passing proof only when complete, non-truncated forge history proves all of:
 

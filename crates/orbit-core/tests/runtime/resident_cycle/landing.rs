@@ -97,6 +97,7 @@ impl TaskPrForge for LandingForge {
             conflicting: false,
             pending_required_checks: state.pending_checks.clone(),
             passed_required_checks: vec!["Test".to_string()],
+            merge_base: Some(crate::external_merge_fixture::judged_merge_base()),
             ..PullRequestBlockers::default()
         }))
     }

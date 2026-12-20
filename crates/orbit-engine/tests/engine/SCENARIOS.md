@@ -662,6 +662,7 @@ These families reuse one bounded child and pristine Git seed; each named row sti
 
 - `a_pr_claim_validates_before_publication_and_pins_after_it`
 - `a_pr_merge_batch_lands_the_checked_head_at_its_pin`
+- `a_pr_merge_batch_waits_for_the_required_check_gate`
 - `a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check`
 
 ### `pr_landing::validation_repairs_and_logs`

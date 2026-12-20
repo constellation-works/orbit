@@ -17,8 +17,11 @@
 //! resumed or hand-built completion input — enforces only what it carries, so
 //! the pins narrow the authorized set and never widen it.
 
+mod base_guard;
+mod configured_gate;
 mod state;
 
+pub(in crate::executor::automation::vcs) use base_guard::confirm_merge_base;
 pub(in crate::executor::automation::vcs::pr) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{
     BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state,

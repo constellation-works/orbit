@@ -94,6 +94,8 @@ The attempt stays `dispatched` behind a terminal job. The owner's landing outbox
 
 Other failures record the attempt `stopped` with the error. The dashboard and `orbit.drain.claims` then show the stop instead of an attempt left `dispatched` behind a finished job.
 
+Immediately before it records the merge intent, the owner rereads the pull request's base branch, its tip and that base's required-check policy. If any of them changed since the verdict, it stops with `delivery_evidence_stale` and sends no merge; **Retry landing** judges the moved base afresh. The owner sweep's merge of an authorised delivery, `orbit.workflow.land` and an **Approve and land** answer reread the same way, before they record any merge intent, and a change stops that merge with `delivery_evidence_stale`. The pull request stays in review for the next pass, and an operator merge refused this way can be retried at once. GitHub's merge is conditioned only on the head, so a change in the seconds between that reread and the merge request is not detected.
+
 A failure after the merge request was sent is never resent. The attempt keeps its unresolved merge intent, and the next attempt (**Retry landing**) reconciles that intent against the pull request before anything else.
 
 ### Draft pull requests

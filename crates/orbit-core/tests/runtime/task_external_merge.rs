@@ -6,6 +6,8 @@
 mod auto_landing;
 mod landing_stop;
 mod owed_evidence;
+#[cfg(unix)]
+mod pinned_source;
 mod pr_supersession;
 mod settlement_refusal;
 
@@ -2251,7 +2253,11 @@ fn land_waits_out_unknown_mergeability_then_merges() {
         "landed identity"
     );
     assert!(landed.settlement_pending.is_none(), "{landed:?}");
-    assert_eq!(forge.reads(), 3, "two unknown reads, then one mergeable");
+    assert_eq!(
+        forge.reads(),
+        4,
+        "two unknown reads, one mergeable, then the base reread before the merge"
+    );
     assert_eq!(
         forge.merges(),
         vec![(LAND_PR, LAND_HEAD.to_string())],

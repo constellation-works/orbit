@@ -82,6 +82,23 @@ pub struct PullRequestBlockers {
     /// verified pre-merge passing proof for an inconclusive or incomplete
     /// post-merge rollup. `None` for open-PR reads or when proof was complete.
     pub merged_proof_gap: Option<MergedChecksProofGap>,
+    /// The base this answer judged: its branch, tip and complete
+    /// required-check policy. `None` when any of them could not be read. A
+    /// merge rereads it immediately before it is sent and refuses on any
+    /// change.
+    pub merge_base: Option<ForgeMergeBase>,
+}
+
+/// The base branch, its tip and the required-check gates of its rulesets and
+/// classic protection, as one open pull request's blockers read saw them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForgeMergeBase {
+    /// The base branch the pull request targets.
+    pub base_branch: String,
+    /// The base branch's tip commit.
+    pub base_sha: String,
+    /// Every required gate of the rulesets and classic protection, sorted.
+    pub required_gates: Vec<orbit_types::workflow::RequiredGate>,
 }
 
 /// Why merged-PR check verification could not recover pre-merge passing proof,

@@ -545,6 +545,60 @@ impl Fixture {
         std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Makes the selected PR use the production GraphQL parser and policy
+    /// reads: a base with no ruleset and no classic protection, and one
+    /// check `ci` the forge does not flag required, ended `conclusion`.
+    #[cfg(unix)]
+    pub(in crate::orphan_adoption) fn empty_policy_with_check(
+        &self,
+        leaf: &Leaf,
+        head_sha: &str,
+        conclusion: &str,
+    ) {
+        self.forge.use_gh_for_blockers(leaf.number);
+        let home = std::env::var_os("HOME").expect("scenario HOME");
+        let bin = std::path::PathBuf::from(home).join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let answer = bin.join("empty-policy.json");
+        std::fs::write(
+            &answer,
+            json!({"data":{"repository":{"pullRequest":{
+                "state":"OPEN",
+                "body":format!("Delivers {}.", leaf.task),
+                "author":{"login":BOT},
+                "headRefName":&leaf.head,
+                "headRefOid":head_sha,
+                "mergeable":"MERGEABLE",
+                "baseRefName":"main",
+                "baseRef":{"branchProtectionRule":null},
+                "commits":{"nodes":[{"commit":{"oid":head_sha,
+                    "statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{
+                        "__typename":"CheckRun","name":"ci","status":"COMPLETED",
+                        "conclusion":conclusion,"isRequired":false
+                    }]}}
+                }}]}
+            }}}})
+            .to_string(),
+        )
+        .unwrap();
+        let quoted = answer.to_string_lossy().replace('\'', "'\\''");
+        let gh = bin.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\ncase \"$1 $2\" in\n\
+                 'api graphql') cat '{quoted}' ;;\n\
+                 'api repos/'*'/protection') echo 'gh: Branch not protected (HTTP 404)' >&2; \
+                 exit 1 ;;\n\
+                 'api repos/'*'/rules/branches/'*) echo '[]' ;;\n\
+                 *) exit 99 ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// Records `count` admitted repair attempts of `leaf`'s pull request on
     /// `head`, all by `run`.
     pub(in crate::orphan_adoption) fn record_attempts(
