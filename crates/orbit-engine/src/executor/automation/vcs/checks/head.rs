@@ -34,6 +34,9 @@ pub(in crate::executor::automation::vcs) enum HeadCheckEvidence {
     /// Not a failure a code repair can clear, or not one this read could
     /// establish, for this reason.
     Stop(String),
+    /// The failed job's log shows the runner or the network failed, not the
+    /// candidate. The watcher holds this; it does not admit a code repair.
+    Infrastructure(String),
     /// The check log could not be read conclusively, so no repair is known
     /// to clear the failure.
     Inconclusive(String),
@@ -85,8 +88,10 @@ pub(in crate::executor::automation::vcs) fn dependency_base<H: RuntimeHostRunSet
 /// A required check run outside a workflow is attributed to code only by
 /// its own source failure annotations ([`annotations`](super::annotations));
 /// any other check no workflow job answers (an external status, a policy
-/// gate) is not. An unreadable job or log proves nothing; a log that shows
-/// the runner or the network failing is not the candidate's. Each stops without a repair.
+/// gate) is not. An unreadable job or log proves nothing and stops without a
+/// repair. A log that shows the runner or the network failing is not the
+/// candidate's: it is [`HeadCheckEvidence::Infrastructure`], so the watcher
+/// can hold it instead of failing the run.
 /// Independent job recovery requires repeated-failure evidence for an untouched
 /// file. Auto-fix sets `allow_suspect_repair`: suspicion does not gate its repair
 /// admission; its caller separately preserves the known-red-base hold. A log read the
@@ -190,7 +195,7 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
             }
         };
         if let Some(evidence) = infrastructure_evidence(host, &log) {
-            return HeadCheckEvidence::Stop(format!(
+            return HeadCheckEvidence::Infrastructure(format!(
                 "the log of '{}' shows `{evidence}`: the runner or the network failed, not \
                  the candidate",
                 job_label(job)

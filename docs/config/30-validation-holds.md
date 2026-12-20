@@ -46,7 +46,7 @@ If the candidate still shows network-inconclusive output after those retries and
 
 A fail-closed delivery decision ends the run `held` with a typed diagnostic code.
 
-An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](27-pr-repair.md#held-deliveries-a-fresh-read-can-clear)):
+An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_runner_or_network`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](27-pr-repair.md#held-deliveries-a-fresh-read-can-clear)):
 
 | Code | Decision |
 | --- | --- |
@@ -66,6 +66,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. |
 | `delivery_completion_budget_expired` | [Details](#delivery_completion_budget_expired) |
 | `delivery_check_evidence_inconclusive` | [Details](#delivery_check_evidence_inconclusive) |
+| `delivery_runner_or_network` | [Details](#delivery_runner_or_network) |
 | `delivery_forge_observation_unavailable` | [Details](#delivery_forge_observation_unavailable) |
 | `delivery_origin_unavailable` | [Details](#delivery_origin_unavailable) |
 | `delivery_dependency_not_delivered` | [Details](#delivery_dependency_not_delivered) |
@@ -133,6 +134,12 @@ A failed job's log read that the forge throttled for the authenticated account f
 A prerequisite evidence read the forge throttled (the failed prerequisite job's log, or the pinned workflow file) waits for the reset the same way, at most three times per read pass and never past the completion deadline, without a history record; when the reset falls past the deadline, the stop holds as `delivery_check_evidence_inconclusive` with the forge's diagnostic and no rerun is sent.
 
 The owner's landing also holds this way when a failed required check stays unclassified, its evidence is inconclusive, or a transient failure has already used its one rerun (the "failed again after its one rerun" stay): the candidate stays in review and the run is held.
+
+### `delivery_runner_or_network`
+
+An auto-fix stop whose failed-job log shows the runner or the network failed, not the candidate: a DNS or other network-inconclusive line, a runner-loss marker, or a signature in `workflow.ci_infrastructure_signatures`. No repair agent runs. The pull request stays open and the run is held.
+
+The next auto-fix pass hands the task back to completion, which rereads the job. A cancelled or timed-out conclusion, a check no job answers, and an infrastructure retry whose budget is already spent stay ordinary unheld stops.
 
 ### `delivery_forge_observation_unavailable`
 

@@ -597,6 +597,7 @@
         "executor/automation/vcs/operations/tests/push_retry.rs::timed_out_evidence_push_fails_when_the_ref_names_another_sha",
         "executor/automation/vcs/operations/tests/push_retry.rs::timed_out_evidence_push_lands_when_the_ref_names_the_commit",
         "executor/automation/vcs/operations/tests/read_cache.rs::rerun_snapshots_prune_expired_and_bound_fresh_worktree_identities",
+        "executor/automation/vcs/pr/auto_fix/tests/runner_or_network.rs::dns_rustup_metadata_failure_holds_auto_fix_and_a_cancelled_job_stays_unheld",
         "executor/automation/vcs/required/tests/command.rs::oversized_stdout_keeps_the_stderr_tail_and_names_the_missing_tool",
         "executor/automation/vcs/required/tests/command.rs::shell_and_launcher_diagnostics_name_the_missing_tool",
         "executor/automation/vcs/tests/delivery_marker.rs::bounded_delivery_scan_skips_quoted_fixes_without_falling_back_and_preserves_subject_fixes",

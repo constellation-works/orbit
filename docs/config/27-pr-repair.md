@@ -197,6 +197,7 @@ The same pass hands back a `review` task whose newest leaf ended `held`, with it
 request open, on a delivery hold a fresh forge read can clear:
 
 - `delivery_check_evidence_inconclusive`
+- `delivery_runner_or_network`
 - `delivery_completion_budget_expired`
 - `delivery_evidence_stale`
 - `delivery_requirements_unsatisfied`

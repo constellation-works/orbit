@@ -111,7 +111,11 @@ pub(crate) fn completion_recovery_checks<
             },
         ) {
             HeadCheckEvidence::Repair { evidence, .. } => evidence,
-            HeadCheckEvidence::Stop(reason) | HeadCheckEvidence::Inconclusive(reason) => reason,
+            // A runner or network log is still evidence for this recovery
+            // input. The auto-fix watcher is what holds it.
+            HeadCheckEvidence::Stop(reason)
+            | HeadCheckEvidence::Inconclusive(reason)
+            | HeadCheckEvidence::Infrastructure(reason) => reason,
             HeadCheckEvidence::WaitForBase(reason) => {
                 return Ok(CompletionRecoveryChecks::Wait(reason));
             }
