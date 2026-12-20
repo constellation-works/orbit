@@ -595,7 +595,8 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 "error_code": error_code,
                 "branch": head,
                 "head_sha": head_sha,
-                "original_base_sha": input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
+                "original_base_sha":
+                    input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
                 "target_base_sha": target_base_sha,
                 "prepared_base_sha": prepared_base_sha,
                 "synchronized_base_sha": synchronized_base_sha,
