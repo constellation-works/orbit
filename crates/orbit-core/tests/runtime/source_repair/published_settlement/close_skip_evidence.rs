@@ -652,9 +652,25 @@ pub(super) fn close_skip_recovery_fails_closed_on_invalid_timelines_identities_a
 /// head that reports no check at all has no passing proof and stays held,
 /// although landing would merge it.
 pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
-    for (conclusion, settles) in [("FAILURE", false), ("SUCCESS", true), ("", false)] {
-        let fx =
-            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
+    // (merged head is a refreshed replacement, check conclusion or "" for no
+    // check at all, settles). With no check reported, the exact published
+    // head settles as landing would merge it; a replaced head has no passing
+    // proof and stays held.
+    for (replaced, conclusion, settles) in [
+        (true, "FAILURE", false),
+        (true, "SUCCESS", true),
+        (true, "", false),
+        (false, "", true),
+    ] {
+        let fx = if replaced {
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT)
+        } else {
+            InterruptedFixture::setup_unreviewed(
+                SCRIBE_1337_PR,
+                SCRIBE_1337_MERGE,
+                SCRIBE_1337_MERGED_AT,
+            )
+        };
         let mut ci = rollup_check_run(&RollupRunSpec {
             id: 7101,
             name: "ci",
@@ -685,13 +701,13 @@ pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
         assert_eq!(
             settled.len(),
             usize::from(settles),
-            "{conclusion}: settled={settled:?} refusals={:?}",
+            "replaced={replaced} {conclusion}: settled={settled:?} refusals={:?}",
             fx.refusal_entries()
         );
         if !settles {
             assert!(
                 !fx.refusal_entries().is_empty(),
-                "{conclusion}: the hold is recorded"
+                "replaced={replaced} {conclusion}: the hold is recorded"
             );
         }
     }
