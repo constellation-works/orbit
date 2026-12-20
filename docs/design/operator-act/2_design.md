@@ -506,7 +506,7 @@ approval mechanism:
   behind member letters.
 - **Availability:** whenever the host can start a run (it does not depend on live resident
   seats).
-- **Trigger:** a state trigger on the open request, at the next clock tick.
+- **Trigger:** when enabled, a clock tick can first observe an eligible open request and record it as pending. The one-minute debounce (with a five-minute maximum wait) must then be satisfied before a later evaluation may admit its council. Admission constraints can delay that evaluation, so the first observing tick does not promise a start time.
 - **Ballot rules:** owned directly by the act council in `CouncilPanel`
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
