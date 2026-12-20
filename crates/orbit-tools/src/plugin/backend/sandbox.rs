@@ -425,10 +425,12 @@ fn spawn_confined(
     // and witness are re-allowed last. SBPL is last-match-wins.
     append_macos_read_boundary(
         &mut profile_text,
+        &profile.process_env,
+        &rules,
         &profile.read_denies,
         &profile.readable_denied_trees(),
         &profile.readable_denied_files(),
-    );
+    )?;
     append_macos_network_access(
         &mut profile_text,
         match profile.network {

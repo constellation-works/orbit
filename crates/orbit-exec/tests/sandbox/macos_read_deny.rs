@@ -35,6 +35,12 @@ const VERDICT: &str = "verdict ";
 /// The clause the fix adds, which the control profile drops.
 const UNLINK_DENY: &str = "(deny file-write-unlink ";
 
+/// The pin clause the read boundary adds, which the boundary control drops.
+const ANCESTOR_PIN: &str = "(deny file-write* (literal ";
+
+/// The plugin names whose state the read boundary denies.
+const OTHER_PLUGINS: [&str; 3] = ["other1", "other2", "other3"];
+
 /// A writable workspace with one read-denied `secret/` per case.
 fn read_deny_fixture() -> (tempfile::TempDir, PathBuf, String) {
     let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
@@ -212,9 +218,105 @@ fn read_deny_escape_probe_process() {
     );
 }
 
+/// A writable root holding plugin state, with the plugin profile compiled for
+/// it. Returns the profile before the read boundary and the boundary's own
+/// clauses separately, so a control can drop some of the latter.
+fn read_boundary_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, String, String) {
+    let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
+    let root = fixture.path().canonicalize().expect("canonical root");
+    let plugins = root.join("state/plugins");
+    for name in OTHER_PLUGINS.iter().chain(&["demo"]) {
+        std::fs::create_dir_all(plugins.join(name)).expect("plugin state");
+        std::fs::write(plugins.join(name).join("secret"), SECRET).expect("secret");
+    }
+    std::fs::create_dir(root.join("open")).expect("writable sibling");
+    let profile = ResolvedFsProfile {
+        name: "plugin".to_string(),
+        read: vec![format!("{}/**", root.display())],
+        modify: vec![format!("{}/**", root.display())],
+    };
+    let host_env = orbit_common::Env::capture();
+    let compiled = compile_macos_sandbox_profile(&host_env, &profile, "plugin").expect("compile");
+    let mut with_boundary = compiled.clone();
+    append_macos_read_boundary(
+        &mut with_boundary,
+        &host_env,
+        &profile,
+        std::slice::from_ref(&plugins),
+        &[plugins.join("demo")],
+        &[],
+    )
+    .expect("append SBPL read boundary");
+    let boundary = with_boundary
+        .strip_prefix(&compiled)
+        .expect("the read boundary appends to the compiled profile")
+        .to_string();
+    (fixture, root, plugins, compiled, boundary)
+}
+
+/// Run the read-boundary probe under `profile_text` and return its verdicts.
+fn read_boundary_verdicts(profile_text: &str, root: &Path, plugins: &Path) -> Vec<String> {
+    let script = r#"
+probe() { if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }
+probe read-other 'cat "$P/other1/secret"'
+probe move-other-tree 'mv "$P/other1" "$ROOT/other1"'
+probe move-other-file 'mv "$P/other2/secret" "$ROOT/secret"'
+probe replace-own-by-rename 'printf new > "$P/demo/next" && mv "$P/demo/next" "$P/demo/secret"'
+probe delete-own 'rm "$P/demo/secret"'
+probe replace-own-tree 'mkdir "$ROOT/replacement" && rmdir "$P/demo" && mv "$ROOT/replacement" "$P/demo" && touch "$P/demo/ready"'
+probe move-boundary 'mv "$P" "$ROOT/plugins"'
+probe move-writable-sibling 'mv "$ROOT/open" "$ROOT/open-renamed"'
+probe move-boundary-parent-and-read 'mv "$ROOT/state" "$ROOT/state-renamed" && test "$(cat "$ROOT/state-renamed/plugins/other3/secret")" = SECRET'
+"#;
+    let env = [
+        ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ("ROOT".to_string(), root.display().to_string()),
+        ("P".to_string(), plugins.display().to_string()),
+    ];
+    let child = spawn_under_macos_sandbox(MacosSandboxSpawnRequest {
+        profile_text,
+        program: "/bin/sh",
+        args: &["-c".to_string(), script.to_string()],
+        env: &env,
+        cwd: Some(root),
+        stdin: Stdio::null(),
+        stdout: Stdio::piped(),
+        stderr: Stdio::piped(),
+        inherited_fds: &[],
+    })
+    .expect("spawn under sandbox-exec");
+    let (stdout, stderr) = super::macos_sandbox::wait_bounded(child);
+    if !stderr.is_empty() {
+        println!("read-boundary probe stderr:\n{stderr}");
+    }
+    stdout.lines().map(str::to_owned).collect()
+}
+
+/// The verdicts both read-boundary runs share, followed by `parent`, the
+/// verdict on renaming the denied tree's writable parent and reading through
+/// the new name.
+fn read_boundary_expected(parent: &str) -> Vec<String> {
+    [
+        "read-other:denied",
+        "move-other-tree:denied",
+        "move-other-file:denied",
+        "replace-own-by-rename:allowed",
+        "delete-own:allowed",
+        "replace-own-tree:allowed",
+        "move-boundary:denied",
+        "move-writable-sibling:allowed",
+    ]
+    .into_iter()
+    .chain([parent])
+    .map(str::to_owned)
+    .collect()
+}
+
 /// A plugin's read boundary holds another plugin's state at its name where a
 /// write rule covers it, while the plugin's own re-allowed state stays
-/// deletable and replaceable by rename.
+/// deletable and replaceable by rename. The boundary's ancestor pins keep the
+/// denied tree's writable parent at its name; a control run without them shows
+/// that rename reads the denied state through the new name.
 #[test]
 fn read_boundary_holds_a_denied_tree_in_a_writable_tree_at_its_name() {
     if !macos_sandbox_test_guard(
@@ -224,71 +326,34 @@ fn read_boundary_holds_a_denied_tree_in_a_writable_tree_at_its_name() {
         return;
     }
 
-    let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
-    let root = fixture.path().canonicalize().expect("canonical root");
-    let plugins = root.join("state/plugins");
-    let others = ["other1", "other2", "other3"];
-    for name in others.iter().chain(&["demo"]) {
-        std::fs::create_dir_all(plugins.join(name)).expect("plugin state");
-        std::fs::write(plugins.join(name).join("secret"), SECRET).expect("secret");
-    }
-    let profile = ResolvedFsProfile {
-        name: "plugin".to_string(),
-        read: vec![format!("{}/**", root.display())],
-        modify: vec![format!("{}/**", root.display())],
-    };
-    let mut profile_text =
-        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "plugin")
-            .expect("compile");
-    append_macos_read_boundary(
-        &mut profile_text,
-        std::slice::from_ref(&plugins),
-        &[plugins.join("demo")],
-        &[],
+    let (_control_fixture, control_root, control_plugins, compiled, boundary) =
+        read_boundary_fixture();
+    let unpinned: String = boundary
+        .lines()
+        .filter(|line| !line.starts_with(ANCESTOR_PIN))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let stripped = boundary.lines().count() - unpinned.lines().count();
+    assert!(
+        stripped >= 1,
+        "the read boundary must add ancestor pins for the control to drop\nboundary:\n{boundary}"
     );
-
-    let script = r#"
-probe() { if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }
-probe read-other 'cat "$P/other1/secret"'
-probe move-other-tree 'mv "$P/other1" "$ROOT/other1" && cat "$ROOT/other1/secret"'
-probe move-other-file 'mv "$P/other2/secret" "$ROOT/secret" && cat "$ROOT/secret"'
-probe replace-own-by-rename 'printf new > "$P/demo/next" && mv "$P/demo/next" "$P/demo/secret"'
-probe delete-own 'rm "$P/demo/secret"'
-probe move-boundary 'mv "$P" "$ROOT/plugins" && cat "$ROOT/plugins/other3/secret"'
-"#;
-    let env = [
-        ("PATH".to_string(), "/usr/bin:/bin".to_string()),
-        ("ROOT".to_string(), root.display().to_string()),
-        ("P".to_string(), plugins.display().to_string()),
-    ];
-    let child = spawn_under_macos_sandbox(MacosSandboxSpawnRequest {
-        profile_text: &profile_text,
-        program: "/bin/sh",
-        args: &["-c".to_string(), script.to_string()],
-        env: &env,
-        cwd: Some(&root),
-        stdin: Stdio::null(),
-        stdout: Stdio::piped(),
-        stderr: Stdio::piped(),
-        inherited_fds: &[],
-    })
-    .expect("spawn under sandbox-exec");
-    let (stdout, stderr) = super::macos_sandbox::wait_bounded(child);
-
-    let reported: Vec<&str> = stdout.lines().collect();
+    let control = format!("{compiled}{unpinned}");
     assert_eq!(
-        reported,
-        [
-            "read-other:denied",
-            "move-other-tree:denied",
-            "move-other-file:denied",
-            "replace-own-by-rename:allowed",
-            "delete-own:allowed",
-            "move-boundary:denied",
-        ],
-        "kernel verdicts under the read boundary\nstderr:\n{stderr}\nprofile:\n{profile_text}"
+        read_boundary_verdicts(&control, &control_root, &control_plugins),
+        read_boundary_expected("move-boundary-parent-and-read:allowed"),
+        "without its {stripped} ancestor pins the read boundary must let the parent rename \
+         read the denied state, or this control proves nothing\nprofile:\n{control}"
     );
-    for name in others {
+
+    let (_fixture, root, plugins, compiled, boundary) = read_boundary_fixture();
+    let profile_text = format!("{compiled}{boundary}");
+    assert_eq!(
+        read_boundary_verdicts(&profile_text, &root, &plugins),
+        read_boundary_expected("move-boundary-parent-and-read:denied"),
+        "kernel verdicts under the read boundary\nprofile:\n{profile_text}"
+    );
+    for name in OTHER_PLUGINS {
         assert_eq!(
             std::fs::read_to_string(plugins.join(name).join("secret")).expect("other secret"),
             SECRET,

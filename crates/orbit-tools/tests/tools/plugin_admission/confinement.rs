@@ -237,18 +237,19 @@ fn assert_store_carved_out(
         "{launch}: nothing inside {what} is granted back"
     );
 
-    let mut sbpl = orbit_exec::compile_macos_sandbox_profile(
-        &orbit_common::Env::capture(),
-        &profile.macos_fs_rules(),
-        "plugin",
-    )
-    .expect("compile SBPL");
+    let env = orbit_common::Env::capture();
+    let rules = profile.macos_fs_rules();
+    let mut sbpl =
+        orbit_exec::compile_macos_sandbox_profile(&env, &rules, "plugin").expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
         &mut sbpl,
+        &env,
+        &rules,
         &profile.read_denies,
         &profile.readable_denied_trees(),
         &profile.readable_denied_files(),
-    );
+    )
+    .expect("append SBPL read boundary");
     let store_rule = format!("\"{}", store.display());
     let deny = format!("(deny file-read* (subpath \"{}\"))", store.display());
     let deny_at = sbpl

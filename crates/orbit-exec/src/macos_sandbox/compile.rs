@@ -165,20 +165,34 @@ pub fn macos_plugin_implicit_write_paths(
     grants_write: bool,
 ) -> Vec<PathBuf> {
     let home = env.home();
+    let mut paths = macos_plugin_implicit_write_dirs(env, grants_write);
+    if let Some(home_path) = non_empty_env_path(home)
+        && non_empty_env_path(env.claude_config_dir()).is_none()
+        && let Ok(relative) = candidate.strip_prefix(&home_path)
+        && relative.parent() == Some(Path::new(""))
+        && let Some(name) = relative.to_str()
+        && (matches!(name, ".claude.json" | ".claude.json.lock")
+            || name.starts_with(".claude.json.tmp."))
+    {
+        paths.push(candidate.to_path_buf());
+    }
+    if grants_write && let Some(cargo_home) = cargo_home_dir(home, env.cargo_home()) {
+        paths.extend(
+            CARGO_PACKAGE_CACHE_LOCK_FILES
+                .iter()
+                .map(|name| cargo_home.join(name)),
+        );
+    }
+    paths
+}
+
+fn macos_plugin_implicit_write_dirs(env: &orbit_common::Env, grants_write: bool) -> Vec<PathBuf> {
+    let home = env.home();
     let mut paths = HOST_SCRATCH_WRITE_ROOTS.map(PathBuf::from).to_vec();
     paths.push(PathBuf::from("/dev"));
     if let Some(home_path) = non_empty_env_path(home) {
         paths.push(home_path.join("Library/Caches"));
         paths.push(home_path.join(".orbit/state/logs"));
-        if non_empty_env_path(env.claude_config_dir()).is_none()
-            && let Ok(relative) = candidate.strip_prefix(&home_path)
-            && relative.parent() == Some(Path::new(""))
-            && let Some(name) = relative.to_str()
-            && (matches!(name, ".claude.json" | ".claude.json.lock")
-                || name.starts_with(".claude.json.tmp."))
-        {
-            paths.push(candidate.to_path_buf());
-        }
     }
     paths.extend(super::provider_dirs::provider_state_dirs(
         home,
@@ -190,7 +204,6 @@ pub fn macos_plugin_implicit_write_paths(
         paths.extend(
             CARGO_WRITABLE_CACHE_SUBDIRS
                 .iter()
-                .chain(CARGO_PACKAGE_CACHE_LOCK_FILES)
                 .map(|name| cargo_home.join(name)),
         );
     }
@@ -488,6 +501,33 @@ fn emit_default_credential_read_denies(
     }
 }
 
+fn writable_rule_anchors(rules: &ResolvedFsProfile) -> Result<Vec<(PathBuf, bool)>, OrbitError> {
+    rules
+        .modify
+        .iter()
+        .filter(|rule| !rule.starts_with('!'))
+        .map(|rule| super::sbpl_filter::rule_anchor(rule))
+        .collect()
+}
+
+fn covers_entry(writable: &[(PathBuf, bool)], entry: &Path) -> bool {
+    writable
+        .iter()
+        .any(|(root, matched)| entry.starts_with(root) && (*matched || entry != root))
+}
+
+fn collect_existing_ancestor_pins<'a>(
+    ancestors: impl Iterator<Item = &'a Path>,
+    is_writable: impl Fn(&Path) -> bool,
+    pins: &mut std::collections::BTreeSet<PathBuf>,
+) {
+    pins.extend(
+        ancestors
+            .filter(|entry| is_writable(entry) && entry.symlink_metadata().is_ok())
+            .map(Path::to_path_buf),
+    );
+}
+
 /// Deny writes to each existing writable ancestor entry of a `modify` deny.
 ///
 /// Seatbelt matches pathnames, and a rename is checked against the moved
@@ -517,16 +557,9 @@ fn emit_denied_ancestor_pins(
     rules: &ResolvedFsProfile,
     out: &mut String,
 ) -> Result<(), OrbitError> {
-    let writable: Vec<(PathBuf, bool)> = rules
-        .modify
-        .iter()
-        .filter(|rule| !rule.starts_with('!'))
-        .map(|rule| super::sbpl_filter::rule_anchor(rule))
-        .collect::<Result<_, _>>()?;
+    let writable = writable_rule_anchors(rules)?;
     let is_writable = |entry: &Path| {
-        writable
-            .iter()
-            .any(|(root, matched)| entry.starts_with(root) && (*matched || entry != root))
+        covers_entry(&writable, entry)
             || HOST_SCRATCH_WRITE_ROOTS
                 .iter()
                 .any(|scratch| entry.starts_with(scratch) && entry != Path::new(scratch))
@@ -551,11 +584,11 @@ fn emit_denied_ancestor_pins(
         std::collections::BTreeMap::new();
     for (denied, denies_write) in denies {
         let (root, matched) = super::sbpl_filter::rule_anchor(denied)?;
-        for entry in root.ancestors().skip(usize::from(matched)) {
-            if is_writable(entry) && std::fs::symlink_metadata(entry).is_ok() {
-                pins.insert(entry.to_path_buf());
-            }
-        }
+        collect_existing_ancestor_pins(
+            root.ancestors().skip(usize::from(matched)),
+            is_writable,
+            &mut pins,
+        );
         let Some(regex) = super::sbpl_filter::glob_deny_matcher(denied)? else {
             continue;
         };
@@ -606,13 +639,17 @@ fn emit_denied_ancestor_pins(
             }
         }
     }
+    emit_literal_write_denies(pins, out);
+    Ok(())
+}
+
+fn emit_literal_write_denies(pins: std::collections::BTreeSet<PathBuf>, out: &mut String) {
     for entry in pins {
         out.push_str(&format!(
             "(deny file-write* (literal \"{}\"))\n",
             super::sbpl_filter::sbpl_escape(&entry.display().to_string())
         ));
     }
-    Ok(())
 }
 
 /// Append every existing entry strictly beneath `dir`. Symlinks are not
@@ -841,14 +878,38 @@ pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
 /// plugin that may write its own state keeps deleting and replacing files
 /// there.
 ///
+/// Pin existing writable ancestors of the denied trees with literal write
+/// denies. Use the same environment and rules as the compiled profile so both
+/// explicit and implicit directory grants are accounted for.
+///
 /// Resolve each path physically before emitting it: Seatbelt matches the
 /// kernel's `/private/var` path even when a caller supplied `/var`.
+///
+/// # Errors
+///
+/// Returns an error if a positive modify rule cannot be resolved.
 pub fn append_macos_read_boundary(
     profile: &mut String,
+    env: &orbit_common::Env,
+    rules: &ResolvedFsProfile,
     denied_subpaths: &[PathBuf],
     readable_subpaths: &[PathBuf],
     readable_files: &[PathBuf],
-) {
+) -> Result<(), OrbitError> {
+    let mut writable = writable_rule_anchors(rules)?;
+    writable.extend(
+        macos_plugin_implicit_write_dirs(env, profile_grants_write(rules))
+            .into_iter()
+            .map(|root| {
+                let includes_root = !HOST_SCRATCH_WRITE_ROOTS
+                    .iter()
+                    .any(|scratch| root == Path::new(scratch));
+                (
+                    crate::path_identity::physical_with_missing_tail(&root),
+                    includes_root,
+                )
+            }),
+    );
     let denied: Vec<PathBuf> = denied_subpaths
         .iter()
         .map(|path| crate::path_identity::physical_with_missing_tail(path))
@@ -863,7 +924,13 @@ pub fn append_macos_read_boundary(
             super::sbpl_filter::sbpl_escape(&path.display().to_string())
         )
     };
+    let mut pins = std::collections::BTreeSet::new();
     for path in &denied {
+        collect_existing_ancestor_pins(
+            path.ancestors().skip(1),
+            |entry| covers_entry(&writable, entry),
+            &mut pins,
+        );
         let kept: Vec<String> = readable_trees
             .iter()
             .filter(|tree| tree.starts_with(path))
@@ -879,6 +946,7 @@ pub fn append_macos_read_boundary(
             ));
         }
     }
+    emit_literal_write_denies(pins, profile);
     let readable_leaves: Vec<PathBuf> = readable_files
         .iter()
         .map(|path| crate::path_identity::physical_with_missing_tail(path))
@@ -914,4 +982,5 @@ pub fn append_macos_read_boundary(
             super::sbpl_filter::sbpl_escape(&path.display().to_string())
         ));
     }
+    Ok(())
 }

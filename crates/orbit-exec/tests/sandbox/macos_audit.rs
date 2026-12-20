@@ -504,13 +504,18 @@ fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec()
         std::fs::write(plugins.join(name).join("secret"), name).expect("secret");
     }
     let resolved = profile("plugin", &[], &[]);
-    let mut text = compile_with_env(&resolved, NEUTRAL_PROVIDER, EnvOverrides::default());
+    let env = orbit_common::Env::default();
+    let mut text =
+        compile_macos_sandbox_profile(&env, &resolved, NEUTRAL_PROVIDER).expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
         &mut text,
+        &env,
+        &resolved,
         std::slice::from_ref(&plugins),
         &[plugins.join("demo")],
         &[],
-    );
+    )
+    .expect("append SBPL read boundary");
     let lists = |path: &std::path::Path| {
         use std::io::Write;
         let mut profile_file = tempfile::Builder::new()
