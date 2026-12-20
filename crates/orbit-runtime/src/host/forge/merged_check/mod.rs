@@ -38,7 +38,7 @@ use super::{
 
 #[derive(Debug, Clone)]
 pub(super) struct RollupEntry {
-    pub(super) name: String,
+    pub(super) name: Option<String>,
     pub(super) required: Option<bool>,
     pub(super) is_check_run: bool,
     pub(super) check_run_id: Option<u64>,
@@ -78,6 +78,10 @@ pub(super) fn read_merged_pull_request_checks(
     let Some(required_rollup) = required_rollup_entries(&coverage_entries) else {
         return Ok(None);
     };
+    if required_rollup.iter().any(|entry| entry.name.is_none()) {
+        blockers.requires_status_checks = None;
+        return Ok(Some(blockers));
+    }
 
     let configured = match read_required_policy(env, repo_root, &pull, &merge.base_branch) {
         PolicyRead::Complete(gates) => gates,
@@ -94,9 +98,14 @@ pub(super) fn read_merged_pull_request_checks(
 
     // A base that requires no check, and whose forge flags none required,
     // holds every check the head reports, as landing judges it: an unflagged
-    // failed or pending run is not green.
+    // failed or pending run is not green. A reported check without a usable
+    // name cannot be held, so the requirement stays unknown.
     let configured = if configured.is_empty() && required_rollup.is_empty() {
-        every_reported_gate(&coverage_entries)
+        let Some(gates) = every_reported_gate(&coverage_entries) else {
+            blockers.requires_status_checks = None;
+            return Ok(Some(blockers));
+        };
+        gates
     } else {
         configured
     };
@@ -110,7 +119,10 @@ pub(super) fn read_merged_pull_request_checks(
     apply_configured_gates(&mut blockers, &pull, &configured);
     let mut rollup_entries = required_rollup.clone();
     for entry in &coverage_entries {
-        let configured_name = names.iter().any(|name| name == &entry.name);
+        let configured_name = entry
+            .name
+            .as_deref()
+            .is_some_and(|name| names.iter().any(|configured| configured == name));
         let already = rollup_entries.iter().any(|existing| {
             existing.name == entry.name && existing.check_run_id == entry.check_run_id
         });
@@ -120,7 +132,11 @@ pub(super) fn read_merged_pull_request_checks(
     }
 
     let (unreported, app_mismatches) = check_policy_coverage(&configured, &coverage_entries);
-    blockers.unreported_required_checks = unreported;
+    for name in unreported {
+        if !blockers.unreported_required_checks.contains(&name) {
+            blockers.unreported_required_checks.push(name);
+        }
+    }
     if !app_mismatches.is_empty() || !blockers.unreported_required_checks.is_empty() {
         let mut missing = blockers.unreported_required_checks.clone();
         missing.sort();
@@ -293,19 +309,22 @@ fn parse_ruleset_gates(rules: &Value) -> Option<Vec<RequiredGate>> {
 }
 
 /// Every check the head reports, by name and from any source: the requirement
-/// of a base whose rulesets and classic protection configure none.
-fn every_reported_gate(entries: &[RollupEntry]) -> Vec<RequiredGate> {
+/// of a base whose rulesets and classic protection configure none. `None` when
+/// any reported check has a missing or blank name, since it cannot be held as
+/// a gate.
+fn every_reported_gate(entries: &[RollupEntry]) -> Option<Vec<RequiredGate>> {
     let mut gates = Vec::new();
     for entry in entries {
+        let context = entry.name.clone()?;
         let gate = RequiredGate {
-            context: entry.name.clone(),
+            context,
             app_id: None,
         };
         if !gates.contains(&gate) {
             gates.push(gate);
         }
     }
-    gates
+    Some(gates)
 }
 
 fn configured_names(gates: &[RequiredGate]) -> Vec<String> {
@@ -340,8 +359,7 @@ fn parse_rollup_entries(pull: &Value) -> Option<Vec<RollupEntry>> {
         let name = rollup::check_name(context)
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .unwrap_or("unnamed check")
-            .to_string();
+            .map(str::to_string);
         let is_check_run = context.get("__typename").and_then(Value::as_str)
             != Some("StatusContext")
             && context.get("state").is_none();
@@ -374,7 +392,7 @@ fn check_policy_coverage(
     for gate in configured {
         let matching_name: Vec<&RollupEntry> = rollup_entries
             .iter()
-            .filter(|entry| entry.name == gate.context)
+            .filter(|entry| entry.name.as_deref() == Some(gate.context.as_str()))
             .collect();
         let matches_gate = matching_name.iter().any(|entry| {
             gate.app_id

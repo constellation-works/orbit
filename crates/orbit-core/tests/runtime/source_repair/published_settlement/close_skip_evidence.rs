@@ -713,6 +713,116 @@ pub(super) fn an_empty_policy_holds_settlement_on_every_reported_check() {
     }
 }
 
+/// Under an empty policy, a reported check with a missing or blank name fails
+/// merged-PR settlement closed instead of settling past a failing context.
+pub(super) fn an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check() {
+    let cases = [
+        (
+            "missing name",
+            json!({
+                "__typename": "StatusContext",
+                "state": "FAILURE",
+                "isRequired": false,
+            }),
+        ),
+        (
+            "blank name",
+            json!({
+                "__typename": "CheckRun",
+                "databaseId": 7102,
+                "name": "   ",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "startedAt": "2026-12-18T06:30:00Z",
+                "completedAt": "2026-12-18T06:36:00Z",
+                "isRequired": false,
+            }),
+        ),
+    ];
+
+    for (label, failing_unnamed) in cases {
+        let fx =
+            InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
+        let mut passing = rollup_check_run(&RollupRunSpec {
+            id: 7101,
+            name: "ci",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            started_at: "2026-12-18T06:30:00Z",
+            completed_at: "2026-12-18T06:36:00Z",
+            suite_id: 9101,
+            app_id: ACTIONS_APP_ID,
+            workflow_run_id: SCRIBE_1337_PRE_RUN,
+            workflow_id: CI_WORKFLOW_ID,
+        });
+        passing["isRequired"] = json!(false);
+        let graphql = fx.graphql_doc(Value::Null, vec![passing, failing_unnamed], Vec::new());
+        fx.forge.write_all(
+            &fx.merged_pr_json(),
+            &graphql,
+            &json!([]),
+            &json!({"total_count": 0, "workflow_runs": []}),
+        );
+
+        let error = task::settle_externally_merged_task(&fx.runtime, &fx.f.task)
+            .expect_err(&format!("{label}: must refuse to settle"))
+            .to_string();
+        assert!(
+            error.contains("required-check policy") && error.contains("could not be verified"),
+            "{label}: unexpected refusal: {error}"
+        );
+        assert_eq!(
+            task::get_task(fx.runtime.stored(), &fx.f.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review,
+            "{label}: refused task must stay in review"
+        );
+    }
+}
+
+/// Checks that `apply_configured_gates` marks unreported reach the settlement
+/// blockers instead of being overwritten by `check_policy_coverage`.
+pub(super) fn unreported_checks_from_apply_configured_gates_are_not_overwritten() {
+    let fx = InterruptedFixture::setup(SCRIBE_1337_PR, SCRIBE_1337_MERGE, SCRIBE_1337_MERGED_AT);
+    let mut padded = rollup_check_run(&RollupRunSpec {
+        id: 7101,
+        name: " ci ",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        started_at: "2026-12-18T06:30:00Z",
+        completed_at: "2026-12-18T06:36:00Z",
+        suite_id: 9101,
+        app_id: ACTIONS_APP_ID,
+        workflow_run_id: SCRIBE_1337_PRE_RUN,
+        workflow_id: CI_WORKFLOW_ID,
+    });
+    padded["isRequired"] = json!(false);
+    let graphql = fx.graphql_doc(Value::Null, vec![padded], Vec::new());
+    fx.forge.write_all(
+        &fx.merged_pr_json(),
+        &graphql,
+        &fx.ruleset_json(&[("ci", None)]),
+        &json!({"total_count": 0, "workflow_runs": []}),
+    );
+
+    let error = task::settle_externally_merged_task(&fx.runtime, &fx.f.task)
+        .expect_err("unreported check from apply_configured_gates must refuse settlement")
+        .to_string();
+    assert!(
+        error.contains("genuinely absent pre-merge proof")
+            && error.contains("were not reported")
+            && error.contains("ci"),
+        "expected unreported check 'ci' in refusal: {error}"
+    );
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &fx.f.task)
+            .unwrap()
+            .status,
+        TaskStatus::Review
+    );
+}
+
 pub(super) fn existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced() {
     // 1. Completion hold stays enforced even with valid #1337 check proof.
     {

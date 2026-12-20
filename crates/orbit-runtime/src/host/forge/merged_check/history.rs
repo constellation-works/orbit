@@ -103,6 +103,17 @@ pub(super) fn recover_pre_merge_evidence(
     input: &RecoveryInput<'_>,
     blockers: &mut PullRequestBlockers,
 ) -> Result<(), OrbitError> {
+    if input
+        .rollup_entries
+        .iter()
+        .any(|entry| entry.name.is_none())
+    {
+        blockers.merged_proof_gap = Some(MergedChecksProofGap::IncompleteTimeline {
+            inconclusive: blockers.inconclusive_required_checks.clone(),
+            detail: "a required rollup check was missing its name".into(),
+        });
+        return Ok(());
+    }
     let non_skipped: Vec<String> = input
         .rollup_entries
         .iter()
@@ -111,7 +122,7 @@ pub(super) fn recover_pre_merge_evidence(
                 && entry.owed_state != Some(CheckState::Passed)
                 && (!entry.is_check_run || entry.conclusion.as_deref() != Some("SKIPPED"))
         })
-        .map(|entry| entry.name.clone())
+        .filter_map(|entry| entry.name.clone())
         .collect();
     if !non_skipped.is_empty() {
         let mut names = non_skipped;
@@ -378,15 +389,18 @@ fn effective_gates(
 ) -> Vec<RequiredGate> {
     let mut gates = configured.to_vec();
     for entry in rollup_entries {
+        let Some(name) = entry.name.as_deref() else {
+            continue;
+        };
         let already = gates.iter().any(|gate| {
-            gate.context == entry.name
+            gate.context == name
                 && gate
                     .app_id
                     .is_none_or(|app| entry.is_check_run && entry.app_id == Some(app))
         });
         if !already {
             gates.push(RequiredGate {
-                context: entry.name.clone(),
+                context: name.to_string(),
                 app_id: entry.is_check_run.then_some(entry.app_id).flatten(),
             });
         }
@@ -537,7 +551,7 @@ fn absent_pre_merge_gate(
     if gate.app_id.is_none()
         && let Some(status_ctx) = rollup_entries.iter().find(|entry| {
             !entry.is_check_run
-                && entry.name == gate.context
+                && entry.name.as_deref() == Some(gate.context.as_str())
                 && entry.owed_state == Some(CheckState::Passed)
         })
     {
@@ -664,12 +678,18 @@ fn verify_post_merge_close_skips(
     for entry in rollup_entries.iter().filter(|entry| {
         entry.state == Some(CheckState::Passed) && entry.owed_state != Some(CheckState::Passed)
     }) {
+        let Some(entry_name) = entry.name.as_deref() else {
+            return Err(MergedChecksProofGap::IncompleteTimeline {
+                inconclusive: ctx.inconclusive_names.to_vec(),
+                detail: "an inconclusive rollup check was missing its name".into(),
+            });
+        };
         let matched = suites.iter().any(|suite| {
             entry
                 .suite_id
                 .is_none_or(|suite_id| suite.database_id == Some(suite_id))
                 && suite.check_runs.iter().any(|run| {
-                    run.name == entry.name
+                    run.name == entry_name
                         && entry
                             .check_run_id
                             .is_none_or(|run_id| run.database_id == Some(run_id))
@@ -681,8 +701,7 @@ fn verify_post_merge_close_skips(
             return Err(MergedChecksProofGap::IncompleteTimeline {
                 inconclusive: ctx.inconclusive_names.to_vec(),
                 detail: format!(
-                    "inconclusive rollup check '{}' was not matched to a post-merge check run in checkSuites",
-                    entry.name
+                    "inconclusive rollup check '{entry_name}' was not matched to a post-merge check run in checkSuites"
                 ),
             });
         }
