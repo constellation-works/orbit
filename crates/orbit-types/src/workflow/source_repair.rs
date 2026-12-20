@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::task::TaskDecision;
 use super::ReviewAdmission;
 
 /// Reserved run-input key, admitted only by governed source recovery.
@@ -232,7 +233,7 @@ pub struct SourceRepairReconciliation {
 
 /// Durable link between a source-repair reservation (`request_key`) and the
 /// one admitted repair run (`run_id`), recorded on [`SOURCE_REPAIR_LINKED`] as
-/// [`crate::task::TaskDecision::SourceRepairLinked`].
+/// [`TaskDecision::SourceRepairLinked`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRepairLink {
@@ -243,7 +244,7 @@ pub struct SourceRepairLink {
 impl SourceRepairLink {
     /// Decode a [`SOURCE_REPAIR_LINKED`] history entry.
     ///
-    /// Prefers [`crate::task::TaskDecision::SourceRepairLinked`] when present
+    /// Prefers [`TaskDecision::SourceRepairLinked`] when present
     /// even if `entry.note` disagrees or is not JSON. Falls back to the legacy
     /// JSON note only when `entry.decision` is `None`. Returns an error for
     /// any other event or any mismatched `Some(_)` decision without reading
@@ -259,7 +260,7 @@ impl SourceRepairLink {
             )));
         }
         match &entry.decision {
-            Some(crate::task::TaskDecision::SourceRepairLinked(record)) => Ok(record.clone()),
+            Some(TaskDecision::SourceRepairLinked(record)) => Ok(record.clone()),
             Some(_) => Err(serde_json::Error::custom(
                 "source_repair_linked entry carries a mismatched decision",
             )),
