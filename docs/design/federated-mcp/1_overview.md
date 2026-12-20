@@ -3,7 +3,7 @@ title: Federated MCP — Overview
 owner: grok
 created_date: 2026-08-23
 updated_date: 2026-12-13
-last_validated: 2026-12-05
+last_validated: 2026-12-20
 status: Draft
 stage: shipped
 next: "—"
