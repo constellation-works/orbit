@@ -5,6 +5,7 @@ use orbit_types::workflow::{
     FailureHandoffDecision, FailureHandoffHistoryNote, RecordedCandidateConflict,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::adoption_conflict::hold_unresolved_adoption_conflict;
 use super::conflict::{blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step};
@@ -24,7 +25,9 @@ use super::{
     COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, PipelineFailure,
     REVIEW_GATE_STEPS,
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
+};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
@@ -32,11 +35,12 @@ use crate::executor::automation::vcs::commit::commit_failure_candidate;
 use crate::executor::automation::vcs::freshness::{original_base_sha, unmerged_paths};
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
+    Rewrite, base_sync_mode_from_input, git_output, git_timeout_error,
+    resolve_worktree_start_point, rewrite,
 };
 use crate::executor::automation::vcs::handoff::{
-    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
-    review_repair_comment_key,
+    comment_already_recorded, ensure_executing_run_not_terminal, executing_git_run,
+    rebase_in_progress, review_repair_comment_key,
 };
 use crate::executor::automation::vcs::interrupted_review::review_in_flight;
 use crate::executor::automation::vcs::pr::{
@@ -112,6 +116,41 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
         "task_status": "blocked",
         "candidate_preserved": true,
     })))
+}
+
+/// Abort the rebase this attempt owns, only while the bound run may rewrite.
+///
+/// The caller has already decided that this rebase belongs to the attempt.
+/// The abort is still a branch rewrite: the bound run must be live, and when
+/// the handoff names an executing run that run must be the binding. This is
+/// the same gate `git_rebase` uses. A supervisor timeout is an error. Any
+/// other failed Git exit leaves the rebase in place.
+fn abort_owned_handoff_rebase<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+) -> Result<bool, OrbitError> {
+    let executing = executing_git_run(host, input)?;
+    if let Some(run_id) = executing.as_deref() {
+        ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
+    }
+    // No requested id: an unbound host and a terminal binding are refused
+    // before Git runs, even when the handoff names some other live run.
+    // The requested id is checked next so a live binding cannot abort a
+    // rebase for a different run.
+    host.git_rewriter(None)?;
+    let writer = host.git_rewriter(executing.as_deref())?;
+    let outcome = rewrite(writer, process_env, workspace_path, Rewrite::Abort)?;
+    if outcome.timed_out {
+        return Err(git_timeout_error(
+            workspace_path,
+            &["rebase", "--abort"],
+            outcome.timeout_ms,
+            &outcome.stderr,
+        ));
+    }
+    Ok(outcome.success)
 }
 
 /// Terminal hook for `task_pr_pipeline`.
@@ -334,7 +373,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 &workspace_path,
             );
         }
-        git_command_success(&process_env, &workspace_path, &["rebase", "--abort"])?
+        abort_owned_handoff_rebase(host, input, &process_env, &workspace_path)?
     } else {
         false
     };
