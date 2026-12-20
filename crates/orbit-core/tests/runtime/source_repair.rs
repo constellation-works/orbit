@@ -653,7 +653,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let push_input = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]});
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
             "git_push",
             &json!({}),
             &push_input,
@@ -706,7 +706,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             git(&checkout, &["commit", "-qm", "reviewer correction"]);
             let followup = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"lease_remote_sha":repaired_head,"pr_number":"17"});
             let refused = execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&f.runtime),
+                &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(id),
                 "git_push",
                 &json!({}),
                 &followup,

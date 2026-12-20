@@ -6,8 +6,8 @@ use super::scope::exact_delivery_paths;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::forge_text;
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_bytes_with_env_and_stdin, git_output_raw_with_env,
-    git_status_porcelain_z, git_success, parse_status_porcelain_z,
+    LocalReader, ReadView, git_output, git_output_bytes_with_env_and_stdin,
+    git_output_raw_with_env, git_success, parse_status_porcelain_z,
 };
 
 pub(super) fn git_commit_with_identity(
@@ -247,7 +247,17 @@ pub(super) fn ensure_no_unmerged_changes(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
-    let status = git_status_porcelain_z(process_env, workspace_path)?;
+    check_conflicts(
+        &ReadView::new(&LocalReader::new(process_env)),
+        workspace_path,
+    )
+}
+
+pub(super) fn check_conflicts(
+    view: &ReadView<'_>,
+    workspace_path: &Path,
+) -> Result<(), OrbitError> {
+    let status = view.status(workspace_path)?;
     if parse_status_porcelain_z(&status)
         .iter()
         .any(|record| record.is_unmerged())

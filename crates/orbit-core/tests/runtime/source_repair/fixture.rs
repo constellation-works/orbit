@@ -591,7 +591,7 @@ impl Fixture {
     /// The refusal a deterministic action returns instead of a result.
     pub(super) fn action_error(&self, name: &str, input: Value) -> String {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &self.action_host(name, &input),
             name,
             &json!({}),
             &input,
@@ -601,6 +601,21 @@ impl Fixture {
         )
         .expect_err(name)
         .to_string()
+    }
+
+    fn action_host(&self, name: &str, input: &Value) -> orbit_core::test_support::EngineHost<'_> {
+        let host = orbit_core::test_support::EngineHost::new(&self.runtime);
+        // Direct and failure-handoff pushes use the admitted repair job as the
+        // worker when no separate executing run is injected by a dispatcher.
+        if matches!(name, "git_push" | "pr_failure_handoff")
+            && let Some(id) = input
+                .get("run_id")
+                .or_else(|| input.get("job_run_id"))
+                .and_then(Value::as_str)
+        {
+            return host.with_run_id(id);
+        }
+        host
     }
 
     /// Admit final recovery on this fixture's runtime: give it a crew pool
@@ -874,7 +889,7 @@ impl Fixture {
                 .unwrap()
         } else {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                &self.action_host(name, &input),
                 name,
                 &json!({}),
                 &input,

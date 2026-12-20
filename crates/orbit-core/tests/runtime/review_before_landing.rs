@@ -304,7 +304,8 @@ fn failure_handoff_after(
         .unwrap()
         .extend(steps.as_object().unwrap().clone());
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            .with_run_id(fixture.input["job_run_id"].as_str().unwrap()),
         "pr_failure_handoff",
         &json!({}),
         &json!({

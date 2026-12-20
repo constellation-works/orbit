@@ -9,17 +9,15 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::claim::carry_to_durable_ref;
-use super::git::commit_sha;
 use super::git::{
-    GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base, git_output,
-    git_success, normalize_base_branch, verify_direct_remote_target,
+    self, GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base,
+    git_output, git_success, normalize_base_branch, verify_direct_remote_target,
 };
 use super::handoff::{
     FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
     completed_task_ids_from_input, ensure_executing_run_not_terminal, forge_hold_operation_id,
     load_handoff_context, record_failed_handoff,
 };
-use super::operations;
 use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
 use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::context::{
@@ -69,7 +67,10 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
         }
     };
 
-    match push_batch_changes_inner(host, input, &workspace_path) {
+    let executing = publication_run(host, input)?;
+    let fallback = git::HostWriter::new(host);
+    let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
+    match push_with_writer(host, input, &workspace_path, writer, executing.as_deref()) {
         Ok(output) => {
             if let Some(context) = handoff.as_ref() {
                 record_landing_push(host, context, input, &output)?;
@@ -224,6 +225,37 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
     input: &Value,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
+    let executing = publication_run(host, input)?;
+    let fallback = git::HostWriter::new(host);
+    let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
+    push_with_writer(host, input, workspace_path, writer, executing.as_deref())
+}
+
+/// The dispatcher normally injects the executing run into `run_id`. When
+/// that field already names a worktree token, it supplies `job_run_id`
+/// instead. An existing run must never be mistaken for a token.
+fn publication_run<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+) -> Result<Option<String>, OrbitError> {
+    let requested = input_string_field(input, "run_id");
+    if let Some(id) = requested.as_deref()
+        && let Some(job) = input_string_field(input, "job_run_id")
+        && job != id
+        && host.job_run_state(id)?.is_none()
+    {
+        return Ok(Some(job));
+    }
+    Ok(requested)
+}
+
+fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    workspace_path: &Path,
+    writer: &dyn git::Writer,
+    executing: Option<&str>,
+) -> Result<Value, OrbitError> {
     let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
     let branch = input_string_field(input, "branch")
         .filter(|value| !value.trim().is_empty())
@@ -249,11 +281,10 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
         &branch,
     )?;
 
-    let local_sha = commit_sha(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &branch,
-    )?;
+    let settings = host.run_settings();
+    let fallback = git::LocalReader::for_run(&settings);
+    let repository = git::ReadView::new(host.git_reader().unwrap_or(&fallback));
+    let local_sha = repository.revision(workspace_path, &branch)?;
     let expected_local = input_string_field(input, "expected_local_sha");
     if let Some(expected) = &expected_local
         && expected != &local_sha
@@ -377,11 +408,7 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
             observed,
         )?;
         integrated_remote = true;
-        local_sha = commit_sha(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            &branch,
-        )?;
+        local_sha = repository.revision(workspace_path, &branch)?;
         decision = push_decision(
             &host.run_settings().execution.delivery,
             workspace_path,
@@ -426,27 +453,24 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
         }
     };
 
-    let mut tool_input = json!({
-        "repo_root": workspace_path.to_string_lossy().to_string(),
-        "branch": branch,
-        "force_with_lease": force_with_lease,
-    });
-    if let Some(expected) = expected_local {
-        tool_input["expected_local_sha"] = json!(expected);
+    let run_id = input_string_field(input, "run_id");
+    if let Some(run_id) = run_id.as_deref() {
+        ensure_executing_run_not_terminal(host, run_id, "git_push")?;
     }
-    if force_with_lease {
-        tool_input["expected_remote_sha"] = json!(remote_sha);
-    } else if let Some(lease) = &lease {
-        tool_input["force_with_lease"] = json!(true);
-        tool_input["expected_remote_sha"] = json!(lease);
-    }
-    if let Some(retry) = input.get("forge_retry").filter(|value| !value.is_null()) {
-        tool_input["forge_retry"] = retry.clone();
-    }
-    if let Some(run_id) = input_string_field(input, "run_id") {
-        ensure_executing_run_not_terminal(host, &run_id, "git_push")?;
-    }
-    let pushed = host.run_private_vcs_operation(operations::PUSH, tool_input)?;
+    let pushed = writer.push(git::Push {
+        workspace: workspace_path,
+        branch: &branch,
+        expected_local_sha: expected_local.as_deref(),
+        lease: if force_with_lease {
+            git::Lease::Expect(remote_sha.as_deref())
+        } else if let Some(lease) = &lease {
+            git::Lease::Expect(Some(lease))
+        } else {
+            git::Lease::None
+        },
+        forge_retry: input.get("forge_retry").filter(|value| !value.is_null()),
+        run_id: executing,
+    })?;
 
     let mut output = push_output(
         label,
@@ -458,8 +482,8 @@ pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnviro
     );
     output["integrated_remote"] = json!(integrated_remote);
     // What the transient retries cost, for the run's step record.
-    output["push_attempts"] = pushed.get("attempts").cloned().unwrap_or(json!(1));
-    output["push_waited_ms"] = pushed.get("waited_ms").cloned().unwrap_or(json!(0));
+    output["push_attempts"] = pushed.attempts;
+    output["push_waited_ms"] = pushed.waited_ms;
     Ok(output)
 }
 

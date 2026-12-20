@@ -1,9 +1,11 @@
 mod command;
 mod fetch;
+mod port;
 mod scratch;
 mod status;
 mod timeout;
 
+pub use crate::context::git::{Lease, Push, PushResult, Reader, Writer};
 pub use command::BaseSyncMode;
 pub(in crate::executor::automation) use command::base_sync_mode_from_input;
 #[cfg(test)]
@@ -24,6 +26,7 @@ pub(in crate::executor::automation) use fetch::{
 };
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
+pub use port::{HostWriter, LocalReader, ReadView};
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,

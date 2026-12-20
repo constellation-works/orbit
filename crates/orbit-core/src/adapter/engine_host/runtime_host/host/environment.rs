@@ -2,7 +2,7 @@
 //! helper grouped by concern, or adapts a type on the way through.
 
 use orbit_common::OrbitError;
-use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings};
+use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings, git};
 use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
 use orbit_types::identity::AgentModelPair;
@@ -193,6 +193,15 @@ impl HostEnvironment for EngineHost<'_> {
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError> {
         run_tool_with_context(self.runtime, name, input, tool_context)
+    }
+
+    fn git_reader(&self) -> Option<&dyn git::Reader> {
+        Some(self)
+    }
+
+    fn git_writer(&self, run_id: Option<&str>) -> Result<Option<&dyn git::Writer>, OrbitError> {
+        self.authorize_git_push(run_id)?;
+        Ok(Some(self))
     }
 
     fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {

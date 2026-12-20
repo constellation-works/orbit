@@ -17,6 +17,7 @@ use super::timeout::{
     timeout_recovery_error,
 };
 use crate::context::VcsEnvironment;
+use crate::context::retry_wait::fixed_wait;
 
 const ORIGIN_AVAILABILITY_PROBE_TIMEOUT_MS: u64 = GIT_REMOTE_TIMEOUT.as_millis() as u64;
 
@@ -233,9 +234,7 @@ fn fetch_remote_base_locked(
             last_transport_error = Some(error);
             let backoff =
                 exponential_backoff_duration(Duration::from_millis(250), attempt, Duration::MAX);
-            crate::executor::automation::vcs::remote_probe::fixed_wait(
-                backoff.min(hold_limit.saturating_sub(held_since.elapsed())),
-            );
+            fixed_wait(backoff.min(hold_limit.saturating_sub(held_since.elapsed())));
             continue;
         }
         last_stderr = outcome.stderr.trim().to_string();
@@ -246,7 +245,7 @@ fn fetch_remote_base_locked(
                 branch,
                 "retrying origin fetch after git ref update contention"
             );
-            crate::executor::automation::vcs::remote_probe::fixed_wait(git_fetch_cas_retry_delay());
+            fixed_wait(git_fetch_cas_retry_delay());
             continue;
         }
         break;

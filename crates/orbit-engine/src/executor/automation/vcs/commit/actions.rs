@@ -16,8 +16,8 @@ use super::checkpoint::{
 use super::diagnostics::{changed_head_error, empty_stage_error};
 use super::finding_invalid;
 use super::git_ops::{
-    ensure_named_branch, ensure_no_unmerged_changes, git_commit_paths_with_identity,
-    git_commit_with_identity, stage_paths, staged_changed_files,
+    ensure_named_branch, git_commit_paths_with_identity, git_commit_with_identity, stage_paths,
+    staged_changed_files,
 };
 use super::message::delivery_commit_message;
 use super::published_replay::final_recovery_published_candidate;
@@ -33,7 +33,7 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
-use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::handoff::{
     claimed_attempt_summary, reject_failed_attempt, reject_failed_delivery,
 };
@@ -88,7 +88,7 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
 
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
     let task_ids = match explicit_completed_task_ids {
         Some(task_ids) => task_ids,
         None => fallback_batch_tasks
@@ -174,7 +174,7 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
 
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
 
     let changed_files = task_candidate_paths(
         &host.run_settings().execution.delivery,
@@ -254,7 +254,7 @@ where
     let workspace_path = resolve_workspace_path(host, input, batch_id)?;
     ensure_named_branch(&host.run_settings().execution.delivery, &workspace_path)?;
 
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, &workspace_path)?;
+    ensure_resolved_index(host, &workspace_path)?;
 
     // ORB-13756: the claim's worker binding, not step input, marks a claimed
     // leaf, whose new paths the owner must be able to accept as widening.
@@ -615,7 +615,7 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
     task: &orbit_types::task::Task,
 ) -> Result<(String, Vec<String>), OrbitError> {
     ensure_named_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    ensure_no_unmerged_changes(&host.run_settings().execution.delivery, workspace_path)?;
+    ensure_resolved_index(host, workspace_path)?;
     // Only `pr_failure_handoff` reaches this, and no claimed pipeline runs it.
     let candidate_paths = task_candidate_paths(
         &host.run_settings().execution.delivery,
@@ -664,6 +664,16 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
     Ok((head_sha.trim().to_string(), changed_files))
+}
+
+fn ensure_resolved_index<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace: &Path,
+) -> Result<(), OrbitError> {
+    let settings = host.run_settings();
+    let fallback = LocalReader::for_run(&settings);
+    let view = ReadView::new(host.git_reader().unwrap_or(&fallback));
+    super::git_ops::check_conflicts(&view, workspace)
 }
 
 fn skipped_no_diff_expected_result(task_id: &str) -> Value {
