@@ -1127,11 +1127,21 @@ fn only_required_evidence_failure_routes_to_source_repair() {
 // The implementer returned the evidence inline. Drive both the provider and
 // forge boundaries to distinguish a repaired publication from a manual ready.
 fn check_evidence_followup(sandbox: &Path) {
-    for case in ["filled", "missing", "refuse", "complete", "over_limit"] {
+    for case in [
+        "filled",
+        "missing",
+        "refuse",
+        "complete",
+        "over_limit",
+        "over_limit_backtick_fence",
+        "over_limit_tilde_fence",
+        "over_limit_html_comment",
+    ] {
+        let is_over_limit = case.starts_with("over_limit");
         let (fx, host) = fx_host(sandbox);
         let root = fx.repo.parent().unwrap();
         let provider = root.join("claude");
-        let reply = if matches!(case, "filled" | "over_limit") {
+        let reply = if case == "filled" || is_over_limit {
             json!({"fields":"Coverage: renderer\nCost: one fixture\nValidation: passed",
                    "sections":{"Rollback":"Revert the patch."}})
         } else {
@@ -1185,6 +1195,20 @@ fi
             // Past GitHub's 65,536-byte body limit: appending the follow-up
             // fields after this summary must not truncate them away.
             format!("Cases: one fixture\n\n{}", "x ".repeat(35_000))
+        } else if case == "over_limit_backtick_fence" {
+            // Four-backtick fence holding a shorter three-backtick line across
+            // the truncation point: the closer must match the opener's run.
+            format!(
+                "Cases: one fixture\n\n````text\n```\n{}\n````",
+                "x ".repeat(35_000)
+            )
+        } else if case == "over_limit_tilde_fence" {
+            format!(
+                "Cases: one fixture\n\n~~~text\n{}\n~~~",
+                "x ".repeat(35_000)
+            )
+        } else if case == "over_limit_html_comment" {
+            format!("Cases: one fixture\n\n<!-- {}\n-->", "x ".repeat(35_000))
         } else {
             "Cases: one fixture Coverage: renderer Cost: one fixture Validation: passed".into()
         };
@@ -1210,7 +1234,7 @@ fi
         } else {
             run_job(&host, &job).unwrap();
         }
-        if matches!(case, "filled" | "missing" | "over_limit") {
+        if case == "filled" || case == "missing" || is_over_limit {
             job.steps.remove(0);
             run_job(&host, &job).unwrap();
         }
@@ -1252,33 +1276,47 @@ fi
             };
             assert_eq!(
                 record.outcome,
-                if matches!(case, "filled" | "over_limit") {
+                if case == "filled" || is_over_limit {
                     orbit_types::workflow::PrEvidenceOutcome::Filled
                 } else {
                     orbit_types::workflow::PrEvidenceOutcome::StillMissing
-                }
+                },
+                "{case}"
             );
         }
         assert_eq!(
             fx.forge_state("pr-draft").is_some(),
             case == "missing",
-            "{history:?}"
+            "{case}: {history:?}"
         );
         assert_eq!(
             gap_notes(&host).is_empty(),
-            matches!(case, "complete" | "filled" | "over_limit")
+            case == "complete" || case == "filled" || is_over_limit,
+            "{case}"
         );
         if case == "filled" {
             let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
             assert!(body.contains("## Rollback\n\nRevert the patch."), "{body}");
             assert!(body.contains("\nCoverage: renderer\n"), "{body}");
         }
-        if case == "over_limit" {
+        if is_over_limit {
             let body = fs::read_to_string(fx.forge.join("pr-body")).unwrap();
-            assert!(body.len() <= 65_536, "{} bytes", body.len());
-            assert!(body.contains("\nCoverage: renderer\n"), "{body}");
-            assert!(body.contains("\nCost: one fixture\n"), "{body}");
-            assert!(body.contains("\nValidation: passed"), "{body}");
+            assert!(body.len() <= 65_536, "{case}: {} bytes", body.len());
+            assert!(body.contains("\nCoverage: renderer\n"), "{case}: {body}");
+            assert!(body.contains("\nCost: one fixture\n"), "{case}: {body}");
+            assert!(body.contains("\nValidation: passed"), "{case}: {body}");
+            let expected_closer = match case {
+                "over_limit_backtick_fence" => Some("\n````\n\n> **Audit note:**"),
+                "over_limit_tilde_fence" => Some("\n~~~\n\n> **Audit note:**"),
+                "over_limit_html_comment" => Some("\n-->\n\n> **Audit note:**"),
+                _ => None,
+            };
+            if let Some(closer) = expected_closer {
+                assert!(
+                    body.contains(closer),
+                    "{case}: missing closer before audit note"
+                );
+            }
         }
     }
 }
