@@ -22,16 +22,15 @@ pub use compatibility::{
     CompatibilityConfigKey, CompatibilityConfigKeyDisposition, compatibility_config_keys_at,
     compatibility_config_keys_present,
 };
+pub(crate) use compatibility::{reject_retired_env_backend, warn_compatibility_keys};
 pub(crate) use config::LayeredInputs;
 pub use config::{PrSettings, ResolvedConfig};
 pub use crew::{
     RETIRED_SYSTEM_CREW, RETIRED_SYSTEM_CREW_WARNING, disabled_crew_message, executor_host_os,
     is_disabled_crew_message, is_retired_builtin_crew_message, names_retired_system_crew,
 };
+pub(crate) use crew::{crews_from_raw, human_crews_from_raw};
 pub use execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy, OwnerJobOrigin};
 
 #[cfg(test)]
 mod tests;
-
-pub(crate) use compatibility::{reject_retired_env_backend, warn_compatibility_keys};
-pub(crate) use crew::{crews_from_raw, human_crews_from_raw};
