@@ -7,6 +7,53 @@ import { fleetButton } from './fleet-view.js';
 // Quote each value as a shell argument, including names supplied by a remote host.
 export const shellArg = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
+// Whether a listed `git_remote` can be sent to replica registration. Listing
+// redaction keeps credentials off the wire, and a value that is still a Git
+// remote (including `https://***@host/repo.git`) compares with the checkout.
+// Placeholders and other unparseable redactions are not that remote.
+function replicaRemoteUsable(remote) {
+  if (typeof remote !== 'string' || !remote || remote !== remote.trim()) return false;
+  if (remote === '***' || remote === '<local-path>') return false;
+  if (remote.includes('://')) return urlRemoteUsable(remote);
+  return scpRemoteUsable(remote);
+}
+
+function repositoryPath(path) {
+  return String(path || '')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function urlRemoteUsable(remote) {
+  let url;
+  try {
+    url = new URL(remote);
+  } catch {
+    return false;
+  }
+  if (!['http:', 'https:', 'ssh:', 'git:'].includes(url.protocol) || !url.hostname) return false;
+  return Boolean(repositoryPath(url.pathname));
+}
+
+function scpRemoteUsable(remote) {
+  let hostPath = remote;
+  const at = remote.indexOf('@');
+  if (at !== -1) {
+    const username = remote.slice(0, at);
+    const rest = remote.slice(at + 1);
+    if ((!username.includes('/') || username.includes(':')) && rest.includes(':')) hostPath = rest;
+  }
+  const colon = hostPath.indexOf(':');
+  if (colon === -1) return false;
+  const host = hostPath.slice(0, colon);
+  const path = hostPath.slice(colon + 1);
+  if (!host || host.includes('/') || host.includes('@') || path.startsWith('/') || !repositoryPath(path)) {
+    return false;
+  }
+  return true;
+}
+
 // Replica readiness per opened cell, keyed by machine identity and workspace,
 // so an alias reassignment cannot carry one host's state to another.
 const readiness = new Map();
@@ -460,10 +507,15 @@ export function registerForm(target, owner, source, workspaceId, register, activ
     run('loading', async () => {
       const listed = await fetchJson(`/api/on-id/${encodeURIComponent(owner.machine_id)}/workspaces`);
       const ownerRow = (Array.isArray(listed) ? listed : []).find(row => row.id === workspaceId);
-      if (!ownerRow?.git_remote) throw new Error(`${owner.name} reports no remote for this workspace; register it from a terminal on ${target.name}.`);
+      const remote = typeof ownerRow?.git_remote === 'string' ? ownerRow.git_remote.trim() : '';
+      if (!remote) throw new Error(`${owner.name} reports no remote for this workspace; register it from a terminal on ${target.name}.`);
+      // A truthy placeholder (`***`, `<local-path>`) or other unparseable
+      // redaction is not a remote the target can match. Stop here instead of
+      // submitting it and receiving `origin_mismatch`.
+      if (!replicaRemoteUsable(remote)) throw new Error(`${owner.name} reports a redacted or unusable remote for this workspace; register it from a terminal on ${target.name}.`);
       // The owner lists a path under its home as `~/…`, which the target
       // resolves under its own home directory.
-      return { phase: 'edit', root: ownerRow.root || '', remote: ownerRow.git_remote };
+      return { phase: 'edit', root: ownerRow.root || '', remote };
     });
   } else state.show();
   return body;
