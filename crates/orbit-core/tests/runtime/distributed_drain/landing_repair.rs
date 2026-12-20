@@ -279,7 +279,7 @@ impl OwnerLocal {
             input,
             leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(&bound),
+            &orbit_core::test_support::EngineHost::new(&bound).with_run_id(leaf),
             Some(&resume),
         )
         .unwrap();
@@ -1352,7 +1352,7 @@ fn landing_stopped_notes(task: &Value) -> Vec<String> {
 
 fn engine_action(host: &Run, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &action_host(host),
         action,
         &json!({}),
         input,

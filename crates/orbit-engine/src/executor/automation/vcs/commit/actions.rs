@@ -604,7 +604,7 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
     )?;
     let settings = host.run_settings();
     let index = Index::new(
-        host.git_index_writer(None)?,
+        host.git_index_writer(Some(run_id))?,
         &settings.execution.delivery,
         workspace_path,
     );

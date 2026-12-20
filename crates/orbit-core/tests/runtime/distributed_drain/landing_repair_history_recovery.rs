@@ -94,7 +94,7 @@ fn bound_with_coordinator(
 
 fn try_engine_action(host: &Run, action: &str, input: &Value) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &action_host(host),
         action,
         &json!({}),
         input,
@@ -189,7 +189,7 @@ fn run_shipped_resume_step(
         input,
         leaf,
         audit,
-        &orbit_core::test_support::EngineHost::new(host),
+        &orbit_core::test_support::EngineHost::new(host).with_run_id(leaf),
         Some(&resume),
     )
 }

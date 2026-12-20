@@ -277,7 +277,7 @@ impl_test_host! {
                 }
                 "commit" if self.candidate.is_some() => {
                     return orbit_engine::execute_deterministic_action(
-                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                        &orbit_core::test_support::EngineHost::new(&self.runtime()).with_run_id(&self.run),
                         "git_commit",
                         &json!({}),
                         input,
