@@ -42,7 +42,7 @@ impl ExecuteCore for AuditExportArgs {
             core,
             Command::Export {
                 since,
-                tool: super::support::audit_tool_filter(self.tool),
+                tool: self.tool,
             },
         )?
         else {
