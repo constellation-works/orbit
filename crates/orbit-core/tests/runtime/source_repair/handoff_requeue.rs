@@ -992,7 +992,32 @@ fn reblock(f: &Fixture) {
 fn a_repeated_operator_requeue_keeps_one_preservation_record() {
     let (f, _) = escalated_handoff_fixture(None, None);
     requeue(&f, false).unwrap();
-    assert_eq!(recorded(&f, "published_owner_requeued"), 1);
+    let preserved = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| {
+            entry.event == orbit_types::workflow::PUBLISHED_OWNER_REQUEUED_EVENT
+                && entry.by == "system"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(preserved.len(), 1);
+    let Some(orbit_types::task::TaskDecision::PreservedPublication(record)) =
+        &preserved[0].decision
+    else {
+        panic!(
+            "expected typed PreservedPublication decision, got {:?}",
+            preserved[0]
+        );
+    };
+    assert_eq!(record.schema_version, 1);
+    assert_eq!(record.source_run_id, f.source.run_id);
+    assert!(record.failure_handoff);
+    assert_eq!(
+        orbit_types::workflow::PreservedPublication::from_history_entry(&preserved[0]).unwrap(),
+        record.clone()
+    );
+    let note_json: Value = serde_json::from_str(preserved[0].note.as_deref().unwrap()).unwrap();
+    assert_eq!(note_json["failure_handoff"], true);
     reblock(&f);
     let answer = requeue(&f, false).unwrap();
     assert_eq!(answer["resumes"]["pull_request"], "17");

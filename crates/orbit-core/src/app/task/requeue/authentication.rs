@@ -297,12 +297,10 @@ pub(super) fn authenticate_operator_requeue_with(
 /// The source run id recorded inside a `published_owner_requeued` history
 /// entry, when readable.
 pub(crate) fn preserved_source_run_id(entry: &TaskHistoryEntry) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(entry.note.as_deref()?)
-        .ok()?
-        .get("source_run_id")?
-        .as_str()
+    orbit_types::workflow::PreservedPublication::from_history_entry(entry)
+        .ok()
+        .map(|record| record.source_run_id)
         .filter(|id| !id.is_empty())
-        .map(str::to_string)
 }
 
 /// Whether the newest typed final-recovery decision Orbit recorded for
@@ -331,7 +329,10 @@ pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntr
     tail[after_start..]
         .iter()
         .rev()
-        .find(|entry| entry.event == "published_owner_requeued" && entry.by == "system")
+        .find(|entry| {
+            entry.event == orbit_types::workflow::PUBLISHED_OWNER_REQUEUED_EVENT
+                && entry.by == "system"
+        })
         .and_then(preserved_source_run_id)
         .is_some_and(|preserved_id| {
             authoritative_recovery_outcome(tail, &preserved_id)

@@ -10,7 +10,7 @@ use super::source_checks::{
     held_on_forge_observation, parse_preserved, preserved_entry,
     require_stopped_failed_requeue_source,
 };
-use super::{PRESERVED, PreservedPublication, PublishedResume};
+use super::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication, PublishedResume};
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
@@ -304,7 +304,7 @@ pub(crate) fn published_resume(
     let entries = task::get_task_history(rt.stored(), &task.id)?;
     let mut records = entries
         .iter()
-        .filter(|e| e.event == PRESERVED)
+        .filter(|e| e.event == PUBLISHED_OWNER_REQUEUED_EVENT)
         .filter_map(|e| {
             (e.by == "system")
                 .then(|| parse_preserved(e).ok())
@@ -452,7 +452,7 @@ pub(in crate::app::run::resume::source_repair) fn final_recovery_preserved_publi
 ) -> bool {
     let mut records = entries
         .iter()
-        .filter(|e| e.event == PRESERVED && e.by == "system")
+        .filter(|e| e.event == PUBLISHED_OWNER_REQUEUED_EVENT && e.by == "system")
         .filter_map(|e| parse_preserved(e).ok())
         .filter(|record| record.source_run_id == source_id);
     matches!(
@@ -477,7 +477,10 @@ pub(crate) fn preservation_to_append_with(
         }
     };
     let mut matching = None;
-    for existing in entries.iter().filter(|e| e.event == PRESERVED) {
+    for existing in entries
+        .iter()
+        .filter(|e| e.event == PUBLISHED_OWNER_REQUEUED_EVENT)
+    {
         if existing.by != "system" {
             return Err(refuse("untrusted publication preservation"));
         }
@@ -542,10 +545,9 @@ pub(crate) fn unbound_publication_on_record_with(
         .rev()
         .find(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
         .map(|entry| entry.at);
-    if entries
-        .iter()
-        .any(|entry| entry.event == PRESERVED && discarded_at.is_none_or(|at| entry.at > at))
-    {
+    if entries.iter().any(|entry| {
+        entry.event == PUBLISHED_OWNER_REQUEUED_EVENT && discarded_at.is_none_or(|at| entry.at > at)
+    }) {
         return Ok(true);
     }
     let Some(pr) = task.github_pr_number() else {

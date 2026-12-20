@@ -16,7 +16,8 @@ use crate::task::{
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    PostDeployOwed, PostDeployResult, TransientInfraBlock, TransientInfraRequeue,
+    PostDeployOwed, PostDeployResult, PreservedPublication, TransientInfraBlock,
+    TransientInfraRequeue,
 };
 
 /// History event the final-recovery applier records its decision on.
@@ -274,6 +275,12 @@ pub enum TaskDecision {
     /// `candidate_resume` when a run actually evaluates or resumes a kept
     /// candidate, or when claim admission refuses one as `fresh`.
     CandidateResume(CandidateResumeDecision),
+    /// A stopped run's publication preserved across a requeue, recorded on
+    /// [`PUBLISHED_OWNER_REQUEUED_EVENT`](crate::workflow::PUBLISHED_OWNER_REQUEUED_EVENT).
+    /// Read it through
+    /// [`PreservedPublication::from_history_entry`], which decodes legacy
+    /// notes only when no decision is recorded.
+    PreservedPublication(PreservedPublication),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

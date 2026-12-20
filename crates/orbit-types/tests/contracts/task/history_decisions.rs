@@ -1898,3 +1898,113 @@ fn resume_coupling_decision_roundtrips_and_legacy_rows_load_without_decision() {
         }
     }
 }
+
+/// `PreservedPublication::from_history_entry` decodes legacy decisionless JSON
+/// notes (with `failure_handoff` omitted or `true`), prefers a matching
+/// `TaskDecision::PreservedPublication` even when `entry.note` disagrees or is
+/// non-JSON, and refuses a mismatched decision or wrong event without falling
+/// back to the note.
+#[test]
+fn preserved_publication_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::workflow::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication};
+
+    let pipeline_record = PreservedPublication {
+        schema_version: 1,
+        source_run_id: "jrun-pipeline".into(),
+        task_digest: "digest-a".into(),
+        failure_handoff: false,
+    };
+    let handoff_record = PreservedPublication {
+        schema_version: 1,
+        source_run_id: "jrun-handoff".into(),
+        task_digest: "digest-b".into(),
+        failure_handoff: true,
+    };
+
+    // (1) Actual legacy decisionless JSON-note fixtures: omitted and true.
+    for (raw_note, expected) in [
+        (
+            r#"{"schema_version":1,"source_run_id":"jrun-pipeline","task_digest":"digest-a"}"#,
+            &pipeline_record,
+        ),
+        (
+            r#"{"schema_version":1,"source_run_id":"jrun-handoff","task_digest":"digest-b","failure_handoff":true}"#,
+            &handoff_record,
+        ),
+    ] {
+        let raw_legacy = json!({
+            "at": "2026-12-19T00:00:00Z",
+            "by": "system",
+            "event": PUBLISHED_OWNER_REQUEUED_EVENT,
+            "note": raw_note,
+        });
+        let legacy: TaskHistoryEntry = serde_json::from_value(raw_legacy.clone()).unwrap();
+        assert_eq!(legacy.decision, None);
+        assert_eq!(
+            PreservedPublication::from_history_entry(&legacy).unwrap(),
+            *expected
+        );
+
+        let mut typed = legacy.clone();
+        typed.decision = Some(TaskDecision::PreservedPublication(expected.clone()));
+        let mut stored = serde_json::to_value(&typed).unwrap();
+        let restored: TaskHistoryEntry = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(restored, typed);
+        assert_eq!(
+            PreservedPublication::from_history_entry(&restored).unwrap(),
+            *expected
+        );
+        let decision_json = stored
+            .as_object_mut()
+            .unwrap()
+            .remove("decision")
+            .expect("typed entry persists decision");
+        assert_eq!(decision_json["kind"], "preserved_publication");
+        assert_eq!(
+            decision_json.get("failure_handoff").is_some(),
+            expected.failure_handoff
+        );
+        assert_eq!(stored, raw_legacy);
+    }
+
+    // (2) Matching typed decision wins even when note disagrees or is non-JSON.
+    let disagreeing_note = serde_json::to_string(&handoff_record).unwrap();
+    for note in [disagreeing_note.as_str(), "not-json-at-all"] {
+        let typed = entry(
+            PUBLISHED_OWNER_REQUEUED_EVENT,
+            note.into(),
+            Some(TaskDecision::PreservedPublication(pipeline_record.clone())),
+        );
+        assert_eq!(
+            PreservedPublication::from_history_entry(&typed).unwrap(),
+            pipeline_record
+        );
+    }
+
+    // (3) Mismatched decision beside a valid JSON note is refused.
+    let valid_note = serde_json::to_string(&pipeline_record).unwrap();
+    let mismatched = entry(
+        PUBLISHED_OWNER_REQUEUED_EVENT,
+        valid_note.clone(),
+        Some(TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        }),
+    );
+    assert!(PreservedPublication::from_history_entry(&mismatched).is_err());
+
+    // Wrong event is refused even with a matching decision.
+    let wrong_event = entry(
+        "other_event",
+        valid_note,
+        Some(TaskDecision::PreservedPublication(pipeline_record)),
+    );
+    assert!(PreservedPublication::from_history_entry(&wrong_event).is_err());
+
+    // Unknown fields in legacy note are still rejected by deny_unknown_fields.
+    let unknown_field = entry(
+        PUBLISHED_OWNER_REQUEUED_EVENT,
+        r#"{"schema_version":1,"source_run_id":"jrun-x","task_digest":"d","extra":true}"#.into(),
+        None,
+    );
+    assert!(PreservedPublication::from_history_entry(&unknown_field).is_err());
+}
