@@ -848,3 +848,134 @@ fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() 
         "a superseded code quoted in a CLI stderr tail stays unexpected"
     );
 }
+
+#[test]
+fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
+    // [ORB-39661] `handoff_land` refuses a pull request whose status check
+    // failed, classifies the failure as the candidate's own, and ends the
+    // claim so the task requeues for repair; the audit row keeps the refusal
+    // text (`handoff_land: pull request #<N> cannot be merged (...)`), not a
+    // typed code.
+    let candidate_outcome = "the owner ends the claim and returns the task to the backlog, \
+                             where its next run repairs this candidate";
+    let requeue_outcome = "the automatic repair is already spent, so the owner ends the claim \
+                           and returns the task to the backlog, where its next run repairs \
+                           this candidate";
+    for outcome in [candidate_outcome, requeue_outcome] {
+        for refusal in [
+            format!(
+                "execution failed: deterministic action `handoff_land` refused: \
+                 handoff_land: pull request #15521 cannot be merged (status check \
+                 'Check / Clippy / Test' failed); classified `candidate`: failed checks \
+                 on head abc123; {outcome}"
+            ),
+            format!(
+                "execution failed: deterministic action handoff_land refused: \
+                 handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                 failed); classified `candidate`: one failed check; {outcome}"
+            ),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&refusal),
+                ),
+                FailureClass::Expected,
+                "a handoff_land candidate-requeue outcome is a documented hold: {refusal}"
+            );
+        }
+    }
+
+    // An unclassified `handoff_land` refusal stays unexpected.
+    let unclassified = "execution failed: deterministic action `handoff_land` refused: \
+                        handoff_land: pull request #42 cannot be merged (status check 'Test' \
+                        failed); the failure was not classified (job text unreadable), so the \
+                        candidate stays in review";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unclassified),
+        ),
+        FailureClass::Unexpected,
+        "an unclassified handoff_land refusal must stay unexpected"
+    );
+
+    // A status-check refusal without the candidate/requeue outcome is not
+    // the requeue hold.
+    let without_outcome = "execution failed: deterministic action `handoff_land` refused: \
+                           handoff_land: pull request #42 cannot be merged (status check \
+                           'Test' failed); classified `candidate`: one failed check; retry \
+                           landing";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(without_outcome),
+        ),
+        FailureClass::Unexpected,
+        "a handoff_land refusal without the candidate/requeue outcome stays unexpected"
+    );
+
+    // A non-status-check merge refusal carrying the outcome is not the
+    // check-failure requeue.
+    let non_check = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: pull request #42 cannot be merged (the pull request is still a \
+         draft); classified `candidate`: no counterparty; {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&non_check),
+        ),
+        FailureClass::Unexpected,
+        "a non-status-check handoff_land refusal stays unexpected"
+    );
+
+    // A forge/transport fault whose cause quotes the outcome is still a
+    // forge fault: the refusal reason does not lead with the pull-request
+    // merge refusal.
+    let forge_gap_quoting_outcome = format!(
+        "execution failed: deterministic action `handoff_land` refused: \
+         delivery_forge_observation_unavailable: completion could not read the forge \
+         (private automation VCS pr.status failed: TLS handshake timeout); \
+         {candidate_outcome}"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&forge_gap_quoting_outcome),
+        ),
+        FailureClass::Unexpected,
+        "a forge fault quoting the candidate outcome stays unexpected"
+    );
+
+    // The outcome quoted inside another failure's text is not the hold, and
+    // a `handoff_land` failure (not a refusal) never matches.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: retry after \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+        format!(
+            "execution failed: deterministic action `handoff_land` failed: \
+             handoff_land: pull request #42 cannot be merged (status check 'Test' \
+             failed); classified `candidate`: one failed check; {candidate_outcome}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted outcome or a failed (not refused) handoff_land stays unexpected: {quoted}"
+        );
+    }
+}

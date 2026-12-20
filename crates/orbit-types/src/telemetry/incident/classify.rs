@@ -299,6 +299,24 @@ fn is_delivery_outcome(message: &str) -> bool {
                 .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', ';', '(']))
         });
     }
+    // [ORB-39661] `handoff_land` refuses a pull request whose status check
+    // failed and, having classified the failure as the candidate's own (or
+    // the automatic repair as already spent), ends the claim so the task
+    // requeues for repair. The audit row keeps this refusal text, not a
+    // typed code. The outcome must follow the anchored refusal reason: a
+    // forge/transport fault that merely quotes the outcome stays unexpected.
+    if let Some(reason) = refusal(message, "handoff_land") {
+        return reason.starts_with("handoff_land: pull request #")
+            && reason.contains("cannot be merged (status check")
+            && (reason.contains(
+                "the owner ends the claim and returns the task to the backlog, \
+                 where its next run repairs this candidate",
+            ) || reason.contains(
+                "the automatic repair is already spent, so the owner ends the claim \
+                 and returns the task to the backlog, where its next run repairs \
+                 this candidate",
+            ));
+    }
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };
