@@ -19,7 +19,7 @@ related_artifacts: [ORB-15757]
 
 # Auto-concurrency — Overview
 
-> **Status: Draft design; implementation is delivered, rollout evidence is
+> **Status: Shipped; implementation is delivered, rollout evidence is
 > still limited.** Linux and macOS worker sampling, host measurement,
 > profiles, forecasting, admission reservations, local and pull-drain
 > admission, diagnostics, and the starvation signal are in the current code
@@ -130,7 +130,7 @@ admission look ahead.
 The rows below map the implemented capabilities to their delivery tasks and
 current source. Later native repairs and the starvation repair are listed
 alongside the original implementation work; source links follow the current
-`application/` layout.
+`app/` and `unit/` layout.
 
 | Concern | Current source | Task |
 |---------|---------------|------|

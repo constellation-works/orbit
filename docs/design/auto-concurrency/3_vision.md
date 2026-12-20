@@ -8,7 +8,7 @@ status: Draft
 feature: auto-concurrency
 doc_role: vision
 type: design
-summary: Open questions predictive admission leaves unanswered (step-aligned profiles, macOS sampling, crew-aware profiles, backfill reservations, cross-host placement, measuring whether it helps) and the scheduling and resource-prediction prior work it borrows from.
+summary: Open questions predictive admission leaves unanswered (step-aligned profiles, macOS sampling, backfill reservations, cross-host placement, measuring whether it helps) and the scheduling and resource-prediction prior work it borrows from.
 tags: [auto-concurrency, drain, capacity, vision]
 paths: ["crates/orbit-runtime/src/host/resource/**", "crates/orbit-core/src/unit/admission/auto_admission.rs"]
 related_features: [auto-concurrency, distributed-drain]
@@ -36,9 +36,15 @@ otherwise.
    descendants through the parent's child CPU counters and process start-time
    checks; memory remains a point sample and can miss a peak between walks.
    Is that memory fidelity adequate for admission?
-3. **Do profiles need the crew?** An Opus task and a Haiku task of the same
-   complexity differ in length and in how often they build. Adding the crew
-   to the key would sharpen profiles, but split the samples thinner.
+3. **Do profiles need the crew? — resolved (shipped).** Per-crew-model
+   profiles shipped in [ORB-19264]: each key has one crew profile per crew
+   model over that model's last 50 deliveries plus a union over every crew
+   model, and step 0 of the fallback chain reads the lookup's crew profile
+   (`crew`) while it has at least `min_profile_deliveries`, then the union
+   (`exact`) ([2_design.md §3.3](./2_design.md#33-the-profile),
+   `ProfileSet::crew_models`). The thinner-sample concern is why the union
+   fallback exists; whether finer crew/tag child keys would help is
+   evaluated separately ([2_design.md §4.2](./2_design.md#42-crew-bias-and-phase-replay)).
 4. **Reservations instead of a wait timer?** The starvation guard holds
    everything once the queue head has waited 30 minutes. EASY backfilling
    gives the head a reservation at the earliest minute the forecast says it
@@ -136,6 +142,8 @@ an acceptable failure rate remains unmeasured.
 ## Task References
 
 - [ORB-15757] — authored this proposal.
+- [ORB-19264] — shipped per-crew-model profiles with a union fallback,
+  resolving open question 3.
 - [ORB-25844] — proposes the completion-wait credit.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
