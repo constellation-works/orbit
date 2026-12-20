@@ -119,8 +119,9 @@ pub(crate) struct WsEntry {
     pub(crate) checkout_role: Option<WorkspaceCheckoutRole>,
     /// Registered owner machine of the logical workspace, if recorded.
     pub(crate) owner_machine_id: Option<String>,
-    /// The workspace's registered source remote, kept only when it carries no
-    /// credential; a replica's registration matches its checkout against it.
+    /// The workspace's registered source remote, redacted via the shared
+    /// listing projection (credentials stripped, local paths replaced with
+    /// `<local-path>`); a replica's registration matches its checkout against it.
     pub(crate) git_remote: Option<String>,
 }
 

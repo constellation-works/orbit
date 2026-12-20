@@ -15,22 +15,44 @@ fn write_listing_fixture(workspace: &McpWorkspace, initial: &Value, legacy: bool
     let mut registry = initial.clone();
     let owner = registry["workspaces"][0].clone();
     let local_machine = owner["owner_machine_id"].clone();
-    let row = |id: &str, owner_machine_id: &Value| {
-        let mut row = owner.clone();
-        row["id"] = json!(format!("ws_{id}"));
-        row["name"] = json!(id);
-        row["owner_machine_id"] = owner_machine_id.clone();
-        row
-    };
+    let row =
+        |id: &str, owner_machine_id: &Value, git_remote: Option<&str>, ship_mode: Option<&str>| {
+            let mut row = owner.clone();
+            row["id"] = json!(format!("ws_{id}"));
+            row["name"] = json!(id);
+            row["owner_machine_id"] = owner_machine_id.clone();
+            if let Some(remote) = git_remote {
+                row["git_remote"] = json!(remote);
+            }
+            if let Some(mode) = ship_mode {
+                row["ship_mode"] = json!(mode);
+            }
+            row
+        };
     let replica_root = workspace.home.join("replica-checkout");
     orbit_common::fs::io::create_private_dir_all(&replica_root).expect("replica checkout");
     let gone_root = workspace.home.join("gone-checkout");
-    for (id, owner_machine_id) in [
-        ("replica", json!(REMOTE_OWNER)),
-        ("catalog", json!(REMOTE_OWNER)),
-        ("gone", local_machine),
+    for (id, owner_machine_id, git_remote, ship_mode) in [
+        (
+            "replica",
+            json!(REMOTE_OWNER),
+            Some("https://operator:fixture-secret@github.com/example/replica.git"),
+            None,
+        ),
+        (
+            "catalog",
+            json!(REMOTE_OWNER),
+            Some("/private/catalog/repo"),
+            Some("local"),
+        ),
+        ("gone", local_machine, Some("/private/gone/repo"), None),
     ] {
-        array_mut(&mut registry, "workspaces").push(row(id, &owner_machine_id));
+        array_mut(&mut registry, "workspaces").push(row(
+            id,
+            &owner_machine_id,
+            git_remote,
+            ship_mode,
+        ));
     }
     let checkouts = array_mut(&mut registry, "checkouts");
     checkouts.push(json!({
@@ -151,10 +173,15 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
     assert_eq!(rows[0]["repo_root"], json!(workspace.work));
     assert_eq!(rows[0]["role"], "owner");
     assert_eq!(rows[0]["ship_mode"], "pr");
+    assert_eq!(rows[1]["ship_mode"], "local");
     for key in ["role", "repo_root", "orbit_dir"] {
         assert_eq!(rows[1][key], Value::Null, "checkoutless {key}: {listed}");
     }
     assert_eq!(rows[2]["status"], "invalid", "{listed}");
+    assert!(
+        rows.iter().all(|row| row.get("git_remote").is_none()),
+        "CLI workspace list omits git_remote: {listed}"
+    );
     let all = stdout_json(&workspace.run_ok(&["workspace", "list", "--all", "--json"]));
     let all = all.as_array().expect("CLI --all rows");
     assert_eq!(
@@ -163,6 +190,12 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
     );
     assert_eq!(all[1]["role"], "replica");
     assert_eq!(all[1]["owner_machine_id"], REMOTE_OWNER);
+    assert!(all[1].get("git_remote").is_none());
+    assert!(
+        !serde_json::to_string(&all)
+            .unwrap()
+            .contains("fixture-secret")
+    );
     assert_registry_unchanged(&workspace, &before, "CLI workspace list");
 
     // Direct MCP: active locally bound workspaces, replicas included, as the
@@ -183,6 +216,11 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
     assert_eq!(ids(rows), [owner_id.as_str(), "ws_replica"]);
     assert_eq!(listed["machine_id"], machine_id);
     assert_eq!(rows[0]["owner_machine_id"], machine_id);
+    assert_eq!(
+        rows[1]["git_remote"],
+        "https://***@github.com/example/replica.git"
+    );
+    assert!(!listed.to_string().contains("fixture-secret"));
     assert_eq!(
         keys(&rows[0]),
         [
@@ -218,7 +256,14 @@ fn workspace_listing_keeps_row_policies_and_never_writes_the_registry() {
         assert_eq!(row["machine_id"], machine_id, "{listed}");
         assert!(row.get("repo_root").is_none(), "{listed}");
     }
+    assert_eq!(
+        rows[1]["git_remote"],
+        "https://***@github.com/example/replica.git"
+    );
+    assert_eq!(rows[2]["git_remote"], "<local-path>");
     assert_eq!(rows[2]["status"], "invalid");
+    assert!(!listed.to_string().contains("fixture-secret"));
+    assert!(!listed.to_string().contains("/private/gone/repo"));
     drop(federated);
     assert_registry_unchanged(&workspace, &before, "federated orbit.workspace.list");
 

@@ -1525,10 +1525,12 @@ fn workspace_discovery_redacts_destination_envelopes() {
 
     let mut legacy = workspace("ws_orbit", Some(OWNER_MACHINE));
     legacy.git_remote = Some("https://operator:fixture-secret@github.com/example/orbit.git".into());
+    let mut local_remote = workspace("ws_local_remote", Some(OWNER_MACHINE));
+    local_remote.git_remote = Some("/Users/operator/private-repo".into());
     let absent = workspace("ws_no_remote", None);
     let registry = WorkspaceRegistry {
-        workspaces: vec![legacy.clone(), absent.clone()],
-        checkouts: ["ws_orbit", "ws_no_remote"]
+        workspaces: vec![legacy.clone(), local_remote.clone(), absent.clone()],
+        checkouts: ["ws_orbit", "ws_local_remote", "ws_no_remote"]
             .into_iter()
             .map(|id| WorkspaceCheckout::owner(id.into(), "/repo".into(), "/repo/.orbit".into()))
             .collect(),
@@ -1538,8 +1540,9 @@ fn workspace_discovery_redacts_destination_envelopes() {
         machine_id: OWNER_MACHINE.into(),
         ..Default::default()
     };
-    let mut expected = json!([legacy, absent]);
+    let mut expected = json!([legacy, local_remote, absent]);
     expected[0]["git_remote"] = json!("https://***@github.com/example/orbit.git");
+    expected[1]["git_remote"] = json!("<local-path>");
     let rows = orbit_registry::workspace_registry::workspace_list_rows(
         &registry,
         orbit_registry::workspace_registry::WorkspaceListSelection::LocallyBound,
@@ -1563,16 +1566,19 @@ fn workspace_discovery_redacts_destination_envelopes() {
 fn workspace_discovery_redacts_older_peer_descriptors() {
     let mut legacy = workspace("ws_orbit", Some(OWNER_MACHINE));
     legacy.git_remote = Some("https://operator:fixture-secret@github.com/example/orbit.git".into());
+    let mut local_remote = workspace("ws_local_remote", Some(OWNER_MACHINE));
+    local_remote.git_remote = Some("/Users/operator/private-repo".into());
     let absent = workspace("ws_no_remote", None);
-    let mut expected = json!([legacy, absent]);
+    let mut expected = json!([legacy, local_remote, absent]);
     expected[0]["git_remote"] = json!("https://***@github.com/example/orbit.git");
+    expected[1]["git_remote"] = json!("<local-path>");
     // An older peer sends its unredacted Workspace. The accepting mux must
     // sanitize it independently rather than trusting the destination version.
     let probe = ScriptedProbe::new().answering(
         OWNER_MACHINE,
         DestinationSnapshot {
             machine_id: OWNER_MACHINE.into(),
-            workspaces: vec![legacy, absent],
+            workspaces: vec![legacy, local_remote, absent],
             crews: Default::default(),
             host: Default::default(),
         },
@@ -1589,7 +1595,7 @@ fn workspace_discovery_redacts_older_peer_descriptors() {
         )
         .unwrap();
     let rows = listed["workspaces"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     for expected in expected.as_array().unwrap() {
         let actual = rows.iter().find(|row| row["id"] == expected["id"]).unwrap();
         let mut workspace_fields = actual.as_object().unwrap().clone();
