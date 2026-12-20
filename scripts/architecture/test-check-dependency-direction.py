@@ -2026,6 +2026,18 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
         ], rejected=False)
 
+    def test_update_reaches_the_authority_ledger_through_its_unit(self):
+        # The updater reads the authorities a layout migration must fence from
+        # `unit::authority_ledger`, never through composition or bootstrap.
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::composition::layout_migration_fenced_authorities(a, b, c);\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/update/admission.rs",
+             "let fenced = crate::unit::authority_ledger::layout_migration_fenced_authorities(a, b, c);\n"),
+        ], rejected=False)
+
     def run_guard(self, env=None, shell="bash", guard=None):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:

@@ -69,6 +69,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/codebase",
     "crates/orbit-core/src/app/resident",
     "crates/orbit-core/src/app/gc",
+    # `app/update` has a dedicated forbidden-upcall check for bootstrap and composition.
+    "crates/orbit-core/src/app/update",
     "crates/orbit-core/src/unit/landing",
     "crates/orbit-core/src/unit/managed_asset",
     "crates/orbit-core/src/unit/sweep_filing",

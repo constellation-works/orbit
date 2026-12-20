@@ -1,6 +1,7 @@
 //! Subsystems shared by apps that have no command surface of their own.
 
 pub(crate) mod admission;
+pub(crate) mod authority_ledger;
 pub mod backlog_forecast;
 pub(crate) mod change_watch;
 pub mod crew_pool;
