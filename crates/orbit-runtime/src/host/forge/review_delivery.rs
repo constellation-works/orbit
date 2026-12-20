@@ -356,7 +356,7 @@ pub(super) fn read_base_branch_checks(
     required.extend(configured);
     Ok(Some(super::BaseBranchChecks {
         tip_sha,
-        green: required.is_empty() || checks_green(checks, &required),
+        green: checks_green(checks, &required),
     }))
 }
 
