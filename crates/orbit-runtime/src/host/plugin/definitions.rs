@@ -52,8 +52,7 @@ pub struct PluginDefinitionSet {
 /// One definition file as it was read: the facts the process cache compares
 /// before reusing a parsed set.
 ///
-/// `modified`, `len`, `is_file` and `is_symlink` are the same facts as the
-/// manifest stamp. `digest` is the file bytes, so a same-length edit or a
+/// The stamp records metadata and a digest of the file bytes, so a same-length edit or a
 /// permission change cannot keep a stale parse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordedDefinitionRead {

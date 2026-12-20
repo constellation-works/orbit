@@ -119,11 +119,12 @@ struct CachedHost {
     surface: Option<(PluginStamp, Arc<HostPluginMcpSurface>)>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct PluginStamp {
     rows: Vec<InstalledPlugin>,
     files: Vec<FileStamp>,
     definitions: Vec<Option<Vec<DefinitionStamp>>>,
+    loaded: Vec<Option<orbit_tools::plugin::LoadedPlugin>>,
 }
 
 impl PluginStamp {
@@ -169,10 +170,20 @@ impl PluginStamp {
                 )
             })
             .collect();
+        let loaded = rows
+            .iter()
+            .map(|row| {
+                grants::verify_install_path(global_root, row).ok()?;
+                cache::load_installed_plugin(row)
+                    .ok()
+                    .map(|plugin| (*plugin).clone())
+            })
+            .collect();
         Ok(Self {
             rows,
             files,
             definitions,
+            loaded,
         })
     }
 }
