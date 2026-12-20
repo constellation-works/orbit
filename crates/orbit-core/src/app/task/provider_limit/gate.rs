@@ -19,9 +19,9 @@
 //! read only after one of their runs, and a gated crew does not run, so a
 //! weekly reading at 94% would otherwise stand for days after the account had
 //! reset or been raised. Past that the crew is drawn again and its run takes a
-//! fresh reading. Antigravity and Grok are also read directly by the sweep
+//! fresh reading. Antigravity is also read directly by the sweep
 //! clock at most once every five minutes while the host has an enabled crew on
-//! them. A ledger reading is already fresh on every read, so its gate uses
+//! it. A ledger reading is already fresh on every read, so its gate uses
 //! the spend expiry it computed; an exhausted reading gates until its reset
 //! unless a newer reading below 100% of the same account covering its model
 //! removes the `error` row earlier.

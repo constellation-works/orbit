@@ -84,9 +84,9 @@ lifetime without one), unless a newer gating reading of the same account below
 non-exhausted reading, the gate deadline—and its effect on weekly usage
 pressure—is the earlier of that lifetime and six hours after `observed_at`.
 
-The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API)
-directly at most once every five minutes while the host has an enabled crew on
-them; Claude, Codex and Muse refresh after runs.
+The sweep clock runs `agy usage --json` at most once every five minutes per
+enabled Antigravity account. Claude, Codex and Muse refresh after runs.
+Orbit learns of Grok exhaustion from run failures.
 
 A ledger budget reading is recomputed on each read and gates until its
 calculated spend expiry, even when non-exhausted; the six-hour cap does not

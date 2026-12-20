@@ -1,4 +1,4 @@
-//! Per-account timestamps of direct provider refresh attempts shared by the sweep and usage view.
+//! Per-account timestamps of direct provider refresh attempts used to throttle the sweep.
 
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
