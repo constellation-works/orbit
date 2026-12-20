@@ -630,7 +630,9 @@ function consensusSourceLabel(source) {
 }
 
 function answeredValue(resolution) {
-  const origin = resolution.provenance || consensusSourceLabel(resolution.consensus_source);
+  // The typed consensus source is authoritative; legacy provenance is the
+  // fallback for pre-change records and ordinary decisions (as in the CLI).
+  const origin = consensusSourceLabel(resolution.consensus_source) || resolution.provenance;
   const context = [origin, formatDateTime(resolution.answered_at)]
     .filter(Boolean).join(" · ");
   return recordActorValue(resolution.actor, resolution.answered_by || "unknown", context);
