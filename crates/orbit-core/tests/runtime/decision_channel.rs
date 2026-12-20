@@ -8,7 +8,8 @@ use DecisionGate::{
 use DecisionRequestState::{Answered, Expired, Open, Superseded};
 use DecisionSubmitCaller::{Agent, Operator, Unknown};
 use TaskStatus::{Backlog, Blocked as StBlocked, Proposed, Rejected, Review};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use orbit_common::OrbitError;
 use orbit_core::adapter::command::{
     ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
@@ -18,7 +19,8 @@ use orbit_core::app::task::{
     self, DecisionChannelInfo, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams,
     DkimTxtResolver, FinalRecoveryCompletion, FinalRecoveryRequest, TaskUpdateParams,
 };
-use orbit_core::runtime::{Run, context::ActorIdentity};
+use orbit_core::runtime::Run;
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
 use orbit_engine::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
@@ -30,36 +32,40 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
     CANDIDATE_HELD_EVENT, ConsensusCallRoute, ConsensusDecision, ConsensusList, HeldCandidate,
 };
-use rsa::{
-    PrivateKey,
-    pkcs1v15::SigningKey,
-    pkcs8::{DecodePrivateKey, EncodePublicKey},
-    signature::{SignatureEncoding, Signer},
-};
+use rsa::PrivateKey;
+use rsa::pkcs1v15::SigningKey;
+use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
+use rsa::signature::{SignatureEncoding, Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, Sender},
-};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 use tempfile::TempDir;
-use tracing_subscriber::{
-    layer::{Context, Layer},
-    prelude::*,
-};
+use tracing_subscriber::layer::{Context, Layer};
+use tracing_subscriber::prelude::*;
 
 const CHANNEL: &str = "email";
+
 const PLUGIN: &str = "decision-mail";
+
 const HUMAN: &str = "human:operator";
+
 const SENDER: &str = "operator@example.com";
-const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass";
+
+const AUTH_PASS: &str = concat!(
+    "mx.example.com; dkim=pass header.d=example.com; ",
+    "spf=pass smtp.mailfrom=example.com; dmarc=pass",
+);
+
 const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
+
 const FORGED: &str = "forged@example.net";
+
 #[cfg(unix)]
 const REFUSED_STORE: &str = "refusing the decision channel store";
 
@@ -72,24 +78,42 @@ struct Fixture {
 }
 
 impl Fixture {
+    fn plugin_caller() -> DecisionSubmitCaller {
+        DecisionSubmitCaller::PluginCallback {
+            plugin: PLUGIN.into(),
+        }
+    }
+
     fn human(&self) -> Run {
         let rt = orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit"));
         orbit_core::runtime::with_actor(rt.unwrap(), ActorIdentity::human(HUMAN))
     }
+
     fn store_dir(&self) -> PathBuf {
         self.global.join("state/decision-channels")
     }
+
     fn ws_id(&self) -> String {
         self.runtime.base().workspace_id().unwrap()
     }
+
     fn add_task(&self, title: &str, desc: &str, crit: &str) -> String {
         let ws = self.repo.to_string_lossy();
-        let input = json!({"title": title, "description": desc, "acceptance_criteria": [crit], "complexity": "low", "type": "chore", "workspace": ws, "model": "codex"});
+        let input = json!({
+            "title": title,
+            "description": desc,
+            "acceptance_criteria": [crit],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": ws,
+            "model": "codex",
+        });
         run_tool(&self.runtime, "orbit.task.add", input).unwrap()["id"]
             .as_str()
             .unwrap()
             .into()
     }
+
     fn task(&self) -> String {
         let id = self.add_task(
             "Decide an escalated block",
@@ -100,6 +124,7 @@ impl Fixture {
         self.set_status(&id, "backlog");
         id
     }
+
     fn proposed(&self, title: &str) -> String {
         let t = self.add_task(
             title,
@@ -109,66 +134,86 @@ impl Fixture {
         self.is_status(&t, Proposed, title);
         t
     }
+
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
         run_tool(&self.runtime, "orbit.task.update", input).unwrap();
     }
+
     fn set_status(&self, task: &str, status: &str) {
         self.update(json!({"id": task, "status": status}));
     }
+
     fn set_desc(&self, task: &str, desc: &str) {
         self.update(json!({"id": task, "description": desc}));
     }
+
     fn set_crit(&self, task: &str, crit: &str) {
         self.update(json!({"id": task, "acceptance_criteria": [crit]}));
     }
+
     fn get_task(&self, task: &str) -> Task {
         task::get_task(self.runtime.stored(), task).unwrap()
     }
+
     fn history(&self, task: &str) -> Vec<TaskHistoryEntry> {
         task::get_task_history(self.runtime.stored(), task).unwrap()
     }
+
     fn comments(&self, task: &str) -> usize {
         task::get_task_comments(self.runtime.stored(), task)
             .unwrap()
             .len()
     }
+
     fn status(&self, task: &str) -> TaskStatus {
         self.get_task(task).status
     }
+
     fn is_status(&self, task: &str, want: TaskStatus, label: &str) {
         assert_eq!(self.status(task), want, "{label}");
     }
+
     fn mint(&self, req: &DecisionRequest) -> String {
         task::mint_decision_token(&self.runtime, CHANNEL, &req.id).unwrap()
     }
+
     fn blocked(&self) -> Blocked {
         self.blocked_expiring(None)
     }
+
     fn requests(&self, task: &str) -> Vec<DecisionRequest> {
         task::get_task_decision_requests(&self.runtime, task).unwrap()
     }
+
     fn digest(&self, caller: DecisionSubmitCaller) -> Result<DecisionDigest, OrbitError> {
         task::decision_digest(&self.runtime, CHANNEL, caller)
     }
+
     fn p_digest(&self) -> DecisionDigest {
         self.digest(Self::plugin_caller()).unwrap()
     }
+
     fn raise_for(&self, task: &str) -> DecisionRequest {
         request_for(&self.p_digest().raised, task)
     }
+
     fn list(&self) -> Result<Vec<DecisionChannelInfo>, OrbitError> {
         task::list_decision_channels(self.runtime.base())
     }
+
     fn rotate(&self) -> Result<DecisionChannelInfo, OrbitError> {
         task::rotate_decision_channel_key(self.runtime.base(), CHANNEL)
     }
+
     fn revoke(&self) -> Result<DecisionChannelInfo, OrbitError> {
         task::revoke_decision_channel(self.runtime.base(), CHANNEL)
     }
+
     fn register(&self) {
         self.reg(CHANNEL, HUMAN, vec![SENDER.into()]).unwrap();
     }
+
     fn reg(
         &self,
         ch: &str,
@@ -177,6 +222,7 @@ impl Fixture {
     ) -> Result<DecisionChannelInfo, OrbitError> {
         task::register_decision_channel(self.runtime.base(), ch, human, PLUGIN, senders)
     }
+
     fn reg_dkim(&self, req: bool) -> DecisionChannelInfo {
         task::register_decision_channel_with_dkim_requirement(
             self.runtime.base(),
@@ -188,11 +234,7 @@ impl Fixture {
         )
         .unwrap()
     }
-    fn plugin_caller() -> DecisionSubmitCaller {
-        DecisionSubmitCaller::PluginCallback {
-            plugin: PLUGIN.into(),
-        }
-    }
+
     fn sub(
         &self,
         req: &DecisionRequest,
@@ -201,17 +243,21 @@ impl Fixture {
     ) -> Result<DecisionRequest, OrbitError> {
         task::submit_decision_via_channel(&self.runtime, plugin_submission(req, ans, tok))
     }
+
     fn sub_b(&self, b: &Blocked, ans: &str) -> Result<DecisionRequest, OrbitError> {
         self.sub(&b.request, ans, &b.token)
     }
+
     fn sub_m(&self, req: &DecisionRequest, ans: &str) -> Result<DecisionRequest, OrbitError> {
         self.sub(req, ans, &self.mint(req))
     }
+
     fn apply(&self, task: &str, update: TaskAutomationUpdate) {
         EngineHost::new(&self.runtime)
             .apply_task_automation_update(task, update)
             .unwrap();
     }
+
     fn append_req(&self, task: &str, req: &DecisionRequest) -> DecisionRequest {
         self.apply(
             task,
@@ -225,6 +271,7 @@ impl Fixture {
             .find(|c| c.id == req.id)
             .expect("stored request reads back")
     }
+
     fn escalate(&self, task: &str) {
         self.set_status(task, "in_progress");
         let observed =
@@ -239,10 +286,15 @@ impl Fixture {
             completion: FinalRecoveryCompletion::Review,
             requeue_bound: Default::default(),
         };
-        let body = json!({"decision": "escalate", "diagnosis": "the worker crashed while the host was rebooting", "human_action": "decide how to proceed"});
+        let body = json!({
+            "decision": "escalate",
+            "diagnosis": "the worker crashed while the host was rebooting",
+            "human_action": "decide how to proceed",
+        });
         task::apply_final_recovery(&self.runtime, &req, Some(&body)).unwrap();
         self.is_status(task, StBlocked, "escalate");
     }
+
     fn blocked_expiring(&self, expires_at: Option<chrono::DateTime<chrono::Utc>>) -> Blocked {
         let task = self.task();
         self.escalate(&task);
@@ -272,7 +324,14 @@ impl Fixture {
         );
         req.expires_at = expires_at.unwrap_or(req.expires_at);
         let stored = self.append_req(&task, &req);
-        let comment = "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Retire the old API criterion\nConsequences: the criterion names the retired API\nApplies to: acceptance_criteria\nReplacement text:\n- The old API stays retired.\n\nRecommended: option 1 (Retire the old API criterion)";
+        let comment = concat!(
+            "blocked_task_triage disposition=decision outcome=proposed\n\n",
+            "Option 1: Retire the old API criterion\n",
+            "Consequences: the criterion names the retired API\n",
+            "Applies to: acceptance_criteria\nReplacement text:\n",
+            "- The old API stays retired.\n\n",
+            "Recommended: option 1 (Retire the old API criterion)",
+        );
         let up = TaskUpdateParams {
             comment: Some(comment.into()),
             ..Default::default()
@@ -285,6 +344,7 @@ impl Fixture {
             token,
         }
     }
+
     fn sub_dkim(
         &self,
         b: &Blocked,
@@ -295,6 +355,7 @@ impl Fixture {
         p.raw_message = raw;
         task::submit_decision_via_channel_with_resolver(&self.runtime, p, resolver)
     }
+
     fn refused_untouched<T: Debug>(
         &self,
         b: &Blocked,
@@ -306,6 +367,7 @@ impl Fixture {
         self.is_status(&b.task, StBlocked, &format!("{code} applied"));
         assert_eq!(self.comments(&b.task), before, "{code} wrote a comment");
     }
+
     fn dkim_refused(&self, b: &Blocked, raw: String, label: &str) {
         let err = self
             .sub_dkim(b, Some(raw), &FixtureResolver)
@@ -314,6 +376,7 @@ impl Fixture {
         assert!(err.contains("dkim_verification_failed"), "{label}: {err}");
         self.is_status(&b.task, StBlocked, label);
     }
+
     fn dkim_applies(&self, b: &Blocked, raw: String, label: &str) {
         let ans = self
             .sub_dkim(b, Some(raw), &FixtureResolver)
@@ -321,12 +384,23 @@ impl Fixture {
         assert_answered(&ans, label);
         self.is_status(&b.task, Backlog, label);
     }
+
     fn prepare_footprint(&self, task: &str) {
         std::fs::write(self.repo.join("README.md"), "# fixture\n").unwrap();
         self.update(json!({"id": task, "context_files": ["file:README.md"]}));
     }
+
     fn seed_pilot_duplicate_hold(&self, task: &str) {
-        let audit = json!({"assessment": {"disposition": "selectors", "duplicate_of": {"task_id": task, "evidence": "The same work is already covered by existing work."}, "already_landed": null}});
+        let audit = json!({
+            "assessment": {
+                "disposition": "selectors",
+                "duplicate_of": {
+                    "task_id": task,
+                    "evidence": "The same work is already covered by existing work.",
+                },
+                "already_landed": null,
+            },
+        });
         let msg = format!("operation_id={}\n{audit}", "a".repeat(64));
         self.apply(
             task,
@@ -342,6 +416,7 @@ impl Fixture {
             },
         );
     }
+
     fn is_state(&self, task: &str, req: &str, state: DecisionRequestState) {
         let got = self
             .requests(task)
@@ -351,23 +426,27 @@ impl Fixture {
             .state;
         assert_eq!(got, state, "request {req}");
     }
+
     fn is_sup(&self, task: &str, ids: &[&str]) {
         for id in ids {
             self.is_state(task, id, Superseded);
         }
     }
+
     fn open_proposal(&self, task: &str) -> DecisionRequest {
         self.requests(task)
             .into_iter()
             .find(|r| r.gate == ProposedApproval && r.state == Open)
             .unwrap()
     }
+
     fn req_entries(&self, task: &str) -> usize {
         self.history(task)
             .iter()
             .filter(|e| e.event == DECISION_REQUESTED_EVENT)
             .count()
     }
+
     fn hold_candidate(&self, task: &str, head: &str) {
         let held = HeldCandidate {
             run_id: format!("jrun-{head}"),
@@ -400,6 +479,7 @@ impl Fixture {
             },
         );
     }
+
     fn plugin_secrets(&self) -> Value {
         let p = self
             .global
@@ -407,6 +487,7 @@ impl Fixture {
             .join(format!("{PLUGIN}.json"));
         serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
     }
+
     fn key_hex(&self) -> String {
         self.plugin_secrets()["secrets"]["channel_key"]["value"]
             .as_str()
@@ -464,6 +545,7 @@ impl tracing::field::Visit for BoundaryFields {
 fn fixture() -> Fixture {
     fixture_with_config("[decision_channel]\nenabled = true\n")
 }
+
 fn registered_fixture() -> Fixture {
     let fx = fixture();
     fx.register();
@@ -1284,6 +1366,7 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
 }
 
 const DKIM_TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIIEugIBADANBgkqhkiG9w0BAQEFAASCBKQwggSgAgEAAoIBAQCm2u0dz1peTq24\nhrMtjjX3pNRgq6HkFYgmXQeCM6v4I0saUprgYl+/nCzhjMYmDCmAMsSd05H/WQF3\n7S1s/zxip4T8n/ZK2F4d/eDbWww5zWbYNJctLvjJqbJtv5WuOzhbvoQ2Y/kVxZQn\nIOMKyjXD9hVj/1JMoPhDYMj0WDe3eBo6A7A2zGmAbDgZ1//AVNQlo42YBvMdlkoJ\nwD6y1d0cQb7gLoVNF8DHpGr39gpRqWEreO80+onas4cPFLy1a8LCq68GXNJWP4kM\nCEnLp69wOjafsToTEVw9CtYVHpLZq0fvG52nwQrlAxtisnMz4mVXuwlELiHBsNUf\n2i1EYab5AgMBAAECggEACpAvlMSMzw2iF92HOGoZZo0r2Nbkz+DBFtSq5gZJa9Mo\nLQlvvqbbsvC7MqhL3xrEAda09dzwED9dRW9hgdYCx6gdVjT2TbS2+KUa+CgidQJY\n8XUa4QRpQbMZlbMcUcR0A/LiweLAYS15/KQrW4KDtt08a3E9j5ZdQT6+WiG/nUDG\nAnMLUHwZcuXD1CV8c7xnp/r1BI1NGDZHkkzhaiKD7O8YF9Dm2aER6/RVjV1FBWbg\njSB0tFYnjWEF6MtlaoJKqeGJuJc8mOXdcjw4IjrJw2dXfY9JFJ5b5jFMNsyJ8Uoi\nVz1nYb2l7xOgxktLTnYmV5Z7N/6Xg9AXd5ESh2mHhQKBgQDerHHohl+BMs7AjQeG\nJZVcu5/7NYghWyfBqqGvdjaeai8m779g3ZASTfIimCERCLMRG984pqcrXYB3aem4\nY5+t/JYLqp643QIoH/LvBOPkfo+eJTJSQA5Oa8Ov2V+vO21ITOXulaoI3DqR2+Pm\nL5sRdUPY1ho8zPb91OMUZOLVfwKBgQC/09gia2rgGNjXQTXgI4yZon6qqe0aGpSN\n45CaCJymU5szADrm0x8QNY/iNw7jRx4NLRfnQFfxHvIST0KyglAM3YTJizGX5FNC\n7dTqVBD7XjFrkNh08Rhe68wnJycOskpcmEqfwn4xcCkcAtKl1flpIE0urEjdV3kJ\nejIELE9vhwKBgBNPGtWSCWgXsswJrrRYP/p5nqbW/oX99JWbqUeg1Z2pEYur0Imi\nzOJ5ddzAGmXyvixmoVW1RdvB0OkJ+yVtJiSdOZmrYvYe3BgEpTlK0EQ5IVUSXqm5\nOkRcnex6ygxU9+YEHRAyVDtOdZm+WqXUTPsXkxmTf1T0ZRqfwk07blwbAoGAN2xG\nmxM8CslDBVZC8aJzwgPP4xE7fvpFB4XDRq3MTMYFJkQfwIcpB27iRnKv63ylsxrf\nOCJABltxh1a9J4Q9CqqJ7g04Y/FFGSZMCPQHAAlj7/cmgwsRhoNMNde7EiTzFTOv\nA9+WxEPqrLwoDl/3MqdxhVWjq8fVIabbgpcm0EsCfwR4UYOfsGFcIJl9CAIiVRka\nu44WfM0XDgDiTU0/jwShujodtpLxSItBlePia5LVhCnUzAOwWNyqQ8N18Q0FP0ZQ\nFjOSep46iySeOWMhVNShL0N8ASafJp8HiCZe+o4C6b4dRRVHTqWC4smRLAfFfMEa\nBCHfmiJz+zMwgBzvMH4=\n-----END PRIVATE KEY-----\n";
+
 const DKIM_HEADERS: [(&str, &str); 4] = [
     ("From", "Operator <operator@example.com>"),
     ("To", "orbit@example.com"),
@@ -1292,6 +1375,7 @@ const DKIM_HEADERS: [(&str, &str); 4] = [
 ];
 
 struct FixtureResolver;
+
 impl DkimTxtResolver for FixtureResolver {
     fn lookup_txt(&self, name: &str) -> Result<Vec<String>, String> {
         if name != "test1._domainkey.example.com" {
@@ -1311,6 +1395,7 @@ impl DkimTxtResolver for FixtureResolver {
 }
 
 struct FailingResolver;
+
 impl DkimTxtResolver for FailingResolver {
     fn lookup_txt(&self, name: &str) -> Result<Vec<String>, String> {
         Err(format!("DNS TXT lookup for `{name}` timed out after 5s"))
@@ -1365,6 +1450,7 @@ fn dkim_build(body: &str, canon: &str, sb: &str, pb: Option<&str>) -> (String, S
 fn dkim_signed_message(body: &str) -> String {
     dkim_build(body, "relaxed/relaxed", "b=", None).0
 }
+
 fn dkim_fixture(req: bool) -> (Fixture, Blocked) {
     let fx = fixture();
     fx.reg_dkim(req);
@@ -1386,7 +1472,11 @@ fn core_dkim_verification_applies_a_signed_message_and_refuses_forgeries() {
         .sub_dkim(&b, Some(signed.clone()), &FailingResolver)
         .expect_err("DNS refused");
     assert!(
-        matches!(&err, OrbitError::DecisionRefused { code, .. } if code.as_str() == "dkim_verification_unavailable" && code.is_retryable()),
+        matches!(
+            &err,
+            OrbitError::DecisionRefused { code, .. }
+                if code.as_str() == "dkim_verification_unavailable" && code.is_retryable()
+        ),
         "{err}"
     );
     let msg = err.to_string();
@@ -1452,7 +1542,15 @@ fn simple_body_signature_survives_governed_submit() {
                 session_context: sc,
                 ..Default::default()
             };
-            let input = json!({"id": b.request.id, "channel": CHANNEL, "answer": "1", "token": b.token, "sender": SENDER, "auth_results": AUTH_PASS, "raw_message": raw});
+            let input = json!({
+                "id": b.request.id,
+                "channel": CHANNEL,
+                "answer": "1",
+                "token": b.token,
+                "sender": SENDER,
+                "auth_results": AUTH_PASS,
+                "raw_message": raw,
+            });
             let host = EngineHost::new(&fx.runtime);
             with_decision_dkim_resolver(FixtureResolver, || {
                 host.run_tool_with_context("orbit.decision.submit", input, ctx)
