@@ -1435,6 +1435,7 @@ pub(crate) fn adopted_policy_cases(cases: &[&str]) {
                     None,
                 )
             });
+            let refusal = result.as_ref().err().map(ToString::to_string);
             let should_merge = matches!(*case, "empty" | "no-rule" | "success");
             if should_merge {
                 assert_eq!(
@@ -1454,10 +1455,20 @@ pub(crate) fn adopted_policy_cases(cases: &[&str]) {
                 );
             }
             let calls = fs::read_to_string(fx.forge.join("calls")).unwrap();
-            assert!(
-                calls.contains("requiredStatusChecks"),
-                "real adapter policy read: {case}"
-            );
+            if *case == "app-bound" {
+                // The landing gate holds a check pinned to an app that only a
+                // legacy status reported, before adoption reads the policy.
+                let error = refusal.unwrap_or_default();
+                assert!(
+                    error.contains("external-ci from app 900"),
+                    "landing gate names the pinned source: {error}"
+                );
+            } else {
+                assert!(
+                    calls.contains("requiredStatusChecks"),
+                    "real adapter policy read: {case}"
+                );
+            }
             let updates = host.updates.lock().unwrap();
             if should_merge {
                 assert_eq!(

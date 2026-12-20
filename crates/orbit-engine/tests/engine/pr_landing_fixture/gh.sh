@@ -912,6 +912,13 @@ PYVIEW
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
                     *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
                 esac
+                # The head's failed-run history: complete and empty unless
+                # `policy-history` names another checkSuites answer.
+                rc_suites=''
+                if [ "$observed" = policy ]; then
+                    rc_suites=',"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[]}'
+                    [ ! -f "$forge/policy-history" ] || rc_suites=",\"checkSuites\":$(cat "$forge/policy-history")"
+                fi
                 pr_base_name=$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)
                 base_ref='{"branchProtectionRule":{"requiredStatusChecks":[{"context":"test","app":null}]}}'
                 if [ -f "$forge/required-base-ref" ]; then
@@ -919,7 +926,7 @@ PYVIEW
                 elif [ -f "$forge/required-classic-checks" ]; then
                     base_ref=$(printf '{"branchProtectionRule":{"requiredStatusChecks":%s}}' "$(cat "$forge/required-classic-checks")")
                 fi
-                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup"
+                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}%s}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup" "$rc_suites"
                 exit ;;
         esac
         # An unreviewed push that lands after the freshness check, while the

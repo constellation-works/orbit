@@ -260,6 +260,9 @@ struct OpenPullRequestHost {
     merge_state: &'static str,
     rollup: Value,
     review_decision: &'static str,
+    /// The head's failed-run history in the head-bound read. `None` omits
+    /// it, so no skipped or neutral check can be shown never to have failed.
+    check_suites: Option<Value>,
     sent: Mutex<Vec<String>>,
 }
 
@@ -282,6 +285,7 @@ impl OpenPullRequestHost {
             merge_state,
             rollup,
             review_decision: "",
+            check_suites: None,
             sent: Mutex::default(),
         }
     }
@@ -295,17 +299,19 @@ impl_test_host! {
             match op {
                 "ci.commit_jobs" => Ok(json!({"jobs": []})),
                 "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
-                "pr.required_checks" => Ok(mirror_rollup(
-                    json!({
-                        "pull_request": {
+                "pr.required_checks" => {
+                    let mut commit = json!({"oid": head, "statusCheckRollup": null});
+                    if let Some(suites) = &self.check_suites {
+                        commit["checkSuites"] = suites.clone();
+                    }
+                    Ok(mirror_rollup(
+                        json!({"pull_request": {
                             "headRefOid": head,
-                            "commits": {
-                                "nodes": [{"commit": {"oid": head, "statusCheckRollup": null}}],
-                            },
-                        },
-                    }),
-                    &self.rollup,
-                )),
+                            "commits": {"nodes": [{"commit": commit}]},
+                        }}),
+                        &self.rollup,
+                    ))
+                }
                 "pr.status" => Ok(
                     json!({
                         "pull_request": {
@@ -1145,7 +1151,17 @@ fn mirror_rollup(mut policy: Value, rollup: &Value) -> Value {
             .and_then(|fields| fields.remove("workflowName"))
             .filter(|workflow| workflow.as_str().is_some_and(|name| !name.is_empty()))
         {
-            node["checkSuite"] = json!({"workflowRun": {"workflow": {"name": workflow}}});
+            // Keep any suite identity the check carries; add its workflow name.
+            if !node["checkSuite"].is_object() {
+                node["checkSuite"] = json!({});
+            }
+            if !node["checkSuite"]["workflowRun"].is_object() {
+                node["checkSuite"]["workflowRun"] = json!({});
+            }
+            if !node["checkSuite"]["workflowRun"]["workflow"].is_object() {
+                node["checkSuite"]["workflowRun"]["workflow"] = json!({});
+            }
+            node["checkSuite"]["workflowRun"]["workflow"]["name"] = workflow;
         }
         nodes.push(node);
     }
@@ -1901,8 +1917,17 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     const OWED: &str = "CodeQL / Analyze (rust)";
     let chk = |c: Option<&str>| {
         let st = pick(c.is_some(), "COMPLETED", "IN_PROGRESS");
-        check_run("Analyze (rust)", "CodeQL", st, c.unwrap_or_default())
+        let mut run = check_run("Analyze (rust)", "CodeQL", st, c.unwrap_or_default());
+        // A suite identity, so the never-failed history below applies to it.
+        run["checkSuite"] = json!({
+            "app": {"databaseId": 1},
+            "workflowRun": {"workflow": {"databaseId": 10}},
+        });
+        run
     };
+    // A complete history with no failed run: a skip or neutral result here
+    // passes branch policy, and only the stricter owner-owed rule stops it.
+    let never_failed = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
     let ok = check_run("fast", "CI", "COMPLETED", "SUCCESS");
     let st_ok = json!({"__typename": "StatusContext", "context": OWED, "state": "SUCCESS"});
     // The fixture grants no merge method, so a row whose gate opens stops at the
@@ -1910,6 +1935,7 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     let run = |case: &str, rollup: Value, gate_opens: bool, stop_reason: Option<&str>| {
         let mut host = OpenPullRequestHost::new("CLEAN", rollup);
         host.context.owed_hosted_checks = vec![OWED.into()];
+        host.check_suites = Some(never_failed.clone());
         let msg = land_now(&host)
             .expect_err("the fixture never reports a merge")
             .to_string();

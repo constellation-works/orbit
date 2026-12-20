@@ -9,13 +9,22 @@ const UBUNTU: &str = "ci (ubuntu-latest)";
 
 const MACOS: &str = "ci (macos-latest)";
 
+/// GitHub Actions, the app behind every run these cases report by default.
+const ACTIONS: u64 = 15368;
+
 fn run(name: &str, status: &str, conclusion: &str) -> Value {
+    run_from(name, status, conclusion, ACTIONS)
+}
+
+/// A check run `app` reported, outside any workflow.
+fn run_from(name: &str, status: &str, conclusion: &str, app: u64) -> Value {
     json!({
         "__typename": "CheckRun",
         "name": name,
         "status": status,
         "conclusion": conclusion,
         "isRequired": false,
+        "checkSuite": {"app": {"databaseId": app}, "workflowRun": null},
     })
 }
 
@@ -590,6 +599,172 @@ fn a_newer_head_bound_failure_outweighs_an_earlier_success() {
                 &["check evidence disagreed between reads of the same head: ci"],
                 "ci vanished",
             );
+        },
+    );
+}
+
+/// Classic protection pinning each context to an app.
+fn classic_pinned(checks: &[(&str, u64)]) -> String {
+    let listed: Vec<Value> = checks
+        .iter()
+        .map(|(context, app)| json!({"context": context, "app_id": app}))
+        .collect();
+    let contexts: Vec<&str> = checks.iter().map(|(context, _)| *context).collect();
+    json!({
+        "enforce_admins": {"enabled": false},
+        "required_status_checks": {"strict": false, "contexts": contexts, "checks": listed}
+    })
+    .to_string()
+}
+
+/// A ruleset pinning each context to an integration.
+fn rules_pinned(checks: &[(&str, u64)]) -> String {
+    let listed: Vec<Value> = checks
+        .iter()
+        .map(|(context, app)| json!({"context": context, "integration_id": app}))
+        .collect();
+    json!([{
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": listed}
+    }])
+    .to_string()
+}
+
+#[test]
+fn a_check_from_another_app_does_not_satisfy_a_pinned_source() {
+    isolated(
+        "configured_gate::a_check_from_another_app_does_not_satisfy_a_pinned_source",
+        |sandbox| {
+            let other_app = rollup(&[run_from("ci", "COMPLETED", "SUCCESS", 2)]);
+            let pending = "required checks still pending: ci from app 1";
+            for (case, rules_body, protection) in [
+                ("classic app_id", None, Some(classic_pinned(&[("ci", 1)]))),
+                (
+                    "ruleset integration_id",
+                    Some(rules_pinned(&[("ci", 1)])),
+                    None,
+                ),
+            ] {
+                let (fx, host) = opened(sandbox);
+                plant(
+                    &fx,
+                    std::slice::from_ref(&other_app),
+                    rules_body.as_deref(),
+                    protection.as_deref(),
+                );
+                let error = finish(&fx, &host, 1).expect_err(case);
+                expect_refusal(&fx, &host, &error, &["timed out", pending], case);
+            }
+
+            let protection = classic_pinned(&[("ci", 1)]);
+            // GitHub answers `isRequired` on a StatusContext too; one without
+            // it is an unreadable answer, not a bare status.
+            let status = json!({
+                "__typename": "StatusContext",
+                "context": "ci",
+                "state": "SUCCESS",
+                "isRequired": false,
+            });
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &[rollup(&[status])], None, Some(&protection));
+            let error = finish(&fx, &host, 1).expect_err("bare status");
+            expect_refusal(&fx, &host, &error, &["timed out", pending], "bare status");
+
+            let mut unknown = run("ci", "COMPLETED", "SUCCESS");
+            unknown["checkSuite"]["app"] = Value::Null;
+            let (fx, host) = opened(sandbox);
+            plant(&fx, &[rollup(&[unknown])], None, Some(&protection));
+            let error = finish(&fx, &host, 1).expect_err("unknown app");
+            expect_refusal(&fx, &host, &error, &["timed out", pending], "unknown app");
+
+            let mut aliased = run_from("build", "COMPLETED", "SUCCESS", 1);
+            aliased["checkSuite"]["workflowRun"] =
+                json!({"workflow": {"databaseId": 9, "name": "CI"}});
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[aliased])],
+                None,
+                Some(&classic_pinned(&[("CI / build", 1)])),
+            );
+            let error = finish(&fx, &host, 1).expect_err("workflow alias");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "timed out",
+                    "required checks still pending: CI / build from app 1",
+                ],
+                "workflow alias",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[rollup(&[
+                    run_from("ci", "COMPLETED", "SUCCESS", 2),
+                    run_from("ci", "COMPLETED", "SUCCESS", 1),
+                ])],
+                None,
+                Some(&protection),
+            );
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("pinned pass: {error}"));
+            expect_landed(&fx, &host, &completed, "pinned pass");
+        },
+    );
+}
+
+#[test]
+fn a_skip_passes_a_required_check_only_when_it_never_failed() {
+    isolated(
+        "configured_gate::a_skip_passes_a_required_check_only_when_it_never_failed",
+        |sandbox| {
+            let protection = classic(&["ci"]);
+            let skipped = rollup(&[run("ci", "COMPLETED", "SKIPPED")]);
+            let unproven = "required check 'ci' has no successful run on the current head";
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&skipped), None, Some(&protection));
+            fx.write_forge(
+                "policy-history",
+                r#"{"pageInfo":{"hasNextPage":true},"nodes":[]}"#,
+            );
+            let error = finish(&fx, &host, 30).expect_err("incomplete history");
+            expect_refusal(&fx, &host, &error, &[unproven], "incomplete history");
+
+            let failed_before = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{
+                "app": {"databaseId": ACTIONS},
+                "workflowRun": null,
+                "checkRuns": {"pageInfo": {"hasNextPage": false}, "nodes": [{"name": "ci"}]},
+            }]});
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&skipped), None, Some(&protection));
+            fx.write_forge("policy-history", failed_before.to_string());
+            let error = finish(&fx, &host, 30).expect_err("failed then skipped");
+            expect_refusal(&fx, &host, &error, &[unproven], "failed then skipped");
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&skipped), None, None);
+            fx.write_forge("policy-history", failed_before.to_string());
+            let error = finish(&fx, &host, 30).expect_err("unrequired failed then skipped");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &[
+                    "'ci' has no successful run on the current head",
+                    "requires no status checks",
+                ],
+                "unrequired failed then skipped",
+            );
+
+            let (fx, host) = opened(sandbox);
+            plant(&fx, std::slice::from_ref(&skipped), None, Some(&protection));
+            let completed =
+                finish(&fx, &host, 30).unwrap_or_else(|error| panic!("never failed: {error}"));
+            expect_landed(&fx, &host, &completed, "never-failed skip");
         },
     );
 }
