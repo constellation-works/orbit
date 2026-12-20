@@ -21,8 +21,8 @@ use crate::executor::automation::vcs::handoff::{
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::body::{
-    BodyInputs, GITHUB_PR_BODY_BYTE_LIMIT, bound_pr_body, build_batch_pr_body, pr_title,
-    render_flaky_section, render_known_red_section,
+    BodyInputs, GITHUB_PR_BODY_BYTE_LIMIT, bound_pr_body, bound_pr_body_preserving_tail,
+    build_batch_pr_body, pr_title, render_flaky_section, render_known_red_section,
 };
 use crate::executor::automation::vcs::pr::{draft_recovery, labels, screenshots, source_identity};
 use crate::executor::automation::vcs::remote_probe;
@@ -245,8 +245,9 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         let body = evidence::append_section(body, render_known_red_section(&known_red));
         let body = evidence::append_section(body, render_flaky_section(&flaky));
         let body = evidence::with_review_fixes(body, input);
-        let body = evidence::append_section(body, (!fields.is_empty()).then(|| fields.to_string()));
-        let body = bound_pr_body(body, &context.tasks);
+        // Reserve the follow-up field lines inside the bound instead of
+        // appending them past the limit for truncation to cut away.
+        let body = bound_pr_body_preserving_tail(body, &context.tasks, fields);
         let missing_fields = pr_config.conventions.missing_required_fields(&body);
         Ok(followup::CheckedBody {
             body,
