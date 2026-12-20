@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::store;
+use crate::runtime::plugin::cache::load_installed_plugin;
+use crate::runtime::plugin::grants::verify_install_path;
 
 const STORE_FILE: &str = "apply-tools.json";
 
@@ -187,15 +189,13 @@ impl<'a> ApplyToolAllowlist<'a> {
         installed: &InstalledPlugin,
         tool: &str,
     ) -> Result<(), OrbitError> {
-        crate::runtime::plugin::grants::verify_install_path(&self.global_root, installed).map_err(
-            |_| {
-                OrbitError::decision_refused(
-                    Refusal::PluginUnavailable,
-                    "the recorded plugin install path is unavailable",
-                )
-            },
-        )?;
-        let manifest = crate::runtime::plugin::cache::load_installed_plugin(installed)
+        verify_install_path(&self.global_root, installed).map_err(|_| {
+            OrbitError::decision_refused(
+                Refusal::PluginUnavailable,
+                "the recorded plugin install path is unavailable",
+            )
+        })?;
+        let manifest = load_installed_plugin(installed)
             .ok()
             .filter(|manifest| manifest.manifest_digest == installed.manifest_digest)
             .ok_or_else(|| {

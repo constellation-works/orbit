@@ -11,11 +11,16 @@ use std::path::PathBuf;
 
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskJob;
 use crate::app::task::PilotTaskReservation;
+use crate::app::task::pilot::auto_effort::AUTO_EFFORT_SIGNAL;
+use crate::app::task::pilot::auto_effort::partition_signal;
 use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, string_array};
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
+use crate::app::task::pilot::source::INSPECTION_PROOF_KEY;
 use crate::app::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
 use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
@@ -64,7 +69,7 @@ const PARTITION_FIELDS: [(&str, &str, bool); 6] = [
     (RECHECK, RECHECKS, false),
 ];
 
-type PrForge<'a> = <crate::app::port::TaskJob<'a> as TaskDispatchPort>::PrForge;
+type PrForge<'a> = <TaskJob<'a> as TaskDispatchPort>::PrForge;
 
 /// The stored crew, the effort its complexity resolves to and that complexity.
 type CrewKey = (Option<String>, Option<String>, Option<TaskComplexity>);
@@ -110,9 +115,7 @@ impl<'a> Prep<'a> {
         } = request;
         let fail = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
         let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
-        let claim = crate::app::port::TaskAutomation(runtime)
-            .state_claim(input)
-            .map_err(fail)?;
+        let claim = TaskAutomation(runtime).state_claim(input).map_err(fail)?;
         let source = resolve_source_snapshot(runtime.base(), action, input, &workspace_root)?;
         if let Some(claim) = &claim
             && (source.as_ref().map(|s| &s.source_revision) != Some(&claim.member.source.commit)
@@ -150,7 +153,7 @@ impl<'a> Prep<'a> {
         let force_no_diff = repilot::force_no_diff(action, input)?;
         let run_id = repilot::pilot_run_id(input);
         let run_trigger = match run_id {
-            Some(run_id) => crate::app::port::TaskJob(runtime)
+            Some(run_id) => TaskJob(runtime)
                 .stored_run_state(run_id)
                 .map_err(fail)?
                 .and_then(|state| state.trigger),
@@ -161,9 +164,7 @@ impl<'a> Prep<'a> {
         // `no-diff-expected` / `no-diff-needed` automatically. Manual CLI,
         // dashboard, MCP, decision and child runs keep assessing them when
         // asked; `no-pilot` still skips every unforced run.
-        let is_task_pilot = |routine: &str| {
-            crate::app::port::TaskAutomation(runtime).is_task_pilot_routine(routine)
-        };
+        let is_task_pilot = |routine: &str| TaskAutomation(runtime).is_task_pilot_routine(routine);
         let task_pilot_routine = match &claim {
             Some(claim) => {
                 claim.kind == StateTriggerKind::PreparationEligible
@@ -185,7 +186,7 @@ impl<'a> Prep<'a> {
                         .is_some_and(is_task_pilot)
             }),
         };
-        let mut active_preparations = crate::app::port::TaskAutomation(runtime)
+        let mut active_preparations = TaskAutomation(runtime)
             .pilot_preparation_holders()
             .map_err(fail)?;
         // A retried prepare is not held by its own run.
@@ -195,14 +196,14 @@ impl<'a> Prep<'a> {
                 !holders.is_empty()
             });
         }
-        let policy = crate::app::port::TaskAutomation(runtime)
+        let policy = TaskAutomation(runtime)
             .claim_preparation_policy(claim.as_ref())
             .map_err(fail)?;
         // A claimed task the branch already changed under is not piloted
         // against the frozen source: it settles superseded, and its member is
         // claimed afresh at the head [ORB-14476]. Apply carries these outcomes.
         let stale_claimed = match &claim {
-            Some(claim) => crate::app::port::TaskAutomation(runtime)
+            Some(claim) => TaskAutomation(runtime)
                 .stale_claimed_tasks(
                     claim,
                     &policy,
@@ -254,11 +255,7 @@ impl<'a> Prep<'a> {
     }
 
     pub(super) fn forge_refused(&self, tags: &[String]) -> bool {
-        crate::app::port::TaskJob(self.runtime).pr_route_lacks_forge(
-            &self.forge,
-            tags,
-            self.ship_mode,
-        )
+        TaskJob(self.runtime).pr_route_lacks_forge(&self.forge, tags, self.ship_mode)
     }
 
     /// Selection read the holders before any work. This re-check and this
@@ -274,7 +271,7 @@ impl<'a> Prep<'a> {
             .iter()
             .map(|task| task.task_id.clone())
             .collect::<Vec<_>>();
-        let reservation = crate::app::port::TaskAutomation(self.runtime)
+        let reservation = TaskAutomation(self.runtime)
             .reserve_pilot_tasks(self.run_id, &ids)
             .map_err(|error| self.fail(format!("reserve pilot tasks: {error}")))?;
         let excluded = &mut selection.excluded;
@@ -357,7 +354,7 @@ impl<'a> Prep<'a> {
             "implementation_lane": lane.prompt_input(),
             FEASIBILITY_RULES: lane.pilot_rules(),
             // Results of this run must carry the observed-revision proof.
-            crate::app::task::pilot::source::INSPECTION_PROOF_KEY: true,
+            INSPECTION_PROOF_KEY: true,
             "source": source.map(SourceSnapshot::to_json).unwrap_or_else(|| {
                 json!({
                     "base_branch": requested_base_branch(self.runtime.base(), self.input),
@@ -492,10 +489,7 @@ fn partition(
         if let Some(index) = crews_seen.iter().position(|existing| existing == &key) {
             groups[index].0.push(task_id.clone());
         } else {
-            let signal = crate::app::task::pilot::auto_effort::partition_signal(
-                key.1.as_deref(),
-                complexity,
-            );
+            let signal = partition_signal(key.1.as_deref(), complexity);
             crews_seen.push(key);
             groups.push((vec![task_id.clone()], signal));
         }
@@ -513,8 +507,7 @@ fn partition(
                 "task_ids": ids,
             });
             if let Some(signal) = signal {
-                partition[crate::app::task::pilot::auto_effort::AUTO_EFFORT_SIGNAL] =
-                    signal.clone();
+                partition[AUTO_EFFORT_SIGNAL] = signal.clone();
             }
             for (snapshot_key, partition_key, skip_empty_array) in PARTITION_FIELDS {
                 if let Some(entries) =

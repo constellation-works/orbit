@@ -15,11 +15,14 @@ use std::path::{Path, PathBuf};
 
 use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
 use crate::app::plugin::lifecycle::build_pin_drift;
+use crate::app::plugin::secret::unset_secret_rows;
+use crate::app::plugin::skill::dangling_plugin_skill_links;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::build_witness::verify_build_record;
+use crate::runtime::plugin::definitions::read_definition_provenance;
 use crate::runtime::plugin::paths::{plugin_install_root, plugin_namespace_dir, read_pin_file};
 use crate::runtime::plugin::requirements::host_api_deprecation;
 use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
@@ -71,7 +74,7 @@ pub fn plugin_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitErr
             intentional: true,
         }]
     } else {
-        crate::app::plugin::secret::unset_secret_rows(runtime.stored(), &summaries)?
+        unset_secret_rows(runtime.stored(), &summaries)?
     };
     // A skill link whose target is gone is invisible to the skill catalog's
     // own doctor — it only walks seeded trees — and to the plugin record,
@@ -82,7 +85,7 @@ pub fn plugin_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitErr
         if summary.install_path.is_empty() {
             continue;
         }
-        for (link, target) in crate::app::plugin::skill::dangling_plugin_skill_links(
+        for (link, target) in dangling_plugin_skill_links(
             &runtime.base().global_root(),
             &plugin_namespace_dir(&runtime.base().global_root(), &summary.name),
         ) {
@@ -624,9 +627,7 @@ fn stale_seeded_definition_rows(
             if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 continue;
             }
-            let Some((namespace, seeded_version)) =
-                crate::runtime::plugin::definitions::read_definition_provenance(&dir, &path)
-            else {
+            let Some((namespace, seeded_version)) = read_definition_provenance(&dir, &path) else {
                 continue;
             };
             let Some(summary) = installed.get(namespace.as_str()) else {

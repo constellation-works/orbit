@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::run::MAX_EXCLUDED_SAMPLE;
+use crate::app::task::pilot::is_no_diff_task;
+use crate::app::task::pilot::skips_pilot;
 
 /// Bounded evidence for routine (non-explicit) discovery exclusions: every
 /// excluded task is counted by reason, but only a capped sample is itemized
@@ -106,8 +108,8 @@ pub(super) fn pilot_skip_exclusion_reason(
     exclude_no_diff: bool,
     exclude_no_pilot: bool,
 ) -> Option<&'static str> {
-    let skipped = (exclude_no_pilot && crate::app::task::pilot::skips_pilot(tags))
-        || (exclude_no_diff && crate::app::task::pilot::is_no_diff_task(tags));
+    let skipped =
+        (exclude_no_pilot && skips_pilot(tags)) || (exclude_no_diff && is_no_diff_task(tags));
     skipped.then_some("no_diff_task")
 }
 

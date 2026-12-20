@@ -15,6 +15,7 @@ use super::artifact_param::{
     screened_write_response, update_object_fields, write_response_fields,
 };
 use crate::app::port::TaskJob;
+use crate::app::port::TaskResident;
 use crate::app::task::input::{
     parse_artifacts, parse_optional_task_origin, parse_relations, parse_task_complexity,
     parse_task_hold, parse_task_type,
@@ -279,8 +280,7 @@ pub(in crate::app::task) fn update(
         let id = required_string(input, &["id"], "id")?;
         return task::with_task_write_locked(runtime.stored(), &id, || {
             let current = task::get_task(runtime.stored(), &id)?;
-            let landed_commit =
-                |task_id: &str| crate::app::port::TaskResident(runtime).landed_task_commit(task_id);
+            let landed_commit = |task_id: &str| TaskResident(runtime).landed_task_commit(task_id);
             let Some(record) = ticket.task_done_audit(
                 runtime.stored(),
                 &current,

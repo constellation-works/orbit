@@ -1,4 +1,6 @@
 use super::*;
+use crate::app::run::record::audit_record::record_pipeline_audit;
+use crate::app::run::record::state_write::update_or_create_run_state;
 
 pub(in crate::app::run::record) fn record_run_cancelled_audit(
     rt: &Stored,
@@ -55,7 +57,7 @@ pub(in crate::app::run::record) fn record_cancellation_request(
     reason: Option<&str>,
     block_task: bool,
 ) -> Result<(), OrbitError> {
-    crate::app::run::record::audit_record::record_pipeline_audit(
+    record_pipeline_audit(
         rt,
         CANCELLATION_REQUEST_AUDIT,
         Some(&run.run_id),
@@ -82,7 +84,7 @@ pub(in crate::app::run::record) fn persist_task_cancellation_policy(
     run: &JobRun,
     policy: TaskCancellationPolicy,
 ) -> Result<(), OrbitError> {
-    crate::app::run::record::state_write::update_or_create_run_state(
+    update_or_create_run_state(
         rt,
         &run.run_id,
         &run.job_id,
@@ -103,7 +105,7 @@ pub(super) fn record_cancellation_signal_acknowledgement(
     request_id: &str,
     signal_outcome: &str,
 ) -> Result<(), OrbitError> {
-    crate::app::run::record::audit_record::record_pipeline_audit(
+    record_pipeline_audit(
         rt,
         CANCELLATION_SIGNAL_AUDIT,
         Some(&run.run_id),
@@ -127,7 +129,7 @@ pub(in crate::app::run::record) fn record_cancellation_completion(
     signal_outcome: Option<&str>,
     error: Option<&str>,
 ) -> Result<(), OrbitError> {
-    crate::app::run::record::audit_record::record_pipeline_audit(
+    record_pipeline_audit(
         rt,
         CANCELLATION_COMPLETION_AUDIT,
         Some(&run.run_id),

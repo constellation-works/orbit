@@ -9,11 +9,13 @@ use std::collections::BTreeMap;
 use super::apply_task::{CONTEXT_CREATION_CHANGED, CONTEXT_CREATION_CHANGED_DETAIL};
 use super::drift::task_snapshot_drift;
 use super::history::{material_change_detail, status_only_fingerprint};
+use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::SUPERSEDED_BY_SOURCE;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
+use crate::app::task::pilot::superseded_outcome;
 use crate::runtime::Run;
 
 pub(in crate::app::task::pilot) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
@@ -64,9 +66,8 @@ pub(in crate::app::task::pilot) fn superseded_with_current(
         return Ok(None);
     }
     let task_id = current.id.as_str();
-    let superseded = |reason: &str, detail: &str| {
-        crate::app::task::pilot::superseded_outcome(task_id, reason, current.status, detail)
-    };
+    let superseded =
+        |reason: &str, detail: &str| superseded_outcome(task_id, reason, current.status, detail);
     if ci_sweep && matches!(current.status, TaskStatus::Rejected | TaskStatus::Archived) {
         return Ok(Some(superseded(
             "operator_rejected",
@@ -134,7 +135,7 @@ pub(in crate::app::task::pilot) fn superseded_with_current(
         != snapshot.context_creation_identity;
     if edited {
         let material_drift = if let Some((_, revision)) = &snapshot.material {
-            let fresh = crate::app::port::TaskAutomation(runtime)
+            let fresh = TaskAutomation(runtime)
                 .task_pilot_fingerprints(current, revision, policy)
                 .map_err(orbit_automation::automation_error_to_orbit)?;
             snapshot

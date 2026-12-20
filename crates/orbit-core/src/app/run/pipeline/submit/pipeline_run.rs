@@ -1,5 +1,12 @@
+use crate::app::run::DEFAULT_JOB_FILES;
+use crate::app::run::JobCatalogEntry;
+use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
+use crate::app::run::pipeline::admission::record_submission_audit;
+use crate::app::run::pipeline::admission::submit_persisted_pipeline_run;
+use crate::app::run::pipeline::admission::submit_persisted_pipeline_run_with_admission;
 use crate::app::run::pipeline::*;
+use crate::app::run::shipped_job_spec;
 use crate::app::task::RetryKey;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -133,14 +140,14 @@ pub(crate) fn submit_job_run_with_binding(
     let direct_path = Path::new(job_ref);
     if !direct_path.is_file() {
         refuse_subroutine(rt.host(), job_ref)?;
-        let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+        let result = submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 operator_binding,
                 ..PipelineSubmission::catalog(job_ref, input.clone(), actor)
             },
         );
-        crate::app::run::pipeline::admission::record_submission_audit(
+        record_submission_audit(
             rt.stored(),
             job_ref,
             &input,
@@ -152,7 +159,7 @@ pub(crate) fn submit_job_run_with_binding(
     }
 
     let (job_name, spec, yaml) = load_direct_job_definition(rt.base(), direct_path)?;
-    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+    let result = submit_persisted_pipeline_run(
         rt,
         PipelineSubmission {
             definition: SubmittedDefinition::Snapshot {
@@ -163,7 +170,7 @@ pub(crate) fn submit_job_run_with_binding(
             ..PipelineSubmission::catalog(&job_name, input.clone(), actor)
         },
     );
-    crate::app::run::pipeline::admission::record_submission_audit(
+    record_submission_audit(
         rt.stored(),
         &job_name,
         &input,
@@ -183,8 +190,8 @@ pub fn submit_no_input_catalog_job_run(
 ) -> Result<PipelineInvokeResult, OrbitError> {
     // Judge the definition execution loads, not the display catalog's
     // workspace-first pick: `submit_catalog_job_run` runs that definition.
-    let (path, spec) = crate::app::run::load_v2_job_asset_by_name(rt.host(), job_id)?;
-    let entry = crate::app::run::JobCatalogEntry {
+    let (path, spec) = load_v2_job_asset_by_name(rt.host(), job_id)?;
+    let entry = JobCatalogEntry {
         job_id: job_id.to_string(),
         path,
         spec,
@@ -233,7 +240,7 @@ pub(crate) fn submit_catalog_job_run_with_priority(
 /// could judge a definition that never runs. An unknown name is the
 /// catalog's not-found.
 fn refuse_subroutine(rt: &Host, job_id: &str) -> Result<(), OrbitError> {
-    let (path, spec) = crate::app::run::load_v2_job_asset_by_name(rt, job_id)?;
+    let (path, spec) = load_v2_job_asset_by_name(rt, job_id)?;
     if spec.kind == orbit_types::workflow::JobKind::Subroutine {
         return Err(OrbitError::InvalidInput(format!(
             "job '{job_id}' declares `kind: subroutine` and cannot be run directly (asset: {}).",
@@ -267,7 +274,7 @@ pub(crate) fn submit_automation_pipeline_run(
     key: &str,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+    let result = submit_persisted_pipeline_run(
         rt,
         PipelineSubmission {
             action_key: Some(key),
@@ -275,7 +282,7 @@ pub(crate) fn submit_automation_pipeline_run(
         }
         .with_trigger(trigger),
     );
-    crate::app::run::pipeline::admission::record_submission_audit(
+    record_submission_audit(
         rt.stored(),
         job_name,
         &input,
@@ -298,12 +305,12 @@ pub(crate) fn submit_shipped_keyed_run(
     actor: &str,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let spec = crate::app::run::shipped_job_spec(job_name)?;
-    let (_, yaml) = crate::app::run::DEFAULT_JOB_FILES
+    let spec = shipped_job_spec(job_name)?;
+    let (_, yaml) = DEFAULT_JOB_FILES
         .iter()
         .find(|(name, _)| *name == job_name)
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Job, job_name.to_string()))?;
-    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+    let result = submit_persisted_pipeline_run(
         rt,
         PipelineSubmission {
             definition: SubmittedDefinition::Snapshot { spec: &spec, yaml },
@@ -312,7 +319,7 @@ pub(crate) fn submit_shipped_keyed_run(
         }
         .with_trigger(trigger),
     );
-    crate::app::run::pipeline::admission::record_submission_audit(
+    record_submission_audit(
         rt.stored(),
         job_name,
         &input,
@@ -341,12 +348,12 @@ pub(crate) fn submit_pipeline_run_with_trigger(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+    let result = submit_persisted_pipeline_run(
         rt,
         PipelineSubmission::catalog(job_name, input.clone(), actor).with_trigger(trigger),
     );
 
-    crate::app::run::pipeline::admission::record_submission_audit(
+    record_submission_audit(
         rt.stored(),
         job_name,
         &input,
@@ -372,14 +379,14 @@ pub(crate) fn submit_child_pipeline_run(
     actor: Option<&str>,
     admission: &ChildPipelineAdmission,
 ) -> Result<ChildSubmission, OrbitError> {
-    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run_with_admission(
+    let result = submit_persisted_pipeline_run_with_admission(
         rt,
         PipelineSubmission::catalog(job_name, input.clone(), actor)
             .with_trigger(JobRunTrigger::child()),
         Some(admission),
     );
 
-    crate::app::run::pipeline::admission::record_submission_audit(
+    record_submission_audit(
         rt.stored(),
         job_name,
         &input,

@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{AuthorityInput, ExcludedTask, PreparedPartition, Record};
 use super::partition::Partition;
+use crate::app::port::TaskSweepFiling;
+use crate::app::task::get_task;
 use crate::app::task::pilot::drain_promotion::DrainAuthority;
+use crate::app::task::pilot::no_diff::verified_no_diff;
 use crate::app::task::{CiSweepFilingEvidence, TaskSweepFilingPort};
 use crate::runtime::Stored;
 
@@ -35,7 +38,7 @@ pub(super) fn authority<'a>(
         && selection.tasks.is_empty()
     {
         let task_id = filing.required_task_id(action)?;
-        crate::app::port::TaskSweepFiling(runtime.base()).ci_sweep_piloted_elsewhere(
+        TaskSweepFiling(runtime.base()).ci_sweep_piloted_elsewhere(
             action,
             task_id,
             selection.prepared,
@@ -154,7 +157,7 @@ fn verified_no_diff_exclusion(
             "CI-sweep filing has no source run URLs",
         ));
     }
-    let task = crate::app::task::get_task(runtime, task_id)
+    let task = get_task(runtime, task_id)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let failure_tag = format!(
         "{}{failure_key}",
@@ -168,13 +171,8 @@ fn verified_no_diff_exclusion(
             format!("task {task_id} does not match its CI-sweep filing identity"),
         ));
     }
-    let finding = crate::app::task::pilot::no_diff::verified_no_diff(
-        runtime,
-        task_id,
-        task.status,
-        &task.tags,
-    )
-    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let finding = verified_no_diff(runtime, task_id, task.status, &task.tags)
+        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     if finding.is_none() {
         return Ok(None);
     }

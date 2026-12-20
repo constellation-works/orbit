@@ -10,6 +10,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use crate::app::task;
+use crate::app::task::current_task_write_provenance;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
@@ -183,7 +184,7 @@ pub(super) fn persist_pilot_audit(
     };
     artifact.validate_inline_size(task_id)?;
     rt.base().ensure_registered_record_workspace()?;
-    let mut provenance = crate::app::task::current_task_write_provenance().unwrap_or_default();
+    let mut provenance = current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         provenance.actor = Some(Box::new(rt.automated_record_actor(None)));
     }

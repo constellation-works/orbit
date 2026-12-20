@@ -22,6 +22,9 @@ use orbit_types::workspace::{git_remote_network_host, redact_git_remote};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::load_v2_job_assets;
+use crate::app::run::resolved_job_spec;
 use crate::app::run::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -172,7 +175,7 @@ pub(crate) fn resolve_admitted_delivery_route(
     let route = resolve_delivery_route(rt, tasks, mode)?;
     if tasks.len() > 1
         && (route.opens_pull_request()
-            || has_single_task_delivery(&crate::app::run::resolved_job_spec(rt, &route.job_name)?))
+            || has_single_task_delivery(&resolved_job_spec(rt, &route.job_name)?))
     {
         require_single_delivery_task(
             tasks
@@ -372,7 +375,7 @@ pub(crate) fn task_delivery_job_ids(rt: &Host) -> Result<BTreeSet<String>, Orbit
             ids.insert((*name).to_string());
         }
     }
-    for (name, _, spec) in crate::app::run::load_v2_job_assets(rt)?.iter() {
+    for (name, _, spec) in load_v2_job_assets(rt)?.iter() {
         if !is_default_job_name(name) && spec.holds_task_delivery() {
             ids.insert(name.to_string());
         }
@@ -448,9 +451,9 @@ pub(crate) fn resolve_delivery_route(
 /// contributing it, if any.
 fn selected_delivery_spec(rt: &Host, job: &str) -> Result<(JobV2, Option<String>), OrbitError> {
     if is_default_job_name(job) {
-        return Ok((crate::app::run::resolved_job_spec(rt, job)?, None));
+        return Ok((resolved_job_spec(rt, job)?, None));
     }
-    let (path, spec) = crate::app::run::load_v2_job_asset_by_name(rt, job)?;
+    let (path, spec) = load_v2_job_asset_by_name(rt, job)?;
     let plugin = rt.plugin_load().active_job_owner(&path).map(str::to_string);
     Ok((spec, plugin))
 }

@@ -7,7 +7,12 @@ use orbit_types::workflow::{
 
 use super::observation::authenticated_checkpoint;
 use super::*;
+use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::handed_back_hold;
+use crate::app::run::read_run_state;
 use crate::app::task;
+use crate::app::task::RetainedCandidate;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -52,7 +57,7 @@ pub(super) fn observe_inline_repair_lineage(
         .ok_or_else(|| {
             refuse("inline publication exceeds the complete lineage inspection window")
         })?;
-    let source_state = crate::app::run::read_run_state(rt.stored(), &source.run_id)?
+    let source_state = read_run_state(rt.stored(), &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     let definition = source_repair_definition(rt.host(), source)?;
     // Do not let a malformed retry sort behind its publisher and disappear
@@ -63,7 +68,7 @@ pub(super) fn observe_inline_repair_lineage(
             && run.created_at <= source.created_at
     }) {
         if run.retry_source_run_id.as_deref() == Some(source.run_id.as_str())
-            || crate::app::run::read_run_state(rt.stored(), &run.run_id)?
+            || read_run_state(rt.stored(), &run.run_id)?
                 .is_some_and(|state| state.pipeline["worktree"]["job_run_id"] == source.run_id)
         {
             return Err(refuse(
@@ -76,8 +81,8 @@ pub(super) fn observe_inline_repair_lineage(
     // the operator either adopts them explicitly or reconciles them.
     let clean = adopt_retained
         || match task::retained_candidate(rt, task, Some(&source.run_id), Some(source)) {
-            crate::app::task::RetainedCandidate::Absent { .. } => true,
-            crate::app::task::RetainedCandidate::Present {
+            RetainedCandidate::Absent { .. } => true,
+            RetainedCandidate::Present {
                 changed_paths: Ok(paths),
                 ..
             } => paths.is_empty(),
@@ -98,7 +103,7 @@ pub(super) fn observe_inline_repair_lineage(
         if run.created_at <= source.created_at {
             return Err(refuse("inline publication lineage ordering is ambiguous"));
         }
-        let state = crate::app::run::read_run_state(rt.stored(), &run.run_id)?
+        let state = read_run_state(rt.stored(), &run.run_id)?
             .ok_or_else(|| refuse("inline publication lineage checkpoints missing"))?;
         if run.retry_source_run_id.is_some()
             && state.pipeline["worktree"]["job_run_id"] == source.run_id
@@ -158,7 +163,7 @@ pub(super) fn observe_inline_repair_lineage(
             return Err(refuse("inline publication ancestor lineage disagrees"));
         }
         require_stopped_inline_lineage_member(rt.stored(), parent, task)?;
-        let state = crate::app::run::read_run_state(rt.stored(), parent_id)?
+        let state = read_run_state(rt.stored(), parent_id)?
             .ok_or_else(|| refuse("inline publication ancestor checkpoints missing"))?;
         evidence.push(json!({"ancestor":parent,"state":state,
                 "definition":source_repair_definition(rt.host(), parent)?}));
@@ -313,11 +318,11 @@ fn observe_inline_completion_retry(
             .position(|run| run.run_id == owner_id)
             .ok_or_else(|| refuse("completion retry receipt owner is outside its lineage"))?;
         let owner = lineage[owner_at];
-        let owner_state = crate::app::run::read_run_state(rt.stored(), owner_id)?
+        let owner_state = read_run_state(rt.stored(), owner_id)?
             .ok_or_else(|| refuse("completion retry receipt origin checkpoints missing"))?;
         authenticate_kept_inline_receipt(owner, task, &owner_state, definition)?;
         for member in &lineage[owner_at..] {
-            let inherited = crate::app::run::read_run_state(rt.stored(), &member.run_id)?
+            let inherited = read_run_state(rt.stored(), &member.run_id)?
                 .ok_or_else(|| refuse("completion retry receipt lineage checkpoints missing"))?;
             if inherited.failure_activity_checkpoint.as_ref() != Some(checkpoint) {
                 return Err(refuse("completion retry receipt inheritance disagrees"));
@@ -390,14 +395,14 @@ fn authenticate_inline_retry_budget(
     state: &PipelineState,
     lineage: &[&JobRun],
 ) -> Result<Value, OrbitError> {
-    let marker_key = crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
+    let marker_key = OUT_OF_RUN_AUTO_FIX_KEY;
     let marker = retry.input.as_ref().and_then(|input| input.get(marker_key));
     let parent = lineage
         .iter()
         .rev()
         .nth(1)
         .ok_or_else(|| refuse("completion retry parent missing"))?;
-    let parent_state = crate::app::run::read_run_state(rt, &parent.run_id)?
+    let parent_state = read_run_state(rt, &parent.run_id)?
         .ok_or_else(|| refuse("completion retry parent checkpoints missing"))?;
     let Some(marker) = marker else {
         if parent
@@ -514,7 +519,7 @@ pub(super) fn observe_retained_patch(
     source: &JobRun,
     binding: &SourceRepairBinding,
 ) -> Result<(SourceRepairRetainedPatch, Vec<u8>), OrbitError> {
-    let state = crate::app::run::read_run_state(rt.stored(), &source.run_id)?
+    let state = read_run_state(rt.stored(), &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     // Final recovery settled on the task (escalated or requeued), or
     // applied its `resume` in place and the run failed again.
@@ -553,7 +558,7 @@ pub(super) fn retained_patch_unchanged(
     let Some(expected) = &binding.retained_patch else {
         return Ok(None);
     };
-    let source = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
+    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
     let (observed, bytes) = observe_retained_patch(rt, &source, binding)?;
     if observed != *expected {
@@ -571,8 +576,8 @@ pub(crate) fn source_repair_retained_patch(
     run_id: &str,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     validate_source_repair_admission(rt, run_id)?;
-    let run = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
-        .ok_or_else(|| refuse("repair run missing"))?;
+    let run =
+        get_job_run_backend(rt.stored(), run_id)?.ok_or_else(|| refuse("repair run missing"))?;
     let record: SourceRepairAdmission = serde_json::from_value(
         run.input
             .as_ref()
@@ -690,7 +695,7 @@ fn repair_grant_names_its_cause(marker: &Value) -> bool {
             .get("hold_code")
             .and_then(Value::as_str)
             .and_then(orbit_types::workflow::DeliveryRefusal::from_error_code)
-            .is_some_and(crate::app::run::handed_back_hold),
+            .is_some_and(handed_back_hold),
         _ => false,
     }
 }

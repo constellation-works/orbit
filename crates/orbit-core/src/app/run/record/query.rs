@@ -9,7 +9,9 @@ use orbit_types::workflow::JobRun;
 use super::projection::ActivityInvocationEvidence;
 use super::reconcile::ReconcilePass;
 use super::types::JobRunListParams;
+use crate::app::port::JobDrainLeaf;
 use crate::app::run::JobDrainLeafPort;
+use crate::app::run::load_v2_job_asset_by_name;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -17,7 +19,7 @@ use crate::runtime::Stored;
 pub fn job_history(rt: &Run, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
     super::reconcile::reconcile_stale_job_runs_with_pass(rt, Some(job_id), &mut pass)?;
-    match crate::app::run::load_v2_job_asset_by_name(rt.host(), job_id) {
+    match load_v2_job_asset_by_name(rt.host(), job_id) {
         Ok(_) => super::reconcile::list_reconciled_job_history_backend(rt, job_id, &mut pass),
         Err(error) => {
             let runs =
@@ -49,7 +51,7 @@ pub fn show_job_run(rt: &Run, run_id: &str) -> Result<JobRun, OrbitError> {
     let run = show_job_run_without_drain_leaf_settlement(rt, run_id)?;
     // [ORB-23198] A drain's leaf can end after the drain's last admission
     // pass; this reconciling read records it terminal on the dispatch.
-    crate::app::port::JobDrainLeaf(rt.stored()).record_finished_drain_leaves(&run);
+    JobDrainLeaf(rt.stored()).record_finished_drain_leaves(&run);
     Ok(run)
 }
 
@@ -156,7 +158,7 @@ pub fn get_job_runs_by_id(rt: &Stored, run_ids: &[String]) -> Result<Vec<JobRun>
 /// A job filter must name a known job or one with recorded runs.
 fn ensure_listable_job(rt: &Host, job_id: Option<&str>) -> Result<(), OrbitError> {
     if let Some(job_id) = job_id
-        && let Err(error) = crate::app::run::load_v2_job_asset_by_name(rt, job_id)
+        && let Err(error) = load_v2_job_asset_by_name(rt, job_id)
         && list_job_history_backend(rt.stored(), job_id)?.is_empty()
     {
         return Err(error);

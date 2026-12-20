@@ -14,6 +14,8 @@ use super::task::settle_task;
 use super::{Applied, ApplyContext, detail, settled};
 use crate::app::task::pilot::PILOT_NORMALIZATIONS;
 use crate::app::task::pilot::persist::{failed_partition, task_outcome};
+use crate::app::task::pilot::source::inspection_proof_error;
+use crate::app::task::pilot::source::inspection_proof_required;
 
 /// A prepared partition whose layout the envelope checks accepted.
 pub(super) struct Partition {
@@ -158,8 +160,8 @@ fn assessments<'a>(
     // failure settles the partition invalid, so the repair loop re-runs the
     // pilot with this error like any other validation error.
     if let (Some(source), Some(source_tree)) = (context.source, context.source_tree)
-        && let Some(error) = crate::app::task::pilot::source::inspection_proof_error(
-            crate::app::task::pilot::source::inspection_proof_required(context.prepared),
+        && let Some(error) = inspection_proof_error(
+            inspection_proof_required(context.prepared),
             result.observed_revision.get().map(String::as_str),
             result.observed_tree.get().map(String::as_str),
             &source.source_revision,

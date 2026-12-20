@@ -6,6 +6,8 @@ use fs2::FileExt;
 use std::fs;
 use std::path::Path;
 
+use crate::app::doctor::WorkspaceDoctorResult;
+
 fn reaped_child_pid() -> u32 {
     let mut child = std::process::Command::new("true")
         .spawn()
@@ -166,7 +168,7 @@ backend = "cli"
     .expect("block task");
 
     let answer = |runtime: &Run| {
-        let shape = |result: crate::app::doctor::WorkspaceDoctorResult| {
+        let shape = |result: WorkspaceDoctorResult| {
             (
                 result.check_name,
                 result.status,

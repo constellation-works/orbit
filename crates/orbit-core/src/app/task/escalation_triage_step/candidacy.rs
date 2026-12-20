@@ -10,6 +10,11 @@ use super::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRow;
+use crate::app::task::pilot::get_task_pilot_comments;
+use crate::app::task::pilot::is_no_diff_task;
+use crate::app::task::pilot::observe_held_pilot_warnings;
+use crate::app::task::pilot::observe_task_pilot_comments;
+use crate::app::task::pilot::pilot_dependency_closure;
 use crate::app::task::pilot::{HeldPilotWarnings, held_pilot_warnings};
 use crate::runtime::Stored;
 
@@ -74,10 +79,10 @@ pub(crate) fn pilot_warning_candidacy_of(
     rt: &Stored,
     task: &Task,
 ) -> Result<PilotWarningCandidacy, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
+    let comments = get_task_pilot_comments(rt, &task.id)?;
     let history = task::get_task_history(rt, &task.id)?;
     let dependencies = if task.status == TaskStatus::Proposed {
-        crate::app::task::pilot::pilot_dependency_closure(rt, task)?
+        pilot_dependency_closure(rt, task)?
     } else {
         Vec::new()
     };
@@ -94,9 +99,8 @@ pub(crate) fn observe_pilot_warning_candidacy(
     rt: &Stored,
     row: &TaskRow,
 ) -> Result<PilotWarningCandidacy, OrbitError> {
-    let comments =
-        crate::app::task::pilot::observe_task_pilot_comments(rt, &row.task.id, &row.comments)?;
-    let held = crate::app::task::pilot::observe_held_pilot_warnings(rt, &row.task, &comments)?;
+    let comments = observe_task_pilot_comments(rt, &row.task.id, &row.comments)?;
+    let held = observe_held_pilot_warnings(rt, &row.task, &comments)?;
     Ok(classify_pilot_warning_candidacy(held, &row.history))
 }
 
@@ -111,7 +115,7 @@ pub(crate) fn pilot_warning_candidacy(
     is_done: &dyn Fn(&str) -> bool,
 ) -> PilotWarningCandidacy {
     // A no-diff task's pilot assessment no longer applies.
-    let held = if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+    let held = if is_no_diff_task(&task.tags) {
         None
     } else {
         held_pilot_warnings(task.status, comments, dependencies, is_done)

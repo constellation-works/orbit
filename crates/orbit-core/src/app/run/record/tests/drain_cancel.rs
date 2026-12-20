@@ -23,9 +23,16 @@ use super::run::{
     assert_worker_checkpoint_preserved, insert_pending_run, running_run_without_state,
     test_runtime, worker_checkpoint,
 };
+use crate::app;
+use crate::app::run;
 use crate::app::run::JobRunCancelOutcome;
+use crate::app::run::PULL_DRAIN_JOB;
+use crate::app::run::cancel_job_run_with_options_and_policy;
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::run::record::action::CancellationRequest;
+use crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal;
 use crate::app::run::record::state_write::set_run_state_write_hook;
+use crate::app::run::write_run_state;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskRecords;
@@ -33,6 +40,7 @@ use crate::composition::tests::fixture::{admission_receipt, admission_request};
 use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 use crate::task_params_test_support::task_create_params;
+use crate::unit::distributed;
 
 /// State at the owner transport boundary: a received Release removes the
 /// claim. Retain receipts to exercise an admission whose reply was lost.
@@ -91,7 +99,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
     }
     for worker_wins in [false, true] {
         let (_root, runtime) = test_runtime();
-        let run = running_run_without_state(&runtime, crate::app::run::PULL_DRAIN_JOB);
+        let run = running_run_without_state(&runtime, PULL_DRAIN_JOB);
         let checkpoint = worker_wins.then(|| worker_checkpoint(&runtime, &run));
         let reached = std::rc::Rc::new(std::cell::Cell::new(false));
         let worker = runtime.clone();
@@ -101,7 +109,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
         set_run_state_write_hook(move || {
             assert!(!observed.replace(true), "NoState seam must run once");
             assert!(
-                crate::app::run::read_run_state(worker.stored(), &run_id)
+                app::run::read_run_state(worker.stored(), &run_id)
                     .unwrap()
                     .is_none()
             );
@@ -118,7 +126,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
         });
 
         let cancel = || {
-            crate::app::run::cancel_job_run_with_options_and_policy(
+            cancel_job_run_with_options_and_policy(
                 &runtime,
                 &run.run_id,
                 "operator",
@@ -134,7 +142,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
         assert_eq!(result.outcome, JobRunCancelOutcome::Cancelling);
         assert_eq!(result.final_state, "running");
         assert!(!result.signal_attempted);
-        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+        let state = app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
         assert!(state.admissions_stopped());
@@ -150,7 +158,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
         }
         assert_eq!(cancel().outcome, JobRunCancelOutcome::Cancelling);
         assert_eq!(
-            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+            app::run::read_run_state(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap(),
             state
@@ -168,14 +176,14 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
     for terminal in [JobRunState::Success, JobRunState::Failed] {
         for worker_wins in [false, true] {
             let (_root, runtime) = test_runtime();
-            let run = running_run_without_state(&runtime, crate::app::run::PULL_DRAIN_JOB);
+            let run = running_run_without_state(&runtime, PULL_DRAIN_JOB);
             let checkpoint = worker_wins.then(|| worker_checkpoint(&runtime, &run));
             let worker = runtime.clone();
             let run_id = run.run_id.clone();
             let progress = checkpoint.clone();
             set_run_state_write_hook(move || {
                 assert!(
-                    crate::app::run::read_run_state(worker.stored(), &run_id)
+                    app::run::read_run_state(worker.stored(), &run_id)
                         .unwrap()
                         .is_none()
                 );
@@ -199,7 +207,7 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
                 );
             });
 
-            let result = crate::app::run::cancel_job_run_with_options_and_policy(
+            let result = cancel_job_run_with_options_and_policy(
                 &runtime,
                 &run.run_id,
                 "operator",
@@ -213,13 +221,13 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
             assert_eq!(result.final_state, terminal.to_string());
             assert!(!result.signal_attempted);
             assert_eq!(
-                crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
+                app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
                 terminal
             );
-            let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+            let state = app::run::read_run_state(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap();
             assert!(
@@ -250,7 +258,7 @@ fn drain(runtime: &Run, job: &str, input: Value) -> JobRun {
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
-    crate::app::run::write_run_state(
+    write_run_state(
         runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
@@ -304,7 +312,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
 
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
     let task_id = in_progress_task(&runtime, &run);
-    let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancelled = cancel_job_run_with_options_and_signal(
         &runtime,
         &run.run_id,
         CancellationRequest {
@@ -327,7 +335,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
         vec!["file:src/candidate.rs".to_string()]
     );
     assert_eq!(task.job_run_id.as_deref(), Some(run.run_id.as_str()));
-    let cancellation_policy = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+    let cancellation_policy = app::run::read_run_state(runtime.stored(), &run.run_id)
         .expect("run state")
         .and_then(|state| state.task_cancellation_policy)
         .expect("durable cancellation policy");
@@ -345,7 +353,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
 
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
     let task_id = in_progress_task(&runtime, &run);
-    let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancelled = cancel_job_run_with_options_and_signal(
         &runtime,
         &run.run_id,
         CancellationRequest {
@@ -366,7 +374,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
         task.context_files,
         vec!["file:src/candidate.rs".to_string()]
     );
-    let cancellation_policy = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
+    let cancellation_policy = app::run::read_run_state(runtime.stored(), &run.run_id)
         .expect("run state")
         .and_then(|state| state.task_cancellation_policy)
         .expect("durable cancellation policy");
@@ -395,7 +403,7 @@ fn cancellation_policy_is_durable_before_the_owner_is_signalled() {
         .expect("mark run running");
     let task_id = in_progress_task(&runtime, &run);
 
-    let cancelled = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancelled = cancel_job_run_with_options_and_signal(
         &runtime,
         &run.run_id,
         CancellationRequest {
@@ -407,7 +415,7 @@ fn cancellation_policy_is_durable_before_the_owner_is_signalled() {
         },
         false,
         |_| {
-            crate::app::run::finalize_job_run_with_reservation_cleanup(
+            finalize_job_run_with_reservation_cleanup(
                 &runtime,
                 &run.run_id,
                 JobRunState::Cancelled,
@@ -563,12 +571,11 @@ fn forced_pull_cancel_releases_admissions_persisted_during_stop_and_keeps_inheri
         json!({"destination": destination()}),
     );
     assert_eq!(
-        crate::unit::distributed::pull_drain_admissions(runtime.stored(), &selected.run_id)
-            .unwrap(),
+        distributed::pull_drain_admissions(runtime.stored(), &selected.run_id).unwrap(),
         vec![inherited]
     );
 
-    let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancel = cancel_job_run_with_options_and_signal(
         &runtime,
         &selected.run_id,
         CancellationRequest {
@@ -646,12 +653,12 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
     );
     let theirs = admission(&runtime, &owner, &other, LocalPullPhase::Launching);
     assert!(
-        crate::unit::distributed::pull_drain_admissions(runtime.stored(), &selected.run_id)
+        distributed::pull_drain_admissions(runtime.stored(), &selected.run_id)
             .unwrap()
             .is_empty()
     );
     let mut late_leaf = None;
-    let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancel = cancel_job_run_with_options_and_signal(
         &runtime,
         &selected.run_id,
         CancellationRequest {
@@ -711,7 +718,7 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
 }
 
 fn record_child(runtime: &Run, parent: &JobRun, child: &str) {
-    let mut state = crate::app::run::read_run_state(runtime.stored(), &parent.run_id)
+    let mut state = run::read_run_state(runtime.stored(), &parent.run_id)
         .unwrap()
         .unwrap();
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -722,7 +729,7 @@ fn record_child(runtime: &Run, parent: &JobRun, child: &str) {
         false,
         Utc::now(),
     ));
-    crate::app::run::write_run_state(runtime.stored(), &parent.run_id, &state).unwrap();
+    write_run_state(runtime.stored(), &parent.run_id, &state).unwrap();
 }
 
 #[test]
@@ -741,7 +748,7 @@ fn forced_local_cancel_handles_children_persisted_during_stop_and_preserves_othe
     let unstoppable = drain(&runtime, "task_auto_pipeline", json!({}));
     let missing = "missing-child";
     assert_eq!(
-        crate::app::run::read_run_state(runtime.stored(), &selected.run_id)
+        run::read_run_state(runtime.stored(), &selected.run_id)
             .unwrap()
             .unwrap()
             .open_child_dispatches()
@@ -749,7 +756,7 @@ fn forced_local_cancel_handles_children_persisted_during_stop_and_preserves_othe
         0
     );
 
-    let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+    let cancel = cancel_job_run_with_options_and_signal(
         &runtime,
         &selected.run_id,
         CancellationRequest {
@@ -818,7 +825,7 @@ fn forced_local_cancel_handles_children_persisted_during_stop_and_preserves_othe
         JobRunState::Running
     );
     assert_eq!(
-        crate::app::run::read_run_state(runtime.stored(), &selected.run_id)
+        run::read_run_state(runtime.stored(), &selected.run_id)
             .unwrap()
             .unwrap()
             .open_child_dispatches()
@@ -848,7 +855,7 @@ fn forced_pull_cancel_applies_the_operators_block_choice_to_a_stopped_leaf_and_a
         );
         let mut leaf = None;
         let mut task_id = None;
-        let cancel = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+        let cancel = cancel_job_run_with_options_and_signal(
             &runtime,
             &selected.run_id,
             CancellationRequest {
@@ -877,7 +884,7 @@ fn forced_pull_cancel_applies_the_operators_block_choice_to_a_stopped_leaf_and_a
         let leaf = leaf.unwrap();
 
         assert_eq!(cancel.forced_runs, vec![leaf.clone()]);
-        let policy = crate::app::run::read_run_state(runtime.stored(), &leaf)
+        let policy = run::read_run_state(runtime.stored(), &leaf)
             .unwrap()
             .and_then(|state| state.task_cancellation_policy)
             .expect("the stopped leaf persists the cancellation policy");
@@ -923,7 +930,7 @@ fn cancelled_parent_cascades_the_operators_block_choice_to_its_blocking_child() 
         let parent = drain(&runtime, "task_pr_pipeline", json!({}));
         let child = insert_pending_run(&runtime, "task_pr_pipeline");
         let task_id = in_progress_task(&runtime, &child);
-        let mut state = crate::app::run::read_run_state(runtime.stored(), &parent.run_id)
+        let mut state = run::read_run_state(runtime.stored(), &parent.run_id)
             .unwrap()
             .unwrap();
         state.record_child_dispatch(ChildDispatch::submitted(
@@ -934,9 +941,9 @@ fn cancelled_parent_cascades_the_operators_block_choice_to_its_blocking_child() 
             false,
             Utc::now(),
         ));
-        crate::app::run::write_run_state(runtime.stored(), &parent.run_id, &state).unwrap();
+        write_run_state(runtime.stored(), &parent.run_id, &state).unwrap();
 
-        crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
+        cancel_job_run_with_options_and_signal(
             &runtime,
             &parent.run_id,
             CancellationRequest {
@@ -952,7 +959,7 @@ fn cancelled_parent_cascades_the_operators_block_choice_to_its_blocking_child() 
         .unwrap();
 
         assert_eq!(
-            crate::app::run::get_job_run_backend(runtime.stored(), &child.run_id)
+            run::get_job_run_backend(runtime.stored(), &child.run_id)
                 .unwrap()
                 .unwrap()
                 .state,

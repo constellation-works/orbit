@@ -10,6 +10,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::app::task::serialize_task;
 use crate::{Core, Task};
 
 /// Explanation returned when the dashboard panel or HTTP refusal describes
@@ -141,7 +142,7 @@ pub fn project_auto_task_mint_receipt(
     profile: AutoTaskMintProfile<'_>,
 ) -> Result<Value, OrbitError> {
     match profile {
-        AutoTaskMintProfile::Tool => crate::app::task::serialize_task(core.run()?, &report.task),
+        AutoTaskMintProfile::Tool => serialize_task(core.run()?, &report.task),
         AutoTaskMintProfile::Acknowledged { workspace } => Ok(json!({
             "task_id": report.task.id,
             "schema_version": 1,

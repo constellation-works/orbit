@@ -24,6 +24,7 @@ use super::{
     ConfiguredSeat, ResidentSeats, SeatCompletedGrant, SeatControlRecord, SeatFillError,
     SeatMandateEntry, SeatStateDocument, active_human_stop, covered_by_ended_shift,
 };
+use crate::app::resident::assignment::finish_resident_mandate_attachment;
 use crate::app::resident::default_right::DefaultRightsGrant;
 use crate::app::task::{self, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::audit::system::{
@@ -580,7 +581,7 @@ impl ResidentSeats<'_> {
                     task.id
                 ))
             })?;
-        let _ = crate::app::resident::assignment::finish_resident_mandate_attachment(rt, &task.id);
+        let _ = finish_resident_mandate_attachment(rt, &task.id);
         #[cfg(feature = "test-support")]
         if let Some(error) = take_injected_keeper_grant_failure() {
             return Err(error);

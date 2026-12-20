@@ -4,11 +4,11 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
 use crate::runtime::Stored;
+use crate::runtime::stored::friction;
+use crate::unit::friction::workspace_tag_id;
 
 pub(super) fn tags(runtime: &Stored) -> Result<Value, OrbitError> {
-    Ok(json!(
-        crate::runtime::stored::friction::store_for(runtime)?.tags()?
-    ))
+    Ok(json!(friction::store_for(runtime)?.tags()?))
 }
 
 /// Keep configured taxonomy spellings, including custom workspace-prefixed
@@ -29,7 +29,7 @@ pub(crate) fn split_applicability(
             && !taxonomy.contains(&category)
         {
             let workspace = workspace.trim();
-            targets.insert(crate::unit::friction::workspace_tag_id(
+            targets.insert(workspace_tag_id(
                 runtime,
                 workspace,
                 current_targets.iter().any(|id| id == workspace),

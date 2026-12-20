@@ -17,7 +17,10 @@ use orbit_types::task::{
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskResident;
 use crate::app::task;
+use crate::app::task::pilot::task_pilot_blocker_warnings;
 use crate::app::task::{
     ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams, TaskAutomationPort,
     TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
@@ -194,7 +197,7 @@ pub(crate) fn add_task_screened_guarded(
     // live drain admits it before a pilot can prepare one.
     warnings.extend(backlog_footprint_warning(
         &task,
-        crate::app::port::TaskAutomation(rt).task_pilot_state(),
+        TaskAutomation(rt).task_pilot_state(),
     ));
     if rt.host().is_human_crew(task.crew.as_deref()) {
         warnings.extend(human_task_format_warnings(&task.description));
@@ -384,9 +387,8 @@ fn write_screened_update(
         canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
     });
     let attaches_mandate = mandate_artifact.is_some();
-    let mandate_crew = mandate_artifact.and_then(|artifact| {
-        crate::app::port::TaskResident(rt).resident_crew_from_mandate(&artifact.content)
-    });
+    let mandate_crew = mandate_artifact
+        .and_then(|artifact| TaskResident(rt).resident_crew_from_mandate(&artifact.content));
     let needs_prior_task = params.relations.is_some()
         || params.status == Some(TaskStatus::InProgress)
         || params.tags.is_some()
@@ -419,11 +421,10 @@ fn write_screened_update(
     }
     if writes_coverage
         && let Some(stored) = stored.as_ref()
-        && crate::app::port::TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
+        && TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
     {
         let own_run = records_artifact_owner
-            && crate::app::port::TaskAutomation(rt)
-                .is_task_own_orbit_run(stored, screen.owner_run_id())?;
+            && TaskAutomation(rt).is_task_own_orbit_run(stored, screen.owner_run_id())?;
         if !own_run {
             let caller = match screen.owner_run_id() {
                 Some(run_id) => format!("run '{run_id}'"),
@@ -484,14 +485,13 @@ fn write_screened_update(
     if updates_readiness {
         warnings.extend(backlog_footprint_warning(
             &task,
-            crate::app::port::TaskAutomation(rt).task_pilot_state(),
+            TaskAutomation(rt).task_pilot_state(),
         ));
     }
     if started_from_other_status
         && task.status == TaskStatus::InProgress
-        && !crate::app::port::TaskAutomation(rt)
-            .is_task_own_orbit_run(&task, screen.owner_run_id())?
-        && crate::app::port::TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
+        && !TaskAutomation(rt).is_task_own_orbit_run(&task, screen.owner_run_id())?
+        && TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
     {
         warnings.push(format!(
             "task '{id}' owes a delivery batch attempt: `{COVERAGE_ARTIFACT}` is accepted \
@@ -501,8 +501,7 @@ fn write_screened_update(
         ));
     }
     let resident_mandate_attachment = attaches_mandate.then(|| {
-        let (activated, attachment) =
-            crate::app::port::TaskResident(rt).apply_task_mandate_attachment(&task.id);
+        let (activated, attachment) = TaskResident(rt).apply_task_mandate_attachment(&task.id);
         if let Some(activated) = activated {
             task = activated;
             // A row captured before activation no longer represents the task.
@@ -585,18 +584,16 @@ fn unreadable_dependency_warnings(rt: &Stored, dependencies: &[String]) -> Vec<S
 }
 
 fn approval_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
-    Ok(
-        crate::app::task::pilot::task_pilot_blocker_warnings(rt, id)?
-            .into_iter()
-            .map(|text| format!("Task-pilot blocker: {text}"))
-            .collect(),
-    )
+    Ok(task_pilot_blocker_warnings(rt, id)?
+        .into_iter()
+        .map(|text| format!("Task-pilot blocker: {text}"))
+        .collect())
 }
 
 fn approval_write(rt: &Run, task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {
     warnings.extend(backlog_footprint_warning(
         &task,
-        crate::app::port::TaskAutomation(rt).task_pilot_state(),
+        TaskAutomation(rt).task_pilot_state(),
     ));
     ScreenedTaskWrite {
         task,
@@ -611,7 +608,7 @@ fn missing_resident_mandate_warning(rt: &Run, task: &Task) -> Option<String> {
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return None;
     }
-    match crate::app::port::TaskResident(rt).resident_mandate_error(&task.id) {
+    match TaskResident(rt).resident_mandate_error(&task.id) {
         Ok(Some(reason)) => Some(format!(
             "task '{}' has the `{RESIDENT_TAG}` tag without a valid `{RESIDENT_MANDATE_ARTIFACT}` \
                  ({reason}); it is not a resident until its mandate is attached",

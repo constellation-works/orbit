@@ -7,6 +7,7 @@ use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitesp
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::friction::ReadScope;
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
 ///
@@ -105,7 +106,7 @@ pub fn global_search(
 pub(super) fn workspace_search(
     rt: &Run,
     params: GlobalSearchParams,
-    scope: Option<(&crate::unit::friction::ReadScope, usize)>,
+    scope: Option<(&ReadScope, usize)>,
     include_frictions: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     let limit = params.normalized_limit();

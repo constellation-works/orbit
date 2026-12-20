@@ -21,7 +21,11 @@ use orbit_types::workflow::{JobRunState, JobV2StepBody};
 use serde_json::{Value, json};
 
 use super::output::{read_verified_script_output, verify_script_output_set};
+use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::read_run_state;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::admit_agent_artifact;
+use crate::app::task::update_task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -91,7 +95,7 @@ pub(crate) fn attach_script_files(
             media_type: file.media_type.clone(),
             created_by: Some("system".to_string()),
         };
-        crate::app::task::admit_agent_artifact(&mut artifact)?;
+        admit_agent_artifact(&mut artifact)?;
         attached.push(json!({
             "name": file.name,
             "path": artifact.path,
@@ -102,7 +106,7 @@ pub(crate) fn attach_script_files(
         artifacts.push(artifact);
     }
     if !artifacts.is_empty() {
-        crate::app::task::update_task(
+        update_task(
             runtime,
             task_id,
             TaskUpdateParams {
@@ -135,9 +139,9 @@ fn producer_output_set(
     run_id: &str,
     step: &str,
 ) -> Result<ScriptOutputSet, OrbitError> {
-    let state = crate::app::run::read_run_state(runtime, run_id)?
+    let state = read_run_state(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no checkpoint")))?;
-    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime.base(), run_id)?
+    let (job, _) = read_run_definition_snapshot(runtime.base(), run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no job definition snapshot")))?;
     let matches: Vec<_> = job
         .steps

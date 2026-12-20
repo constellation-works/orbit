@@ -18,9 +18,11 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use serde_json::{Value, json};
 
+use crate::app::port::TaskAutomation;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldWriter;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::pilot::get_task_pilot_comments;
 use crate::runtime::Run;
 
 /// The tag an operator adds to dispatch a task without a new pilot.
@@ -47,7 +49,7 @@ struct PilotSkipTarget {
 /// The pilot state `no-pilot` would bypass on `task`, or `None` when no
 /// pilot has assessed or is preparing it.
 fn pilot_skip_target(rt: &Run, task: &Task) -> Result<Option<PilotSkipTarget>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt.stored(), &task.id)?;
+    let comments = get_task_pilot_comments(rt.stored(), &task.id)?;
     let latest = super::pilot_receipts(&comments).next();
     let receipt = latest.map(|(_, receipt)| receipt.operation_id.to_string());
     // An undecodable receipt still counts as an assessment; it only has
@@ -56,7 +58,7 @@ fn pilot_skip_target(rt: &Run, task: &Task) -> Result<Option<PilotSkipTarget>, O
         .and_then(|(_, receipt)| serde_json::from_str::<Value>(receipt.body).ok())
         .and_then(|audit| audit.get("assessed_requirements").cloned())
         .unwrap_or(Value::Null);
-    let pending_runs = crate::app::port::TaskAutomation(rt)
+    let pending_runs = TaskAutomation(rt)
         .pilot_preparation_holders()?
         .remove(&task.id)
         .map(|runs| runs.into_iter().collect::<Vec<_>>())

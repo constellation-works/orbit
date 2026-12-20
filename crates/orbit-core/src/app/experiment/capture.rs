@@ -7,10 +7,12 @@ use orbit_types::workflow::{CapturedExperiment, CapturedExperiments};
 use serde_json::Value;
 
 use super::definition::{ExperimentOverlay, overlay_digest};
+use crate::app::run::current_claimed_leaf;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::singular_task_id_from_input;
 use crate::unit::crew_pool;
 
 const CAPTURE_LIMIT: usize = 256 * 1024;
@@ -31,7 +33,7 @@ pub(crate) fn existing_task_experiment_capture(
     task_id: &str,
 ) -> Result<CapturedExperiments, OrbitError> {
     if rt.base().role().is_worker() {
-        let capture = crate::app::run::current_claimed_leaf(rt)?
+        let capture = current_claimed_leaf(rt)?
             .admission
             .receipt
             .and_then(|receipt| receipt.experiments);
@@ -119,14 +121,12 @@ fn capture_experiment_assignments(
 }
 
 pub(crate) fn install_experiment_capture(rt: &Run, input: &mut Value) -> Result<(), OrbitError> {
-    let Some(task_id) =
-        crate::runtime::run_input::singular_task_id_from_input(input).map(str::to_owned)
-    else {
+    let Some(task_id) = singular_task_id_from_input(input).map(str::to_owned) else {
         return Ok(());
     };
     // Claimed leaves never consult replica experiments, including on resume.
     let mut capture = if rt.base().role().claimed_task() == Some(task_id.as_str()) {
-        let leaf = crate::app::run::current_claimed_leaf(rt)?;
+        let leaf = current_claimed_leaf(rt)?;
         leaf.admission
             .receipt
             .and_then(|receipt| receipt.experiments)

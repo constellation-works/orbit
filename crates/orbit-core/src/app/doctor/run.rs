@@ -10,6 +10,11 @@ use super::{
     Host, Outcome, Providers, Repaired, Repairs, WorkspaceDoctorResult, WorkspaceDoctorStatus,
 };
 use crate::Core;
+use crate::app::automation::release_unreferenced_attempt_pins;
+use crate::app::review::repair_missing_handoff_pr_refs;
+use crate::app::run::release_stale_task_reservations;
+use crate::unit::distributed::compact_admission_receipts;
+use crate::unit::distributed::inspect_admission_receipt_storage;
 
 /// One `orbit doctor` run's inputs.
 pub(super) struct Report<'a, 'r> {
@@ -90,7 +95,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         Ok(())
     };
     run(repairs.missing_pr_refs, &|| {
-        crate::app::review::repair_missing_handoff_pr_refs(runtime).map(Repaired::MissingPrRefs)
+        repair_missing_handoff_pr_refs(runtime).map(Repaired::MissingPrRefs)
     })?;
     run(repairs.state_directory_permissions, &|| {
         super::permission::repair_state_directory_permissions(runtime)
@@ -100,8 +105,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         super::remove_stale_lock_files(runtime.base().paths()).map(Repaired::StaleLocks)
     })?;
     run(repairs.stale_task_locks, &|| {
-        crate::app::run::release_stale_task_reservations(runtime.stored())
-            .map(Repaired::StaleTaskLocks)
+        release_stale_task_reservations(runtime.stored()).map(Repaired::StaleTaskLocks)
     })?;
     run(repairs.graph, &|| {
         super::remove_retired_graph_state(
@@ -118,8 +122,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
-        crate::app::automation::release_unreferenced_attempt_pins(runtime.stored())
-            .map(Repaired::AutomationPins)
+        release_unreferenced_attempt_pins(runtime.stored()).map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {
         super::retired_config::remove_retired_config_keys(runtime.base())
@@ -135,13 +138,10 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
 pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, OrbitError> {
     let runtime = core.stored()?;
     let (compacted_receipts, storage) = if compact {
-        let report = crate::unit::distributed::compact_admission_receipts(runtime)?;
+        let report = compact_admission_receipts(runtime)?;
         (report.compacted_receipts, report.storage)
     } else {
-        (
-            0,
-            crate::unit::distributed::inspect_admission_receipt_storage(runtime)?,
-        )
+        (0, inspect_admission_receipt_storage(runtime)?)
     };
     Ok(Outcome::AdmissionReceipts {
         compacted_receipts,

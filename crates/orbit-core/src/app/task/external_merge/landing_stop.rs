@@ -59,6 +59,7 @@ use super::auto_land::{
     AMBIGUOUS_DELIVERY_CODE, AUTO_LAND_ACTOR, COMPLETION_NOT_AUTHORIZED_CODE,
     LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::{
     AgentDecisionRaise, TaskAddParams, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort,
@@ -463,8 +464,8 @@ pub(super) fn ask_when_stood(
     let mut pulls = pulls.to_vec();
     pulls.sort_unstable();
     pulls.dedup();
-    let repairs_spent = crate::app::port::TaskJob(rt)
-        .pr_repairs_spent(history, &follow_up.pull_request.to_string())?;
+    let repairs_spent =
+        TaskJob(rt).pr_repairs_spent(history, &follow_up.pull_request.to_string())?;
     let stop = Stop {
         task,
         follow_up,

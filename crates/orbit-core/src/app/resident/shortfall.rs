@@ -19,11 +19,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::guard::{ResidentActionTicket, grant_covers_workspace, refused, require_right};
+use crate::app::notice::list_notices;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter, ResidentNoticeClient};
+use crate::app::run::current_review_hold;
 use crate::app::task;
 use crate::app::task::ShortfallAcceptanceRecord;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::sweep_filing::landed_task_commit;
 
 /// The `orbit.task.update` field that carries a resident's acceptance of a
 /// held task's partly met criteria.
@@ -89,7 +92,7 @@ impl ShortfallHolds<'_> {
             .criteria
             .iter()
             .all(|criterion| criterion.status == CriterionShortfall::Partial);
-        let landed_commit = crate::unit::sweep_filing::landed_task_commit(self.0, &task.id);
+        let landed_commit = landed_task_commit(self.0, &task.id);
         let excluded = shortfall_excluded_tag(&task.tags).is_some();
         let held_at = history
             .iter()
@@ -128,7 +131,7 @@ impl ShortfallHolds<'_> {
                 continue;
             }
             let history = task::get_task_history(self.0.stored(), &task.id)?;
-            if crate::app::run::current_review_hold(self.0.stored(), &task, &history)?.is_some() {
+            if current_review_hold(self.0.stored(), &task, &history)?.is_some() {
                 continue;
             }
             if let Some(Ok(status)) = self.assess(&task, &history)
@@ -290,7 +293,7 @@ impl ShortfallHolds<'_> {
             .settings()
             .resident_shortfall_deferral_warn_cycles() as usize;
         let home = self.0.base().workspace_id()?;
-        let notices = crate::app::notice::list_notices(
+        let notices = list_notices(
             self.0.stored(),
             &NoticeListFilter {
                 status: NoticeStatusFilter::All,

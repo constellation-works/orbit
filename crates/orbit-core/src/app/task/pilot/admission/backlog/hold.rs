@@ -22,8 +22,19 @@ use crate::app::task::pilot::admission::holds::{
     OperatorValidationRequirement, PilotAdmissionHold, STABLE_TIER_BREAKING_TAG,
     StableTierBreakingHold,
 };
+use crate::app::task::pilot::criteria_label;
+use crate::app::task::pilot::explicit_owner_host_criteria;
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::feasibility::sandboxed_git_metadata_warning;
+use crate::app::task::pilot::is_no_diff_task;
+use crate::app::task::pilot::pilot_receipts;
+use crate::app::task::pilot::post_deploy::requirements_from_audit;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
+use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::skip;
+use crate::app::task::pilot::skip::skips_pilot;
+use crate::app::task::pilot::task_pilot_audit;
+use crate::app::task::pilot::task_pilot_audit_with;
 use crate::runtime::Base;
 use crate::runtime::Host;
 
@@ -232,7 +243,7 @@ pub(crate) fn pilot_admission_hold_in(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
+        task_pilot_audit(rt.stored(), &task.id, receipt)
     })
 }
 
@@ -253,7 +264,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
     // A no-diff task's result lies outside the repository, so its pilot
     // assessment no longer applies and holds nothing, `host_operational`
     // included.
-    if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+    if is_no_diff_task(&task.tags) {
         return Ok(None);
     }
     // [ORB-21238] An operator's `no-pilot` skip bypasses stale assessments
@@ -267,23 +278,18 @@ pub(crate) fn pilot_admission_hold_with_audit(
     // or an uncommitted agent result. `pilot_receipts` is the only
     // actor-and-receipt filter. The newest receipt settles the read; an
     // undecodable body is an error, not a skip.
-    if let Some((comment, receipt)) = crate::app::task::pilot::pilot_receipts(comments).next() {
+    if let Some((comment, receipt)) = pilot_receipts(comments).next() {
         let audit = audit(receipt)?;
         let assessment = audit.get("assessment").ok_or_else(|| {
             OrbitError::Execution("pilot receipt is missing its assessment".into())
         })?;
-        if crate::app::task::pilot::reuse::pilot_requirements_stale(
-            task,
-            &audit,
-            receipt.operation_id,
-            history,
-        )? {
-            if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+        if pilot_requirements_stale(task, &audit, receipt.operation_id, history)? {
+            if skips_pilot(&task.tags) {
                 return Ok(None);
             }
             return Ok(Some(PilotAdmissionHold::StaleAssessment(format!(
                 "The task description or acceptance criteria changed after its latest pilot. Dispatch is held until a new assessment completes. {}",
-                crate::app::task::pilot::skip::pilot_hold_remedies(task)
+                skip::pilot_hold_remedies(task)
             ))));
         }
         let operation_id = receipt.operation_id;
@@ -344,7 +350,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
                 return Ok(Some(PilotAdmissionHold::HostOperational(hold)));
             }
         }
-        if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+        if skips_pilot(&task.tags) {
             return Ok(None);
         }
         let operator_decision = operator_resolved(
@@ -353,8 +359,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             operation_id,
             ("material", &material),
         );
-        let post_deploy =
-            crate::app::task::pilot::post_deploy::requirements_from_audit(task, &audit)?;
+        let post_deploy = requirements_from_audit(task, &audit)?;
         let is_candidate_requirement = |requirement: &OperatorValidationRequirement| {
             !post_deploy
                 .iter()
@@ -446,7 +451,7 @@ pub(crate) fn pilot_admission_hold_with(
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
+        task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
     })
 }
 
@@ -469,11 +474,11 @@ pub(crate) fn pilot_admission_hold_from_row(
 
 fn feasibility_rules_hold(task: &Task, audit: &Value) -> Option<PilotAdmissionHold> {
     (matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog)
-        && !crate::app::task::pilot::feasibility::feasibility_rules_current(audit))
+        && !feasibility_rules_current(audit))
     .then(|| {
         PilotAdmissionHold::StaleAssessment(format!(
             "The latest pilot did not assess the current feasibility rules. Dispatch is held until a new assessment completes. {}",
-            crate::app::task::pilot::skip::pilot_hold_remedies(task)
+            skip::pilot_hold_remedies(task)
         ))
     })
 }
@@ -519,10 +524,10 @@ pub(crate) fn explicit_owner_host_claim_hold(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     machine_id: Option<&str>,
 ) -> Result<Option<String>, OrbitError> {
-    if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+    if skips_pilot(&task.tags) {
         return Ok(None);
     }
-    let required = crate::app::task::pilot::explicit_owner_host_criteria(&task.acceptance_criteria);
+    let required = explicit_owner_host_criteria(&task.acceptance_criteria);
     if required.is_empty() {
         return Ok(None);
     }
@@ -534,16 +539,10 @@ pub(crate) fn explicit_owner_host_claim_hold(
         return Ok(None);
     }
     let mut covered = Vec::new();
-    if let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(comments).next() {
+    if let Some((_, receipt)) = pilot_receipts(comments).next() {
         let audit = (context.audit)(receipt)?;
-        if !crate::app::task::pilot::reuse::pilot_requirements_stale(
-            task,
-            &audit,
-            receipt.operation_id,
-            history,
-        )? {
-            for owed in crate::app::task::pilot::post_deploy::requirements_from_audit(task, &audit)?
-            {
+        if !pilot_requirements_stale(task, &audit, receipt.operation_id, history)? {
+            for owed in requirements_from_audit(task, &audit)? {
                 covered.push(owed.criterion);
             }
             if let Some(hold) = audit.get("native_os_hold").filter(|value| !value.is_null()) {
@@ -568,7 +567,7 @@ pub(crate) fn explicit_owner_host_claim_hold(
     if uncovered.is_empty() {
         return Ok(None);
     }
-    let label = crate::app::task::pilot::criteria_label(&uncovered);
+    let label = criteria_label(&uncovered);
     if context.owner_machine_id.is_none() && context.workspace_owner_machine_id.is_none() {
         return Ok(Some(format!(
             "Owner-host requirement: {label} explicitly requires execution or \

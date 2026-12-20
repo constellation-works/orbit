@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::task;
+use crate::app::task::resolve_pilot_note_at;
 use crate::runtime::Run;
 
 /// Warn when the volume holding `.orbit` has less than this many free bytes.
@@ -124,12 +125,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         let short_rev = revision.get(..12).unwrap_or(&revision);
         let mut findings = Vec::new();
         for (label, path) in settings.entries() {
-            if let Err(reason) = crate::app::task::resolve_pilot_note_at(
-                &runtime.base().paths().repo_root,
-                &revision,
-                label,
-                path,
-            ) {
+            if let Err(reason) =
+                resolve_pilot_note_at(&runtime.base().paths().repo_root, &revision, label, path)
+            {
                 findings.push(format!("{label} ({path}): {reason}"));
             }
         }

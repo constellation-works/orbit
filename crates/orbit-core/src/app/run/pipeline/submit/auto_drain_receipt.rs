@@ -1,6 +1,16 @@
 use orbit_types::workflow::{RunCompletion, run_completion};
 
+use crate::app::port::JobAutoConcurrency;
+use crate::app::port::JobDrain;
+use crate::app::port::JobReview;
+use crate::app::port::TaskAutomation;
+use crate::app::run::AUTO_WORKFLOW_ALIAS;
+use crate::app::run::CompletionPolicy;
+use crate::app::run::job_default_input;
+use crate::app::run::pipeline::notices::submission_notices;
 use crate::app::run::pipeline::*;
+use crate::app::run::review_layer_json;
+use crate::app::run::show_job_run_observed;
 use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task::TaskAutomationPort;
 use crate::runtime::Host;
@@ -22,7 +32,7 @@ pub struct AutoDrainRequest<'a> {
     pub for_seconds: Option<u64>,
     /// Concurrency ceiling override; omitted uses the job's own default.
     pub max_active_leaf_runs: Option<u32>,
-    pub completion: crate::app::run::CompletionPolicy,
+    pub completion: CompletionPolicy,
     /// Run-scoped crew restriction [ORB-11242]; empty means unrestricted.
     pub allowed_crews: &'a [String],
     pub complexity_crews: orbit_config::ComplexityCrewPools,
@@ -45,7 +55,7 @@ impl Default for AutoDrainRequest<'_> {
         Self {
             for_seconds: None,
             max_active_leaf_runs: None,
-            completion: crate::app::run::CompletionPolicy::Review,
+            completion: CompletionPolicy::Review,
             allowed_crews: &[],
             complexity_crews: orbit_config::ComplexityCrewPools::default(),
             actor: None,
@@ -91,7 +101,7 @@ pub struct AutoDrainSubmissionReceipt {
     pub submitted_at: String,
     profile: AutoDrainSubmissionProfile,
     selector: Option<String>,
-    pub completion: crate::app::run::CompletionPolicy,
+    pub completion: CompletionPolicy,
     pub approve_proposed: bool,
     pub auto_fix: bool,
     pub max_active_leaf_runs: Value,
@@ -107,7 +117,7 @@ impl AutoDrainSubmissionReceipt {
     /// Canonical workflow alias (`"auto"`).
     #[must_use]
     pub const fn workflow(&self) -> &'static str {
-        crate::app::run::AUTO_WORKFLOW_ALIAS
+        AUTO_WORKFLOW_ALIAS
     }
 
     /// Submission warnings in display order, including pull gate drift
@@ -230,7 +240,7 @@ pub fn auto_drain_submission_receipt(
     source: AutoDrainSubmissionSource<'_>,
     profile: AutoDrainSubmissionProfile,
 ) -> Result<AutoDrainSubmissionReceipt, OrbitError> {
-    let mut completion = crate::app::run::CompletionPolicy::Review;
+    let mut completion = CompletionPolicy::Review;
     let mut approve_proposed = false;
     let mut auto_fix = false;
     let mut max_active_leaf_runs = json!(DEFAULT_AUTO_DRAIN_CONCURRENCY);
@@ -244,17 +254,17 @@ pub fn auto_drain_submission_receipt(
 
     match (source, profile) {
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Cli) => {
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
-                .captured_auto_concurrency(&invoke.run_id)?;
+            auto_concurrency =
+                JobAutoConcurrency(rt.host()).captured_auto_concurrency(&invoke.run_id)?;
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Tool) => {
-            review = crate::app::port::JobReview(rt.stored())
+            review = JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(Value::Null, crate::app::run::review_layer_json);
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
-                .captured_auto_concurrency(&invoke.run_id)?;
-            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+                .map_or(Value::Null, review_layer_json);
+            auto_concurrency =
+                JobAutoConcurrency(rt.host()).captured_auto_concurrency(&invoke.run_id)?;
+            let run = show_job_run_observed(rt.stored(), &invoke.run_id)?;
             // The Tool receipt keeps no limit field; the lookup only serves
             // the task-pilot note below.
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
@@ -267,29 +277,29 @@ pub fn auto_drain_submission_receipt(
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+            let run = show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = recorded_auto_drain_limit(rt.host(), &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
             completion = recorded_auto_drain_completion(&run);
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
             auto_fix = recorded_auto_drain_flag(&run, "auto_fix");
-            auto_concurrency = crate::app::port::JobAutoConcurrency(rt.host())
-                .captured_auto_concurrency(&invoke.run_id)?;
-            review = crate::app::port::JobReview(rt.stored())
+            auto_concurrency =
+                JobAutoConcurrency(rt.host()).captured_auto_concurrency(&invoke.run_id)?;
+            review = JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(Value::Null, crate::app::run::review_layer_json);
+                .map_or(Value::Null, review_layer_json);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Cli) => {}
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+            let run = show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = recorded_auto_drain_limit(rt.host(), &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Tool) => {
             // The Pull Tool receipt keeps no limit field and never adds the
             // local pilot note.
-            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+            let run = show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
                 recorded_auto_drain_limit(rt.host(), &run),
                 &run,
@@ -299,7 +309,7 @@ pub fn auto_drain_submission_receipt(
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
     }
-    let mut notices = crate::app::run::pipeline::notices::submission_notices(
+    let mut notices = submission_notices(
         rt,
         match source {
             AutoDrainSubmissionSource::Local => SubmissionKind::Drain,
@@ -315,7 +325,7 @@ pub fn auto_drain_submission_receipt(
             AutoDrainSubmissionProfile::Cli
         )
     ) {
-        let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
+        let run = show_job_run_observed(rt.stored(), &invoke.run_id)?;
         best_effort_recorded_auto_drain_limit(
             recorded_auto_drain_limit(rt.host(), &run),
             &run,
@@ -326,14 +336,14 @@ pub fn auto_drain_submission_receipt(
         max_active_leaf_runs.clone()
     };
     notices.note_task_pilot_off(
-        crate::app::port::TaskAutomation(rt).task_pilot_state(),
+        TaskAutomation(rt).task_pilot_state(),
         recorded_limit_slots(&slots),
     );
     let mut warnings = notices.warnings();
     warnings.extend(limit_warnings);
     if matches!(source, AutoDrainSubmissionSource::Pull { .. }) {
         // [ORB-15622] A replica whose gates drifted from the owner's.
-        warnings.extend(crate::app::port::JobDrain(rt).drain_pull_gate_drift(&invoke.run_id)?);
+        warnings.extend(JobDrain(rt).drain_pull_gate_drift(&invoke.run_id)?);
     }
     let notes = notices.notes();
     Ok(AutoDrainSubmissionReceipt {
@@ -370,7 +380,7 @@ fn recorded_auto_drain_limit(rt: &Host, run: &JobRun) -> Result<Value, OrbitErro
     {
         return Ok(limit.clone());
     }
-    let default = crate::app::run::job_default_input(rt, &run.job_id)?;
+    let default = job_default_input(rt, &run.job_id)?;
     Ok(default
         .as_ref()
         .and_then(|input| input.get("max_active_leaf_runs"))
@@ -445,15 +455,15 @@ fn recorded_auto_drain_allowed_crews(run: &JobRun) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-fn recorded_auto_drain_completion(run: &JobRun) -> crate::app::run::CompletionPolicy {
+fn recorded_auto_drain_completion(run: &JobRun) -> CompletionPolicy {
     if run
         .input
         .as_ref()
         .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done))
     {
-        crate::app::run::CompletionPolicy::Done
+        CompletionPolicy::Done
     } else {
-        crate::app::run::CompletionPolicy::Review
+        CompletionPolicy::Review
     }
 }
 

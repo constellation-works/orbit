@@ -8,6 +8,7 @@ use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
 
+use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
@@ -41,7 +42,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    crate::app::run::finalize_job_run_with_reservation_cleanup(
+    finalize_job_run_with_reservation_cleanup(
         &runtime,
         &run.run_id,
         JobRunState::Interrupted,

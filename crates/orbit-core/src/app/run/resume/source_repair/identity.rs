@@ -1,6 +1,12 @@
 //! Fresh provider and Git identity shared by the two publication provenance paths.
 
 use super::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
+use crate::app::task::get_task_history;
+use crate::app::task::observe_pull_request_status;
+use crate::app::task::pull_request_unreadable;
+use crate::app::task::read_pull_request_status;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -146,7 +152,7 @@ pub(super) fn bind_source_publication_with(
                     let local_sha = oid.to_string();
                     let remote_head = read_remote_head().ok().flatten();
                     if remote_head.as_deref() == Some(local_sha.as_str()) {
-                        let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
+                        let history = get_task_history(rt.stored(), &task.id)?;
                         let proof = base_only_merge::authenticate_base_only_merge(
                             repo,
                             &source,
@@ -199,7 +205,7 @@ pub(super) fn bind_source_publication_with(
                 && preserved_review.is_none()
                 && let Some(remote_head) = remote_head
             {
-                let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
+                let history = get_task_history(rt.stored(), &task.id)?;
                 let proof = base_only_merge::authenticate_base_only_merge(
                     repo,
                     &source,
@@ -234,7 +240,7 @@ pub(super) fn bind_source_publication_with(
     let status = if observational {
         // A verdict-bound read: a provider that could not answer is not an
         // answer about the candidate.
-        crate::app::task::observe_pull_request_status(rt, number).map_err(|error| {
+        observe_pull_request_status(rt, number).map_err(|error| {
             // A typed read throttle (a local quota refusal, a provider
             // rate limit) is an answer about the host's budget, not about the
             // pull request: it keeps its retry evidence.
@@ -242,13 +248,13 @@ pub(super) fn bind_source_publication_with(
                 failure.class == orbit_common::PrivateVcsFailureClass::Other
                     && failure.read_throttle.is_none()
             }) {
-                crate::app::task::pull_request_unreadable(number, &error)
+                pull_request_unreadable(number, &error)
             } else {
                 error
             }
         })?
     } else {
-        crate::app::task::read_pull_request_status(rt, number)?
+        read_pull_request_status(rt, number)?
     };
     if status.url.as_deref() != Some(&url)
         || status.number.map(|n| n.to_string()).as_deref() != Some(number)
@@ -327,7 +333,7 @@ fn held_commit_explains_tip_with(
     for listed in runs {
         // The filtered list omits steps; `footprint_held` judges them, so
         // reload the full run exactly as `predecessor()` does.
-        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)? else {
+        let Some(run) = get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
         if !super::published_owner::footprint_held(&run) {
@@ -338,7 +344,7 @@ fn held_commit_explains_tip_with(
         {
             continue;
         }
-        let Ok(Some(state)) = crate::app::run::read_run_state(rt.stored(), &run.run_id) else {
+        let Ok(Some(state)) = read_run_state(rt.stored(), &run.run_id) else {
             continue;
         };
         if state

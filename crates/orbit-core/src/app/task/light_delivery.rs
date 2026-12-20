@@ -18,6 +18,7 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::HandoffCandidate;
 use std::path::Path;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskDispatchPort;
@@ -69,7 +70,7 @@ pub(crate) fn review_skip_decisions(
     head: &str,
     tasks: &[Task],
 ) -> Result<Vec<LightDeliveryDecision>, OrbitError> {
-    let profiles = crate::app::port::TaskJob(runtime)
+    let profiles = TaskJob(runtime)
         .candidate_validation_gates()
         .review_skip_tags()
         .clone();
@@ -110,7 +111,7 @@ pub(crate) fn light_delivery_decision(
         workspace,
         base,
         head,
-        crate::app::port::TaskJob(runtime)
+        TaskJob(runtime)
             .candidate_validation_gates()
             .light_delivery_paths(),
     )?;

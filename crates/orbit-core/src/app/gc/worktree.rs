@@ -12,6 +12,10 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 
 use crate::OrbitError;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::reconcile_stale_job_runs;
+use crate::app::run::record_pipeline_audit;
+use crate::app::run::show_job_run;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -87,7 +91,7 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &Run) {
                 tracing::info!(run_id = %run.run_id, bytes = result.bytes_reclaimed,
                     reports = ?result.reports, "admission reclaimed oldest kept worktree output");
                 if result.bytes_reclaimed > 0
-                    && let Err(error) = crate::app::run::record_pipeline_audit(
+                    && let Err(error) = record_pipeline_audit(
                         rt.stored(),
                         "worktree.reclaim",
                         Some(&run.run_id),
@@ -110,7 +114,7 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &Run) {
 /// Every recorded run, without step rows. Worktree GC classifies live
 /// worktrees from non-terminal runs and never reads `agent_response_json`.
 pub(crate) fn list_job_runs_for_worktree_gc(rt: &Run) -> Result<Vec<JobRun>, OrbitError> {
-    crate::app::run::reconcile_stale_job_runs(rt, None)?;
+    reconcile_stale_job_runs(rt, None)?;
     rt.stored()
         .stores()
         .jobs()
@@ -128,8 +132,8 @@ pub(crate) fn cleanup_delivered_worktree(
     rt: &Run,
     run_id: &str,
 ) -> Result<Option<WorktreeGcResult>, OrbitError> {
-    let run = crate::app::run::show_job_run(rt, run_id)?;
-    if !crate::app::run::load_v2_job_asset_by_name(rt.host(), &run.job_id)?
+    let run = show_job_run(rt, run_id)?;
+    if !load_v2_job_asset_by_name(rt.host(), &run.job_id)?
         .1
         .owns_task_worktree
     {

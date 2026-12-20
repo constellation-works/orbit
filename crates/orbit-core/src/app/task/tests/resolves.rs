@@ -14,6 +14,7 @@ use orbit_types::workflow::handoff::{
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::adapter::tool_execution::run_tool;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::resolve::FAIL_HISTORY_READ;
@@ -146,7 +147,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
     let resolved_body = show(&described).body;
-    crate::adapter::tool_execution::run_tool(
+    run_tool(
         &runtime,
         "orbit.friction.update",
         json!({"id": described.id, "status": "open"}),
@@ -296,7 +297,7 @@ fn external_merge_resolves_named_targets_with_landing_evidence() {
 
     // Settled: a reopened target stays open, and its body gains nothing twice.
     let resolved_body = show(&described).body;
-    crate::adapter::tool_execution::run_tool(
+    run_tool(
         &runtime,
         "orbit.friction.update",
         json!({"id": described.id, "status": "open"}),

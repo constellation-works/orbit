@@ -13,8 +13,26 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::V2RunFinalizationOptions;
+use crate::app::port::JobAutoConcurrency;
+use crate::app::port::JobAutomation;
+use crate::app::port::JobDrain;
+use crate::app::port::JobReview;
+use crate::app::run::DrainEntryPoint;
 use crate::app::run::ResumePlan;
 use crate::app::run::SYSTEM_AUDIT_IDENTITY;
+use crate::app::run::finalize_pipeline_worker_startup_failure;
+use crate::app::run::finalize_v2_pipeline_run;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_state;
+use crate::app::run::reserved_reconciliation_key_error;
+use crate::app::run::reserved_trusted_host_key_error;
+use crate::app::run::seed_v2_pipeline_run;
+use crate::app::run::show_job_run;
+use crate::app::run::stamp_run_starter;
+use crate::app::run::submit_persisted_pipeline_run;
+use crate::app::run::task_ids_from_input;
+use crate::app::run::validate_pilot_string_task_ids_input;
+use crate::app::run::write_run_definition_snapshot;
 use crate::app::run::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
@@ -79,12 +97,7 @@ pub fn replay_job_run_with_claim(
     claim_token: Option<&str>,
 ) -> Result<V2JobRunResult, OrbitError> {
     let (source, mut input) = admit_job_run_replay(rt, source_run_id, claim_token)?;
-    crate::app::port::JobReview(rt.stored()).install_review_admission(
-        &source.job_id,
-        &mut input,
-        None,
-        false,
-    )?;
+    JobReview(rt.stored()).install_review_admission(&source.job_id, &mut input, None, false)?;
     let task_writes = crew_pool::install_auto_crew_admission(
         rt,
         &source.job_id,
@@ -93,7 +106,7 @@ pub fn replay_job_run_with_claim(
         false,
         &mut crew_pool::random_crew_ticket,
     )?;
-    let (job_path, _) = crate::app::run::load_v2_job_asset_by_name(rt.host(), &source.job_id)?;
+    let (job_path, _) = load_v2_job_asset_by_name(rt.host(), &source.job_id)?;
     run_job_v2_from_yaml_with_retry_source(
         rt,
         &job_path,
@@ -115,7 +128,7 @@ pub fn submit_replay_run(
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     let (source, input) = admit_job_run_replay(rt, source_run_id, claim_token)?;
-    crate::app::run::submit_persisted_pipeline_run(
+    submit_persisted_pipeline_run(
         rt,
         PipelineSubmission {
             replay_source_run_id: Some(&source.run_id),
@@ -132,14 +145,13 @@ fn admit_job_run_replay(
 ) -> Result<(JobRun, Value), OrbitError> {
     rt.stored()
         .require_workspace_claim("orbit.job.replay", claim_token)?;
-    let source = crate::app::run::show_job_run(rt, source_run_id)?;
+    let source = show_job_run(rt, source_run_id)?;
     let mut input = source.input.clone().unwrap_or_else(|| json!({}));
-    let task_ids: Vec<String> = crate::app::run::task_ids_from_input(&input)
+    let task_ids: Vec<String> = task_ids_from_input(&input)
         .unwrap_or_default()
         .into_iter()
         .collect();
-    crate::app::port::JobDrain(rt)
-        .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::Replay, &task_ids)?;
+    JobDrain(rt).admit_explicit_drain_entry(DrainEntryPoint::Replay, &task_ids)?;
     // Historical authority never travels into a new invocation. Trusted
     // host execution fails closed; review is captured from current policy.
     strip_trusted_host_admission(&mut input);
@@ -192,12 +204,10 @@ fn run_job_v2_from_yaml_with_retry_source(
         ));
     }
     if run_input_declares_trusted_host(&input) {
-        return Err(crate::app::run::reserved_trusted_host_key_error(&job_name));
+        return Err(reserved_trusted_host_key_error(&job_name));
     }
     if orbit_types::workflow::run_input_declares_review_reconciliation(&input) {
-        return Err(crate::app::run::reserved_reconciliation_key_error(
-            &job_name,
-        ));
+        return Err(reserved_reconciliation_key_error(&job_name));
     }
     // A foreground run has no authorized dispatcher to issue a run binding.
     if input
@@ -213,9 +223,9 @@ fn run_job_v2_from_yaml_with_retry_source(
         ));
     }
     let mut input = input;
-    crate::app::run::validate_pilot_string_task_ids_input(rt.host(), &job_name, &spec, &input)?;
+    validate_pilot_string_task_ids_input(rt.host(), &job_name, &spec, &input)?;
     delivery::normalize_delivery_input(&spec, &mut input)?;
-    crate::app::port::JobAutoConcurrency(rt.host()).install_auto_concurrency(
+    JobAutoConcurrency(rt.host()).install_auto_concurrency(
         &job_name,
         &mut input,
         resume.is_some() || retry_source_run_id.is_some(),
@@ -223,7 +233,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     let scheduled_at = chrono::Utc::now();
     rt.base().ensure_registered_record_workspace()?;
     let mut trigger = JobRunTrigger::cli();
-    crate::app::run::stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
+    stamp_run_starter(&mut trigger, || rt.host().local_record_actor());
     let run = rt
         .stored()
         .stores()
@@ -245,7 +255,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     // failure must terminalize it: no worker exists to ever pick it up, and
     // a stranded pending run would hold its concurrency slot and retry key.
     let started_at = chrono::Utc::now();
-    let start = crate::app::run::seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger)
+    let start = seed_v2_pipeline_run(rt.host(), &run, &input, resume, trigger)
         .and_then(|()| {
             rt.stored().stores().jobs().mark_job_run_running(
                 &run.run_id,
@@ -257,13 +267,7 @@ fn run_job_v2_from_yaml_with_retry_source(
             log_best_effort(
                 "finalize startup failure",
                 &run.run_id,
-                crate::app::run::finalize_pipeline_worker_startup_failure(
-                    rt,
-                    &run,
-                    &error.to_string(),
-                    None,
-                    None,
-                ),
+                finalize_pipeline_worker_startup_failure(rt, &run, &error.to_string(), None, None),
             );
         })?;
     // [ORB-10965] This run was inserted moments ago by this very process,
@@ -285,7 +289,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     // Once Start succeeds, setup errors belong to this run and must reach
     // the same terminal lifecycle as execution errors in detached workers.
     let outcome = (|| {
-        let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(&run, &input);
+        let bundle = JobAutomation(rt).run_bundle_crews(&run, &input);
         crew_pool::record_run_crew_for_job(rt, &run.run_id, &input, yaml_path, bundle)?;
         crate::runtime::record_event(
             rt.base(),
@@ -307,7 +311,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     })();
     let finished_at = chrono::Utc::now();
 
-    crate::app::run::finalize_v2_pipeline_run(
+    finalize_v2_pipeline_run(
         rt,
         &run,
         &input,
@@ -380,7 +384,7 @@ fn run_job_v2_from_yaml_with_run_context(
 
     // Preserve the exact executing definition for consumers of checkpointed
     // script evidence, including foreground runs without submission snapshots.
-    crate::app::run::write_run_definition_snapshot(rt.base(), &run_id, &yaml)?;
+    write_run_definition_snapshot(rt.base(), &run_id, &yaml)?;
 
     let audit_root = rt.base().paths().audit_dir.clone();
     let workspace_path = rt.base().paths().repo_root.clone();
@@ -399,7 +403,7 @@ fn run_job_v2_from_yaml_with_run_context(
             id: asset.name.clone(),
         },
     )?;
-    let audit_job_name = crate::app::run::read_run_state(rt.stored(), &run_id)
+    let audit_job_name = read_run_state(rt.stored(), &run_id)
         .ok()
         .flatten()
         .and_then(|state| state.trigger)

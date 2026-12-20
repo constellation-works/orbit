@@ -40,7 +40,10 @@ use super::schedule::validate_schedule;
 use super::schedule_edit::{admit_schedule, stage_schedule};
 use super::scheduler::mint_task;
 use super::state::cursor_state_path;
+use crate::app::automation::condition::record_condition_disabled;
+use crate::app::automation::consumer_key;
 use crate::app::task;
+use crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -342,7 +345,7 @@ pub fn auto_task_update(
                 "waive_batch cannot be combined with a definition edit".into(),
             ));
         }
-        let consumer = crate::app::automation::consumer_key(rt.stored(), "auto-task", name)?;
+        let consumer = consumer_key(rt.stored(), "auto-task", name)?;
         let actor = write_actor(rt.base())?;
         orbit_automation::delivery::waive(
             &rt.stored().sqlite_store()?,
@@ -487,7 +490,7 @@ pub fn auto_task_mint(rt: &Run, name: &str) -> Result<Task, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     // A definition that still names pre-family tools is rewritten before
     // it mints [ORB-23552].
-    crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(rt.base());
+    heal_local_auto_task_tool_names_best_effort(rt.base());
     // Fail closed before admission. This copy is not mint authority: a
     // concurrent delete can remove the file before the lock is held.
     let preloaded = require_local_auto_task(rt.base(), name)?;
@@ -667,7 +670,7 @@ pub(super) fn try_edit_auto_task(
             && !definition.enabled
             && matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
         {
-            crate::app::automation::condition::record_condition_disabled(
+            record_condition_disabled(
                 rt.stored(),
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,

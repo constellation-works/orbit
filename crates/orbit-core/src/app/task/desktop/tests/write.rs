@@ -9,7 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::desktop::session;
+#[cfg(unix)]
+use crate::adapter::tool_execution::run_tool;
 use crate::app::task;
+#[cfg(unix)]
+use crate::app::task::FAIL_HISTORY_READ;
+#[cfg(unix)]
+use crate::app::task::desktop::write::FAIL_SIDE_EFFECT_READ;
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
@@ -232,7 +238,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .status
     };
 
-    crate::app::task::desktop::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
+    FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
     let error = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect_err("post-lock read fails once");
     assert!(
@@ -250,7 +256,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     // A history read that fails on the replay drops nothing: the target stays
     // owed until a replay can read the completion's record.
     rewrite_receipt_notes(&runtime, &task.id, false);
-    crate::app::task::FAIL_HISTORY_READ.with(|fail| fail.set(true));
+    FAIL_HISTORY_READ.with(|fail| fail.set(true));
     assert!(
         task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
             .expect("replay survives the failed read")
@@ -287,7 +293,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
 
     // A human reopens the target and the forge lists #12 again; neither
     // successful effect is repeated on another replay.
-    crate::adapter::tool_execution::run_tool(
+    run_tool(
         &runtime,
         "orbit.friction.update",
         json!({"id": friction, "status": "open"}),

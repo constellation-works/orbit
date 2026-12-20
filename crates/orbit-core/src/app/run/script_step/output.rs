@@ -30,6 +30,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::app::run::get_job_run_backend;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 
@@ -473,7 +474,7 @@ fn run_in_lineage(
         if run_id == producer_run_id {
             return Ok(true);
         }
-        cursor = crate::app::run::get_job_run_backend(runtime, &run_id)
+        cursor = get_job_run_backend(runtime, &run_id)
             .map_err(|error| format!("cannot be checked: run {run_id}: {error}"))?
             .and_then(|run| run.retry_source_run_id);
     }

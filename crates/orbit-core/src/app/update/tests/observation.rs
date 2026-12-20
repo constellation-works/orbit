@@ -4,6 +4,8 @@ use std::fs;
 use std::time::Duration;
 
 use crate::app::inventory::{self, ProcessRequest};
+#[cfg(unix)]
+use crate::app::update::admission::OBSERVATION_HOOK;
 use crate::app::update::observed_admission_authorities;
 
 #[cfg(unix)]
@@ -39,7 +41,7 @@ fn inventory_keeps_later_authority_when_earlier_root_changes() {
     .expect("participant");
     let first_for_hook = first.clone();
     let later_for_hook = later.clone();
-    crate::app::update::admission::OBSERVATION_HOOK.with(|hook| {
+    OBSERVATION_HOOK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move |root| {
             if root == later_for_hook {
                 fs::remove_dir(&first_for_hook).expect("remove first root");
@@ -48,7 +50,7 @@ fn inventory_keeps_later_authority_when_earlier_root_changes() {
         }));
     });
     let (roots, errors) = observed_admission_authorities(&env, Some(&first), Some(&alias));
-    crate::app::update::admission::OBSERVATION_HOOK.with(|hook| *hook.borrow_mut() = None);
+    OBSERVATION_HOOK.with(|hook| *hook.borrow_mut() = None);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(roots, [first.clone(), later.clone()]);
     let list = inventory::list(
@@ -138,7 +140,7 @@ fn inventory_keeps_global_participant_when_alias_retargets() {
 
     let global_for_hook = global.clone();
     let alias_for_hook = alias.clone();
-    crate::app::update::admission::OBSERVATION_HOOK.with(|hook| {
+    OBSERVATION_HOOK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move |root| {
             if root == global_for_hook {
                 fs::rename(&replacement, &alias_for_hook).expect("retarget alias");
@@ -146,7 +148,7 @@ fn inventory_keeps_global_participant_when_alias_retargets() {
         }));
     });
     let (roots, errors) = observed_admission_authorities(&env, Some(&alias), None);
-    crate::app::update::admission::OBSERVATION_HOOK.with(|hook| *hook.borrow_mut() = None);
+    OBSERVATION_HOOK.with(|hook| *hook.borrow_mut() = None);
     assert!(errors.is_empty(), "{errors:?}");
     let list = inventory::list(
         &env,

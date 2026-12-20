@@ -12,6 +12,9 @@ use std::collections::BTreeSet;
 
 use super::candidacy::pilot_warning_candidacy_of;
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
+use crate::app::port::TaskAutomation;
+use crate::app::port::TaskDistributed;
+use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::batch_prepare::{
@@ -103,9 +106,7 @@ pub(crate) fn prepare(
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
     let subject = Subject::parse(action, input)?;
     let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
-    let claim = crate::app::port::TaskAutomation(runtime)
-        .state_claim(input)
-        .map_err(failed)?;
+    let claim = TaskAutomation(runtime).state_claim(input).map_err(failed)?;
     if let Some(claim) = &claim
         && claim.kind != subject.trigger_kind()
     {
@@ -152,9 +153,7 @@ pub(crate) fn prepare(
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |runtime: &Run| {
-                crate::app::port::TaskAutomation(runtime).escalation_triage_holders()
-            },
+            held: |runtime: &Run| TaskAutomation(runtime).escalation_triage_holders(),
             keep_automatic: |_: &Task| true,
             qualify: |task: &Task, held: &HeldRuns, _explicit: bool| {
                 if held.contains_key(&task.id) {
@@ -231,12 +230,10 @@ fn assessment_author(
     let Some(run_id) = &warnings.pilot_run_id else {
         return Ok(None);
     };
-    Ok(crate::app::port::TaskJob(runtime)
+    Ok(TaskJob(runtime)
         .stored_run_state(run_id)?
         .as_ref()
-        .and_then(|state| {
-            crate::app::port::TaskDistributed(runtime.base()).pilot_assessment_crew(state)
-        }))
+        .and_then(|state| TaskDistributed(runtime.base()).pilot_assessment_crew(state)))
 }
 
 /// `task`'s triager: a draw from the subject's `workflow.purpose_crews` pool,
@@ -254,8 +251,7 @@ fn triager(
 ) -> Result<TriagerDraw, OrbitError> {
     let avoid = author.into_iter().collect::<Vec<_>>();
     if let Some(purpose) = subject.purpose()
-        && let Some((candidates, _)) =
-            crate::app::port::TaskJob(runtime).purpose_pool_members(purpose, true)?
+        && let Some((candidates, _)) = TaskJob(runtime).purpose_pool_members(purpose, true)?
     {
         let preferred = candidates
             .iter()
@@ -272,10 +268,9 @@ fn triager(
             preferred
         };
         let source = CrewSource::Purpose(purpose.as_str().to_string()).to_string();
-        let mut ticket = crate::app::port::TaskJob(runtime)
+        let mut ticket = TaskJob(runtime)
             .seeded_crew_draw_tickets(format!("{ESCALATION_TRIAGE_JOB}:{}:{purpose}", task.id));
-        let draw =
-            crate::app::port::TaskJob(runtime).crew_pool_draw(candidates, &source, &mut *ticket)?;
+        let draw = TaskJob(runtime).crew_pool_draw(candidates, &source, &mut *ticket)?;
         return Ok(TriagerDraw {
             crew: draw.crew.name,
             tier: None,
@@ -292,7 +287,7 @@ fn triager(
             eligible_pool: assignment.eligible_pool,
         });
     }
-    let crew = crate::app::port::TaskJob(runtime).inspection_default_crew(TRIAGE_TIER)?;
+    let crew = TaskJob(runtime).inspection_default_crew(TRIAGE_TIER)?;
     Ok(TriagerDraw {
         crew: crew.name,
         tier: Some(TRIAGE_TIER),

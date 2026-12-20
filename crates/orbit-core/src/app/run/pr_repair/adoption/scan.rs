@@ -12,7 +12,9 @@ use super::{
 };
 use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
+use crate::app::run::read_run_state;
 use crate::app::task;
+use crate::app::task::metadata_task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
@@ -240,7 +242,7 @@ pub(in crate::app::run::pr_repair) fn delivery_candidate_tasks(
                     .items
                     .into_iter()
                     .filter(|envelope| ids.contains(&envelope.id))
-                    .map(crate::app::task::metadata_task)
+                    .map(metadata_task)
                     .collect());
             }
         }
@@ -328,16 +330,14 @@ pub(in crate::app::run::pr_repair) fn repair_leaf(
 
 /// Whether `run`'s `pr_open` checkpoint opened pull request `pr`.
 fn opened_pull_request(rt: &Stored, run: &JobRun, pr: Option<&str>) -> Result<bool, OrbitError> {
-    Ok(
-        crate::app::run::read_run_state(rt, &run.run_id)?.is_some_and(|state| {
-            state
-                .pipeline
-                .get("pr_open")
-                .and_then(|opened| opened.get("pr_number"))
-                .and_then(Value::as_str)
-                == pr
-        }),
-    )
+    Ok(read_run_state(rt, &run.run_id)?.is_some_and(|state| {
+        state
+            .pipeline
+            .get("pr_open")
+            .and_then(|opened| opened.get("pr_number"))
+            .and_then(Value::as_str)
+            == pr
+    }))
 }
 
 /// `task_id`'s own `task_pr_pipeline` runs, newest first, among the last

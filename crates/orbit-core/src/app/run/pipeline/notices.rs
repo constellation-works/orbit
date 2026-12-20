@@ -13,6 +13,8 @@ use orbit_types::task::TaskPilotState;
 use orbit_types::workflow::ResourceThrottle;
 use serde_json::{Value, json};
 
+use crate::app::port::JobAutomation;
+use crate::app::port::JobDrain;
 use crate::app::run::{JobAutomationPort, JobDrainPort};
 use crate::app::task;
 use crate::runtime::Run;
@@ -150,7 +152,7 @@ pub fn submission_notices(rt: &Run, kind: SubmissionKind) -> SubmissionNotices {
     SubmissionNotices {
         kind,
         resource_throttle: throttled
-            .then(|| crate::app::port::JobDrain(rt).admission_throttle())
+            .then(|| JobDrain(rt).admission_throttle())
             .flatten(),
         validation_env_warning: rt.base().validation_env_preflight_warning(),
         host_os_backlog_warning: (kind == SubmissionKind::Drain)
@@ -163,7 +165,7 @@ pub fn submission_notices(rt: &Run, kind: SubmissionKind) -> SubmissionNotices {
             .then(|| super::claude_credential::claude_worker_credential_warning(rt))
             .flatten(),
         task_pilot_warning: (kind == SubmissionKind::Drain)
-            .then(|| crate::app::port::JobAutomation(rt).pilot_routine_warning())
+            .then(|| JobAutomation(rt).pilot_routine_warning())
             .flatten(),
         required_validation_note: kind
             .is_drain()

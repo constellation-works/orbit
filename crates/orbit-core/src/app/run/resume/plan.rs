@@ -15,6 +15,15 @@ use super::binding::{
     resume_binding_task_ids, review_checkpoints, task_ids_from_input,
 };
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
+use crate::app::run::auto_fix_stopped;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::handed_back_hold;
+use crate::app::run::held_refusal;
+use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::read_run_state;
+use crate::app::run::show_job_run;
+use crate::app::run::unrepaired_check_repair;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::TaskRecords;
@@ -124,7 +133,7 @@ fn plan_resume(
 ) -> Result<ResumePlan, OrbitError> {
     // Refuse before show_job_run can reconcile local liveness. Settled claims
     // retain immutable bindings, so even a revoked attempt cannot resume.
-    let recorded = crate::app::run::get_job_run_backend(rt.stored(), source_run_id)?;
+    let recorded = get_job_run_backend(rt.stored(), source_run_id)?;
     if rt
         .stored()
         .stores()
@@ -171,7 +180,7 @@ fn plan_resume(
     }
     // `show_job_run` reconciles a stale Running owner first, so a run
     // orphaned by SIGKILL flips to Interrupted before the state guard.
-    let source = crate::app::run::show_job_run(rt, source_run_id)?;
+    let source = show_job_run(rt, source_run_id)?;
     if source.input.as_ref().is_some_and(|input| {
         input
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
@@ -214,9 +223,8 @@ fn plan_resume(
     // completion could not read the forge. Every other hold names its own
     // resumption (an evidence hold queues a fresh review on receipt).
     let forge_held = source.state == JobRunState::Held
-        && (crate::app::run::held_refusal(&source)
-            == Some(DeliveryRefusal::ForgeObservationUnavailable)
-            || crate::app::run::read_run_state(rt.stored(), &source.run_id)?
+        && (held_refusal(&source) == Some(DeliveryRefusal::ForgeObservationUnavailable)
+            || read_run_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
@@ -224,18 +232,15 @@ fn plan_resume(
     // Finalization records the refusal on a Job diagnostic, whose target
     // is the job id rather than the completion activity or step id.
     let check_evidence_held =
-        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
-    let merge_quota_held =
-        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
+        held_refusal(&source) == Some(DeliveryRefusal::CheckEvidenceInconclusive);
+    let merge_quota_held = held_refusal(&source) == Some(DeliveryRefusal::MergeQuotaUnsent);
     // A moving-base yield is resumable through the same certified
     // checkpoints; recovery attempts are scoped to the new run.
-    let base_chase_held =
-        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);
+    let base_chase_held = held_refusal(&source) == Some(DeliveryRefusal::BaseChaseExhausted);
     // A local review-reset renews the ledger, then this same lineage
     // resumes. Admission still enforces the ledger on every retry; a
     // claimed leaf is already refused above and needs a fresh claim.
-    let review_budget_held =
-        crate::app::run::held_refusal(&source) == Some(DeliveryRefusal::ReviewBudgetExhausted);
+    let review_budget_held = held_refusal(&source) == Some(DeliveryRefusal::ReviewBudgetExhausted);
     // [ORB-23003] A delivery that succeeded at review handed its pull
     // request to nobody: no completion step ran, so a red or conflicting
     // PR it left is repaired by rewinding it to that step, exactly as a
@@ -245,12 +250,9 @@ fn plan_resume(
     // [ORB-23809] A delivery held on a refusal a fresh forge read can
     // clear is handed back to its completion step the same way, through
     // the completion-repair route only.
-    let held_handback = repair.is_some()
-        && crate::app::run::held_refusal(&source).is_some_and(crate::app::run::handed_back_hold);
+    let held_handback = repair.is_some() && held_refusal(&source).is_some_and(handed_back_hold);
     let held_handback = held_handback
-        || (repair.is_some()
-            && (crate::app::run::auto_fix_stopped(&source)
-                || crate::app::run::unrepaired_check_repair(&source)));
+        || (repair.is_some() && (auto_fix_stopped(&source) || unrepaired_check_repair(&source)));
     // A host-manager stop is held, and the interruption note tells the
     // operator to resume it. The alive-owner guard below covers it too:
     // an observer writes the hold, the same way it writes `interrupted`.
@@ -333,14 +335,13 @@ fn plan_resume(
     // step succeeded: it carries the frozen definitions, the admission
     // time and deadline, task bindings and succeeded branches, which a
     // resume must preserve rather than remint or reset.
-    let mut resume_state =
-        crate::app::run::read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
-            state.auto_task.is_some()
-                || state
-                    .step_states
-                    .values()
-                    .any(|step_state| *step_state == JobRunState::Success)
-        });
+    let mut resume_state = read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
+        state.auto_task.is_some()
+            || state
+                .step_states
+                .values()
+                .any(|step_state| *step_state == JobRunState::Success)
+    });
     if merge_quota_held
         && resume_state
             .as_ref()
@@ -354,12 +355,11 @@ fn plan_resume(
     // a catalog asset here would refuse a resume after the source file is
     // gone, and a later catalog submission would let a different same-name
     // asset replace that snapshot. Catalog-backed runs still resolve by name.
-    let pinned_definition =
-        crate::app::run::read_run_definition_snapshot(rt.base(), &source.run_id)?
-            .map(|(spec, yaml)| PinnedRunDefinition { spec, yaml });
+    let pinned_definition = read_run_definition_snapshot(rt.base(), &source.run_id)?
+        .map(|(spec, yaml)| PinnedRunDefinition { spec, yaml });
     let mut definition = match &pinned_definition {
         Some(pinned) => pinned.spec.clone(),
-        None => crate::app::run::load_v2_job_asset_by_name(rt.host(), &source.job_id)?.1,
+        None => load_v2_job_asset_by_name(rt.host(), &source.job_id)?.1,
     };
     orbit_engine::resolve_job_catalog_refs_for_execution(
         &mut definition,
@@ -428,8 +428,7 @@ pub(crate) fn resume_lineage_run_ids(
         if !lineage.insert(run_id.clone()) {
             break;
         }
-        cursor = crate::app::run::get_job_run_backend(rt, &run_id)?
-            .and_then(|run| run.retry_source_run_id);
+        cursor = get_job_run_backend(rt, &run_id)?.and_then(|run| run.retry_source_run_id);
     }
 
     let ancestors = lineage.clone();
@@ -480,7 +479,7 @@ fn agent_blocker_resume_refusal(
     {
         return Ok(None);
     }
-    let state = crate::app::run::read_run_state(rt, &source.run_id)?;
+    let state = read_run_state(rt, &source.run_id)?;
     let handoff = state
         .as_ref()
         .and_then(|state| state.failure_activity_checkpoint.as_ref())
@@ -585,8 +584,7 @@ fn resume_binding_is_lineage(
     let Some(bound) = &task.job_run_machine else {
         return Ok(true);
     };
-    let executed_on =
-        crate::app::run::get_job_run_backend(rt, run_id)?.and_then(|run| run.executed_on);
+    let executed_on = get_job_run_backend(rt, run_id)?.and_then(|run| run.executed_on);
     Ok(executed_on.is_some_and(|origin| origin.machine_id == bound.machine_id))
 }
 
@@ -615,8 +613,7 @@ pub(crate) fn reconcile_resume_task_ownership(
 
     for lineage_run_id in &plan.lineage {
         if lineage_run_id != &plan.source.run_id
-            && crate::app::run::get_job_run_backend(rt, lineage_run_id)?
-                .is_some_and(|run| !run.state.is_terminal())
+            && get_job_run_backend(rt, lineage_run_id)?.is_some_and(|run| !run.state.is_terminal())
         {
             tracing::info!(
                 target: "orbit.core.job_run",

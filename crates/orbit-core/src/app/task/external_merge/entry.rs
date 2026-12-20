@@ -13,11 +13,14 @@ use super::model::{
 use super::persistence::{record_sweep_refusal, write_settlement_as, write_settlement_checked};
 use super::refusal::SweepMergeError;
 use super::{candidate, refusal};
+use crate::app::port::TaskJob;
+use crate::app::port::TaskWorkspaceAuto;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::app::task::{TaskListFilter, TaskPublicationPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::stored::task_access::list_task_metadata_matching;
 
 /// Settle every task whose delivery PR is among the forge's most recently
 /// merged ones (the owner pass; see the module docs). One task that cannot
@@ -26,7 +29,7 @@ pub fn settle_externally_merged_tasks(
     rt: &Run,
 ) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let mut candidates = Vec::new();
     let mut claims_cache = None;
     for status in SETTLEABLE_STATUSES {
@@ -127,7 +130,7 @@ pub(crate) fn settle_externally_merged_task_as(
     landed: Option<&LandedPullRequest>,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let carried = TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let task = task::get_task(rt.stored(), id)?;
     if let Some(reason) = super::waiting::waiting_merge_reason(rt, &task)? {
         return Err(refusal::refused(id, &reason));
@@ -200,7 +203,7 @@ pub(super) fn backlog_delivery(rt: &Run, task: &Task) -> Result<BacklogDelivery,
     // The indexed envelope is enough to skip owner runs without a recorded
     // PR. The preservation check hydrates only tasks with a matching record.
     if task.github_pr_number().is_some()
-        && let Some(number) = crate::app::port::TaskJob(rt).preserved_owner_settlement_pr(task)?
+        && let Some(number) = TaskJob(rt).preserved_owner_settlement_pr(task)?
     {
         return Ok(BacklogDelivery::OwnerPublication(number));
     }
@@ -240,5 +243,5 @@ fn settleable_tasks(rt: &Stored, status: TaskStatus) -> Result<Vec<Task>, OrbitE
         statuses: Some(vec![TaskStatus::Backlog]),
         ..TaskListFilter::default()
     };
-    crate::runtime::stored::task_access::list_task_metadata_matching(rt.stores().tasks(), &filter)
+    list_task_metadata_matching(rt.stores().tasks(), &filter)
 }

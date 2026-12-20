@@ -9,9 +9,14 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use crate::app;
+use crate::app::port::ReviewCandidateSize;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
+use crate::app::review::draw_review_crew;
 use crate::app::review::gate::context::GateContext;
+use crate::app::review::review_crew_candidates;
+use crate::app::run::get_job_run_backend;
 use crate::app::task::AutoEffortSubject;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -34,7 +39,7 @@ pub(super) fn resolve_reviewer_crew(
     base: &str,
     head: &str,
 ) -> Result<ReviewGateReviewer, OrbitError> {
-    let run = crate::app::run::get_job_run_backend(runtime.stored(), &context.run_id)?;
+    let run = get_job_run_backend(runtime.stored(), &context.run_id)?;
     let run_input = run.and_then(|run| run.input).unwrap_or(Value::Null);
     let allowlist = runtime.crew_allowlist_from_input(&run_input)?;
     if !admission.crew_pool.is_empty() {
@@ -44,8 +49,8 @@ pub(super) fn resolve_reviewer_crew(
             .map(|member| member.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let candidates = crate::app::review::review_crew_candidates(runtime, &admission.crew_pool)
-            .map_err(|error| {
+        let candidates =
+            review_crew_candidates(runtime, &admission.crew_pool).map_err(|error| {
                 OrbitError::CapabilityDenied(format!(
                     "review_crew_unavailable: no crew of the configured review pool [{names}] \
                      can be resolved on this host: {error}"
@@ -90,7 +95,7 @@ pub(super) fn resolve_reviewer_crew(
                     .map(str::to_string),
             )
             .collect();
-        let draw = crate::app::review::draw_review_crew(
+        let draw = draw_review_crew(
             runtime,
             permitted,
             &implementers,
@@ -102,7 +107,7 @@ pub(super) fn resolve_reviewer_crew(
             reviewer.crew_source = format!(
                 "{}; {}",
                 reviewer.crew_source,
-                crate::app::task::auto_effort_note(choice)
+                app::task::auto_effort_note(choice)
             );
         }
         reviewer.auto_effort = draw.auto_effort;
@@ -156,7 +161,7 @@ fn review_auto_effort_subject(
     base: &str,
     head: &str,
 ) -> AutoEffortSubject {
-    let size = crate::app::port::ReviewCandidateSize { rt: runtime }.review_candidate_size(
+    let size = ReviewCandidateSize { rt: runtime }.review_candidate_size(
         &context.workspace_path,
         base,
         head,
@@ -199,7 +204,7 @@ pub(in crate::app::review::gate) fn reviewer_identity(
     context: &GateContext,
     reviewer: &ReviewGateReviewer,
 ) -> Result<ReviewerIdentity, OrbitError> {
-    let implementer_model = crate::app::run::get_job_run_backend(runtime, &context.run_id)?
+    let implementer_model = get_job_run_backend(runtime, &context.run_id)?
         .and_then(|run| run.crew_model)
         .map(|model| model.trim().to_string())
         .filter(|model| !model.is_empty());

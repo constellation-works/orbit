@@ -12,6 +12,7 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinit
 use super::facts;
 use super::host::{self, Target};
 use crate::app::automation::consumer_key;
+use crate::app::automation::resolve_delivery_ownership;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -87,7 +88,7 @@ pub(crate) fn condition_refusal(runtime: &Stored) -> Option<&'static str> {
     if runtime.base().role().is_replica() {
         return Some("replica_checkout");
     }
-    crate::app::automation::resolve_delivery_ownership(runtime, None).refusal()
+    resolve_delivery_ownership(runtime, None).refusal()
 }
 
 /// The consumer key of a condition definition.

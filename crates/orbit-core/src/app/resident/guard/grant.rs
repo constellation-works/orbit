@@ -14,11 +14,19 @@ use super::scope::{
     ResidentCall, ResidentCallAdmission, ResidentCallClass, canonical_workspace_ids,
     covered_workspaces_from_grant, resident_cycle_home_target, resident_workspace_ids,
 };
+use crate::app::notice::resident_cycle_mandate_of_run;
+use crate::app::resident::archive::refuse_archive_with_open_pull_request;
 use crate::app::resident::cycle::live_cycle_from_history;
 use crate::app::resident::due::cycle_grant;
+use crate::app::resident::resident_mandate_from_artifact;
 use crate::app::resident::shortfall::ACCEPT_SHORTFALL_FIELD;
+use crate::app::run::show_job_run_observed;
+use crate::app::run::validate_resident_job_call;
 use crate::app::task;
+use crate::app::task::open_recorded_pull_requests;
 use crate::app::task::pilot::auto_approval_opted_out;
+use crate::runtime::authorization::is_resident_cycle_right_gated_operation;
+use crate::runtime::authorization::resident_workspace_write_right;
 use crate::runtime::{Host, Run, Stored};
 
 /// Friction update is the one resident write a cycle may also call through
@@ -44,7 +52,7 @@ pub(crate) fn admit_resident_cycle_call(
     class: ResidentCallClass,
     input: &Value,
 ) -> Result<ResidentCallAdmission, OrbitError> {
-    let right_gated = crate::runtime::authorization::is_resident_cycle_right_gated_operation(tool);
+    let right_gated = is_resident_cycle_right_gated_operation(tool);
     // The registry's pipeline invoke gate already requires a host-authorized
     // child admission for every non-brokered managed caller.
     if right_gated && run_id.is_some() && !brokered_resident && tool != "orbit.pipeline.invoke" {
@@ -78,7 +86,7 @@ fn check_resident_cycle_grant(
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(ResidentCallAdmission::Proceed);
     };
-    let run = match crate::app::run::show_job_run_observed(rt.stored(), run_id) {
+    let run = match show_job_run_observed(rt.stored(), run_id) {
         Ok(run) => run,
         Err(error) => {
             // Only a run that does not exist is not a resident cycle.
@@ -98,9 +106,7 @@ fn check_resident_cycle_grant(
                     return Ok(ResidentCallAdmission::Proceed);
                 };
                 if tool != RESIDENT_FRICTION_UPDATE_TOOL
-                    && (!brokered_resident
-                        || crate::runtime::authorization::resident_workspace_write_right(tool)
-                            .is_none())
+                    && (!brokered_resident || resident_workspace_write_right(tool).is_none())
                 {
                     return Err(refused(
                         "resident_scope_refused",
@@ -160,7 +166,7 @@ fn check_resident_cycle_grant_for(
     cross_workspace: bool,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let ResidentCall { tool, input } = call;
-    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt.stored(), run_id)?;
+    let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
     let history = task::get_task_history(rt.stored(), &task_id)?;
     let grant = live_cycle_from_history(&history)?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
@@ -193,8 +199,8 @@ fn check_resident_cycle_grant_for(
             | ResidentCallClass::CompleteTask
             | ResidentCallClass::ArchiveTask
     ) {
-        let mandate = crate::app::resident::resident_mandate_from_artifact(rt, &task_id)?
-            .map_err(OrbitError::InvalidInput)?;
+        let mandate =
+            resident_mandate_from_artifact(rt, &task_id)?.map_err(OrbitError::InvalidInput)?;
         if mandate
             .deadline
             .is_some_and(|deadline| deadline <= Utc::now())
@@ -225,7 +231,7 @@ fn check_resident_cycle_grant_for(
             refuse_act_routed_job(tool, input)?;
             require_right(&grant, tool, right)?;
             if right == ResidentRight::Jobs {
-                crate::app::run::validate_resident_job_call(target.host(), tool, input)?;
+                validate_resident_job_call(target.host(), tool, input)?;
             }
         }
         ResidentCallClass::PromoteTask => {
@@ -263,7 +269,7 @@ fn check_resident_cycle_grant_for(
         ResidentCallClass::ArchiveTask => {
             // The task write's locked audit judges the task and the evidence.
             require_right(&grant, tool, ResidentRight::ArchiveSuperseded)?;
-            crate::app::resident::archive::refuse_archive_with_open_pull_request(rt.host(), input)?;
+            refuse_archive_with_open_pull_request(rt.host(), input)?;
         }
         ResidentCallClass::Refused => {
             return Err(refused(
@@ -359,7 +365,7 @@ fn refuse_done_with_open_pull_request(rt: &Host, input: &Value) -> Result<(), Or
         Err(OrbitError::NotFound { .. }) => return Ok(()),
         Err(error) => return Err(error),
     };
-    let open = crate::app::task::open_recorded_pull_requests(rt, &task).map_err(|error| {
+    let open = open_recorded_pull_requests(rt, &task).map_err(|error| {
         refused(
             "resident_lookup_refused",
             format!("could not verify that task `{id}` has no open pull request: {error}"),

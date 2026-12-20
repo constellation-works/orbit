@@ -26,6 +26,7 @@ use super::scheduler::open_auto_task_instances;
 use super::setting::AUTO_TASK_ASSET_KIND as ASSET_KIND;
 use super::state::cursor_state_path;
 use super::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
+use crate::app::automation::condition::forget_condition_state;
 use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
@@ -270,7 +271,7 @@ pub fn auto_task_delete_command(
             definition.schedule,
             orbit_types::workflow::AutoTaskSchedule::Condition { .. }
         ) {
-            crate::app::automation::condition::forget_condition_state(
+            forget_condition_state(
                 rt.stored(),
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,

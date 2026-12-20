@@ -16,6 +16,8 @@ use super::workspace::{
     write_workspace_toggle,
 };
 use crate::app::plugin::inspect::show_plugin;
+use crate::app::plugin::install::PluginAddOptions;
+use crate::app::plugin::install::install_pinned_plugin;
 use crate::app::plugin::seed::PluginSeedOutcome;
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -341,7 +343,7 @@ pub fn sync_plugins(
                     });
                     continue;
                 }
-                let options = crate::app::plugin::install::PluginAddOptions {
+                let options = PluginAddOptions {
                     force: false,
                     // The pin file is the only place an archive's digest is
                     // declared, and the resolver refuses a fetched archive
@@ -356,7 +358,7 @@ pub fn sync_plugins(
                     allow_build: false,
                     show_build_plan: None,
                 };
-                match crate::app::plugin::install::install_pinned_plugin(
+                match install_pinned_plugin(
                     runtime,
                     &pin.name,
                     pin.version.as_deref(),

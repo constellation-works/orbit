@@ -15,7 +15,11 @@ use orbit_types::workflow::activity_job::JobV2Step;
 use std::collections::BTreeSet;
 
 use super::conflict_verify::*;
+use crate::app::run::get_job_run_backend;
+use crate::app::run::read_run_state;
+use crate::app::run::resume::source_repair::handoff::routes_failure_handoff;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
+use crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
@@ -148,9 +152,7 @@ pub(in crate::app::run::resume::source_repair) fn authenticate_blocked_adoption_
         .failure_activity_checkpoint
         .as_ref()
         .ok_or_else(|| refuse("blocked_adoption_conflict receipt missing"))?;
-    if !crate::app::run::resume::source_repair::handoff::routes_failure_handoff(
-        definition, checkpoint,
-    ) {
+    if !routes_failure_handoff(definition, checkpoint) {
         return Err(refuse(
             "blocked_adoption_conflict activity disagrees: the definition and checkpoint do not both name pr_failure_handoff",
         ));
@@ -293,7 +295,7 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
         .list_job_runs_filtered(&JobRunQuery {
             job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
             task_id: Some(task.id.clone()),
-            limit: Some(crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW),
             include_steps: false,
             ..Default::default()
         })?;
@@ -304,7 +306,7 @@ pub(in crate::app::run::resume::source_repair) fn adoption_conflict_explains_tip
         {
             continue;
         }
-        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)? else {
+        let Some(run) = get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
         if run_explains_conflict_tip(rt, task, &run, branch, published_head, tip)? {
@@ -325,7 +327,7 @@ fn run_explains_conflict_tip(
     if run.state != JobRunState::Failed {
         return Ok(false);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(false);
     };
     if !is_blocked_adoption_conflict_handoff(&state) {
@@ -377,7 +379,7 @@ pub(in crate::app::run::resume::source_repair) fn reservation_ended_in_blocked_a
     ) {
         return Ok(false);
     }
-    let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
+    let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(false);
     };
     if !is_blocked_adoption_conflict_handoff(&state) {

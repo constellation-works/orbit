@@ -10,6 +10,17 @@ use super::leaves::{DrainLeafSummary, held_review_leaf, summarize_drain_leaves};
 use super::lock_holders::{LockHolders, waiting_lock_holders};
 use super::read::{resolve_run, resolve_run_step};
 use super::{Command, JobAutoConcurrencyPort, Operation, RunRead};
+use crate::app::port::JobAutoConcurrency;
+use crate::app::run::RunBindingView;
+use crate::app::run::activity_invocation_evidence;
+use crate::app::run::catalog_reference_layers;
+use crate::app::run::delivery_hold;
+use crate::app::run::read_run_state;
+use crate::app::run::run_binding_view;
+use crate::app::run::run_failure_context;
+use crate::app::run::show_job_catalog_entry;
+use crate::app::run::show_job_run_observed;
+use crate::app::run::worker_resource_limit_evidence;
 use crate::app::run::{
     ActivityInvocationEvidence, RunDisplayStep, RunDisplaySteps, RunFailureCause,
     RunFailureContextProfile, RunFailureRead, job_run_task_ids, run_display_steps,
@@ -52,7 +63,7 @@ pub struct RunDetail {
     pub url: Option<String>,
     /// The owner-issued run binding the run was issued and its state now;
     /// `None` for an unbound run.
-    pub binding: Option<crate::app::run::RunBindingView>,
+    pub binding: Option<RunBindingView>,
 }
 
 #[derive(Default)]
@@ -106,23 +117,22 @@ fn inspect_run(
     // An unreadable checkpoint is one section, as on HTTP and MCP. The run
     // record, steps, and provider processes stay readable; failing the whole
     // command hid them behind a store error.
-    let (state, checkpoint_error) =
-        match crate::app::run::read_run_state(runtime.stored(), &run.run_id) {
-            Ok(state) => (state, None),
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.cli.run",
-                    run_id = %run.run_id,
-                    %error,
-                    "pipeline checkpoint unreadable; run shown without it"
-                );
-                warn(format!(
-                    "warning: pipeline checkpoint unreadable for {}; run shown without it: {error}",
-                    run.run_id
-                ));
-                (None, Some(error.to_string()))
-            }
-        };
+    let (state, checkpoint_error) = match read_run_state(runtime.stored(), &run.run_id) {
+        Ok(state) => (state, None),
+        Err(error) => {
+            tracing::warn!(
+                target: "orbit.cli.run",
+                run_id = %run.run_id,
+                %error,
+                "pipeline checkpoint unreadable; run shown without it"
+            );
+            warn(format!(
+                "warning: pipeline checkpoint unreadable for {}; run shown without it: {error}",
+                run.run_id
+            ));
+            (None, Some(error.to_string()))
+        }
+    };
 
     if let Some(step_id) = step_id {
         let step = resolve_run_step(runtime.stored(), &run, step_id)?;
@@ -141,14 +151,14 @@ fn inspect_run(
     let recovery = runtime.stored().collect_run_recovery_attempts(&run.run_id)
             .unwrap_or_else(|error| {
                 tracing::warn!(target: "orbit.cli.run", run_id = %run.run_id, %error, "recovery attempts unreadable");
-                crate::runtime::audit::run::RunRecoveryAttempts::unavailable()
+                RunRecoveryAttempts::unavailable()
             });
 
     let tag_instructions = runtime
             .stored().collect_run_tag_instructions(&run.run_id)
             .unwrap_or_else(|error| {
                 tracing::warn!(target: "orbit.cli.run", run_id = %run.run_id, %error, "tag instructions unreadable");
-                crate::runtime::audit::tag_instructions::RunTagInstructions::unavailable()
+                RunTagInstructions::unavailable()
             });
 
     let display_steps = run_display_steps(&run, || audit.steps);
@@ -173,8 +183,7 @@ fn inspect_run(
         }
     }
 
-    let catalog_layers =
-        crate::app::run::catalog_reference_layers(runtime.host(), &run.job_id).unwrap_or_default();
+    let catalog_layers = catalog_reference_layers(runtime.host(), &run.job_id).unwrap_or_default();
     let pull = super::read_run_pull_drain_evidence(
         super::RunPullDrainSource::Registered(runtime),
         &run.run_id,
@@ -185,13 +194,9 @@ fn inspect_run(
                 section = warning.section, error = %warning.error, "run detail omitted a section");
     }
     let effort_evidence =
-        crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
-            .unwrap_or_default();
+        activity_invocation_evidence(runtime.stored(), &run.run_id).unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
-        .then(|| {
-            crate::app::port::JobAutoConcurrency(runtime.host())
-                .captured_auto_concurrency(&run.run_id)
-        })
+        .then(|| JobAutoConcurrency(runtime.host()).captured_auto_concurrency(&run.run_id))
         .transpose()?;
     let mut ids: BTreeSet<_> = job_run_task_ids(&run).into_iter().collect();
     if let Some(state) = &state {
@@ -229,10 +234,9 @@ fn inspect_run(
     } else {
         WaitingTasks::default()
     };
-    let worker_limit =
-        crate::app::run::worker_resource_limit_evidence(runtime.stored(), &run.run_id)?;
+    let worker_limit = worker_resource_limit_evidence(runtime.stored(), &run.run_id)?;
     let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
-    let binding = crate::app::run::run_binding_view(runtime, &run).unwrap_or_else(|error| {
+    let binding = run_binding_view(runtime, &run).unwrap_or_else(|error| {
         warn(format!(
             "warning: run binding unreadable for {}; run shown without it: {error}",
             run.run_id
@@ -281,14 +285,14 @@ pub(super) fn collect_delivery_holds(
             continue;
         }
         if orbit_types::workflow::DELIVERY_LEAF_JOBS.contains(&run.job_id.as_str()) {
-            if let Some(hold) = crate::app::run::delivery_hold(&run) {
+            if let Some(hold) = delivery_hold(&run) {
                 holds.push(hold);
             }
             continue;
         }
         for child in state.iter().flat_map(|state| &state.child_dispatches) {
-            match crate::app::run::show_job_run_observed(rt, &child.child_run_id) {
-                Ok(run) => match crate::app::run::read_run_state(rt, &run.run_id) {
+            match show_job_run_observed(rt, &child.child_run_id) {
+                Ok(run) => match read_run_state(rt, &run.run_id) {
                     Ok(state) => pending.push((run, state)),
                     Err(error) => {
                         errors.push(serde_json::json!({
@@ -311,7 +315,7 @@ pub(super) fn collect_delivery_holds(
 /// Activity step ids whose workflow definition invokes an agent. This only
 /// affects human rendering; `activity_provenance` stays complete in JSON.
 fn agent_activity_ids_for_job(runtime: &Host, job_id: &str) -> HashSet<String> {
-    let job = match crate::app::run::show_job_catalog_entry(runtime, job_id) {
+    let job = match show_job_catalog_entry(runtime, job_id) {
         Ok(entry) => entry.spec,
         Err(error) => {
             tracing::debug!(%job_id, %error, "run show cannot resolve activity provenance definitions");
@@ -406,7 +410,7 @@ fn leaf_resume_target(
     warn: &mut impl FnMut(String),
 ) -> Option<String> {
     let leaf = read.show(runtime, leaf_run_id).ok()?;
-    let state = crate::app::run::read_run_state(runtime.stored(), &leaf.run_id)
+    let state = read_run_state(runtime.stored(), &leaf.run_id)
         .ok()
         .flatten();
     let causes = collect_failed_leaf_causes(runtime, &leaf, state.as_ref(), read, warn).ok()?;
@@ -441,7 +445,7 @@ fn collect_failed_leaf_causes(
         RunRead::Reconcile => RunFailureRead::Reconcile,
         RunRead::Observe => RunFailureRead::Observe,
     };
-    let context = crate::app::run::run_failure_context(
+    let context = run_failure_context(
         runtime,
         run,
         state,

@@ -8,6 +8,7 @@ use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::FlakyValidation;
 
 use crate::runtime::Host;
+use crate::runtime::stored::friction::store_for;
 
 /// The friction store's atomic add-or-reuse deduplicates each command/test
 /// signature across runs, tasks, and local/claimed delivery in this workspace.
@@ -21,7 +22,7 @@ pub(crate) fn record_frictions(
             "invalid flaky validation evidence".into(),
         ));
     }
-    let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
+    let store = store_for(runtime.stored())?;
     for failure in &record.failures {
         let key = FrictionDedupeKey::new(format!(
             "flaky-test:{}",

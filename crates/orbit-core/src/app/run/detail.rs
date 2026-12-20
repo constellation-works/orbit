@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::app::run::activity_invocation_evidence;
+use crate::app::run::get_job_runs_by_id;
+use crate::app::run::read_run_state;
+use crate::app::run::show_job_run;
 use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun,
     display_steps_with_agent_execution_to_json, project_job_run, run_display_steps,
@@ -49,12 +53,12 @@ pub(super) fn job_run_detail_to_json(runtime: &Run, run: &JobRun) -> Value {
     // child-dispatch lineage the CLI already showed.
     let run_id = run.run_id.as_str();
     let state = or_warn(
-        crate::app::run::read_run_state(runtime.stored(), run_id),
+        read_run_state(runtime.stored(), run_id),
         run_id,
         "pipeline state",
     );
     let evidence = or_warn(
-        crate::app::run::activity_invocation_evidence(runtime.stored(), run_id),
+        activity_invocation_evidence(runtime.stored(), run_id),
         run_id,
         "invocation evidence",
     );
@@ -231,7 +235,7 @@ fn load_child_runs(runtime: &Run, child_ids: &[String]) -> HashMap<String, JobRu
     if child_ids.is_empty() {
         return HashMap::new();
     }
-    let loaded = match crate::app::run::get_job_runs_by_id(runtime.stored(), child_ids) {
+    let loaded = match get_job_runs_by_id(runtime.stored(), child_ids) {
         Ok(runs) => runs,
         Err(error) => {
             for id in child_ids {
@@ -251,7 +255,7 @@ fn load_child_runs(runtime: &Run, child_ids: &[String]) -> HashMap<String, JobRu
         .map(|(id, _)| id.clone())
         .collect();
     for id in live {
-        match crate::app::run::show_job_run(runtime, &id) {
+        match show_job_run(runtime, &id) {
             Ok(run) => {
                 runs.insert(run.run_id.clone(), run);
             }

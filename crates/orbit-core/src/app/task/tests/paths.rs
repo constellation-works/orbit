@@ -11,6 +11,8 @@ use tempfile::tempdir;
 
 use super::task::{assert_isolated_child, enter_isolated_child};
 use crate::app::task;
+use crate::app::task::TaskAddParams;
+use crate::app::task::TaskUpdateParams;
 use crate::runtime::Run;
 
 /// Run one selector through the operator-surface guard and return the
@@ -105,7 +107,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         task::authorize_missing_context(runtime.base(), &declared).expect("declare");
     let task = task::add_task(
         &runtime,
-        crate::app::task::TaskAddParams {
+        TaskAddParams {
             title: "Declared target".to_string(),
             description: "Creates src/new.rs.".to_string(),
             context_files: declared.clone(),
@@ -134,7 +136,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     task::update_task(
         &runtime,
         &task.id,
-        crate::app::task::TaskUpdateParams {
+        TaskUpdateParams {
             context_files: Some(revoke.clone()),
             context_creation,
             ..Default::default()
@@ -144,7 +146,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let stale = task::update_task(
         &runtime,
         &task.id,
-        crate::app::task::TaskUpdateParams {
+        TaskUpdateParams {
             context_files: Some(declared),
             context_creation: screened,
             ..Default::default()

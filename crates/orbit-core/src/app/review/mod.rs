@@ -59,6 +59,8 @@ use serde_json::Value;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
+use crate::app::review::ledger::review_reset;
+use crate::app::run::get_job_run_backend;
 use crate::app::task;
 
 #[cfg(not(feature = "test-support"))]
@@ -315,7 +317,7 @@ pub(crate) fn resumes_owner(
     run_id: &str,
     owner: &str,
 ) -> Result<bool, OrbitError> {
-    let Some(mut current) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
+    let Some(mut current) = get_job_run_backend(runtime, run_id)? else {
         return Ok(false);
     };
     let job_id = current.job_id.clone();
@@ -323,7 +325,7 @@ pub(crate) fn resumes_owner(
         let Some(source) = current.retry_source_run_id.clone() else {
             return Ok(false);
         };
-        let Some(parent) = crate::app::run::get_job_run_backend(runtime, &source)? else {
+        let Some(parent) = get_job_run_backend(runtime, &source)? else {
             return Ok(false);
         };
         if parent.job_id != job_id {
@@ -383,7 +385,7 @@ pub(crate) fn reset_review(
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let ledger = runtime.sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::review_reset(
+        review_reset(
             tx,
             &runtime.base().workspace_id()?,
             &ReviewResetRequest {

@@ -48,13 +48,17 @@ use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
+// Surface re-exports: what the CLI, dashboard and composition name from this subject.
+use crate::app::doctor::Host;
+use crate::runtime::workspace::claim::acquire;
+use crate::runtime::workspace::claim::release;
+use crate::runtime::workspace::claim::show;
 
 pub use self::listing::{
     HostWorkspaceListing, WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
     list_host_workspaces,
 };
 pub use self::migrate::MigrateStatus;
-// Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
 };
@@ -117,7 +121,7 @@ pub enum Command<'a> {
         /// The caller's environment, which the doctor checks judge.
         env: orbit_common::Env,
         /// The doctor's host reads above this crate.
-        host: std::sync::Arc<dyn crate::app::doctor::Host>,
+        host: std::sync::Arc<dyn Host>,
     },
     /// Show the bound workspace's registered source remote.
     SourceRemoteShow,
@@ -543,21 +547,9 @@ impl<'a> App for WorkspaceApp<'a> {
             } => {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
-                    WorkspaceClaimVerb::Acquire => crate::runtime::workspace::claim::acquire(
-                        core.stored()?,
-                        input,
-                        agent,
-                        model,
-                    )?,
-                    WorkspaceClaimVerb::Release => crate::runtime::workspace::claim::release(
-                        core.stored()?,
-                        input,
-                        agent,
-                        model,
-                    )?,
-                    WorkspaceClaimVerb::Show => {
-                        crate::runtime::workspace::claim::show(core.stored()?)?
-                    }
+                    WorkspaceClaimVerb::Acquire => acquire(core.stored()?, input, agent, model)?,
+                    WorkspaceClaimVerb::Release => release(core.stored()?, input, agent, model)?,
+                    WorkspaceClaimVerb::Show => show(core.stored()?)?,
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),

@@ -8,12 +8,32 @@ use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
 use serde_json::{Value, json};
 
 use super::TaskPort;
+use crate::app::run::IMPLEMENTING_ACTIVITY;
+use crate::app::run::apply_script_grant_answer;
+use crate::app::run::check_free_form_act;
+use crate::app::run::check_script_act;
 use crate::app::run::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
+use crate::app::run::free_form_act_card;
+use crate::app::run::free_form_cwd_in_own_checkout;
+use crate::app::run::granted_tool_refusal;
+use crate::app::run::host_validation_gates;
+use crate::app::run::implementing_activity_disallow_list;
+use crate::app::run::live_task_pilot_run;
 use crate::app::run::pilot_submit::{
     check_decision_task_pilot, check_explicit_task_pilot, submit_explicit_task_pilot_in_mode,
 };
+use crate::app::run::pipeline::submit_shipped_keyed_run;
+use crate::app::run::prepare_free_form_act;
+use crate::app::run::prepare_script_act;
+use crate::app::run::record::cancel_job_run_for_task_close;
+use crate::app::run::reserve_task_locks;
+use crate::app::run::script_act_card;
+use crate::app::run::submit_keyed_pipeline_run;
+use crate::app::run::submit_resume_run;
+use crate::app::run::unliftable_required_tool_error;
 use crate::app::run::{DeliveryRecoveryAuthority, submit_delivery_recovery};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::app::task::ActFailure;
 use crate::app::task::RetryKey;
 use crate::app::task::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::{TaskDispatchPort, ToolCaller};
@@ -31,7 +51,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         actor: &str,
         reason: &str,
     ) -> Result<bool, OrbitError> {
-        crate::app::run::record::cancel_job_run_for_task_close(self.0, run_id, actor, reason)
+        cancel_job_run_for_task_close(self.0, run_id, actor, reason)
     }
 
     type PrForge = PrForgeCheck;
@@ -40,15 +60,15 @@ impl TaskDispatchPort for TaskPort<'_> {
         &self,
         tool_name: &str,
     ) -> Result<Option<String>, OrbitError> {
-        crate::app::run::granted_tool_refusal(self.0.host(), tool_name)
+        granted_tool_refusal(self.0.host(), tool_name)
     }
 
     fn implementer_activity_name(&self) -> &'static str {
-        crate::app::run::IMPLEMENTING_ACTIVITY
+        IMPLEMENTING_ACTIVITY
     }
 
     fn required_tool_implementer_disallow_list(&self) -> Result<Option<Vec<String>>, OrbitError> {
-        crate::app::run::implementing_activity_disallow_list(self.0.host())
+        implementing_activity_disallow_list(self.0.host())
     }
 
     fn unliftable_implementer_requirement(
@@ -56,15 +76,11 @@ impl TaskDispatchPort for TaskPort<'_> {
         disallow_list: &[String],
         tool_name: &str,
     ) -> Option<String> {
-        crate::app::run::unliftable_required_tool_error(
-            crate::app::run::IMPLEMENTING_ACTIVITY,
-            disallow_list,
-            tool_name,
-        )
+        unliftable_required_tool_error(IMPLEMENTING_ACTIVITY, disallow_list, tool_name)
     }
 
     fn candidate_validation_gates(&self) -> HostValidationGates {
-        crate::app::run::host_validation_gates(self.0)
+        host_validation_gates(self.0)
     }
 
     fn pr_route_lacks_forge(&self, forge: &PrForgeCheck, tags: &[String], mode: ShipMode) -> bool {
@@ -86,16 +102,15 @@ impl TaskDispatchPort for TaskPort<'_> {
             trigger,
             ..PipelineSubmission::catalog(job_name, input, Some(actor))
         };
-        crate::app::run::submit_keyed_pipeline_run(self.0, submission)
-            .map(|(result, _)| result.run_id)
+        submit_keyed_pipeline_run(self.0, submission).map(|(result, _)| result.run_id)
     }
 
     fn check_script_act(&self, script: &str, input: &Value) -> Result<(String, bool), String> {
-        crate::app::run::check_script_act(self.0.stored(), script, input)
+        check_script_act(self.0.stored(), script, input)
     }
 
     fn script_act_card(&self, act: &orbit_types::task::ScriptAct) -> Value {
-        crate::app::run::script_act_card(self.0.stored(), act)
+        script_act_card(self.0.stored(), act)
     }
 
     fn start_script_act(
@@ -104,10 +119,9 @@ impl TaskDispatchPort for TaskPort<'_> {
         act: &orbit_types::task::ScriptAct,
         approver: &str,
         via: &str,
-    ) -> Result<String, crate::app::task::ActFailure> {
-        let start =
-            crate::app::run::prepare_script_act(self.0.stored(), request_id, act, approver, via)?;
-        crate::app::run::pipeline::submit_shipped_keyed_run(
+    ) -> Result<String, ActFailure> {
+        let start = prepare_script_act(self.0.stored(), request_id, act, approver, via)?;
+        submit_shipped_keyed_run(
             self.0,
             start.job,
             start.input,
@@ -116,19 +130,19 @@ impl TaskDispatchPort for TaskPort<'_> {
             start.trigger,
         )
         .map(|submitted| submitted.run_id)
-        .map_err(crate::app::task::ActFailure::of_error)
+        .map_err(ActFailure::of_error)
     }
 
     fn check_free_form_act(&self, cwd: &str, env: &[String]) -> Result<String, String> {
-        crate::app::run::check_free_form_act(self.0.base(), cwd, env)
+        check_free_form_act(self.0.base(), cwd, env)
     }
 
     fn free_form_cwd_in_own_checkout(&self, cwd: &str) -> Result<bool, String> {
-        crate::app::run::free_form_cwd_in_own_checkout(self.0.base(), cwd)
+        free_form_cwd_in_own_checkout(self.0.base(), cwd)
     }
 
     fn free_form_act_card(&self, act: &orbit_types::task::FreeFormAct) -> Value {
-        crate::app::run::free_form_act_card(self.0.base(), act)
+        free_form_act_card(self.0.base(), act)
     }
 
     fn start_free_form_act(
@@ -137,9 +151,9 @@ impl TaskDispatchPort for TaskPort<'_> {
         act: &orbit_types::task::FreeFormAct,
         approver: &str,
         via: &str,
-    ) -> Result<String, crate::app::task::ActFailure> {
-        let start = crate::app::run::prepare_free_form_act(request_id, act, via);
-        crate::app::run::pipeline::submit_shipped_keyed_run(
+    ) -> Result<String, ActFailure> {
+        let start = prepare_free_form_act(request_id, act, via);
+        submit_shipped_keyed_run(
             self.0,
             start.job,
             start.input,
@@ -148,7 +162,7 @@ impl TaskDispatchPort for TaskPort<'_> {
             start.trigger,
         )
         .map(|submitted| submitted.run_id)
-        .map_err(crate::app::task::ActFailure::of_error)
+        .map_err(ActFailure::of_error)
     }
 
     fn answer_script_grant_decision(
@@ -158,13 +172,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         actor_label: &str,
         via: &str,
     ) -> Result<(), OrbitError> {
-        crate::app::run::apply_script_grant_answer(
-            self.0.stored(),
-            request,
-            answer_id,
-            actor_label,
-            via,
-        )
+        apply_script_grant_answer(self.0.stored(), request, answer_id, actor_label, via)
     }
 
     fn reserve_task_locks(
@@ -174,7 +182,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         model: Option<String>,
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
-        crate::app::run::reserve_task_locks(self.0, input, agent, model, reservation_owner)
+        reserve_task_locks(self.0, input, agent, model, reservation_owner)
     }
 
     fn resume_delivery(
@@ -260,11 +268,10 @@ impl TaskDispatchPort for TaskPort<'_> {
         actor: Option<&str>,
         claim_token: Option<&str>,
     ) -> Result<String, OrbitError> {
-        crate::app::run::submit_resume_run(self.0, source_run_id, actor, claim_token)
-            .map(|invoke| invoke.run_id)
+        submit_resume_run(self.0, source_run_id, actor, claim_token).map(|invoke| invoke.run_id)
     }
 
     fn live_pilot_run(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
-        crate::app::run::live_task_pilot_run(self.0, task_id)
+        live_task_pilot_run(self.0, task_id)
     }
 }

@@ -10,6 +10,8 @@ use crate::app::routine::RoutineMachineIdentity;
 use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use crate::app::routine::sweep::{SweepContext, SweepOptions, run_sweep_pass};
 use crate::runtime::Run;
+use crate::runtime::host_signal::FixedHostSignals;
+use crate::runtime::host_signal::ScheduledShutdown;
 
 struct BlockedWorkspace(Vec<(Workspace, Run)>);
 
@@ -98,7 +100,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
             env: &orbit_common::Env::capture(),
             global_root: &global,
             workspace_provider: &BlockedWorkspace(workspaces),
-            host_signals: Arc::new(crate::runtime::host_signal::FixedHostSignals::none()),
+            host_signals: Arc::new(FixedHostSignals::none()),
             now_utc: chrono::Utc::now(),
         },
         SweepOptions {
@@ -185,7 +187,7 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
 
     let now = chrono::Utc::now();
     let tick = |shutdown_in: i64, at: chrono::DateTime<chrono::Utc>| {
-        let shutdown = crate::runtime::host_signal::ScheduledShutdown {
+        let shutdown = ScheduledShutdown {
             mode: "reboot".into(),
             scheduled_at: now + chrono::Duration::minutes(shutdown_in),
             source: "fixture".into(),
@@ -196,9 +198,7 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
                 env: runtime.base().env(),
                 global_root: &global,
                 workspace_provider: &OneWorkspace(runtime.clone()),
-                host_signals: Arc::new(crate::runtime::host_signal::FixedHostSignals::scheduled(
-                    shutdown,
-                )),
+                host_signals: Arc::new(FixedHostSignals::scheduled(shutdown)),
                 now_utc: at,
             },
             SweepOptions::default(),
