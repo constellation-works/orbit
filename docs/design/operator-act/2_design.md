@@ -511,10 +511,13 @@ approval mechanism:
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
   the full panel, and a split or a timeout going to the operator.
-- **Resident act route:** residents reach `config set`, `auto-task add`/`update` and
-  `store_gc_pipeline` by raising `orbit` act requests (`[ORB-38938]`), which the operator or an
-  enabled act council approves. A live cycle without `jobs` that calls `store_gc_pipeline`
-  directly never reaches the resident guard: the pre-broker pipeline capability check refuses it
+- **Resident act route:** residents reach eligible `config set` and `auto-task add`/`update`
+  changes by raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act
+  council approves. Store GC (`store_gc_pipeline`) takes the same raise, but currently only
+  the operator's approval runs it: a council-approved store GC act does not apply, because its
+  managed run has no child pipeline admission. A live cycle without `jobs` that calls
+  `store_gc_pipeline` directly never reaches the resident guard: the pre-broker pipeline
+  capability check refuses it
   as `capability_denied` before dispatch forwards the call. On the forwarded branch, direct
   resident calls to those operations are refused as `resident_act_route` only after the home
   broker's earlier checks pass — activity policy and the input floors, then the resident guard's
