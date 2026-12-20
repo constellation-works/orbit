@@ -11,21 +11,54 @@ use super::support::{Fixture, Server, error_code, isolated, json_ok};
 const ACTION: &str = "/api/tasks/create?workspace=ws_http_fixture";
 
 #[test]
-fn workspace_listing_omits_source_remote_even_for_legacy_credentials() {
+fn workspace_listing_redacts_source_remote_credentials_and_local_paths() {
     isolated(
-        "task_create::workspace_listing_omits_source_remote_even_for_legacy_credentials",
+        "task_create::workspace_listing_redacts_source_remote_credentials_and_local_paths",
         || {
             let fixture = Fixture::new();
+            let server = fixture.server(true);
+
+            // Legacy credentialed URL: userinfo is stripped through the shared
+            // listing projection rather than leaked or silently dropped.
             edit_registry(&fixture, |registry| {
                 registry.workspaces[0].git_remote =
                     Some("https://operator:fixture-secret@github.com/example/orbit.git".into());
             });
-            let server = fixture.server(true);
             let workspaces = json_ok(server.get("/api/workspaces"));
             let rows = workspaces.as_array().unwrap();
             assert_eq!(rows.len(), 1);
-            assert!(rows[0].get("git_remote").is_none());
+            assert_eq!(
+                rows[0]["git_remote"],
+                "https://***@github.com/example/orbit.git"
+            );
             assert!(!workspaces.to_string().contains("fixture-secret"));
+
+            // Local filesystem path: redacted to `<local-path>` instead of
+            // exposing host paths on the HTTP API.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = Some("/Users/operator/private-repo".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(workspaces[0]["git_remote"], "<local-path>");
+            assert!(!workspaces.to_string().contains("private-repo"));
+
+            // Credential-free portable remote is preserved verbatim.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote =
+                    Some("https://github.com/example/orbit.git".into());
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert_eq!(
+                workspaces[0]["git_remote"],
+                "https://github.com/example/orbit.git"
+            );
+
+            // Absent remote omits the `git_remote` field.
+            edit_registry(&fixture, |registry| {
+                registry.workspaces[0].git_remote = None;
+            });
+            let workspaces = json_ok(server.get("/api/workspaces"));
+            assert!(workspaces[0].get("git_remote").is_none());
         },
     );
 }

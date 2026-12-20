@@ -5,7 +5,10 @@ mod lookup;
 mod mutations;
 mod validation;
 
-pub use listing::{WorkspaceListRow, WorkspaceListSelection, workspace_list_rows};
+pub use listing::{
+    WorkspaceListProjection, WorkspaceListRow, WorkspaceListSelection,
+    project_workspace_for_discovery, workspace_list_rows,
+};
 pub use lookup::{
     ResolvedLogicalWorkspace, WorkspaceSelectorMatch, find_checkout_by_id, find_checkout_by_path,
     find_workspace, find_workspace_by_id, find_workspace_by_path, find_workspace_for_selector,

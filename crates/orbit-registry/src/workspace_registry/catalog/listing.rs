@@ -1,11 +1,34 @@
 //! The one catalog join every workspace listing reads: a logical workspace
 //! with its machine-local checkout binding, if it has one.
 
+use orbit_types::workflow::{ShipMode, resolved_ship_mode};
 use orbit_types::workspace::{
-    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry,
+    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
+    redact_git_remote,
 };
 
 use super::lookup::{find_checkout_by_id, local_workspaces};
+
+/// Shared projected fields for one workspace-list row across CLI, HTTP, and
+/// MCP discovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceListProjection {
+    /// Stable logical workspace identifier.
+    pub id: String,
+    /// Workspace display name.
+    pub name: String,
+    /// Registry-validated workspace status.
+    pub status: WorkspaceStatus,
+    /// Registered owner machine of the logical workspace, if declared.
+    pub owner_machine_id: Option<String>,
+    /// Redacted source remote (userinfo stripped; local paths replaced with
+    /// `<local-path>`).
+    pub git_remote: Option<String>,
+    /// Effective ship mode resolved from the workspace record.
+    pub ship_mode: ShipMode,
+    /// Local checkout role declared on this host, when a checkout exists.
+    pub role: Option<WorkspaceCheckoutRole>,
+}
 
 /// One listed workspace and its machine-local checkout. A checkoutless catalog
 /// entry has no checkout.
@@ -19,6 +42,26 @@ impl WorkspaceListRow {
     /// The local checkout's declared role, when the workspace has one.
     pub fn role(&self) -> Option<WorkspaceCheckoutRole> {
         self.checkout.as_ref().and_then(|checkout| checkout.role)
+    }
+
+    /// Project the shared listing fields once: identity, owner, redacted
+    /// `git_remote`, resolved `ship_mode`, and local checkout role.
+    pub fn projection(&self) -> WorkspaceListProjection {
+        WorkspaceListProjection {
+            id: self.workspace.id.clone(),
+            name: self.workspace.name.clone(),
+            status: self.workspace.status.clone(),
+            owner_machine_id: self.workspace.owner_machine_id.clone(),
+            git_remote: redacted_git_remote(&self.workspace),
+            ship_mode: resolved_ship_mode(&self.workspace),
+            role: self.role(),
+        }
+    }
+
+    /// Project this row into the `Workspace` discovery wire shape with its
+    /// `git_remote` redacted through the shared listing projection.
+    pub fn discovery_workspace(&self) -> Workspace {
+        project_workspace_for_discovery(self.workspace.clone())
     }
 }
 
@@ -69,4 +112,17 @@ pub fn workspace_list_rows(
             .map(|(workspace, checkout)| row(workspace, Some(checkout)))
             .collect(),
     }
+}
+
+/// Preserve the `Workspace` wire shape while applying the shared listing
+/// `git_remote` redaction, including for records supplied by older peers.
+pub fn project_workspace_for_discovery(mut workspace: Workspace) -> Workspace {
+    workspace.git_remote = redacted_git_remote(&workspace);
+    workspace
+}
+
+/// Redact a workspace's `git_remote` for listing surfaces (strips credential
+/// userinfo and replaces local filesystem paths with `<local-path>`).
+fn redacted_git_remote(workspace: &Workspace) -> Option<String> {
+    workspace.git_remote.as_deref().map(redact_git_remote)
 }
