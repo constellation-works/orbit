@@ -21,6 +21,7 @@ Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file;
 - List `docs/config/` in `context_files` only for docs-only edits there. Code tasks update those pages in the same PR.
 - Keep `last_validated` for `doc-duties` in root `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ARCHITECTURE.md` and `RELEASING.md`.
 - At handoff list commands as passed, failed or not run. Never say "tested" or count unavailable checks as passes.
+- Never commit secrets: not in code, docs, records, commit messages or filenames.
 
 ## Branching
 
