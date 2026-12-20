@@ -123,7 +123,6 @@ export function describeProviderReading(reading, now = Date.now()) {
     name: scope || sub, sub: scope ? sub : '', label: scope ? `${scope} · ${sub}` : sub,
     order: WINDOW_ORDER[reading.window] ?? 2, used, value,
     fill: used != null ? Math.max(0, Math.min(100, used)) : exhausted ? 100 : 0,
-    grokRefreshMissed: reading.provider === 'grok' && reading.refresh_missed === true,
     severity, stale: age.stale, ageLabel: age.label, gatingOff, noGate: gatingOff || reading.gating === false,
     gate, limit, gated, crews: Array.isArray(reading.crews) ? reading.crews : [],
     until: reading.until || null, observedAt: reading.observed_at || null,
@@ -292,7 +291,6 @@ function groupModel(group, now) {
   const value = worst?.value ?? '-';
   return {
     key: group.provider, title: group.provider, label: `${group.provider} usage`, pill,
-    refreshMissed: group.items.some(item => item.grokRefreshMissed),
     observed: observedText(group, now), pressure, held, rows: group.items.map(item => rowModel(item, now)),
     chip: {
       name: group.provider, value, fill: worst?.fill ?? 0, severity: group.severity, stale: group.stale,
@@ -308,7 +306,7 @@ function allModel(models) {
     key: ALL_KEY, title: 'Provider usage', label: 'Provider usage, every provider',
     count: `${models.length} provider${models.length === 1 ? '' : 's'}`,
     rows: models.map(model => ({
-      refreshMissed: model.refreshMissed, name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
+      name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
       window: model.chip.window, flag: model.chip.flag, stale: model.chip.stale, pressure: model.chip.pressure,
     })),
   };
@@ -322,7 +320,6 @@ function usageSignature(models, everyone) {
       key: model.key,
       title: model.title,
       label: model.label,
-      refreshMissed: model.refreshMissed,
       pillTone: model.pill.tone,
       pillText: model.chip.stale ? model.pill.text.replace(/(?: · |^stale · )\d+[mhd] old$/, '') : model.pill.text,
       observedAt: model.observed.title,
@@ -420,13 +417,6 @@ function windowRow(row) {
   ]);
 }
 
-function refreshNote(row) {
-  return row.refreshMissed ? [el('p', {
-    class: 'usage-note',
-    text: 'The last refresh returned no new reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
-  })] : [];
-}
-
 function providerRow(row) {
   return el('div', { class: `usage-row usage-row-provider ${row.severity}${row.stale ? ' stale' : ''}`, role: 'listitem' }, [
     el('div', { class: 'usage-row-head' }, [
@@ -439,7 +429,6 @@ function providerRow(row) {
       el('span', { class: 'usage-row-reset', text: row.window }),
       ...(row.pressure ? [el('span', { class: 'usage-row-gate', text: `pressure ${row.pressure}` })] : []),
     ]),
-    ...refreshNote(row),
   ]);
 }
 
@@ -472,7 +461,6 @@ function providerDialog(view) {
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
       ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
     ]),
-    ...refreshNote(view),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [
         el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }, [pressureExplainer()]),

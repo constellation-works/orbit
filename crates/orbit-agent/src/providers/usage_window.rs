@@ -3,9 +3,8 @@
 //!
 //! Codex writes windows to its session rollout under `CODEX_HOME`; Claude
 //! reports them in stdout `rate_limit_event` frames, and Muse in stdout
-//! `status` or `run.usage` records whose payload kind is `run_usage`. Grok's
-//! windows come from its CLI billing API response; Antigravity's from its
-//! `/usage` command. Other providers record no usage windows.
+//! `status` or `run.usage` records whose payload kind is `run_usage`. Antigravity
+//! reports them through its `usage --json` command. Other providers record no usage windows.
 
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::ProviderLimitObservation;
@@ -16,7 +15,6 @@ use std::path::Path;
 use super::antigravity::antigravity_usage_windows;
 use super::claude::claude_usage_windows;
 use super::codex::codex_usage_windows;
-use super::grok::grok_usage_windows;
 use super::muse::muse_usage_windows;
 
 /// One provider reading: its windows and whether they are the account's whole
@@ -34,8 +32,8 @@ pub struct ProviderUsageSnapshot {
 /// The usage windows `provider` reported about its own account during one
 /// run, one observation per window with source `event`, read at `now`.
 ///
-/// `stdout` is the run's capture, except for Grok and Antigravity, where the
-/// caller supplies the CLI billing API or `/usage` command response instead.
+/// `stdout` is the run's capture, except for Antigravity, where the
+/// caller supplies the CLI `usage --json` command response instead.
 /// `codex_home` is the `CODEX_HOME` the Codex
 /// child ran with. Only frames the provider wrote at the top level of its
 /// own output are read, never assistant text or tool output, and a reading
@@ -71,7 +69,6 @@ pub fn provider_usage_snapshot(
             codex_home.map_or_else(Vec::new, |home| codex_usage_windows(stdout, home, now)),
         ),
         Provider::Muse => incomplete(muse_usage_windows(stdout, now)),
-        Provider::Grok => incomplete(grok_usage_windows(stdout, now)),
         Provider::Antigravity => {
             let (observations, complete) = antigravity_usage_windows(stdout, now);
             ProviderUsageSnapshot {
@@ -80,6 +77,7 @@ pub fn provider_usage_snapshot(
             }
         }
         Provider::Gemini
+        | Provider::Grok
         | Provider::Copilot
         | Provider::Ollama
         | Provider::OpenaiCompat

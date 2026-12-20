@@ -1,7 +1,7 @@
 //! Direct host-level provider usage reads on the sweep clock.
 //!
-//! Antigravity (`/usage`) and Grok (its billing API) can be read directly for
-//! free without starting a model run. Each enabled provider account on this
+//! The sweep runs `agy usage --json` without starting a model run.
+//! Each enabled Antigravity account on this
 //! host is read at most once every five minutes using the same direct read,
 //! parser and timeouts as post-run reads. Failures, timeouts and unreadable
 //! responses leave stored rows unchanged and never fail the sweep.
@@ -23,9 +23,8 @@ const DIRECT_USAGE_READ_INTERVAL: Duration = Duration::minutes(5);
 
 type DirectUsageTarget<'a> = (Provider, &'a Run, Vec<CrewEnvVar>);
 
-/// Read direct provider usage (Antigravity and Grok) for every provider
-/// account that has an enabled crew on this host, at most once every five
-/// minutes. Never fails the sweep.
+/// Read Antigravity usage at most once every five minutes per account
+/// with an enabled crew on this host. Never fails the sweep.
 pub(super) fn refresh_direct_provider_usage(
     global_root: &Path,
     discovered: &DiscoveredWorkspaces,
@@ -83,7 +82,7 @@ fn enabled_direct_usage_targets(
             let Ok(provider) = Provider::parse(&crew.assignment.provider) else {
                 continue;
             };
-            if !matches!(provider, Provider::Antigravity | Provider::Grok) {
+            if provider != Provider::Antigravity {
                 continue;
             }
             let account = crew.account().map(ToOwned::to_owned);

@@ -108,9 +108,9 @@ reading unless a newer covering reading below 100% removes an older `error` row
 sooner, or at the earlier of lifetime and six hours after observation for a
 stored non-exhausted reading).
 
-The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API)
-directly at most once every five minutes while the host has an enabled crew on
-them; Claude, Codex and Muse refresh after runs. Ledger readings are recomputed
+The sweep clock runs `agy usage --json` at most once every five minutes per
+enabled Antigravity account. Claude, Codex and Muse refresh after runs.
+Orbit learns of Grok exhaustion from run failures. Ledger readings are recomputed
 on each read and are not subject to the six-hour cap.
 
 A stored non-exhausted reading stays visible (with `gated` false) until its

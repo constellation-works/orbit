@@ -91,7 +91,7 @@ fn native_provider_usage_events_are_visible_in_readiness_and_weekly_pressure() {
         .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
     for (provider, window, scope) in [
-        ("grok", "weekly", None),
+        ("claude", "seven_day", None),
         ("antigravity", "gemini-weekly", Some("flash")),
     ] {
         let mut observation = reading(provider, 2.0, Duration::days(7));
@@ -522,6 +522,14 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
                     && item["resets_at"].is_string()
             }),
         "the neutral budget case must exercise a real ledger reading"
+    );
+    assert!(
+        readiness["provider_pressures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|account| { account["provider"] == "grok" && account["reports_usage"] == false }),
+        "Grok uses the configured ledger budget without native usage readings"
     );
     // Replacing only the five-hour usage cannot change weekly pressure.
     orbit_core::runtime::record_provider_limit(

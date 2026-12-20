@@ -152,31 +152,10 @@ object. That is a `status` record in Muse Code 1.4.12, or `run.usage` in Muse Co
 
 ### Grok
 
-After the run, the host reads `https://cli-chat-proxy.grok.com/v1/billing?format=credits`.
-It uses the existing first-party CLI login in `$GROK_HOME/auth.json`, else
-`$HOME/.grok/auth.json`, with the child's state root.
-
-- Grok CLI 1.0.67 reports `config.creditUsagePercent` and `config.currentPeriod` (`type`,
-  `start`, `end`).
-- The recognized weekly period yields an account-wide `weekly` reading, with its duration
-  in minutes and its end as the reset.
-- After a free reset, Grok can omit both the percentage and product usage. Orbit
-  reads this as zero only for unified billing with matching billing dates and an
-  active seven-day period. A null percentage or conflicting data leaves the prior
-  reading intact.
-- When a sweep attempt is newer than the last weekly reading for that account,
-  the dashboard shows a refresh warning. The gate still follows the saved reading.
-  A successful reading clears the warning, even before the weekly reset.
-- If a gate looks stale, open Grok on the affected host and check `/usage` for
-  the same account. Opening the CLI can refresh an expired login. Allow the next
-  five-minute sweep to read the plan. Session token totals cannot confirm a reset.
-
-The read needs `curl` on the child's `PATH`. It adds no secret to the agent environment,
-follows no redirects, and has a three-second request timeout.
-
-These record nothing and never fail the run: missing or ambiguous credentials,
-credential or endpoint environment overrides, unavailable transport, and unrecognized
-responses. Such accounts can still use
+Orbit handles Grok's usage-limit errors, including a 402 response reporting an
+exhausted Grok Build balance. When the error gives no reset time, the default
+hold backoff applies. Orbit does not read the CLI login or poll the account.
+Per-run token and cost data remain available. To set a spending limit, use
 [`provider_limit_budgets`](20-provider-limits.md#budgets-for-providers-that-report-no-usage).
 
 ### Antigravity

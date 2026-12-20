@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use super::antigravity_usage::AntigravityUsageRequest;
 use super::completion::{provider_failure, stdout_frames};
 use super::environment::{provider_child_environment, require_crew_env};
-use super::grok_usage::GrokUsageRequest;
 use super::policy::drop_inherited_policy_env;
 use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
 use crate::context::{Dispatch, HostEnvironment};
@@ -29,7 +28,6 @@ use crate::context::{Dispatch, HostEnvironment};
 pub(super) struct UsageWindowContext {
     pub(super) antigravity: Option<AntigravityUsageRequest>,
     pub(super) codex_home: Option<PathBuf>,
-    pub(super) grok: Option<GrokUsageRequest>,
 }
 
 /// A provider's terminal error frame saying the account hit a usage limit.
@@ -160,10 +158,8 @@ pub(super) fn record_limit(
 
 /// [ORB-14696] Record each usage window the provider reported about its own
 /// account during the run, success or failure. `stdout` is the whole capture,
-/// since a long run's first frames sit before a truncation marker, and
-/// `context` names the Codex rollout root, Grok CLI account or agy launcher to read.
-/// Grok reads its billing API and Antigravity its quota command rather than
-/// invocation telemetry. [ORB-17288] Each
+/// since a long run's first frames sit before a truncation marker. The context
+/// supplies the Codex rollout root or Antigravity launcher. [ORB-17288] Each
 /// reading is attributed to `account`, the crew account the run used, or to
 /// the provider's default login when that is `None`.
 pub(super) fn record_usage_windows(
@@ -175,23 +171,12 @@ pub(super) fn record_usage_windows(
     crew: Option<&str>,
     account: Option<&str>,
 ) {
-    let usage = if matches!(provider, Provider::Grok | Provider::Antigravity) {
-        let process_env = host.run_settings().execution.provider.clone();
-        match provider {
-            Provider::Grok => context
-                .grok
-                .as_ref()
-                .and_then(|request| request.read(&process_env)),
-            Provider::Antigravity => context
-                .antigravity
-                .as_ref()
-                .and_then(|request| request.read(&process_env)),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let source = if matches!(provider, Provider::Grok | Provider::Antigravity) {
+    let usage;
+    let source = if provider == Provider::Antigravity {
+        usage = context
+            .antigravity
+            .as_ref()
+            .and_then(|request| request.read(&host.run_settings().execution.provider));
         usage.as_deref().unwrap_or_default()
     } else {
         stdout
@@ -209,8 +194,7 @@ pub(super) fn record_usage_windows(
     );
 }
 
-/// Read and store usage directly from a provider Orbit can ask for free outside
-/// a run: Antigravity (`/usage`) and Grok (its billing API). Reuses the same
+/// Read and store Antigravity usage outside a run. Reuses the same
 /// launcher, child environment, direct read, parser and timeouts as post-run
 /// reads. A failed, timed-out or unreadable read leaves the host's store
 /// unchanged and returns `false`.
@@ -224,8 +208,8 @@ pub fn record_direct_provider_usage<H: Dispatch + HostEnvironment + ?Sized>(
 ) -> bool {
     let required_env_vars: &[&str] = match provider {
         Provider::Antigravity => &[env_vars::HOME, env_vars::PATH],
-        Provider::Grok => &[env_vars::HOME, env_vars::PATH, env_vars::GROK_HOME],
-        Provider::Claude
+        Provider::Grok
+        | Provider::Claude
         | Provider::Codex
         | Provider::Gemini
         | Provider::Copilot
@@ -252,32 +236,24 @@ pub fn record_direct_provider_usage<H: Dispatch + HostEnvironment + ?Sized>(
         child_env.retain(|(key, _)| !tool_env.iter().any(|(tool_key, _)| tool_key == key));
         child_env.extend(tool_env);
     }
-    let body = match provider {
-        Provider::Antigravity => {
-            let Ok(cli_executor) = host.resolve_cli_executor(provider.as_str()) else {
-                return false;
-            };
-            let Ok(program) = resolve_provider_launcher(
-                &host.run_settings().execution.launcher,
-                provider.as_str(),
-                &cli_executor.command,
-                cwd,
-            ) else {
-                return false;
-            };
-            AntigravityUsageRequest {
-                program,
-                args: cli_executor.args,
-                environment: child_env,
-                cwd: cwd.map(Path::to_path_buf),
-            }
-            .read(&process_env)
-        }
-        Provider::Grok => {
-            GrokUsageRequest::from_env(&child_env).and_then(|request| request.read(&process_env))
-        }
-        _ => None,
+    let Ok(cli_executor) = host.resolve_cli_executor(provider.as_str()) else {
+        return false;
     };
+    let Ok(program) = resolve_provider_launcher(
+        &host.run_settings().execution.launcher,
+        provider.as_str(),
+        &cli_executor.command,
+        cwd,
+    ) else {
+        return false;
+    };
+    let body = AntigravityUsageRequest {
+        program,
+        args: cli_executor.args,
+        environment: child_env,
+        cwd: cwd.map(Path::to_path_buf),
+    }
+    .read(&process_env);
     let Some(body) = body else {
         return false;
     };

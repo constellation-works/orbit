@@ -479,7 +479,7 @@ not covering the limited model, or older than the failure leaves it.
 | A ledger budget reading | Its calculated spend expiry, even when not exhausted. It is recomputed on each read, and the six-hour cap does not apply |
 | Stored and not exhausted, even at or above the threshold | The earlier of its lifetime and six hours after `observed_at` |
 
-The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API) directly at most
+The sweep clock reads Antigravity (`agy usage --json`) directly at most
 once every five minutes while the host has an enabled crew on that provider, without
 waiting for a run. A failed, timed-out or unreadable direct read leaves stored rows
 unchanged and does not fail the sweep. Claude, Codex and Muse report usage only inside a
@@ -654,7 +654,7 @@ row.
 
 | The account | Its row |
 |---|---|
-| Its provider reports no usage windows and it has no budget | `info`. Every provider except Codex, Claude, Muse, Grok and Antigravity reports no windows |
+| Its provider reports no usage windows and it has no budget | `info`. Every provider except Codex, Claude, Muse and Antigravity reports no windows |
 | It has a budget | Its `ledger` reading, such as `grok 5h budget 67%` |
 | Its effective account threshold is `off` | Says gating is off, and lists its readings |
 
