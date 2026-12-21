@@ -42,7 +42,11 @@ impl NonBlockingStdin {
         let raw = fd.get_ref().as_raw_fd();
         // SAFETY: fcntl operates on our owned descriptor without pointers.
         let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-        if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        if flags < 0 || {
+            // SAFETY: `raw` remains owned by `fd` for this call, and
+            // F_SETFL takes integer flags without dereferencing pointers.
+            (unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) }) < 0
+        } {
             return None;
         }
         Some(Self(fd, flags & libc::O_NONBLOCK != 0))
@@ -61,6 +65,8 @@ impl Drop for NonBlockingStdin {
             } else {
                 flags & !libc::O_NONBLOCK
             };
+            // SAFETY: `fd` remains owned by `self.0` throughout drop, and
+            // F_SETFL takes integer flags without dereferencing pointers.
             let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, restored) };
         }
     }
