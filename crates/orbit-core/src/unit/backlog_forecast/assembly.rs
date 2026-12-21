@@ -13,6 +13,7 @@ use super::options::Options;
 use super::review_modes::ReviewEvidenceGap;
 use super::usage::ForecastRun;
 use super::{dependencies, model, outcomes, resource_fit, rework, usage};
+use crate::app::codebase::task_riskiness_model;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -212,7 +213,7 @@ pub(super) fn assemble_forecast_simulation(
         .map(|item| model::resolve_forecast_item(item, history, episodes, waits))
         .collect();
 
-    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;
+    let risk_model = task_riskiness_model(runtime)?;
     let mut rework = rework::RegressionRework {
         donors: rework::collect_forecast_donors(
             tasks,

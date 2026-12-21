@@ -1544,10 +1544,57 @@ def run_validation_facade_paths(args, out, err):
     return 0
 
 
+def run_forecast_codebase_uses(args, out, err):
+    """Allow task_riskiness_model in unit/backlog_forecast only as the one import and call in assembly.rs."""
+    core_src = pathlib.Path(args[0])
+    target = core_src / "unit/backlog_forecast"
+    if not target.exists():
+        print(f"dependency scan path missing: {target}", file=err)
+        return 1
+    assembly = target / "assembly.rs"
+    import_re = re.compile(r"^use crate::app::codebase::task_riskiness_model;$")
+    call_re = re.compile(r"^\s+let risk_model = task_riskiness_model\(runtime\)\?;$")
+    symbol = "task_riskiness_model"
+    hits = []
+    for path, _ in production_files(target, core_src):
+        entry = get_file(path)
+        source = entry["source"]
+        lines = entry["lines"]
+        for name, start in get_raw_tokens(entry):
+            if raw_segment_name(name) == symbol:
+                number = source.count("\n", 0, start) + 1
+                hits.append((path, number, lines[number - 1]))
+    if not hits:
+        return 0
+    imports = []
+    calls = []
+    unexpected = []
+    for hit in hits:
+        path, _, text = hit
+        if path == assembly and import_re.match(text):
+            imports.append(hit)
+        elif path == assembly and call_re.match(text):
+            calls.append(hit)
+        else:
+            unexpected.append(hit)
+    for path, number, text in unexpected:
+        print(f"{path}:{number}:{text}", file=out)
+    if len(imports) != 1 or len(calls) != 1:
+        for path, number, text in imports[1:] + calls[1:]:
+            print(f"{path}:{number}:{text}", file=out)
+        if not imports:
+            print(f"{assembly}: missing `use crate::app::codebase::task_riskiness_model;`", file=out)
+        if not calls:
+            print(f"{assembly}: missing `let risk_model = task_riskiness_model(runtime)?;`", file=out)
+        return 1
+    return 1 if unexpected else 0
+
+
 HANDLERS = {
     "validation_facade_paths": run_validation_facade_paths,
     "super_chains_into": run_super_chains_into,
     "module_paths_into": run_module_paths_into,
+    "forecast_codebase_uses": run_forecast_codebase_uses,
 }
 
 
@@ -2235,12 +2282,13 @@ if ! super_chains_into "$core_src" app/review 'crate::app::codebase' named-path;
 fi
 
 # [ORB-22287] `app::codebase` sits outside the order. The forecast's one
-# authorized edge into it is `crate::app::codebase::task_riskiness_model(runtime)`
-# in `assembly.rs`, whose returned model answers `forecast_regression_prior`.
-# Any other path into `app::codebase` (an import, a grouped tree, an alias or a
-# `super::` chain), or any path from `app::codebase` back into
-# the forecast, is a new edge.
-forecast_codebase_allowed='/backlog_forecast/assembly\.rs:[0-9]+:\s+let risk_model = crate::app::codebase::task_riskiness_model\(runtime\)\?;$'
+# authorized edge into it is `use crate::app::codebase::task_riskiness_model;`
+# and its sole call `let risk_model = task_riskiness_model(runtime)?;` in
+# `assembly.rs`, whose returned model answers `forecast_regression_prior`.
+# Any other path into `app::codebase` (an inline path, a grouped tree, an
+# alias, a re-export or a `super::` chain), any second use in `assembly.rs`, or
+# any path from `app::codebase` back into the forecast, is a new edge.
+forecast_codebase_allowed='/backlog_forecast/assembly\.rs:[0-9]+:use crate::app::codebase::task_riskiness_model;$'
 forecast_codebase_paths="$(super_chains_into "$core_src" unit/backlog_forecast 'crate::app::codebase' named-path)" ||
   forecast_codebase_status=$?
 forecast_codebase_unallowed="$(printf '%s\n' "$forecast_codebase_paths" | rg -v -- "$forecast_codebase_allowed" | rg -v '^$' || true)"
@@ -2248,7 +2296,11 @@ forecast_codebase_unallowed="$(printf '%s\n' "$forecast_codebase_paths" | rg -v 
 if { [[ "${forecast_codebase_status:-0}" -ne 0 ]] && [[ -z "$forecast_codebase_paths" ]]; } ||
   [[ -n "$forecast_codebase_unallowed" ]]; then
   [[ -n "$forecast_codebase_unallowed" ]] && printf '%s\n' "$forecast_codebase_unallowed"
-  echo "orbit-core backlog_forecast may reach app::codebase only through crate::app::codebase::task_riskiness_model(runtime) in assembly.rs"
+  echo "orbit-core backlog_forecast may reach app::codebase only through use crate::app::codebase::task_riskiness_model; in assembly.rs"
+  fail=1
+fi
+if ! worker_call forecast_codebase_uses "$core_src"; then
+  echo "orbit-core backlog_forecast must use task_riskiness_model only as the single authorized import and call in assembly.rs"
   fail=1
 fi
 if [[ ! -d "$core_src/app/codebase" ]]; then
