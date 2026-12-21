@@ -64,7 +64,7 @@ Findings:
 Accepted with the reviewer's fixes as a separate commit; … Full certificate: `review-gate.json`.
 - Reviewer: crew `reviewers` (…)
 - Implementation: `<sha12>` on base `<sha12>` (1 commit(s), unchanged by review)
-- Reviewer commit: `<sha12>` `fix: … [<task>]` by orbit[<model>] <reviewer@orbit.invalid>
+- Reviewer commit: `<sha12>` `fix: … [<task>]` by orbit[<model>] <reviewer@orbit.invalid> (default address)
 - Validation on final candidate: … record(s) […], complete: …
 - Reviewer runtime: …s of … min
 ```
@@ -309,7 +309,7 @@ Whether a candidate duplicates or is superseded by other work is the owner's dec
 | Verdict | Candidate branch | Delivery |
 | --- | --- | --- |
 | `accept` | the implementation commit(s) only | the PR opens on that head |
-| `accept_with_fixes` | the implementation, then one `<type>: <summary> [<task>]` commit authored by `orbit[<model>] <reviewer@orbit.invalid>` | owner validation reruns on the reviewer commit and its paths widen the task's selectors; the PR opens with a "Review fixes" section |
+| `accept_with_fixes` | the implementation, then one `<type>: <summary> [<task>]` commit authored by `orbit[<model>] <reviewer@orbit.invalid>` (default address; `commit.reviewer_email` overrides it, see [workflow identities](../config/12-delivery.md#identities)) | owner validation reruns on the reviewer commit and its paths widen the task's selectors; the PR opens with a "Review fixes" section |
 | `reject` or other substantive `incomplete` | whatever was committed, kept | the task is blocked, no PR is opened, and final recovery gets one look |
 | Abandoned review | the implementation is pushed; nothing was reviewed | see [Abandoned reviews](#abandoned-reviews) |
 | Reviewer wall-clock timeout | the implementation and any partial reviewer repairs are pushed; the partial report is retained | the first timeout on a task's implementation tree requeues it to `backlog` with `review_timeout_incomplete`; another timeout on that tree blocks it with `review_timeout_requeue_exhausted`; no PR opens |
