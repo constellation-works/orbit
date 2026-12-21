@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::commit_message::CommitEmails;
 use super::error::ConventionTemplateError;
 
 /// Task artifact the implement step writes the agent-filled pull request
@@ -648,6 +649,9 @@ pub struct DeliveryConventions {
     pub commit_subject: Option<ConventionTemplate>,
     /// `commit.body_template`.
     pub commit_body: Option<ConventionTemplate>,
+    /// `commit.implementer_email`, `commit.reviewer_email`,
+    /// `commit.recovery_email` and `commit.committer_email`.
+    pub commit_emails: CommitEmails,
     /// The commit `Orchestrated-By:` trailer; [`COMMIT_ORCHESTRATED_BY_TRAILER`].
     pub orchestrated_by_trailer: bool,
     /// The commit regression trailers; [`COMMIT_REGRESSION_TRAILERS`].
@@ -759,6 +763,7 @@ impl Default for DeliveryConventions {
             draft: PR_DRAFT,
             commit_subject: None,
             commit_body: None,
+            commit_emails: CommitEmails::default(),
             orchestrated_by_trailer: COMMIT_ORCHESTRATED_BY_TRAILER,
             regression_trailers: COMMIT_REGRESSION_TRAILERS,
             branch_name: default_branch_template(),

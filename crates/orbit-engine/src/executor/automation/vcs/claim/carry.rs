@@ -110,10 +110,12 @@ fn candidate_carry<H: HostEnvironment + ?Sized>(
             "Partial implementation candidate [{task_id}]\n\nOrbit-Partial-Candidate-Run: {run_id}\n\
              Orbit-Failed-Step: {failed_step}"
         );
+        let settings = host.run_settings();
         match commit_claimed_partial(
-            &host.run_settings().execution.delivery,
+            &settings.execution.delivery,
             workspace_path,
             &message,
+            &settings.pr_config.conventions.commit_emails,
         ) {
             Ok(Some(commit)) => head_sha = commit,
             Ok(None) => return Ok(none("the leaf left no uncommitted candidate")),

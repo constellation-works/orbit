@@ -394,6 +394,10 @@ The rules and template placeholders are in
 | `pr.reviewers` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Reviewers (logins or `org/team`) requested on each pull request Orbit opens. |
 | `commit.subject_template` | **Advanced.** string · **Default:** Unset<br>Template for single-task commit subjects; it must contain `[{{task_id}}]`. |
 | `commit.body_template` | **Advanced.** string · **Default:** Unset<br>Template for single-task commit bodies, before the trailers. |
+| `commit.implementer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for implementer commits and co-author trailers. Unset uses `implementer@orbit.invalid`. |
+| `commit.reviewer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for reviewer repair commits. Unset uses `reviewer@orbit.invalid`. |
+| `commit.recovery_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for step-recovery commits. Unset uses `recovery@orbit.invalid`. |
+| `commit.committer_email` | **Advanced.** string · **Default:** Unset<br>Bare Git email address for Orbit's committer role, including Orbit-authored fallback commits. Unset uses `orbit@orbit.invalid`. |
 | `branch.name_template` | **Advanced.** string · **Default:** `{{prefix}}/{{task_id}}-{{hash}}`<br>Template for single-task delivery branch names; it must contain `{{task_id}}` and `{{hash}}`. |
 | `pr.task_url_template` | **Advanced.** string · **Default:** Unset<br>URL template that links a task ID in pull request descriptions. |
 
@@ -760,6 +764,11 @@ body_template = "repo"
 [commit]
 subject_template = "{{type}}: {{title}} [{{task_id}}]"
 body_template = "{{description}}\n\n{{acceptance_criteria}}"
+# Optional per-role Git email overrides (unset roles use <role>@orbit.invalid; roles may share an address):
+# implementer_email = "270255973+orbit-agent-01@users.noreply.github.com"
+# reviewer_email = "reviewer@example.org"
+# recovery_email = "recovery@example.org"
+# committer_email = "committer@example.org"
 
 [branch]
 name_template = "{{prefix}}/{{task_id}}-{{hash}}"

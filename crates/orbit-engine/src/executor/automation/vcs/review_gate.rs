@@ -8,7 +8,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::SourceRevision;
-use orbit_types::workflow::{CommitIdentity, RequiredValidationFailureKind};
+use orbit_types::workflow::{CommitEmails, CommitIdentity, RequiredValidationFailureKind};
 use std::path::Path;
 
 use super::commit::{
@@ -244,12 +244,19 @@ pub fn commit_reviewer_repairs(
     workspace_path: &Path,
     reviewer_model: &str,
     message: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<CommitIdentity>, OrbitError> {
     stage_everything(process_env, workspace_path)?;
     if staged_paths(process_env, workspace_path)?.is_empty() {
         return Ok(None);
     }
-    commit_reviewer_repairs_in(process_env, workspace_path, reviewer_model, message)?;
+    commit_reviewer_repairs_in(
+        process_env,
+        workspace_path,
+        reviewer_model,
+        message,
+        commit_emails,
+    )?;
     let head = revision(process_env, workspace_path, "HEAD")?;
     let mut commits = commits_between(
         process_env,
@@ -278,6 +285,7 @@ pub fn review_repair_at_head(
     candidate_commit: &str,
     attempt_id: &str,
     reviewer_model: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<CommitIdentity>, OrbitError> {
     let head = revision(process_env, workspace_path, "HEAD")?;
     let lineage = git_output(
@@ -303,7 +311,7 @@ pub fn review_repair_at_head(
     else {
         return Ok(None);
     };
-    let owned = reviewer_repair_identities(reviewer_model)
+    let owned = reviewer_repair_identities(reviewer_model, commit_emails)
         .into_iter()
         .any(|(author, committer)| commit.author == author && commit.committer == committer);
     Ok(owned.then_some(commit))
