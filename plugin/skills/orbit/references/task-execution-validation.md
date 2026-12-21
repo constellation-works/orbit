@@ -15,12 +15,13 @@ forbidden. `task.final_validation_commands` comes only from the injected
 execution envelope. It is absent when empty and is not an `orbit.task.show`
 field.
 
-When the envelope lists it, the delivery pipeline runs those commands on the
-final candidate after base synchronization. For a diff, leave them to it, except
-the pre-handoff checks the workspace guide requires for a diff (such as `make
-ci-guards`): run those before handoff even when the list names them, and run
-focused checks plus every required check the list omits. Two phases have two
-records.
+Run every check the workspace guide requires before handoff before handoff,
+even when `task.final_validation_commands` lists it; appearing in that list
+never excuses a pre-handoff check. When the envelope lists commands, the
+delivery pipeline also runs them on the final candidate after base
+synchronization. For a diff, do not run a listed heavy full-suite command
+whole as a blanket gate. Run focused checks plus every required check the
+list omits. Two phases have two records.
 
 The pre-handoff phase records each command it ran and that command's actual
 outcome in the task execution summary (Step 5). The pipeline final-validation
