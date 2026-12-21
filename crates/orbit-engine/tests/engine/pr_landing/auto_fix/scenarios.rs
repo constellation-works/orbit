@@ -3570,7 +3570,10 @@ fn auto_fix_reports_skipped_required_check_separately_from_optional_failure() {
             } else {
                 "SKIPPED"
             };
-            let suite = json!({"app": {"databaseId": 1}, "workflowRun": {"workflow": {"name": "CI", "databaseId": 7}}});
+            let suite = json!({
+                "app": {"databaseId": 1},
+                "workflowRun": {"workflow": {"name": "CI", "databaseId": 7}}
+            });
             let mut commit = json!({
                 "oid": fx.candidate,
                 "statusCheckRollup": {"contexts": {
