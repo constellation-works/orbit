@@ -296,6 +296,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         )
     }
 
+    fn owed_at_deadline(&self) -> Vec<String> {
+        match self.observed_owed.as_ref().map(|(_, owed)| owed) {
+            Some(OwedHostedChecks::Waiting(names)) => names.clone(),
+            Some(OwedHostedChecks::Passed | OwedHostedChecks::Failed(_)) => Vec::new(),
+            None => self.context.owed_hosted_checks.clone(),
+        }
+    }
+
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
         self.waited_seconds = self
             .waited_seconds
@@ -422,14 +430,6 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
 
     fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
         self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
-    }
-
-    fn owed_at_deadline(&self) -> Vec<String> {
-        match self.observed_owed.as_ref().map(|(_, owed)| owed) {
-            Some(OwedHostedChecks::Waiting(names)) => names.clone(),
-            Some(OwedHostedChecks::Passed | OwedHostedChecks::Failed(_)) => Vec::new(),
-            None => self.context.owed_hosted_checks.clone(),
-        }
     }
 
     /// The check that opens every pass. Once the budget is spent it ends the
