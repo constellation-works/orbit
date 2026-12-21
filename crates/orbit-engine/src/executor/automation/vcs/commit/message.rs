@@ -529,15 +529,16 @@ fn orbit_identity_model(name: &str) -> Option<Option<&str>> {
 /// Whether `name` is the model-free author the historical Git writers used
 /// for this `orbit.local` address: the local part itself (`orbit-recovery`,
 /// `<family>-reviewer`, or an implementer family or slug). A different name
-/// at that address is a human and stays as written. Comparison is ASCII
-/// case-insensitive, matching role-address recognition.
+/// at that address is a human and stays as written. The historical writers
+/// emitted lowercase names — fixed family literals and lowercasing slugs —
+/// so the name must match the local part exactly. A mixed-case name such as
+/// `Claude` at `claude@orbit.local` is a human, not the historical writer;
+/// only the domain comparison is case-insensitive.
 fn historical_model_free_name(name: &str, email: &str) -> bool {
     let Some((local, domain)) = email.rsplit_once('@') else {
         return false;
     };
-    domain.eq_ignore_ascii_case("orbit.local")
-        && !local.is_empty()
-        && name.eq_ignore_ascii_case(local)
+    domain.eq_ignore_ascii_case("orbit.local") && !local.is_empty() && name == local
 }
 
 /// Whether `email` matches any role address explicitly configured in
