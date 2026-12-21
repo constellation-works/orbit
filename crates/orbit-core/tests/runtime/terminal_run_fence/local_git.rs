@@ -233,6 +233,15 @@ fn local_integration_requires_the_live_owner() {
     );
     let worker = worker_runtime(&fx, &owner);
     let push = json!({"workspace_path": repo, "branch": "main", "integrate_remote": true});
+    let assert_owner_refusal = |error: &OrbitError, action: &str| {
+        let OrbitError::JobValidation(message) = error else {
+            panic!("expected owner refusal for {action}, got {error}");
+        };
+        assert!(
+            message.contains(action) && message.contains("owner checkout"),
+            "{message}"
+        );
+    };
     for rt in [&replica, &worker] {
         let host = EngineHost::new(rt).with_run_id(&owner);
         for action in [
@@ -242,16 +251,10 @@ fn local_integration_requires_the_live_owner() {
             let Err(error) = host.git_integrator(action, Some(&owner)) else {
                 panic!("{} must refuse a non-owner", action.name());
             };
-            assert!(
-                matches!(&error, OrbitError::JobValidation(message) if message.contains(action.name()) && message.contains("owner checkout")),
-                "{error}"
-            );
+            assert_owner_refusal(&error, action.name());
         }
         let error = invoke(&host, "git_push", &push).unwrap_err();
-        assert!(
-            matches!(&error, OrbitError::JobValidation(message) if message.contains("git_push") && message.contains("owner checkout")),
-            "{error}"
-        );
+        assert_owner_refusal(&error, "git_push");
         assert_eq!(snapshot(), before, "{error}");
         assert!(intents().is_empty(), "{error}");
     }

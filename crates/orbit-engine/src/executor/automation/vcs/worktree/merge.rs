@@ -76,46 +76,6 @@ impl Batch {
         })
     }
 
-    /// Synchronize the base and read both tips again on every retry.
-    fn prepare_heads(&self, integration: &Integration<'_>) -> Result<(String, String), OrbitError> {
-        let env = integration.environment();
-        let start_point =
-            resolve_worktree_start_point(env, &self.repo_root, &self.base, self.base_sync_mode)?;
-        if self.base_checkout == self.repo_root {
-            checkout_base_branch(
-                integration,
-                &self.repo_root,
-                &self.base,
-                &start_point,
-                self.base_sync_mode,
-            )?;
-        } else {
-            let checked_out = git_output(
-                env,
-                &self.base_checkout,
-                &["rev-parse", "--abbrev-ref", "HEAD"],
-            )?;
-            if checked_out != self.base {
-                return Err(OrbitError::Execution(format!(
-                    "linked base worktree '{}' moved from branch '{}' to '{checked_out}'",
-                    self.base_checkout.display(),
-                    self.base
-                )));
-            }
-            if self.base_sync_mode == BaseSyncMode::Remote {
-                fast_forward_local_base_to_remote(
-                    integration,
-                    &self.base_checkout,
-                    &self.base,
-                    &start_point,
-                )?;
-            }
-        }
-        let before = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
-        let candidate = git_output(env, &self.workspace_path, &["rev-parse", "HEAD"])?;
-        Ok((before, candidate))
-    }
-
     /// Check for a previously landed candidate without applying it or recording intent.
     pub(in crate::executor::automation::vcs) fn verify_contained(
         &self,
@@ -154,7 +114,9 @@ impl Batch {
                 let after = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
                 if after != before && after != candidate {
                     return Err(OrbitError::Execution(
-                        "merge_batch_worktree_into_base: base moved to an unexpected commit during merge".to_string(),
+                        "merge_batch_worktree_into_base: base moved to an unexpected \
+                         commit during merge"
+                            .into(),
                     ));
                 }
                 return Ok(BatchResult { before, after });
@@ -169,6 +131,46 @@ impl Batch {
             "merge_batch_worktree_into_base: failed to fast-forward merge '{}' into '{}' after {} rebase retry attempts",
             self.workspace_branch, self.base, MAX_REBASE_RETRY_ATTEMPTS
         )))
+    }
+
+    /// Synchronize the base and read both tips again on every retry.
+    fn prepare_heads(&self, integration: &Integration<'_>) -> Result<(String, String), OrbitError> {
+        let env = integration.environment();
+        let start_point =
+            resolve_worktree_start_point(env, &self.repo_root, &self.base, self.base_sync_mode)?;
+        if self.base_checkout == self.repo_root {
+            checkout_base_branch(
+                integration,
+                &self.repo_root,
+                &self.base,
+                &start_point,
+                self.base_sync_mode,
+            )?;
+        } else {
+            let checked_out = git_output(
+                env,
+                &self.base_checkout,
+                &["rev-parse", "--abbrev-ref", "HEAD"],
+            )?;
+            if checked_out != self.base {
+                return Err(OrbitError::Execution(format!(
+                    "linked base worktree '{}' moved from branch '{}' to '{checked_out}'",
+                    self.base_checkout.display(),
+                    self.base
+                )));
+            }
+            if self.base_sync_mode == BaseSyncMode::Remote {
+                fast_forward_local_base_to_remote(
+                    integration,
+                    &self.base_checkout,
+                    &self.base,
+                    &start_point,
+                )?;
+            }
+        }
+        let before = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
+        let candidate = git_output(env, &self.workspace_path, &["rev-parse", "HEAD"])?;
+        Ok((before, candidate))
     }
 
     fn rebase_for_retry(&self, integration: &Integration<'_>) -> Result<(), OrbitError> {
