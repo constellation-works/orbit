@@ -11,8 +11,7 @@ use super::grant::{
     ensure_named_workspaces_in_scope, refuse_act_routed_job, refused, require_right,
 };
 use crate::app::notice::resident_cycle_mandate_of_run;
-use crate::app::resident::cycle::live_cycle_from_history;
-use crate::app::resident::due::cycle_grant;
+use crate::app::resident::cycle::live_run_grant;
 use crate::app::run::show_job_run_observed;
 use crate::app::task;
 use crate::runtime::authorization::is_drain_claims_read;
@@ -199,10 +198,7 @@ pub(in crate::app::resident) fn live_cycle_home_grant_local(
     task::inspect_live_execution_claims(rt).ok()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id).ok()?;
     let history = task::get_task_history(rt, &task_id).ok()?;
-    let grant = live_cycle_from_history(&history)
-        .ok()?
-        .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
-        .and_then(|live| cycle_grant(&history, &live.cycle))?;
+    let grant = live_run_grant(&history, run_id, Utc::now()).ok()??;
     Some((canonical_workspace_ids(rt.base()).ok()?, grant))
 }
 

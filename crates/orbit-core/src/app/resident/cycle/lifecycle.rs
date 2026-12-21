@@ -1,12 +1,15 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{RESIDENT_CYCLE_CHANGED_EVENT, ResidentCycleChange, ResidentLiveCycle};
+use orbit_types::workflow::{
+    RESIDENT_CYCLE_CHANGED_EVENT, ResidentCycleChange, ResidentCycleGrant, ResidentLiveCycle,
+};
 
 #[cfg(feature = "test-support")]
 use super::test_support;
 use crate::app::resident::ResidentMandateState;
 use crate::app::resident::comment::ensure_resident_comment_assignment;
+use crate::app::resident::due::cycle_grant;
 use crate::app::resident::read::resident_view;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
@@ -31,7 +34,7 @@ impl ResidentCycleMutation<'_> {
             ResidentCycleChange::Started(next) => {
                 if next.cycle.trim().is_empty()
                     || next.run_id.trim().is_empty()
-                    || next.expires_at <= Utc::now()
+                    || !cycle_lease_holds(next, Utc::now())
                 {
                     return Err(OrbitError::InvalidInput(
                         "live cycle needs a cycle id, run id and future lease expiry".into(),
@@ -197,4 +200,25 @@ pub(in crate::app::resident) fn live_cycle_from_history(
             "resident cycle state is unreadable: {error}"
         ))),
     }
+}
+
+/// Whether `live`'s lease still holds at `now`. A lease expiring at `now` has
+/// expired.
+pub(in crate::app::resident) fn cycle_lease_holds(
+    live: &ResidentLiveCycle,
+    now: DateTime<Utc>,
+) -> bool {
+    live.expires_at > now
+}
+
+/// The grant of the live cycle `run_id` holds at `now`: `None` when the run
+/// holds no unexpired live cycle or that cycle recorded no grant.
+pub(in crate::app::resident) fn live_run_grant(
+    history: &[TaskHistoryEntry],
+    run_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<ResidentCycleGrant>, OrbitError> {
+    Ok(live_cycle_from_history(history)?
+        .filter(|live| live.run_id == run_id && cycle_lease_holds(live, now))
+        .and_then(|live| cycle_grant(history, &live.cycle)))
 }
