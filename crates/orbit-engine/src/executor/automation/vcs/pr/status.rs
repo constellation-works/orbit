@@ -10,7 +10,10 @@ use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 
 enum Source<'a> {
-    Bound(&'a dyn Reader),
+    Bound {
+        reader: &'a dyn Reader,
+        fallback: Option<Box<dyn Reader + 'a>>,
+    },
     Private(Box<dyn Reader + 'a>),
 }
 
@@ -22,7 +25,10 @@ pub struct ReadView<'a> {
 impl<'a> ReadView<'a> {
     pub fn new(reader: &'a dyn Reader) -> Self {
         Self {
-            source: Source::Bound(reader),
+            source: Source::Bound {
+                reader,
+                fallback: None,
+            },
         }
     }
 
@@ -36,7 +42,7 @@ impl<'a> ReadView<'a> {
         workspace: &Path,
         selector: &str,
     ) -> Result<PullRequestStatus, OrbitError> {
-        let response = self.reader().read(Query::View {
+        let response = self.read(Query::View {
             workspace,
             selector,
         })?;
@@ -48,7 +54,7 @@ impl<'a> ReadView<'a> {
         workspace: &Path,
         head: &str,
     ) -> Result<Vec<PullRequestSummary>, OrbitError> {
-        let response = self.reader().read(Query::List { workspace, head })?;
+        let response = self.read(Query::List { workspace, head })?;
         PullRequestSummary::list_from_response(&response)
     }
 
@@ -56,7 +62,7 @@ impl<'a> ReadView<'a> {
         &self,
         workspace: &Path,
     ) -> Result<(Vec<PullRequestSummary>, usize, bool), OrbitError> {
-        let response = self.reader().read(Query::ListOpen { workspace })?;
+        let response = self.read(Query::ListOpen { workspace })?;
         let listed = PullRequestSummary::list_from_response(&response)?;
         let limit = response
             .get("limit")
@@ -75,9 +81,7 @@ impl<'a> ReadView<'a> {
         workspace: &str,
         number: &str,
     ) -> Result<MergeCapabilities, OrbitError> {
-        let response = self
-            .reader()
-            .read(Query::Capabilities { workspace, number })?;
+        let response = self.read(Query::Capabilities { workspace, number })?;
         MergeCapabilities::from_response(&response)
     }
 
@@ -87,7 +91,7 @@ impl<'a> ReadView<'a> {
         number: &str,
         deadline_ms: u64,
     ) -> Result<PullRequestStatus, OrbitError> {
-        let answer = self.reader().read(Query::WaitIdentity {
+        let answer = self.read(Query::WaitIdentity {
             workspace,
             number,
             deadline_ms,
@@ -99,12 +103,29 @@ impl<'a> ReadView<'a> {
         &self,
         input: Value,
     ) -> Result<Value, OrbitError> {
-        self.reader().read(Query::RequiredChecks(input))
+        self.read(Query::RequiredChecks(input))
+    }
+
+    fn read(&self, query: Query<'_>) -> Result<Value, OrbitError> {
+        match &self.source {
+            Source::Bound {
+                reader,
+                fallback: Some(private),
+            } => {
+                let retry = query.clone();
+                match reader.read(query) {
+                    Err(OrbitError::PrReaderStatusOnly) => private.read(retry),
+                    result => result,
+                }
+            }
+            Source::Bound { reader, .. } => reader.read(query),
+            Source::Private(port) => port.read(query),
+        }
     }
 
     fn reader(&self) -> &dyn Reader {
         match &self.source {
-            Source::Bound(port) => *port,
+            Source::Bound { reader, .. } => *reader,
             Source::Private(port) => port.as_ref(),
         }
     }
@@ -192,7 +213,12 @@ pub(in crate::executor::automation::vcs) fn read_view<H: HostEnvironment + ?Size
     host: &H,
 ) -> ReadView<'_> {
     match host.pr_reader() {
-        Some(port) => ReadView::new(port),
+        Some(port) => ReadView {
+            source: Source::Bound {
+                reader: port,
+                fallback: Some(Box::new(HostReader::new(host))),
+            },
+        },
         None => ReadView {
             source: Source::Private(Box::new(HostReader::new(host))),
         },
