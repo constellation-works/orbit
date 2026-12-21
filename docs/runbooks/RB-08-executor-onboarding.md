@@ -86,7 +86,7 @@ Verify the seams against the current checkout before editing. These are the auth
 
 ### OS sandbox / provider home grant
 
-**Current source / symbol:** `crates/orbit-core/src/adapter/engine_host/actions/sandbox/provider_state.rs`; `crates/orbit-exec/src/macos_sandbox/provider_dirs.rs`; `crates/orbit-exec/src/macos_sandbox/compile.rs`
+**Current source / symbol:** `crates/orbit-core/src/adapter/engine_host/actions/sandbox/provider_state.rs`; `crates/orbit-exec/src/macos_sandbox/provider_dirs.rs`; `crates/orbit-exec/src/macos_sandbox/compile/credential.rs`
 
 **Required change or check:** Give only the active provider's required state directory a write grant. Keep the activity `fsProfile` authoritative for the worktree. On macOS, a state-directory grant is not a login: Claude, Copilot, Antigravity, and Muse keep their default login in the user keychain and receive a narrow `$HOME/Library/Keychains` read carve-out.
 

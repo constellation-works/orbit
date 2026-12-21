@@ -1,10 +1,3 @@
-//! Supervised Git commands for host delivery and workspace recovery.
-//!
-//! Callers select a Git operation and its remaining budget. This module applies
-//! a single child environment and launch policy, including on raw byte reads.
-
-mod local;
-
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_common::{Env, OrbitError, env_vars};
 use std::io::Read;
@@ -14,8 +7,6 @@ use crate::{
     EnvironmentMode, ExecRequest, NoSandbox, ProcessStopCause, StdinMode, run_process,
     run_process_streaming_stdout, run_process_supervised_bytes,
 };
-
-pub use local::{IndexChange, Rewrite, literal_pathspec, remove_cached};
 
 /// A Git invocation with the caller's resolved process inputs and time budget.
 pub struct Command<'a> {

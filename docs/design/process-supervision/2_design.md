@@ -242,7 +242,7 @@ Tests that call a supervisor directly are left out.
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |
 | `orbit-tools/src/plugin/tool.rs` (exec backend) | `spawn_owned_supervised_cancellable` | Owned transfer, signal guard over spawn and `bind_pid`, stdin payload, cancellation flag |
 | `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` | `run_process` | Deadline, capture |
-| `orbit-exec/src/git.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
+| `orbit-exec/src/git/mod.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
 | `orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs`, `orbit-engine/src/executor/automation/vcs/operations/push_retry.rs` | `run_process` | Branch publication and legacy push attempts |
 | `orbit-engine/src/executor/automation/vcs/host_evidence.rs`, `vcs/commit/git_ops.rs`, `vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture |
 | `orbit-engine/src/executor/automation/vcs/required/command.rs` | `run_process_supervised` | Deadline, typed stop cause for inconclusive runs |
