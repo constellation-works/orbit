@@ -29,6 +29,7 @@ Pick a subject and open its page. Every page in this folder is listed once.
 | Code and toolchain | [Filesystem writes and child processes](processes.md) | Rules for filesystem writes, bounded child processes, and recorded owner and provider cancellation |
 | Code and toolchain | [Rust toolchain, supply chain and step diagnostics](toolchain.md) | Workspace-local toolchains, MSRV, Windows, cargo-deny, vendored dashboard JavaScript and leaf step diagnostics |
 | Release readiness | [Release-readiness examples](examples/release-readiness/README.md) | Disabled auto-task and routine definitions for proving release readiness, plus their evidence contract |
+| Security review | [Scoped security review examples](examples/security-review/README.md) | Disabled example and rollout checklist for scoped security review on the frozen delivery review path |
 
 ## Run build provenance
 
