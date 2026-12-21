@@ -169,6 +169,31 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertIn("crates/beta/src/b.rs", dirty.stdout)
             self.assertIn("crates/beta/src/new.rs", dirty.stdout)
 
+    def test_staged_edit_restored_in_worktree_still_reports_overlap(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            write_file(repo, "docs/design/alpha/2_design.md", design_doc(["crates/alpha/**"]))
+            base = commit_all(repo, "base")
+
+            # Stage an edit, then restore the base bytes in the working tree only.
+            # The next commit still takes the staged bytes, so the path counts.
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() { /* staged */ }\n")
+            git(repo, "add", "crates/alpha/src/a.rs")
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            self.assertEqual(
+                git(repo, "diff", "--cached", "--name-only", base).stdout.split(),
+                ["crates/alpha/src/a.rs"],
+            )
+            self.assertEqual(git(repo, "diff", "--name-only", base).stdout, "")
+
+            result = run_checker(repo, "--base", base)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(
+                "docs/design/alpha/2_design.md untouched; changed: crates/alpha/src/a.rs",
+                result.stdout,
+            )
+
     def test_modified_doc_is_suppressed_while_other_untouched_doc_reports(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)
@@ -278,6 +303,89 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertNotIn("file_3.rs", lines["docs/design/wild/2_design.md"])
             self.assertNotIn("xab.rs", lines["docs/design/wild/2_design.md"])
 
+    def test_negated_bracket_class_never_matches_slash(self) -> None:
+        # A bracket class stays within one path segment: a negated class
+        # whose only would-be match puts "/" where the class stands is a
+        # dead path, and changing that nested file raises no overlap notice.
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/x/y.rs", "nested\n")
+            write_file(
+                repo,
+                "docs/design/negated/2_design.md",
+                design_doc(["src/x[!a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/caret/2_design.md",
+                design_doc(["src/x[^a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/explicit/2_design.md",
+                design_doc(["src/x[/]y.rs"]),
+            )
+            base = commit_all(repo, "base")
+
+            dead = run_checker(repo, "--base", base)
+            self.assertEqual(dead.returncode, 1, dead.stdout + dead.stderr)
+            self.assertIn(
+                "docs/design/negated/2_design.md: dead path 'src/x[!a]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+            self.assertIn(
+                "docs/design/caret/2_design.md: dead path 'src/x[^a]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+            self.assertIn(
+                "docs/design/explicit/2_design.md: dead path 'src/x[/]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+
+            write_file(repo, "src/x/y.rs", "changed nested\n")
+            commit_all(repo, "touch nested")
+            still_dead = run_checker(repo, "--base", base)
+            self.assertEqual(still_dead.returncode, 1, still_dead.stdout + still_dead.stderr)
+            self.assertNotIn("untouched; changed:", still_dead.stdout)
+            self.assertNotIn("src/x/y.rs", still_dead.stdout)
+
+        # Positive case: the same negated class matches an allowed
+        # character inside the segment (but not the excluded one), and a
+        # positive class matches its listed characters in-segment.
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/xby.rs", "b\n")
+            write_file(repo, "src/xay.rs", "a\n")
+            write_file(
+                repo,
+                "docs/design/negated/2_design.md",
+                design_doc(["src/x[!a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/positive/2_design.md",
+                design_doc(["src/x[ab]y.rs"]),
+            )
+            base = commit_all(repo, "base")
+
+            live = run_checker(repo, "--base", base)
+            self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+
+            write_file(repo, "src/xby.rs", "b changed\n")
+            write_file(repo, "src/xay.rs", "a changed\n")
+            commit_all(repo, "touch both")
+            result = run_checker(repo, "--base", base)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = {
+                line.split()[1]: line
+                for line in result.stdout.splitlines()
+                if "untouched; changed:" in line
+            }
+            self.assertIn("src/xby.rs", lines["docs/design/negated/2_design.md"])
+            self.assertNotIn("src/xay.rs", lines["docs/design/negated/2_design.md"])
+            self.assertIn("src/xby.rs", lines["docs/design/positive/2_design.md"])
+            self.assertIn("src/xay.rs", lines["docs/design/positive/2_design.md"])
+
     def test_frontmatter_edge_cases(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)
@@ -301,6 +409,31 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertIn("docs/design/badlist/2_design.md", bad.stderr)
             self.assertIn("docs/design/blankentry/2_design.md", bad.stderr)
             self.assertIn("docs/design/unterminated/2_design.md", bad.stderr)
+
+    def test_invalid_bracket_range_names_doc_and_pattern_and_still_reports_dead_path(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/file_a.rs", "pub fn a() {}\n")
+            write_file(
+                repo,
+                "docs/design/invalidrange/2_design.md",
+                design_doc(["src/file_[z-a].rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/other/2_design.md",
+                design_doc(["src/other-missing.rs"]),
+            )
+            commit_all(repo, "base")
+
+            result = run_checker(repo)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("docs/design/invalidrange/2_design.md", result.stderr)
+            self.assertIn("src/file_[z-a].rs", result.stderr)
+            self.assertIn("docs/design/other/2_design.md", result.stderr)
+            self.assertIn("dead path 'src/other-missing.rs'", result.stderr)
+            self.assertNotIn("Traceback", result.stdout + result.stderr)
+            self.assertNotIn("PatternError", result.stdout + result.stderr)
 
     def test_merge_base_ignores_base_branch_advances_and_caps_match_list(self) -> None:
         with self._temp_repo() as directory:
@@ -346,6 +479,71 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             bad_env = run_checker(repo, env_extra={"CI_TEST_BASE": "does-not-exist"})
             self.assertEqual(bad_env.returncode, 1, bad_env.stdout + bad_env.stderr)
             self.assertIn("cannot resolve CI_TEST_BASE", bad_env.stderr)
+
+    def test_default_agent_main_without_common_ancestor_reports_overlap_unavailable(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            write_file(repo, "docs/design/alpha/2_design.md", design_doc(["crates/alpha/**"]))
+            write_file(repo, "docs/design/dead/2_design.md", design_doc(["crates/missing/**"]))
+            base = commit_all(repo, "base")
+
+            # An unrelated agent-main history: the ref resolves, but it
+            # shares no ancestor with HEAD (as in a shallow local clone).
+            git(repo, "checkout", "-q", "--orphan", "agent-main")
+            git(repo, "rm", "-q", "-rf", ".")
+            write_file(repo, "unrelated.txt", "unrelated\n")
+            commit_all(repo, "unrelated agent-main")
+            git(repo, "checkout", "-q", "main")
+
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() { /* changed */ }\n")
+            commit_all(repo, "touch alpha")
+
+            # Dead-path diagnostics remain observable in the same run, and
+            # the missing history is reported instead of silently
+            # omitting every overlap.
+            unavailable = run_checker(repo)
+            self.assertEqual(unavailable.returncode, 1, unavailable.stdout + unavailable.stderr)
+            self.assertIn("overlap coverage unavailable", unavailable.stdout)
+            self.assertIn("insufficient history", unavailable.stdout)
+            self.assertIn(
+                "no common ancestor of refs/heads/agent-main and HEAD",
+                unavailable.stdout,
+            )
+            self.assertIn("dead path 'crates/missing/**'", unavailable.stderr)
+            self.assertNotIn("untouched; changed:", unavailable.stdout)
+
+            write_file(
+                repo,
+                "docs/design/dead/2_design.md",
+                design_doc(["crates/alpha/src/a.rs"]),
+            )
+            commit_all(repo, "fix dead path")
+
+            # With no dead paths the unavailable notice is advisory:
+            # the run still reports OK and does not fabricate overlaps.
+            advisory = run_checker(repo)
+            self.assertEqual(advisory.returncode, 0, advisory.stdout + advisory.stderr)
+            self.assertIn("overlap coverage unavailable", advisory.stdout)
+            self.assertIn("insufficient history", advisory.stdout)
+            self.assertIn("design-doc-paths: OK", advisory.stdout)
+            self.assertNotIn("untouched; changed:", advisory.stdout)
+
+            # The successful full-history overlap scan remains observable
+            # when an explicit base with a common ancestor is supplied.
+            full_history = run_checker(repo, "--base", base)
+            self.assertEqual(full_history.returncode, 0, full_history.stdout + full_history.stderr)
+            self.assertIn("docs/design/alpha/2_design.md untouched", full_history.stdout)
+            self.assertIn("crates/alpha/src/a.rs", full_history.stdout)
+            self.assertNotIn("overlap coverage unavailable", full_history.stdout)
+
+            # An absent agent-main still skips overlap discovery silently.
+            git(repo, "branch", "-D", "agent-main")
+            absent = run_checker(repo)
+            self.assertEqual(absent.returncode, 0, absent.stdout + absent.stderr)
+            self.assertIn("design-doc-paths: OK", absent.stdout)
+            self.assertNotIn("overlap coverage unavailable", absent.stdout)
+            self.assertNotIn("untouched; changed:", absent.stdout)
 
 
 if __name__ == "__main__":

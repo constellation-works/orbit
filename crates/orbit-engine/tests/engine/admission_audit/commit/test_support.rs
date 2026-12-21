@@ -22,6 +22,7 @@ use super::git_success;
 pub struct CommitTestHost {
     tasks: Mutex<Vec<Task>>,
     pr_config: orbit_engine::PrConfig,
+    resolved_model: Option<String>,
     repo_root: PathBuf,
     data_root: PathBuf,
     /// The trusted claim binding a claimed leaf's host carries, if any.
@@ -37,6 +38,7 @@ impl CommitTestHost {
         Self {
             tasks: Mutex::new(tasks),
             pr_config: orbit_engine::PrConfig::default(),
+            resolved_model: None,
             repo_root,
             data_root,
             worker: None,
@@ -47,6 +49,11 @@ impl CommitTestHost {
 
     pub fn with_pr_config(mut self, config: orbit_engine::PrConfig) -> Self {
         self.pr_config = config;
+        self
+    }
+
+    pub fn with_resolved_model(mut self, model: impl Into<String>) -> Self {
+        self.resolved_model = Some(model.into());
         self
     }
 
@@ -197,6 +204,9 @@ impl CommitTestHost {
 
 impl_test_host! {
     impl HostEnvironment for CommitTestHost {
+        fn resolved_crew_model(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+            Ok(self.resolved_model.clone())
+        }
     }
 }
 

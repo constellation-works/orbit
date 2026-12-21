@@ -242,11 +242,13 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
         let commit_type = CommitType::for_bundle(std::iter::once(task.task_type));
         let message =
             partial_repair_message(commit_type, &task.id, run_id, "landing_review", attempt_id);
+        let settings = host.run_settings();
         match commit_reviewer_repairs(
-            &host.run_settings().execution.delivery,
+            &settings.execution.delivery,
             &worktree,
             reviewer_model,
             &message,
+            &settings.pr_config.conventions.commit_emails,
         ) {
             Ok(Some(_)) => committed_by_handoff = true,
             Ok(None) => {}

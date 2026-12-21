@@ -2,17 +2,19 @@
 //! reconciliation and recovery operations used by worktree integration.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::EngineDeterministicAction;
+use orbit_types::workflow::{CommitEmails, EngineDeterministicAction};
 use std::path::Path;
 
 use super::{GitOutcome, IntegrationRequest, Integrator, command_timeout, git_timeout_error};
 use crate::context::git::IntegrationStep;
 use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::orbit_committer_identity;
 
 pub(in crate::executor::automation::vcs) struct Integration<'a> {
     env: &'a dyn VcsEnvironment,
     port: &'a dyn Integrator,
     action: EngineDeterministicAction,
+    commit_emails: CommitEmails,
 }
 
 impl<'a> Integration<'a> {
@@ -28,7 +30,17 @@ impl<'a> Integration<'a> {
                 action.name()
             ))
         })?;
-        Ok(Self { env, port, action })
+        Ok(Self {
+            env,
+            port,
+            action,
+            commit_emails: host
+                .run_settings()
+                .pr_config
+                .conventions
+                .commit_emails
+                .clone(),
+        })
     }
 
     pub(in crate::executor::automation::vcs) fn environment(&self) -> &dyn VcsEnvironment {
@@ -91,7 +103,8 @@ impl<'a> Integration<'a> {
         path: &Path,
         target: &str,
     ) -> Result<GitOutcome, OrbitError> {
-        self.run(path, IntegrationStep::Rebase(target))
+        let (name, email) = orbit_committer_identity(&self.commit_emails)?;
+        self.run_as(path, IntegrationStep::Rebase(target), Some((&name, &email)))
     }
 
     pub(in crate::executor::automation::vcs) fn abort_rebase(
@@ -108,6 +121,15 @@ impl<'a> Integration<'a> {
     }
 
     fn run(&self, path: &Path, step: IntegrationStep<'_>) -> Result<GitOutcome, OrbitError> {
+        self.run_as(path, step, None)
+    }
+
+    fn run_as(
+        &self,
+        path: &Path,
+        step: IntegrationStep<'_>,
+        committer: Option<(&str, &str)>,
+    ) -> Result<GitOutcome, OrbitError> {
         let timeout_ms = command_timeout(&step.args())?;
         super::command::record_git_run();
         self.port.integrate(IntegrationRequest {
@@ -115,6 +137,7 @@ impl<'a> Integration<'a> {
             workspace: path,
             step,
             timeout_ms,
+            committer,
         })
     }
 }

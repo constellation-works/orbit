@@ -417,7 +417,7 @@ everything the reviewer left uncommitted as one second commit on top of it:
 ```text
 <implementation commit(s)>     authored by the implementer
 <type>: <first line of the reviewer summary> [<task id>]…
-                               authored orbit[<reviewer model>] <reviewer@orbit.invalid>, Orbit committer
+                               authored orbit[<reviewer model>] <reviewer@orbit.invalid> (default address), Orbit committer
 
     Repaired findings: F1, F2.
     Changed paths: src/a.rs, docs/b.md.
@@ -1339,8 +1339,7 @@ predate the attempt are ignored, the rest merge into the most severe verdict
 with every distinct finding and validation record — (none, a wrong attempt,
 another contract version, or an unreadable report is `incomplete`), commits every
 uncommitted change as the one reviewer commit (§3.1) authored
-`orbit[<reviewer model>] <reviewer@orbit.invalid>` (`orbit <reviewer@orbit.invalid>`
-when the model is unknown; the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard))
+`orbit[<reviewer model>] <reviewer@orbit.invalid>` by default (`commit.reviewer_email` overrides the address, see [workflow identities](../../config/12-delivery.md#identities); the [commit-message standard](../../config/12-delivery.md#the-commit-message-standard))
 with the Orbit committer and the `Orbit-Review-Attempt` and `Orbit-Review-Crew` trailers, widens the
 tasks' selectors with an exact `file:` entry for every repaired path they do
 not cover, declared in a finding or not, with one `context_files_widened`

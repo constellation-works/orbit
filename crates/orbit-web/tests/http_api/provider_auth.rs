@@ -1,8 +1,8 @@
 //! Drain readiness shows every provider reading's age and the authentication
-//! failures that no success of that provider on that host has cleared. A
-//! success clears a failure only for the same account, and only when it started
-//! after the failure. These cases all use the provider's default login, so
-//! credentials for other accounts are not covered here.
+//! failures that no success of that provider account on that host has cleared.
+//! A success clears a failure only for the same account, and only when it
+//! started after the failure. An observed run clears only through its matching
+//! successful observation, not through the owner's crew account.
 
 use chrono::{Duration, Utc};
 use orbit_types::task::ExecutionLocation;
@@ -27,6 +27,18 @@ struct ObservationFixture<'a> {
     finished_at: chrono::DateTime<Utc>,
     success: bool,
     failure_class: Option<orbit_types::workflow::ProviderFailureClass>,
+}
+
+/// A successful enclosing run plus the trusted observation that names the
+/// account it actually used.
+struct ObservedSuccess<'a> {
+    run_id: &'a str,
+    event_id: &'a str,
+    host: &'a str,
+    crew: &'a str,
+    account: Option<&'a str>,
+    started_at: chrono::DateTime<Utc>,
+    success: bool,
 }
 
 #[test]
@@ -505,6 +517,40 @@ fn save_success(
     fixture.save_run(&run);
 }
 
+/// Store a trusted observation, then put the same row back as
+/// `JobRunState::Success`. The observation helper records a running row, and
+/// owner-account clearing is inferred only from a successful run.
+fn save_observed_success(fixture: &Fixture, obs: ObservedSuccess<'_>) {
+    let finished = obs.started_at + Duration::minutes(1);
+    let host_id = format!("mid-{}", obs.host);
+    save_invocation_observation(
+        fixture,
+        ObservationFixture {
+            event_id: obs.event_id,
+            run_id: obs.run_id,
+            host_id: &host_id,
+            host_name: Some(obs.host),
+            provider: "codex",
+            crew: Some(obs.crew),
+            account: obs.account,
+            started_at: obs.started_at,
+            finished_at: finished,
+            success: obs.success,
+            failure_class: (!obs.success)
+                .then_some(orbit_types::workflow::ProviderFailureClass::Capacity),
+        },
+    );
+    let mut run = located(
+        obs.host,
+        obs.started_at,
+        JobRunState::Success,
+        Some(obs.crew),
+    );
+    run.run_id = obs.run_id.into();
+    run.finished_at = Some(finished);
+    fixture.save_run(&run);
+}
+
 fn assert_reading(readings: &Value, provider: &str, stale: bool, min_age_seconds: i64) {
     let reading = readings
         .as_array()
@@ -526,6 +572,23 @@ fn assert_reading(readings: &Value, provider: &str, stale: bool, min_age_seconds
             "a fresh {provider} reading reports a small age, got {age}s: {reading}"
         );
     }
+}
+
+fn is_default_login(item: &Value) -> bool {
+    item.get("account").is_none_or(Value::is_null)
+}
+
+fn auth_default_item<'a>(items: &'a Value, host: &str, provider: &str) -> &'a Value {
+    items
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find(|item| {
+                item["host"] == host && item["provider"] == provider && is_default_login(item)
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!("missing default-login auth failure for {provider} on {host} in {items}")
+        })
 }
 
 fn auth_item<'a>(items: &'a Value, host: &str, provider: &str) -> &'a Value {
@@ -1021,6 +1084,507 @@ fn readiness_matches_host_id_and_preserves_explicit_account_boundaries() {
                     .is_empty(),
                 "same machine_id success clears the warning: {}",
                 cleared["provider_auth_failures"]
+            );
+        },
+    );
+}
+
+#[test]
+fn readiness_keeps_owner_account_failures_when_the_success_is_observed() {
+    isolated(
+        "provider_auth::readiness_keeps_owner_account_failures_when_the_success_is_observed",
+        || {
+            let fixture = codex_account_fixture();
+            let now = Utc::now();
+            let fail_at = now - Duration::hours(3);
+            // Owner defines `sol` without `env`, so its configured account is
+            // the default login. `sol_file` sets `env`, so its account is its name.
+            save_failed(
+                &fixture,
+                "jrun-default-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex token expired",
+            );
+            save_failed(
+                &fixture,
+                "jrun-sol-file-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol_file token expired",
+            );
+            // Observed success on `account=sol` must not clear the default login
+            // just because the owner configures `sol` without `env`.
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-other-account",
+                    event_id: "evt-sol-other-account",
+                    host: "dk-server-2",
+                    crew: "sol",
+                    account: Some("sol"),
+                    started_at: fail_at + Duration::minutes(5),
+                    success: true,
+                },
+            );
+
+            let server = fixture.server(false);
+            let uri = format!("/api/workflows/auto/readiness?workspace={WS}");
+            let after_other_account = json_ok(server.get(&uri));
+            assert_eq!(
+                run_ids(auth_default_item(
+                    &after_other_account["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                )),
+                vec!["jrun-default-fail".to_string()],
+                "observed success on account sol must not clear the default login: {}",
+                after_other_account["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &after_other_account["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol_file",
+                )),
+                vec!["jrun-sol-file-fail".to_string()],
+                "observed success on account sol must not clear sol_file: {}",
+                after_other_account["provider_auth_failures"]
+            );
+
+            // The inverse: owner configures `sol_file` with `env`, and the run's
+            // observation succeeded on the default login. That observation clears
+            // the default login. It must not clear `sol_file`.
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-file-default-obs",
+                    event_id: "evt-sol-file-default-obs",
+                    host: "dk-server-2",
+                    crew: "sol_file",
+                    account: None,
+                    started_at: fail_at + Duration::minutes(15),
+                    success: true,
+                },
+            );
+            let after_inverse = json_ok(server.get(&uri));
+            assert!(
+                after_inverse["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|item| !is_default_login(item) || item["host"] != "dk-server-2"),
+                "a successful default-login observation clears that account: {}",
+                after_inverse["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &after_inverse["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol_file",
+                )),
+                vec!["jrun-sol-file-fail".to_string()],
+                "observed default-login success must not clear the owner's sol_file account: {}",
+                after_inverse["provider_auth_failures"]
+            );
+
+            let again_at = fail_at + Duration::minutes(25);
+            save_failed(
+                &fixture,
+                "jrun-default-again",
+                "dk-server-2",
+                again_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex token expired again",
+            );
+            // Failed observations on enclosing successes match the owner's
+            // configured account and must not clear it.
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-failed-obs",
+                    event_id: "evt-sol-failed-obs",
+                    host: "dk-server-2",
+                    crew: "sol",
+                    account: None,
+                    started_at: fail_at + Duration::minutes(35),
+                    success: false,
+                },
+            );
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-file-failed-obs",
+                    event_id: "evt-sol-file-failed-obs",
+                    host: "dk-server-2",
+                    crew: "sol_file",
+                    account: Some("sol_file"),
+                    started_at: fail_at + Duration::minutes(45),
+                    success: false,
+                },
+            );
+            let after_failed = json_ok(server.get(&uri));
+            assert_eq!(
+                run_ids(auth_default_item(
+                    &after_failed["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                )),
+                vec!["jrun-default-again".to_string()],
+                "a failed observation must not clear the owner's default login: {}",
+                after_failed["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &after_failed["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol_file",
+                )),
+                vec!["jrun-sol-file-fail".to_string()],
+                "a failed observation must not clear the owner's sol_file account: {}",
+                after_failed["provider_auth_failures"]
+            );
+
+            // Observation-free successes still clear the owner's configured account.
+            let mut unobserved_sol = located(
+                "dk-server-2",
+                fail_at + Duration::minutes(55),
+                JobRunState::Success,
+                Some("sol"),
+            );
+            unobserved_sol.run_id = "jrun-sol-unobserved".into();
+            unobserved_sol.finished_at = Some(fail_at + Duration::minutes(56));
+            fixture.save_run(&unobserved_sol);
+            let after_unobserved_sol = json_ok(server.get(&uri));
+            assert!(
+                after_unobserved_sol["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|item| !is_default_login(item) || item["host"] != "dk-server-2"),
+                "an observation-free sol success still clears the default login: {}",
+                after_unobserved_sol["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &after_unobserved_sol["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol_file",
+                )),
+                vec!["jrun-sol-file-fail".to_string()],
+                "an observation-free sol success must not clear sol_file: {}",
+                after_unobserved_sol["provider_auth_failures"]
+            );
+
+            let mut unobserved_file = located(
+                "dk-server-2",
+                fail_at + Duration::minutes(65),
+                JobRunState::Success,
+                Some("sol_file"),
+            );
+            unobserved_file.run_id = "jrun-sol-file-unobserved".into();
+            unobserved_file.finished_at = Some(fail_at + Duration::minutes(66));
+            fixture.save_run(&unobserved_file);
+            let cleared = json_ok(server.get(&uri));
+            assert!(
+                cleared["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "an observation-free sol_file success still clears that account: {}",
+                cleared["provider_auth_failures"]
+            );
+        },
+    );
+}
+
+#[test]
+fn readiness_preserves_auth_warning_past_observation_scan_caps() {
+    isolated(
+        "provider_auth::readiness_preserves_auth_warning_past_observation_scan_caps",
+        || {
+            let fixture = codex_account_fixture();
+            let now = Utc::now();
+            let fail_at = now - Duration::hours(6);
+            // Owner defines `sol` without `env`, so its configured account is
+            // the default login.
+            save_failed(
+                &fixture,
+                "jrun-default-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex token expired",
+            );
+            save_failed(
+                &fixture,
+                "jrun-sol-account-fail",
+                "dk-server-2",
+                fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex account=sol token expired",
+            );
+            // Later enclosing success for `sol` whose trusted observation ran
+            // on a distinct account (`sol_other`).
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-other-account",
+                    event_id: "evt-sol-other-account",
+                    host: "dk-server-2",
+                    crew: "sol",
+                    account: Some("sol_other"),
+                    started_at: fail_at + Duration::minutes(5),
+                    success: true,
+                },
+            );
+            // Another enclosing success with a trusted observation for
+            // `sol_file`, also buried past both scan caps.
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-other-account-sol-file",
+                    event_id: "evt-sol-other-account-sol-file",
+                    host: "dk-server-2",
+                    crew: "sol",
+                    account: Some("sol_file"),
+                    started_at: fail_at + Duration::minutes(6),
+                    success: true,
+                },
+            );
+            // Bury the stored observations under 4,200 newer completed
+            // invocation events (200 for `sol` on another host, filling the
+            // per-crew lookup, plus 4,000 unrelated events, filling the
+            // initial 200-row scan and all 20 fallback pages of 200). Their
+            // parent runs stay `Running` so the successful-run page still
+            // contains `jrun-sol-other-account`.
+            let ws = WS;
+            let obs_insert_params = |obs: ObservationFixture<'_>| {
+                use orbit_types::workflow::{V2AuditEnvelope, V2AuditEvent, V2AuditEventKind};
+                let event = V2AuditEvent {
+                    envelope: V2AuditEnvelope {
+                        schema_version: 2,
+                        event_type: "provider.invocation.observed".into(),
+                        event_id: obs.event_id.into(),
+                        ts: obs.finished_at,
+                        run_id: obs.run_id.into(),
+                        agent_identity: "fixture".into(),
+                        parent_event_id: None,
+                        workspace_path: None,
+                    },
+                    kind: V2AuditEventKind::ProviderInvocationObserved {
+                        provider: obs.provider.into(),
+                        crew: obs.crew.map(str::to_string),
+                        account: obs.account.map(str::to_string),
+                        started_at: obs.started_at,
+                        finished_at: obs.finished_at,
+                        success: obs.success,
+                        failure_class: obs.failure_class,
+                    },
+                };
+                orbit_core::test_support::V2AuditEventInsertParams {
+                    workspace_id: ws.into(),
+                    event_id: obs.event_id.into(),
+                    source: "v2_envelope".into(),
+                    schema_version: 2,
+                    event_type: "provider.invocation.observed".into(),
+                    ts: obs.finished_at,
+                    run_id: obs.run_id.into(),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: serde_json::to_string(&event).unwrap(),
+                }
+            };
+            fixture
+                .runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .write(|tx| {
+                    for idx in 0..4200i64 {
+                        let is_sol_noise = idx < 200;
+                        let (provider, crew, account) = if is_sol_noise {
+                            ("codex", Some("sol"), Some("sol"))
+                        } else {
+                            ("claude", Some("opus"), None)
+                        };
+                        let started = fail_at + Duration::minutes(10) + Duration::seconds(idx);
+                        let finished = started + Duration::milliseconds(500);
+                        let event_id = format!("evt-crowd-{idx}");
+                        let run_id = format!("jrun-crowd-{idx}");
+                        let mut run = located("dk-server-1", started, JobRunState::Running, crew);
+                        run.run_id = run_id.clone();
+                        run.finished_at = Some(finished);
+                        tx.job_run().put(ws, &run, None)?;
+                        tx.v2_audit()
+                            .insert(&obs_insert_params(ObservationFixture {
+                                event_id: &event_id,
+                                run_id: &run_id,
+                                host_id: "mid-dk-server-1",
+                                host_name: Some("dk-server-1"),
+                                provider,
+                                crew,
+                                account,
+                                started_at: started,
+                                finished_at: finished,
+                                success: true,
+                                failure_class: None,
+                            }))?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+
+            let server = fixture.server(false);
+            let uri = format!("/api/workflows/auto/readiness?workspace={WS}");
+            let crowded = json_ok(server.get(&uri));
+            assert_eq!(
+                run_ids(auth_default_item(
+                    &crowded["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                )),
+                vec!["jrun-default-fail".to_string()],
+                "buried observation on another account must not clear default login: {}",
+                crowded["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &crowded["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol",
+                )),
+                vec!["jrun-sol-account-fail".to_string()],
+                "buried observation on another account must not clear account=sol via crew name: {}",
+                crowded["provider_auth_failures"]
+            );
+
+            // A buried matching successful invocation still clears its own
+            // account without clearing the default login.
+            save_observed_success(
+                &fixture,
+                ObservedSuccess {
+                    run_id: "jrun-sol-buried-recovery",
+                    event_id: "evt-sol-buried-recovery",
+                    host: "dk-server-2",
+                    crew: "sol",
+                    account: Some("sol"),
+                    started_at: fail_at + Duration::minutes(7),
+                    success: true,
+                },
+            );
+            let after_buried_recovery = json_ok(server.get(&uri));
+            assert!(
+                after_buried_recovery["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|item| {
+                        !(item["host"] == "dk-server-2"
+                            && item["provider"] == "codex"
+                            && item["account"] == "sol")
+                    }),
+                "buried matching successful observation must clear account=sol: {}",
+                after_buried_recovery["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_default_item(
+                    &after_buried_recovery["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                )),
+                vec!["jrun-default-fail".to_string()],
+                "buried recovery for account=sol must not clear default login: {}",
+                after_buried_recovery["provider_auth_failures"]
+            );
+
+            // A genuinely observation-free success still clears the matching
+            // owner-configured account.
+            let mut unobserved = located(
+                "dk-server-2",
+                fail_at + Duration::minutes(9),
+                JobRunState::Success,
+                Some("sol"),
+            );
+            unobserved.run_id = "jrun-sol-unobserved".into();
+            unobserved.finished_at = Some(fail_at + Duration::minutes(9) + Duration::seconds(30));
+            fixture.save_run(&unobserved);
+            let cleared = json_ok(server.get(&uri));
+            assert!(
+                cleared["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty(),
+                "observation-free success still clears the owner-configured account: {}",
+                cleared["provider_auth_failures"]
+            );
+
+            // When a single enclosing success reaches the bounded per-run
+            // observation cap, readiness does not treat it as observation-free.
+            let late_fail_at = now - Duration::hours(2);
+            save_failed(
+                &fixture,
+                "jrun-default-truncated",
+                "dk-server-2",
+                late_fail_at,
+                "provider_unavailable",
+                "[provider_unavailable] provider=codex token expired again",
+            );
+            let mut truncated_run = located(
+                "dk-server-2",
+                late_fail_at + Duration::minutes(5),
+                JobRunState::Success,
+                Some("sol"),
+            );
+            truncated_run.run_id = "jrun-sol-truncated".into();
+            truncated_run.finished_at = Some(late_fail_at + Duration::minutes(10));
+            fixture.save_run(&truncated_run);
+            fixture
+                .runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .write(|tx| {
+                    for idx in 0..200i64 {
+                        let started = late_fail_at + Duration::minutes(5) + Duration::seconds(idx);
+                        let finished = started + Duration::milliseconds(500);
+                        let event_id = format!("evt-trunc-{idx}");
+                        tx.v2_audit()
+                            .insert(&obs_insert_params(ObservationFixture {
+                                event_id: &event_id,
+                                run_id: "jrun-sol-truncated",
+                                host_id: "mid-dk-server-2",
+                                host_name: Some("dk-server-2"),
+                                provider: "claude",
+                                crew: Some("opus"),
+                                account: None,
+                                started_at: started,
+                                finished_at: finished,
+                                success: true,
+                                failure_class: None,
+                            }))?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let after_truncated = json_ok(server.get(&uri));
+            assert_eq!(
+                run_ids(auth_default_item(
+                    &after_truncated["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                )),
+                vec!["jrun-default-truncated".to_string()],
+                "run hitting per-run observation cap must not clear default login via fallback: {}",
+                after_truncated["provider_auth_failures"]
             );
         },
     );

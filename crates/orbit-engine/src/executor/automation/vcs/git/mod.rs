@@ -11,8 +11,8 @@ mod timeout;
 
 pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
 pub use crate::context::git::{
-    IndexWrite, IndexWriter, IntegrationRequest, Integrator, Lease, Push, PushResult, Reader,
-    RewriteRequest, Rewriter, Writer,
+    IndexWrite, IndexWriter, IntegrationRequest, IntegrationStep, Integrator, Lease, Push,
+    PushResult, Reader, RewriteRequest, Rewriter, Writer,
 };
 pub use checkout::revision;
 pub(in crate::executor::automation::vcs) use checkout::{
@@ -26,8 +26,9 @@ pub(crate) use command::{
     BINARY_PATCH_DIFF_ARGS, GitBytesOutcome, GitOutcome, commit_sha, direct_remote_target,
     git_command_success, git_failure_error, git_output, git_output_bytes,
     git_output_bytes_with_env, git_output_bytes_with_env_and_stdin, git_output_exact_paths,
-    git_output_paths, git_output_raw, git_output_with_env, git_run, git_run_bytes, git_success,
-    git_worktrees, is_ancestor, slug, verify_direct_remote_target,
+    git_output_paths, git_output_raw, git_output_with_env, git_run, git_run_bytes,
+    git_run_bytes_with_env, git_success, git_worktrees, is_ancestor, slug,
+    verify_direct_remote_target,
 };
 pub(in crate::executor::automation::vcs) use destination::ensure_origin_publishes_elsewhere;
 pub use fetch::fetch_remote_base;
@@ -42,8 +43,8 @@ pub(in crate::executor::automation::vcs) use orbit_exec::git::{IndexChange, Rewr
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub use port::{HostWriter, LocalReader, ReadView, publish_with};
-pub(in crate::executor::automation::vcs) use scratch::rebase_in_progress;
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
+pub(in crate::executor::automation::vcs) use scratch::{merge_in_progress, rebase_in_progress};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };

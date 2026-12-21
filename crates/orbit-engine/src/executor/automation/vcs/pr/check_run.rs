@@ -7,6 +7,7 @@
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::answer::{CheckState, classify_check_fields, poll_token};
@@ -66,6 +67,26 @@ pub(in crate::executor::automation::vcs) enum PendingChecksVerdict {
     NeedsFullRead,
 }
 
+/// What one same-head check-runs read reports for one owner-owed check name.
+///
+/// Used only to keep timeout explanations current during pending-wait polling;
+/// merge authorization and final owed-check verification always run through
+/// the full pull-request status read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum OwedCheckRunState {
+    /// Unambiguously observed with an explicit `SUCCESS` conclusion.
+    Passed,
+    /// Unambiguously observed queued, in progress, or concluded without
+    /// explicit `SUCCESS` (`SKIPPED` or `NEUTRAL`).
+    Waiting,
+    /// Unambiguously observed failed or with an unreadable state.
+    Failed,
+    /// Stale head, absent from `check_runs`, or ambiguously matched (for
+    /// example a `<workflow> / <job>` name with multiple bare-job matches
+    /// and no exact match). Keep the prior full-rollup state.
+    Unknown,
+}
+
 /// The head commit and required/owed check-run names a pending-wait loop polls
 /// with one `ci.commit_check_runs` read before falling back to full PR reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +94,12 @@ pub(in crate::executor::automation::vcs) struct PendingCheckTarget {
     pub(in crate::executor::automation::vcs) head_sha: String,
     pub(in crate::executor::automation::vcs) required_names: Vec<String>,
     pub(in crate::executor::automation::vcs) owed_names: Vec<String>,
+    /// Bare check-run names observed on the preceding full status read for
+    /// workflow-qualified owed checks (`<workflow> / <job>` -> `<job>`),
+    /// recorded only when that bare name is unique among check runs in the
+    /// rollup. Avoids guessing `" / "` boundaries for job names containing
+    /// `" / "`.
+    pub(in crate::executor::automation::vcs) owed_bare_names: BTreeMap<String, String>,
     /// True when `required_names` is a snapshot of the check runs pending when
     /// the poll began, not the full required list. A failed check run outside
     /// the snapshot then still ends the poll.
@@ -85,7 +112,11 @@ impl PendingCheckTarget {
         &self,
         runs: &CommitCheckRuns,
     ) -> PendingChecksVerdict {
-        let verdict = runs.assess_required(&self.required_names, &self.owed_names);
+        let verdict = runs.assess_required(
+            &self.required_names,
+            &self.owed_names,
+            &self.owed_bare_names,
+        );
         if self.names_are_pending_snapshot
             && verdict == PendingChecksVerdict::Pending
             && runs
@@ -96,6 +127,12 @@ impl PendingCheckTarget {
             return PendingChecksVerdict::Unsuccessful;
         }
         verdict
+    }
+
+    /// Bare check-run name observed on the preceding full read for a
+    /// workflow-qualified owed check, if it uniquely resolved.
+    pub(in crate::executor::automation::vcs) fn owed_bare_name(&self, owed: &str) -> Option<&str> {
+        self.owed_bare_names.get(owed.trim()).map(String::as_str)
     }
 }
 
@@ -201,6 +238,7 @@ impl CommitCheckRuns {
         &self,
         required_names: &[String],
         owed_names: &[String],
+        owed_bare_names: &BTreeMap<String, String>,
     ) -> PendingChecksVerdict {
         if self.stale_head {
             return PendingChecksVerdict::StaleHead;
@@ -232,9 +270,10 @@ impl CommitCheckRuns {
         }
         for owed in owed_names {
             let owed = owed.trim();
+            let bare_alias = owed_bare_names.get(owed).map(String::as_str);
             let mut matched = false;
             for run in &self.check_runs {
-                if !matches_owed_name(&run.name, owed) {
+                if !matches_owed_name(&run.name, owed, bare_alias) {
                     continue;
                 }
                 matched = true;
@@ -259,16 +298,73 @@ impl CommitCheckRuns {
             PendingChecksVerdict::AllConcluded
         }
     }
+
+    /// Classify one owner-owed check name from this same-head check-runs answer.
+    ///
+    /// Prefers exact name matches. Falls back to `bare_alias` (the bare `<job>`
+    /// name observed on the preceding full status read for a `<workflow> / <job>`
+    /// name) only when exactly one check run matches that bare name, so
+    /// colliding jobs across workflows return [`OwedCheckRunState::Unknown`].
+    /// Never splits `owed` on `" / "`, so job names containing `" / "` stay
+    /// intact and unrelated trailing-segment checks cannot clear an absent check.
+    pub(in crate::executor::automation::vcs) fn owed_check_state(
+        &self,
+        owed: &str,
+        bare_alias: Option<&str>,
+    ) -> OwedCheckRunState {
+        if self.stale_head {
+            return OwedCheckRunState::Unknown;
+        }
+        let owed = owed.trim();
+        let exact = fold_owed_states(
+            self.check_runs
+                .iter()
+                .filter(|run| run.name == owed)
+                .map(|run| run.owed_state),
+        );
+        if exact != OwedCheckRunState::Unknown {
+            return exact;
+        }
+        let Some(job) = bare_alias.map(str::trim).filter(|job| !job.is_empty()) else {
+            return OwedCheckRunState::Unknown;
+        };
+        let mut matched = self.check_runs.iter().filter(|run| run.name == job);
+        let Some(first) = matched.next() else {
+            return OwedCheckRunState::Unknown;
+        };
+        if matched.next().is_some() {
+            return OwedCheckRunState::Unknown;
+        }
+        fold_owed_states([first.owed_state])
+    }
 }
 
-/// Match an owner-owed check name (either bare `<job>` or `<workflow> / <job>`)
-/// against a check run's bare name. Used only for pending-wait polling; final
-/// verification checks the full workflow-qualified name from `PullRequestStatus`.
-fn matches_owed_name(check_run_name: &str, owed: &str) -> bool {
-    check_run_name == owed
-        || owed
-            .rsplit_once(" / ")
-            .is_some_and(|(_, job)| check_run_name == job.trim())
+fn fold_owed_states(states: impl IntoIterator<Item = Option<CheckState>>) -> OwedCheckRunState {
+    let mut seen = false;
+    let mut pending = false;
+    for state in states {
+        seen = true;
+        match state {
+            Some(CheckState::Failed) | None => return OwedCheckRunState::Failed,
+            Some(CheckState::Pending) => pending = true,
+            Some(CheckState::Passed) => {}
+        }
+    }
+    if !seen {
+        OwedCheckRunState::Unknown
+    } else if pending {
+        OwedCheckRunState::Waiting
+    } else {
+        OwedCheckRunState::Passed
+    }
+}
+
+/// Match an owner-owed check name against a check run's bare name, using exact
+/// matches or the workflow-stripped bare name recorded from the full status
+/// read. Used only for pending-wait polling; final verification checks the full
+/// workflow-qualified name from `PullRequestStatus`.
+fn matches_owed_name(check_run_name: &str, owed: &str, bare_alias: Option<&str>) -> bool {
+    check_run_name == owed || bare_alias.is_some_and(|alias| check_run_name == alias)
 }
 
 /// Read the latest check runs for `commit` through `ci.commit_check_runs` and

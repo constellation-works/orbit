@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
+use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
@@ -31,7 +32,7 @@ use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
 };
-use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;
+use crate::executor::automation::vcs::pr::check_run::{CommitCheckRuns, OwedCheckRunState};
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
@@ -83,6 +84,10 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) merge_accepted: bool,
     pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
     pending_check_wait: Option<(PendingCheckTarget, OwedHostedChecks)>,
+    // Latest owed-check verdict observed for the current PR head. Cleared when
+    // the observed head changes or a base refresh restarts polling, so a loop
+    // deadline never blames checks already observed passing on this head.
+    observed_owed: Option<(Option<String>, OwedHostedChecks)>,
     pub(super) diagnostic: Value,
 }
 
@@ -129,6 +134,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             merge_accepted: false,
             preflight_bubblewrap: None,
             pending_check_wait: None,
+            observed_owed: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
                 "required_checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
@@ -161,8 +167,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     pub(super) fn deadline_passed(&self) -> Result<bool, OrbitError> {
-        Ok(self.max_wait_seconds > 0
-            && crate::executor::automation::vcs::completion_deadline::now_ms()? >= self.deadline_ms)
+        Ok(self.max_wait_seconds > 0 && now_ms()? >= self.deadline_ms)
     }
 
     pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
@@ -281,17 +286,6 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
-    fn ensure_within_deadline(&self) -> Result<(), OrbitError> {
-        if self.max_wait_seconds > 0
-            && (self.waited_seconds >= self.max_wait_seconds
-                || crate::executor::automation::vcs::completion_deadline::now_ms()?
-                    >= self.deadline_ms)
-        {
-            return Err(self.timeout(&self.context.owed_hosted_checks)?);
-        }
-        Ok(())
-    }
-
     /// Full-read observation for a wait that is still on pending checks.
     /// The base tip is the one the last required-checks read reported.
     fn pending_observation(&self, status: &PullRequestStatus) -> PendingPollObservation {
@@ -302,12 +296,18 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         )
     }
 
+    fn owed_at_deadline(&self) -> Vec<String> {
+        match self.observed_owed.as_ref().map(|(_, owed)| owed) {
+            Some(OwedHostedChecks::Waiting(names)) => names.clone(),
+            Some(OwedHostedChecks::Passed | OwedHostedChecks::Failed(_)) => Vec::new(),
+            None => self.context.owed_hosted_checks.clone(),
+        }
+    }
+
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
-        self.waited_seconds = self.waited_seconds.max(
-            crate::executor::automation::vcs::completion_deadline::now_ms()?
-                .saturating_sub(self.started_ms)
-                / 1000,
-        );
+        self.waited_seconds = self
+            .waited_seconds
+            .max(now_ms()?.saturating_sub(self.started_ms) / 1000);
         Ok(())
     }
 
@@ -336,6 +336,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// Records this observation in the diagnostic and classifies it.
     fn observe_status(&mut self, status: &PullRequestStatus) -> Result<PrMergeState, OrbitError> {
         let (host, context) = (self.host, self.context);
+        if self
+            .observed_owed
+            .as_ref()
+            .is_some_and(|(head, _)| head.as_deref() != status.head_sha.as_deref())
+        {
+            self.observed_owed = None;
+        }
         let has_failures = !failed_checks(status).is_empty();
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
@@ -421,19 +428,85 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
+    fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
+        self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
+    }
+
+    /// Refresh the cached owed-check verdict from an unambiguous same-head
+    /// lightweight check-runs poll. Absent or ambiguous entries preserve the
+    /// prior full-rollup state so a commit status omitted from `check-runs`
+    /// is never blamed falsely. Merge authorization stays on the full read.
+    fn refresh_observed_owed(
+        &mut self,
+        target: &PendingCheckTarget,
+        runs: &CommitCheckRuns,
+        previous: &OwedHostedChecks,
+    ) -> Option<OwedHostedChecks> {
+        if runs.stale_head
+            || runs.commit != target.head_sha
+            || self.context.owed_hosted_checks.is_empty()
+        {
+            return None;
+        }
+        let previous_waiting = match previous {
+            OwedHostedChecks::Waiting(names) => names.as_slice(),
+            OwedHostedChecks::Passed => &[],
+            OwedHostedChecks::Failed(_) => return None,
+        };
+        let mut waiting = Vec::new();
+        for name in &self.context.owed_hosted_checks {
+            match runs.owed_check_state(name, target.owed_bare_name(name)) {
+                OwedCheckRunState::Passed => {}
+                OwedCheckRunState::Waiting => waiting.push(name.clone()),
+                OwedCheckRunState::Failed => return None,
+                OwedCheckRunState::Unknown => {
+                    if previous_waiting.iter().any(|prev| prev == name) {
+                        waiting.push(name.clone());
+                    }
+                }
+            }
+        }
+        let fresh = if waiting.is_empty() {
+            OwedHostedChecks::Passed
+        } else {
+            OwedHostedChecks::Waiting(waiting)
+        };
+        self.record_observed_owed(Some(&target.head_sha), &fresh);
+        Some(fresh)
+    }
+
+    /// The check that opens every pass. Once the budget is spent it ends the
+    /// landing through [`LandingPoll::stop_at_deadline`], which returns the
+    /// completed landing when an accepted merge is confirmed as merged.
+    fn ensure_within_deadline(
+        &mut self,
+        process_env: &dyn VcsEnvironment,
+    ) -> Result<Option<Value>, OrbitError> {
+        if self.max_wait_seconds > 0
+            && (self.waited_seconds >= self.max_wait_seconds || now_ms()? >= self.deadline_ms)
+        {
+            let owed = self.owed_at_deadline();
+            return self.stop_at_deadline(process_env, &owed).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Sleeps one poll, or ends the landing once its wait budget is spent.
     fn wait_or_time_out(
         &mut self,
+        process_env: &dyn VcsEnvironment,
         owed: &OwedHostedChecks,
         pending: Option<&PendingPollObservation>,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<Option<Value>, OrbitError> {
         if self.waited_seconds >= self.max_wait_seconds {
             let waiting = match owed {
                 OwedHostedChecks::Waiting(names) if self.intent.is_none() => names.as_slice(),
                 _ => &[],
             };
-            return Err(self.timeout(waiting)?);
+            return self.stop_at_deadline(process_env, waiting).map(Some);
         }
-        self.sleep_for(pending)
+        self.sleep_for(pending)?;
+        Ok(None)
     }
 }
 
@@ -449,12 +522,28 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
 ) -> Result<Value, OrbitError> {
     let mut poll = LandingPoll::new(host, context, number, budget, view, run_id);
     loop {
-        poll.ensure_within_deadline()?;
-        if let Some((target, owed)) = poll.pending_check_wait.clone() {
+        if let Some(completed) =
+            poll.ensure_within_deadline(&host.run_settings().execution.delivery)?
+        {
+            return Ok(completed);
+        }
+        if let Some((target, mut owed)) = poll.pending_check_wait.clone() {
             if let Some(runs) = poll.poll_pending_check_runs(&target)? {
                 let observation = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
+                if let Some(fresh_owed) = poll.refresh_observed_owed(&target, &runs, &owed) {
+                    owed = fresh_owed;
+                    if let Some((_, stored_owed)) = poll.pending_check_wait.as_mut() {
+                        *stored_owed = owed.clone();
+                    }
+                }
                 poll.note_elapsed()?;
-                poll.wait_or_time_out(&owed, Some(&observation))?;
+                if let Some(completed) = poll.wait_or_time_out(
+                    &host.run_settings().execution.delivery,
+                    &owed,
+                    Some(&observation),
+                )? {
+                    return Ok(completed);
+                }
                 continue;
             }
             poll.pending_check_wait = None;
@@ -486,6 +575,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         );
         let refresh = poll.refresh_base(&status, false)?;
         if matches!(refresh, RefreshStep::Changed) {
+            poll.observed_owed = None;
             continue;
         }
         let mut refresh_wait = matches!(
@@ -503,6 +593,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         poll.refuse_draft(&status)?;
         let state = poll.read_required_checks(&status)?;
         if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
+            poll.observed_owed = None;
             continue;
         }
         poll.note_elapsed()?;
@@ -511,6 +602,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         // each reports an explicit success on the pinned head. A skipped or
         // neutral result keeps waiting. Branch protection is separate.
         let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
+        poll.record_observed_owed(status.head_sha.as_deref(), &owed);
         let mut waiting_on_recovery = refresh_wait;
         if let Step::Continue = poll.recover_failed_checks(
             &host.run_settings().execution.delivery,
@@ -551,6 +643,12 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         // intent, a recovery wait, or any other pause stays on the base interval.
         let pending = (!waiting_on_recovery && poll.intent.is_none() && poll.waiting_for_checks)
             .then(|| poll.pending_observation(&status));
-        poll.wait_or_time_out(&owed, pending.as_ref())?;
+        if let Some(completed) = poll.wait_or_time_out(
+            &host.run_settings().execution.delivery,
+            &owed,
+            pending.as_ref(),
+        )? {
+            return Ok(completed);
+        }
     }
 }

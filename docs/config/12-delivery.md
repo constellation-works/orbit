@@ -65,6 +65,10 @@ Empty means the login `gh` is authenticated as on this machine. Add a follower's
 |---|---|---|
 | `commit.subject_template` | unset | Template for a single-task commit subject. It must contain `[{{task_id}}]`. Unset: Orbit's subjects |
 | `commit.body_template` | unset | Template for a single-task commit body, placed before the trailers. Unset: Orbit's bodies |
+| `commit.implementer_email` | unset | Bare Git email address for implementer commits and co-author trailers. Unset: `implementer@orbit.invalid` |
+| `commit.reviewer_email` | unset | Bare Git email address for reviewer repair commits. Unset: `reviewer@orbit.invalid` |
+| `commit.recovery_email` | unset | Bare Git email address for step-recovery commits. Unset: `recovery@orbit.invalid` |
+| `commit.committer_email` | unset | Bare Git email address for Orbit's committer role and Orbit-authored fallback commits. Unset: `orbit@orbit.invalid` |
 | `branch.name_template` | `{{prefix}}/{{task_id}}-{{hash}}` | Name of a single-task delivery branch. It must contain `{{task_id}}` and `{{hash}}` |
 
 The [commit-message standard](#read-the-commit-message-standard) holds the rules that always apply, whatever these templates say.
@@ -411,11 +415,25 @@ A squash message does not recompute this line. It carries the registered trailer
 
 ### Identities
 
-Orbit authors and commits as `orbit[<model>] <<role>@orbit.invalid>`, or as `orbit <<role>@orbit.invalid>` without a model. The role is `implementer`, `reviewer`, `recovery` or `orbit`. The model is the resolved crew model: the part after ` / ` of a `provider / model` label.
+Orbit authors and commits as `orbit[<model>] <<email>>`, or as `orbit <<email>>` without a model. The model is the resolved crew model: the part after ` / ` of a `provider / model` label. By default, `<email>` is `<role>@orbit.invalid`, where the role is `implementer`, `reviewer`, `recovery` or `orbit`.
 
-Orbit itself, `orbit <orbit@orbit.invalid>`, commits every workflow commit. It also authors a commit of several implementers, with each as a `Co-authored-by`.
+An operator may override each role's email address in the workspace's `config.toml` under `[commit]` while keeping the dynamic `orbit[<model>]` name:
 
-No `@orbit.local` address is written. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own.
+```toml
+[commit]
+implementer_email = "270255973+orbit-agent-01@users.noreply.github.com"
+reviewer_email = "reviewer@example.org"
+recovery_email = "recovery@example.org"
+committer_email = "committer@example.org"
+```
+
+- Every configured value must be a single bare ASCII email address (plus-addressed addresses such as GitHub noreply addresses are supported). Surrounding ASCII spaces are trimmed. Control characters, including tabs and line breaks, are rejected first. Blank values, display names, angle brackets, whitespace inside the address, multiple addresses, and malformed local or domain parts are rejected before any Git write. Any valid address is accepted, including one under `@orbit.local`; Orbit itself never writes that domain.
+- Unset keys keep `<role>@orbit.invalid` and the dynamic `orbit[<model>]` label.
+- `commit.committer_email` maps to Orbit's own role (`orbit`): it is every workflow commit's committer, and it is also the author, as `orbit <committer email>`, of multi-implementer bundle commits (with each distinct implementer as a `Co-authored-by` trailer), of implementer commits with no resolved model, and of Orbit-authored detached snapshots. A delivery rebase onto an advanced base, and the continuation of a resolved rebase conflict, keep each rewritten commit's original author and record this committer. Those Git commands pass the committer only to that process and leave the repository's Git user name and email unchanged.
+- A step-recovery repair keeps the recovery role even without a resolved model: `orbit[<recovery model>] <recovery email>`, or `orbit <recovery email>` when the model is absent. `commit.recovery_email` sets that address. Orbit still commits it under its committer identity.
+- Roles may share the same email address. Reviewer repair ownership still requires exact parent lineage, the attempt's `Orbit-Review-Attempt` trailer, the admitted reviewer's `orbit[<model>]` author name, and Orbit's committer identity; an email match alone never grants ownership.
+- No `@orbit.local` address is written by default. Legacy addresses are recognised in reviewer repair ownership and in squash messages (below). A reviewer repair is the reviewer's own when its author is `orbit[<model>]` with the configured `commit.reviewer_email`, the default `reviewer@orbit.invalid`, or the older `<family>-reviewer@orbit.local`, and its committer is the configured `commit.committer_email`, the default `orbit@orbit.invalid`, or the older `orbit <orbit@orbit.local>`.
+- Squash messages normalize a built-in `@orbit.invalid` role address (`implementer@`, `reviewer@`, `recovery@`, `orbit@`) or a legacy `@orbit.local` role address to that role's effective address. The legacy addresses are `orbit@orbit.local` (Orbit), `orbit-recovery@orbit.local` (recovery), `<family>-reviewer@orbit.local` (reviewer; for example `codex-reviewer@orbit.local`) and any other `<family>@orbit.local` (implementer). The implementer names Orbit wrote were `codex`, `claude`, `gemini`, `grok` and any other slug. Normalization applies to an author or `Co-authored-by` line only when that original address is not configured for any role. A configured role address wins, including when it overlaps another role's built-in or legacy address: the name and address stay as written. An Orbit name (`orbit` or `orbit[<model>]`) keeps its model. The historical model-free names Orbit wrote — `orbit-recovery`, `<family>-reviewer` and the implementer family or slug, each the same text as the address's local part — become `orbit` at the effective role address. A human name that is not one of those historical names stays as written, even at a built-in or legacy role address. Distinct models stay distinct. Authors and `Co-authored-by` trailers that normalize to the same identity become one trailer. Other `@orbit.invalid` local parts, such as the historical `agent@orbit.invalid`, are kept as written.
 
 ### Squash messages
 

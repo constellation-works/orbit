@@ -17,7 +17,7 @@
 //! repair on that head.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::ReviewGateAdmissionOutput;
+use orbit_types::workflow::{CommitEmails, ReviewGateAdmissionOutput};
 use serde_json::Value;
 use std::path::Path;
 
@@ -124,6 +124,7 @@ pub fn preserve_rescue_candidate(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     run_id: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<PreservedRescueCandidate, OrbitError> {
     let rescue_ref = rescue_candidate_ref(run_id)?;
     let head = git_output(
@@ -137,8 +138,14 @@ pub fn preserve_rescue_candidate(
     let message = format!(
         "rescue: candidate preserved when its worker stopped\n\nOrbit-Rescue-Run: {run_id}"
     );
-    let partial_commit =
-        commit_snapshot_detached(process_env, workspace_path, None, &message, &tree)?;
+    let partial_commit = commit_snapshot_detached(
+        process_env,
+        workspace_path,
+        None,
+        &message,
+        &tree,
+        commit_emails,
+    )?;
     let commit = partial_commit.clone().unwrap_or(head);
     git_output(
         process_env,
@@ -216,6 +223,7 @@ pub fn preserve_interrupted_review(
     commit_type: orbit_types::workflow::CommitType,
     run_id: &str,
     review: &ReviewInFlight,
+    commit_emails: &CommitEmails,
 ) -> Result<PreservedReviewRepair, OrbitError> {
     let repair_ref = interrupted_review_ref(task_id, run_id);
     if !valid_candidate_ref(&repair_ref) {
@@ -235,6 +243,7 @@ pub fn preserve_interrupted_review(
         workspace_path,
         review.reviewer_model.as_deref(),
         &message,
+        commit_emails,
     )?;
     if let Some(commit) = &commit {
         git_output(

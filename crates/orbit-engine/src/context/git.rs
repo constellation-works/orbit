@@ -73,6 +73,9 @@ pub struct RewriteRequest<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) action: orbit_exec::git::Rewrite<'a>,
     pub(crate) timeout_ms: u64,
+    /// `(name, email)` applied as the committer when `action` rebases onto a
+    /// base. Absent for abort and reset, which do not record commits.
+    pub(crate) committer: Option<(&'a str, &'a str)>,
 }
 
 impl RewriteRequest<'_> {
@@ -81,7 +84,8 @@ impl RewriteRequest<'_> {
         self,
         env: &orbit_common::Env,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
-        self.action.execute(env, self.workspace, self.timeout_ms)
+        self.action
+            .execute(env, self.workspace, self.timeout_ms, self.committer)
     }
 }
 
@@ -94,19 +98,33 @@ pub trait Rewriter: Send + Sync {
 }
 
 /// Local integration has no general command, index or publication operation.
+///
+/// An `Integrator` (including a test fixture driving the public engine
+/// actions) reads the step through [`IntegrationRequest::step`] to decide
+/// how to run it; `execute` remains the only way to run it for real.
 #[derive(Clone, Copy)]
-pub(crate) enum IntegrationStep<'a> {
+pub enum IntegrationStep<'a> {
+    /// Check out `base`, optionally recreated at `start`.
     Checkout {
+        /// Branch to check out.
         base: &'a str,
+        /// Commit to recreate the branch at, when given.
         start: Option<&'a str>,
     },
+    /// Fast-forward the checkout to the named commit.
     FastForward(&'a str),
+    /// Merge `target` with `message` into the checkout.
     MergeRemote {
+        /// Merge commit message.
         message: &'a str,
+        /// Commit to merge.
         target: &'a str,
     },
+    /// Rebase the checkout onto the named commit.
     Rebase(&'a str),
+    /// Abort a merge in progress in the checkout.
     AbortMerge,
+    /// Abort a rebase in progress in the checkout.
     AbortRebase,
 }
 
@@ -140,20 +158,48 @@ pub struct IntegrationRequest<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) step: IntegrationStep<'a>,
     pub(crate) timeout_ms: u64,
+    /// `(name, email)` applied as the committer when `step` rebases. Other
+    /// steps leave it empty.
+    pub(crate) committer: Option<(&'a str, &'a str)>,
 }
 
-impl IntegrationRequest<'_> {
+impl<'a> IntegrationRequest<'a> {
     /// The calling action identifies the operation in authorization failures.
     pub fn action(&self) -> EngineDeterministicAction {
         self.action
+    }
+
+    /// The checkout the step runs in.
+    pub fn workspace(&self) -> &'a Path {
+        self.workspace
+    }
+
+    /// The Git step to run.
+    pub fn step(&self) -> &IntegrationStep<'a> {
+        &self.step
     }
 
     pub fn execute(
         self,
         env: &orbit_common::Env,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        let overrides;
+        let extra: &[(&str, &str)] = if matches!(self.step, IntegrationStep::Rebase(_)) {
+            // Keep the picked commit's author. The committer is process-scoped
+            // and does not change repository Git identity.
+            let Some((name, email)) = self.committer else {
+                return Err(OrbitError::Execution(
+                    "rebasing a delivery candidate requires the workspace committer identity"
+                        .to_string(),
+                ));
+            };
+            overrides = [("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)];
+            &overrides
+        } else {
+            &[]
+        };
         orbit_exec::git::Command::new(env, self.workspace, &self.step.args(), self.timeout_ms)
-            .run(&[])
+            .run(extra)
     }
 }
 

@@ -57,7 +57,12 @@ fn try_keep_rescue_candidate(rt: &Stored, run: &JobRun) -> Result<Option<String>
         "rescue_commit": null,
         "partial_commit": null,
     });
-    let clause = match preserve_rescue_candidate(rt.base().env(), &workspace, &run.run_id) {
+    let clause = match preserve_rescue_candidate(
+        rt.base().env(),
+        &workspace,
+        &run.run_id,
+        &rt.base().pr_config().conventions.commit_emails,
+    ) {
         Ok(kept) => {
             record["rescue_ref"] = json!(kept.rescue_ref);
             record["rescue_commit"] = json!(kept.commit);

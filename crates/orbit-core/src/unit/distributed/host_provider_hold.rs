@@ -6,7 +6,9 @@
 //! stored record. The window is the failure's own finish time: the projection
 //! carries no backoff of its own. A success of the provider on this host that
 //! started after the failure, or a pull-drain auth probe that records
-//! `recovered_at`, clears unavailability. A success that started before the
+//! `recovered_at`, clears unavailability. When a run has a trusted invocation
+//! observation for that provider, only its observation outcome counts, not the
+//! owner-configured crew account. A success that started before the
 //! failure ran on what then failed, so finishing later does not clear it.
 //! Capacity clears only when such a success is of the held crew, or of any
 //! crew of the provider when the hold covers the whole provider. A probe does
@@ -29,9 +31,9 @@ use orbit_store::contract::{JobRunOrder, JobRunQuery};
 use orbit_types::workflow::{
     JobRun, JobRunState, PipelineState, ProviderFailureClass, failed_account, failed_provider,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
+use super::auth::{SCAN_LIMIT, clearing_at, host_of};
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::read_run_states;
 use crate::runtime::Base;
@@ -82,7 +84,7 @@ fn project_host_provider_holds(
     now: DateTime<Utc>,
 ) -> Result<Vec<HostProviderHold>, OrbitError> {
     let since = now - LOOKBACK;
-    let fallback = super::auth_failures::fallback_host(rt);
+    let fallback = super::auth::fallback_host(rt);
     let aliases = host_aliases(rt, &fallback);
     let observations = super::provider_observation::provider_invocation_observations(rt, since)?
         .into_iter()
@@ -129,14 +131,19 @@ fn project_host_provider_holds(
         .into_iter()
         .filter(|run| on_this_host(run, &aliases, &fallback))
         .collect::<Vec<_>>();
-    let crews = super::auth_failures::recorded_run_crews(
+    let crews = super::auth::recorded_run_crews(
         rt,
         failures.iter().map(|(run, ..)| run).chain(successes.iter()),
     )?;
 
     let mut provider_success: BTreeMap<AccountKey, DateTime<Utc>> = BTreeMap::new();
     let mut crew_success: BTreeMap<(String, String), DateTime<Utc>> = BTreeMap::new();
-    for item in observations.iter().filter(|item| item.success) {
+    let mut observed_providers: HashSet<(String, String)> = HashSet::new();
+    for item in &observations {
+        observed_providers.insert((item.run_id.clone(), item.provider.clone()));
+        if !item.success {
+            continue;
+        }
         note_later(
             &mut provider_success,
             (item.provider.clone(), item.account.clone()),
@@ -152,11 +159,13 @@ fn project_host_provider_holds(
     }
     for run in &successes {
         for crew_name in crews.crews(run, None) {
-            let Some(provider) = super::auth_failures::provider_of_crew(rt.base(), &crew_name)
-            else {
+            let Some(provider) = super::auth::provider_of_crew(rt.base(), &crew_name) else {
                 continue;
             };
-            let account = super::auth_failures::account_of_crew(rt.base(), &crew_name);
+            if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                continue;
+            }
+            let account = super::auth::account_of_crew(rt.base(), &crew_name);
             let at = clearing_at(run);
             note_later(&mut provider_success, (provider.clone(), account), at);
             note_later(&mut crew_success, (provider, crew_name), at);
@@ -305,7 +314,7 @@ fn open_failure(
     let named = message.and_then(failed_provider).map(canonical_provider);
     let crew_provider = ran_as
         .as_deref()
-        .and_then(|crew| super::auth_failures::provider_of_crew(rt, crew));
+        .and_then(|crew| super::auth::provider_of_crew(rt, crew));
     let provider = named.or(crew_provider.clone())?;
     let crew = match class {
         ProviderFailureClass::Capacity => {

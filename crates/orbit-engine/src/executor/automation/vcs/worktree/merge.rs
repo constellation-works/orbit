@@ -186,14 +186,21 @@ impl Batch {
                     ". No abort was attempted because a pre-existing rebase was detected.",
                 ));
             }
-            return Err(match integration.abort_rebase(workspace) {
-                Ok(()) if matches!(failure, OrbitError::ExecutionTimeout { .. }) => failure
-                    .with_message_suffix(
-                        ". The rebase started by this attempt was aborted during timeout recovery.",
-                    ),
-                Ok(()) => failure,
-                Err(abort) => failure.with_message_suffix(&format!(
-                    ". Failed to abort the rebase: {abort}. Inspect '{}' before retrying.",
+            return Err(match rebase_in_progress(env, workspace) {
+                Ok(false) => failure,
+                Ok(true) => match integration.abort_rebase(workspace) {
+                    Ok(()) if matches!(failure, OrbitError::ExecutionTimeout { .. }) => failure
+                        .with_message_suffix(
+                            ". The rebase started by this attempt was aborted during timeout recovery.",
+                        ),
+                    Ok(()) => failure,
+                    Err(abort) => failure.with_message_suffix(&format!(
+                        ". Failed to abort the rebase: {abort}. Inspect '{}' before retrying.",
+                        workspace.display()
+                    )),
+                },
+                Err(state_error) => failure.with_message_suffix(&format!(
+                    ". Failed to inspect rebase state before aborting: {state_error}. Inspect '{}' before retrying.",
                     workspace.display()
                 )),
             });

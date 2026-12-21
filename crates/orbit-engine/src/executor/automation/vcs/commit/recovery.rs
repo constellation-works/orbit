@@ -10,6 +10,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::claim_new_path_is_safe;
+use orbit_types::workflow::CommitEmails;
 use std::path::Path;
 
 use super::author::recovery_author;
@@ -35,6 +36,8 @@ pub(crate) struct RecoveryCommitRequest<'a> {
     /// The recovery activity's resolved crew model, which authors the repair
     /// commit [ORB-16768]. `None` keeps the historical role identity.
     pub(crate) recovery_model: Option<String>,
+    /// Workspace-configured commit email overrides.
+    pub(crate) commit_emails: &'a CommitEmails,
     /// The commit step skipped a clean, no-diff-expected candidate: this run
     /// has no route that delivers a change.
     pub(crate) no_diff_route: bool,
@@ -190,7 +193,7 @@ pub(super) fn commit_recovery_repair_with_writer(
     ensure_named_branch(process_env, &workspace_path).map_err(uncommittable)?;
     ensure_no_unmerged_changes(process_env, &workspace_path).map_err(uncommittable)?;
 
-    let index = Index::new(writer, process_env, &workspace_path);
+    let index = Index::new(writer, process_env, &workspace_path, request.commit_emails);
     index.stage_paths(&paths).map_err(uncommittable)?;
     let staged = staged_changed_files(process_env, &workspace_path).map_err(uncommittable)?;
     if staged.is_empty() {
@@ -199,7 +202,7 @@ pub(super) fn commit_recovery_repair_with_writer(
     index
         .commit_as(
             &message(request),
-            &recovery_author(request.recovery_model.as_deref()),
+            &recovery_author(request.recovery_model.as_deref(), request.commit_emails),
             None,
         )
         .map_err(uncommittable)?;

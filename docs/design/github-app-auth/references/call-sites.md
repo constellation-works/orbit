@@ -15,7 +15,7 @@ Test-only code is left out. Each listed site was opened and confirmed, except th
 The tables below preserve the baseline for the design in [ORB-33794], before slice 1. [ORB-33862] moved the `gh` lanes
 to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` and binds the installation through `github_auth` in App mode. Network Git remains blocked in that mode pending slice 3.
 
-The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
+The G1 lane now builds supervised Git requests in [orbit-exec](../../../../crates/orbit-exec/src/git/mod.rs). The [core Git adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) runs authorized branch pushes. Candidate and evidence pushes use the same request builder through the private dispatcher. The baseline locations below refer to the earlier implementation.
 
 For current L1 PR calls, the [core forge adapter](../../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) binds separate `pr::Reader`, `pr::Publisher` and `pr::Merger` capabilities. Reads and publication use the private VCS driver. Owner merges enter that driver through [the merge audit](../../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs). The [provider commands](../../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/) still use the delivery lane's authentication and quota handling.
 
@@ -32,7 +32,7 @@ The G1 call sites recorded below under `vcs/pr/` now live in [`vcs/delivery/`](.
 | L5 auto-task sources | `Command::new`, `crates/orbit-core/src/app/automation/source/command.rs:282` | inherits, no `env_clear` | moves to `gh_exec_request`; `GH_TOKEN` from the provider |
 | Quota probes | `crates/orbit-tools/src/github_quota/request.rs:178-265` | the guarded request's environment; pins `gh auth token` | keyed by installation id in `app` mode; no `gh auth token` |
 | G1 engine `git` | `git_request`, `crates/orbit-engine/src/executor/automation/vcs/git/command.rs:327` | baseline plus `SSH_AUTH_SOCK`; no GitHub variable | git credential configuration from the provider |
-| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git.rs:486` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
+| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git/command.rs:297` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
 | G3 forge refresh `git` | `crates/orbit-runtime/src/host/forge/refresh.rs:296` | inherits | git credential configuration from the provider |
 | G4 task publication `git` | `GitRunner`, `crates/orbit-store/src/migrate/task/git.rs:95` | inherits; global and system config nulled; `GIT_ASKPASS` or SSH only | git credential configuration from the provider, passed in by the caller |
 | G5 auto-task source `git` | `crates/orbit-core/src/app/automation/source/revision.rs:189` | inherits | git credential configuration from the provider |
@@ -165,9 +165,9 @@ above.
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
-| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider_source.rs:111` |
+| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider/read.rs:541` |
 | crates/orbit-tools/src/builtin/github/pr_list.rs:41 | `gh pr list ...` | gh_tool! -> run_gh_request [Agent or Background] | Inherit | `github.pr.list` |
-| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider_source.rs:123,141) |
+| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider/read.rs:592,673) |
 | crates/orbit-tools/src/builtin/github/run/view.rs:30 | `gh run view <id> --json ...` | gh_tool! -> run_gh_request | Inherit | `github.run.view` |
 | crates/orbit-tools/src/builtin/github/run/logs.rs:115; logs/selection.rs:285-296 (run log), :161-185 (job log / api); spawns logs/stream.rs:87, :262; logs/fallback.rs:240 | `gh run view --log*`, `gh api --method GET repos/{r}/actions/jobs/{id}/logs`, `.../actions/jobs/{id}`, `.../actions/runs/{id}` | `read_run_log_guarded` + `quota_admission` (common.rs:45) -> `admit_gh_request_within_budget`; spawn by `run_process_streaming_stdout` / `run_process_kill_at_once` | Inherit | `github.run.logs` |
 | crates/orbit-tools/src/github_quota/request.rs:178-185 | **`gh auth token --hostname github.com`** | `authenticated_core_request` -> `run_process` | env of the guarded request (gh_env for L1) | quota record keying (pins token into probe env, :190-194) |
@@ -235,7 +235,7 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
   settlement and repair adoption.
 - No code runs `gh pr review`. GitHub's `reviewDecision` is read and gates landing
   (`crates/orbit-engine/src/executor/automation/vcs/landing/wait_gate.rs:73`).
-- Commit identity is fixed: `orbit[<model>] <<role>@orbit.invalid>`
+- Commit identity is `orbit[<model>] <<role>@orbit.invalid>` by default; the `commit.*_email` settings change the address and keep the `orbit[<model>]` name ([workflow identities](../../../config/12-delivery.md#identities))
   (`crates/orbit-engine/src/executor/automation/vcs/commit/author.rs`), set through
   `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. There is no sign-off and no commit signing.
 

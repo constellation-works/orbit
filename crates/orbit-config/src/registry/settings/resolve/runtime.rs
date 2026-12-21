@@ -4,7 +4,9 @@ use orbit_types::identity::{
     Crew, is_env_var_name, resolve_crew, validate_machine_id, validate_machine_name,
     validate_stored_task_prefix,
 };
-use orbit_types::workflow::{ConventionTemplate, PrBodyTemplateSource, Provider, TemplateSurface};
+use orbit_types::workflow::{
+    CommitEmails, ConventionTemplate, PrBodyTemplateSource, Provider, TemplateSurface,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::primitive::{
@@ -292,6 +294,19 @@ pub(in crate::registry::settings) fn resolve_commit_subject_template(
     resolve_validated_optional(raw, key, |value| {
         ConventionTemplate::parse_commit_subject(key, value).map_err(convention_error)
     })
+}
+
+/// Admit an optional `[commit]` role email address (`commit.implementer_email`,
+/// `commit.reviewer_email`, `commit.recovery_email`, `commit.committer_email`).
+///
+/// Validates the raw string before trimming so control characters such as
+/// trailing newlines or tabs are rejected rather than stripped.
+pub(in crate::registry::settings) fn resolve_commit_email(
+    raw: Option<String>,
+    key: &str,
+) -> Result<Option<String>, OrbitError> {
+    raw.map(|value| CommitEmails::parse_email(key, &value).map_err(convention_error))
+        .transpose()
 }
 
 /// Admit `branch.name_template`, which must carry `{{task_id}}` and

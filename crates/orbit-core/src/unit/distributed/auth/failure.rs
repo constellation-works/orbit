@@ -5,7 +5,9 @@
 //! failed: [ORB-17288] the crew account the failure names (a crew that sets
 //! `env`), else the provider's default login. A successful run of that same
 //! account on that same host drops the group when it started after the
-//! failure. Nothing is written: the projection is the recent job history.
+//! failure. When the run has a trusted invocation observation, only that
+//! observation's account counts. Nothing is written: the projection is the
+//! recent job history.
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
@@ -19,13 +21,14 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::auth_recovery::relogin_hint;
+use super::recovery::relogin_hint;
 use crate::app::run::read_run_states;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::canonical_provider;
 use crate::unit::crew_pool::complexity_crews_key;
+use crate::unit::distributed::provider_observation;
 
 /// How far back the drain card looks for an authentication failure or the
 /// success that clears it. Older runs are not shown.
@@ -160,7 +163,7 @@ fn project_provider_auth_failures(
     now: DateTime<Utc>,
 ) -> Result<Vec<ProviderAuthFailure>, OrbitError> {
     let since = now - WINDOW;
-    let observations = super::provider_observation::provider_invocation_observations(rt, since)?;
+    let observations = provider_observation::provider_invocation_observations(rt, since)?;
     // Authentication runs now end `held` on owner-local pipelines; keep
     // reading `failed` too, for claimed leaves and older executors.
     let mut failures = rt.stores().jobs().list_job_runs_filtered(&bounded_query(
@@ -282,7 +285,7 @@ fn project_provider_auth_failures(
         })
         .collect::<BTreeMap<_, _>>();
     if !open_bounds.is_empty() {
-        let extra = super::provider_observation::provider_clearing_observations_for_open(
+        let extra = provider_observation::provider_clearing_observations_for_open(
             rt,
             since,
             &open_bounds,
@@ -297,8 +300,63 @@ fn project_provider_auth_failures(
         observed_providers.extend(extra.observed_providers);
     }
 
-    // Apply `JobRunState::Success` rows last so any explicit observation
-    // account takes precedence over the owner-config `crew_base_name` fallback.
+    // Look up observations for candidate successful runs on still-open
+    // `(host_key, provider)` pairs so a crowded workspace or per-crew scan
+    // cannot make an observed run look observation-free and fall back to
+    // owner configuration or crew-name inference.
+    let open_provider_bounds = open_bounds
+        .iter()
+        .filter(|(key, (_, max_at))| cleared_at.get(*key).is_none_or(|at| *at <= *max_at))
+        .fold(
+            BTreeMap::<(String, String), DateTime<Utc>>::new(),
+            |mut acc, ((host_key, provider, _account), (min_at, _max_at))| {
+                acc.entry((host_key.clone(), provider.clone()))
+                    .and_modify(|earliest| *earliest = (*earliest).min(*min_at))
+                    .or_insert(*min_at);
+                acc
+            },
+        );
+    let mut truncated_runs: HashSet<String> = HashSet::new();
+    if !open_provider_bounds.is_empty() {
+        let mut candidate_runs = BTreeSet::new();
+        for run in &successes {
+            let host_key = host_key_of(run, fallback_id.as_deref(), &fallback_name);
+            let run_end = run.recency_at();
+            for crew in crews.crews(run, None) {
+                let Some(provider) = provider_of_crew(rt.base(), &crew) else {
+                    continue;
+                };
+                if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                    continue;
+                }
+                if open_provider_bounds
+                    .get(&(host_key.clone(), provider))
+                    .is_some_and(|min_at| run_end > *min_at)
+                {
+                    candidate_runs.insert(run.run_id.clone());
+                }
+            }
+        }
+        if !candidate_runs.is_empty() {
+            let candidate_ids: Vec<String> = candidate_runs.into_iter().collect();
+            let per_run =
+                provider_observation::provider_observations_for_runs(rt, since, &candidate_ids)?;
+            for (key, at) in per_run.cleared_at {
+                cleared_at
+                    .entry(key)
+                    .and_modify(|latest| *latest = (*latest).max(at))
+                    .or_insert(at);
+            }
+            observed_providers.extend(per_run.observed_providers);
+            truncated_runs = per_run.truncated_runs;
+        }
+    }
+
+    // Apply `JobRunState::Success` rows last. A trusted observation names the
+    // account that actually ran, so the enclosing success must not also infer
+    // the owner's configured account or the crew-name fallback. Those
+    // inferences stay for observation-free runs. Matching successful
+    // observations were recorded in `cleared_at` above.
     let mut crew_name_cleared_at: BTreeMap<(String, String, Option<String>), DateTime<Utc>> =
         BTreeMap::new();
     for run in &successes {
@@ -310,10 +368,16 @@ fn project_provider_auth_failures(
             &host_display,
             has_machine_name(run),
         );
+        if truncated_runs.contains(&run.run_id) {
+            continue;
+        }
         for crew in crews.crews(run, None) {
             let Some(provider) = provider_of_crew(rt.base(), &crew) else {
                 continue;
             };
+            if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                continue;
+            }
             let account = account_of_crew(rt.base(), &crew);
             let at = clearing_at(run);
             let key = (host_key.clone(), provider.clone(), account.clone());
@@ -325,27 +389,21 @@ fn project_provider_auth_failures(
                     }
                 })
                 .or_insert(at);
-            // When the owner host defines a follower's crew without `env`,
-            // `account_of_crew` returns `None`, which would never clear a
-            // failure tagged `account=<crew>`. Allow that exact crew (or its
-            // `<crew>@<effort>` variants) to clear its own account name only
-            // when the run has no trusted observation for that provider; once
-            // observed, only a matching successful observation clears it.
+            // When the owner defines this crew without `env`,
+            // `account_of_crew` is the default login and misses a failure
+            // tagged `account=<crew>`. Let that exact crew, or its
+            // `<crew>@<effort>` variants, clear its own account name.
             if account.is_none() {
                 let base_name = orbit_types::identity::crew_reference_base(&crew);
-                let has_observation =
-                    observed_providers.contains(&(run.run_id.clone(), provider.clone()));
-                if !has_observation {
-                    let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
-                    crew_name_cleared_at
-                        .entry(fallback_key)
-                        .and_modify(|latest| {
-                            if at > *latest {
-                                *latest = at;
-                            }
-                        })
-                        .or_insert(at);
-                }
+                let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
+                crew_name_cleared_at
+                    .entry(fallback_key)
+                    .and_modify(|latest| {
+                        if at > *latest {
+                            *latest = at;
+                        }
+                    })
+                    .or_insert(at);
             }
         }
     }
@@ -368,7 +426,7 @@ fn project_provider_auth_failures(
         }
         let host = host_displays.get(&host_key).cloned().unwrap_or(host_key);
         let fix_command = match &account {
-            Some(account) => super::auth_recovery::account_relogin_hint(rt.base(), account),
+            Some(account) => super::recovery::account_relogin_hint(rt.base(), account),
             None => fix_command(rt, &provider),
         };
         items.push(ProviderAuthFailure {

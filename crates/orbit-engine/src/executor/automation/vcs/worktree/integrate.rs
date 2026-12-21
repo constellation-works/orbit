@@ -2,7 +2,9 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
-use crate::executor::automation::vcs::git::{Integration, git_failure_error, git_timeout_error};
+use crate::executor::automation::vcs::git::{
+    Integration, git_failure_error, git_timeout_error, merge_in_progress,
+};
 
 /// Merge the commit a moved remote published on `base` into the local `base`
 /// branch, in the checkout that holds it.
@@ -11,8 +13,8 @@ use crate::executor::automation::vcs::git::{Integration, git_failure_error, git_
 /// run recorded for its tasks) keep their ids and stay reachable from the new
 /// tip, which is what lets a local delivery publish after the remote moved
 /// without rewriting anything. When the local base is already an ancestor of
-/// the remote commit the merge is a plain fast-forward. On failure, attempt
-/// to abort the merge and report any recovery error with the original failure.
+/// the remote commit the merge is a plain fast-forward. On failure, abort any
+/// in-progress merge and report any recovery error with the original failure.
 pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
     integration: &Integration<'_>,
     repo_root: &Path,
@@ -47,10 +49,17 @@ pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
              base, so it is not published and the delivery stays in review: {cause}"
         ))
     };
-    Err(match integration.abort_merge(&checkout) {
-        Ok(()) => failure,
-        Err(abort) => failure.with_message_suffix(&format!(
-            ". Failed to abort the merge: {abort}. Inspect '{}' before retrying.",
+    Err(match merge_in_progress(process_env, &checkout) {
+        Ok(false) => failure,
+        Ok(true) => match integration.abort_merge(&checkout) {
+            Ok(()) => failure,
+            Err(abort) => failure.with_message_suffix(&format!(
+                ". Failed to abort the merge: {abort}. Inspect '{}' before retrying.",
+                checkout.display()
+            )),
+        },
+        Err(state_error) => failure.with_message_suffix(&format!(
+            ". Failed to inspect merge state before aborting: {state_error}. Inspect '{}' before retrying.",
             checkout.display()
         )),
     })

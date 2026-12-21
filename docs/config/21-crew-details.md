@@ -604,14 +604,22 @@ invocation of that provider account on that host (matched by machine ID when rec
 started strictly after the failure, succeeds. When a failure remains open behind a busy
 `provider.invocation.observed` stream, readiness checks the crew-indexed observations
 first and then scans up to 20 additional 200-event pages backward so unrelated activity
-does not keep a recovered warning standing. The run scan covers at most 200 recent
+does not keep a recovered warning standing. For candidate successful runs on still-open
+host and provider pairs, it also checks up to 200 `provider.invocation.observed` events
+per run so a crowded workspace or per-crew scan cannot fall back to owner configuration
+or the crew-name account. A run that reaches that per-run cap is treated as potentially
+observed and skipped for fallback inference. The run scan covers at most 200 recent
 failures, 200 recent held runs and 200 recent successes. Each item has these fields:
 
 - `host` and `provider`;
 - `account`, present only for a crew that sets `env`, which is grouped and cleared on
-  its own (when the owner host defines that crew without `env`, a matching run of that
-  same crew can still clear it when the run has no explicit observation for that
-  provider; once observed, only a matching successful observation clears it);
+  its own. A successful run with no trusted `provider.invocation.observed` event for
+  that provider still clears the account the owner configures for its crew. When the
+  owner defines that crew without `env`, such a run can also clear the crew's own
+  account name. Once the run has an observation for that provider, neither inference
+  applies: only a matching successful observation of the same account clears it. A
+  successful observation of a different account, or a failed observation, leaves the
+  standing failure in place;
 - `runs`, as `run_id` and `at`, oldest first;
 - `fix_command`: the executor's auth-probe hint, else the provider's re-login command.
   For a crew account, it names only the variable names its `env` passes (never secret

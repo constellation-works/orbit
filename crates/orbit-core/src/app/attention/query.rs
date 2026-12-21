@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{host, provider_source, runtime_source, source};
+use super::{host, provider, runtime_source, source};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -628,7 +628,7 @@ impl WorkspaceRead {
             .saturating_duration_since(Instant::now())
             .saturating_sub(*ci_return_reserve)
             .min(*ci_source_timeout);
-        provider_source::read_ci_attention(
+        provider::read_ci_attention(
             &source_context,
             session_context,
             &mut candidates,

@@ -298,6 +298,42 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<String>| resolve_text_template(raw, "commit.body_template"),
     },
+    commit_implementer_email: Option<String> => String {
+        key: "commit.implementer_email", value_type: "string",
+        description: "Git email address for implementer commits and co-author trailers. \
+            Unset uses implementer@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 183,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.implementer_email"),
+    },
+    commit_reviewer_email: Option<String> => String {
+        key: "commit.reviewer_email", value_type: "string",
+        description: "Git email address for reviewer repair commits. \
+            Unset uses reviewer@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 184,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.reviewer_email"),
+    },
+    commit_recovery_email: Option<String> => String {
+        key: "commit.recovery_email", value_type: "string",
+        description: "Git email address for step-recovery commits. \
+            Unset uses recovery@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 185,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.recovery_email"),
+    },
+    commit_committer_email: Option<String> => String {
+        key: "commit.committer_email", value_type: "string",
+        description: "Git email address for Orbit's committer role, including Orbit-authored \
+            fallback commits. Unset uses orbit@orbit.invalid.",
+        section: ConfigSection::Delivery, order: 186,
+        tier: ConfigKeyTier::Advanced,
+        allowed: format("a bare email address"),
+        resolve: |raw: Option<String>| resolve_commit_email(raw, "commit.committer_email"),
+    },
     branch_name_template: Option<String> => String {
         key: "branch.name_template", value_type: "string",
         description: "Template for single-task delivery branch names; must contain {{task_id}} and {{hash}}.",

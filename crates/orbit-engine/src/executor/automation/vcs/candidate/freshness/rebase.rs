@@ -26,6 +26,21 @@ use crate::executor::automation::vcs::handoff::{
     FailedHandoffPhase, HandoffContext, executing_git_run, load_handoff_context,
     rebase_in_progress, record_failed_handoff,
 };
+use crate::executor::automation::vcs::orbit_committer_identity;
+
+/// Branch, checkpoint, and process-scoped committer for one onto-base rewrite.
+pub(in crate::executor::automation::vcs) struct OntoBase<'a> {
+    /// Candidate branch name.
+    pub head: &'a str,
+    /// Durable pre-rewrite HEAD the caller has already checked out.
+    pub head_sha_before: &'a str,
+    /// Base ref the freshness check reads.
+    pub base_ref: &'a str,
+    /// Commit the rebase replays onto.
+    pub base_sha: &'a str,
+    /// `(name, email)` recorded as the committer of each rewritten commit.
+    pub committer: (&'a str, &'a str),
+}
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
     H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?Sized,
@@ -215,6 +230,9 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
                 .to_string(),
         ));
     }
+    let (committer_name, committer_email) =
+        orbit_committer_identity(&host.run_settings().pr_config.conventions.commit_emails)?;
+    let committer = (committer_name.as_str(), committer_email.as_str());
     let current_branch = git_output(
         &host.run_settings().execution.delivery,
         &context.workspace_path,
@@ -307,6 +325,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
             context,
             checkpoint,
             &current_sha,
+            committer,
         );
     }
 
@@ -355,10 +374,13 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
                         writer,
                         &host.run_settings().execution.delivery,
                         &context.workspace_path,
-                        head,
-                        head_sha_before,
-                        base_ref,
-                        base_sha,
+                        OntoBase {
+                            head,
+                            head_sha_before,
+                            base_ref,
+                            base_sha,
+                            committer,
+                        },
                     )?
                 }
                 // Dispatched to the chase above, after the base check.
@@ -385,10 +407,13 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
             writer,
             &host.run_settings().execution.delivery,
             &context.workspace_path,
-            head,
-            head_sha_before,
-            base_ref,
-            base_sha,
+            OntoBase {
+                head,
+                head_sha_before,
+                base_ref,
+                base_sha,
+                committer,
+            },
         )?
     };
 
@@ -465,16 +490,21 @@ pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
     writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
-    head: &str,
-    head_sha_before: &str,
-    base_ref: &str,
-    base_sha: &str,
+    rebase: OntoBase<'_>,
 ) -> Result<(&'static str, bool, String), OrbitError> {
+    let OntoBase {
+        head,
+        head_sha_before,
+        base_ref,
+        base_sha,
+        committer,
+    } = rebase;
     let rebase_outcome = git::rewrite(
         writer,
         process_env,
         workspace_path,
         git::Rewrite::Onto(base_sha),
+        Some(committer),
     )?;
     if rebase_outcome.timed_out {
         return recover_started_rebase_timeout(
@@ -542,6 +572,7 @@ pub(in crate::executor::automation::vcs) fn discard_rewrite(
         process_env,
         workspace_path,
         git::Rewrite::Reset(head_sha_before),
+        None,
     )
     .and_then(|outcome| outcome.checked(workspace_path, &["reset", "--hard", head_sha_before]))
     .map(|_| ())

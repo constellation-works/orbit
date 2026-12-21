@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_exec::git::literal_pathspec;
+use orbit_types::workflow::CommitEmails;
 use std::path::Path;
 
 use super::author::GitAuthor;
@@ -16,6 +17,7 @@ pub(super) struct Index<'a> {
     writer: Option<&'a dyn git::IndexWriter>,
     process_env: &'a dyn VcsEnvironment,
     workspace: &'a Path,
+    commit_emails: &'a CommitEmails,
 }
 
 impl<'a> Index<'a> {
@@ -23,11 +25,13 @@ impl<'a> Index<'a> {
         writer: Option<&'a dyn git::IndexWriter>,
         process_env: &'a dyn VcsEnvironment,
         workspace: &'a Path,
+        commit_emails: &'a CommitEmails,
     ) -> Self {
         Self {
             writer,
             process_env,
             workspace,
+            commit_emails,
         }
     }
 
@@ -41,8 +45,8 @@ impl<'a> Index<'a> {
         // ADR-0299: the persisted model identifies the author while the
         // process-scoped Orbit identity remains the sole workflow committer.
         let author = resolved_model
-            .map(GitAuthor::resolved_model)
-            .unwrap_or_else(GitAuthor::orbit);
+            .map(|model| GitAuthor::resolved_model(model, self.commit_emails))
+            .unwrap_or_else(|| GitAuthor::orbit(self.commit_emails));
         self.commit_as(message, &author, paths)
     }
 
@@ -52,7 +56,10 @@ impl<'a> Index<'a> {
         author: &GitAuthor,
         paths: Option<&[String]>,
     ) -> Result<(), OrbitError> {
-        let committer = GitAuthor::orbit();
+        self.commit_emails
+            .validate()
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let committer = GitAuthor::orbit(self.commit_emails);
         self.write(git::IndexChange::Commit {
             author_name: author.name(),
             author_email: author.email(),

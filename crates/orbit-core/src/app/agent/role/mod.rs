@@ -4,8 +4,8 @@
 //! terms, so adding it later changes only its own file.
 
 mod implementer;
+pub(super) mod pilot;
 pub(super) mod pilot_warnings;
-pub(super) mod pilots;
 mod reviewers;
 
 use super::score::{RowInput, Term};
@@ -85,6 +85,6 @@ pub(super) fn spec(role: AgentRole) -> &'static RoleSpec {
     match role {
         AgentRole::Implementers => &implementer::ROLE,
         AgentRole::Reviewers => &reviewers::ROLE,
-        AgentRole::Pilots => &pilots::ROLE,
+        AgentRole::Pilots => &pilot::ROLE,
     }
 }

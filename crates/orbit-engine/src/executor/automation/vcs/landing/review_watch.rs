@@ -30,6 +30,7 @@ use orbit_types::workflow::handoff::{
     LandingChecksObservationState as ObservedState, RecordedLandingChecksObservation,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -692,6 +693,7 @@ fn watch_pending_target(status: &PullRequestStatus) -> Option<PendingCheckTarget
         head_sha: head_sha.to_string(),
         required_names,
         owed_names: Vec::new(),
+        owed_bare_names: BTreeMap::new(),
         names_are_pending_snapshot: true,
     })
 }

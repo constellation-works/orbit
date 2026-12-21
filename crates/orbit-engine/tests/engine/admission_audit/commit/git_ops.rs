@@ -741,6 +741,7 @@ fn reviewer_repair_commit_keeps_trailer_values_byte_identical() {
         repo,
         "anthropic / haiku",
         &message,
+        &orbit_types::workflow::CommitEmails::default(),
     )
     .unwrap()
     .expect("a repair commit");

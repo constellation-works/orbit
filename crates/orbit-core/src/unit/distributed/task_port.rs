@@ -2,7 +2,7 @@
 
 use orbit_types::workflow::PipelineState;
 
-use super::auth_failures::pilot_run_crew;
+use super::auth::pilot_run_crew;
 use crate::app::task::TaskDistributedPort;
 use crate::runtime::Base;
 

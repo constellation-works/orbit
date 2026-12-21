@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::app::agent::fact::{
     Attempt, Finding, FindingState, RegressionLink, RejectOutcome, Review, TaskFacts,
 };
-use crate::app::agent::role::pilots::{Graded, grade_all};
+use crate::app::agent::role::pilot::{Graded, grade_all};
 use crate::app::agent::{
     AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_scorecard, attribution,
 };
