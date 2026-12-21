@@ -66,6 +66,26 @@ pub(in crate::executor::automation::vcs) enum PendingChecksVerdict {
     NeedsFullRead,
 }
 
+/// What one same-head check-runs read reports for one owner-owed check name.
+///
+/// Used only to keep timeout explanations current during pending-wait polling;
+/// merge authorization and final owed-check verification always run through
+/// the full pull-request status read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum OwedCheckRunState {
+    /// Unambiguously observed with an explicit `SUCCESS` conclusion.
+    Passed,
+    /// Unambiguously observed queued, in progress, or concluded without
+    /// explicit `SUCCESS` (`SKIPPED` or `NEUTRAL`).
+    Waiting,
+    /// Unambiguously observed failed or with an unreadable state.
+    Failed,
+    /// Stale head, absent from `check_runs`, or ambiguously matched (for
+    /// example a `<workflow> / <job>` name with multiple bare-job matches
+    /// and no exact match). Keep the prior full-rollup state.
+    Unknown,
+}
+
 /// The head commit and required/owed check-run names a pending-wait loop polls
 /// with one `ci.commit_check_runs` read before falling back to full PR reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,6 +278,63 @@ impl CommitCheckRuns {
         } else {
             PendingChecksVerdict::AllConcluded
         }
+    }
+
+    /// Classify one owner-owed check name from this same-head check-runs answer.
+    ///
+    /// Prefers exact name matches. Falls back to a bare `<job>` suffix match for
+    /// a `<workflow> / <job>` name only when exactly one check run matches that
+    /// bare name, so colliding jobs across workflows return
+    /// [`OwedCheckRunState::Unknown`].
+    pub(in crate::executor::automation::vcs) fn owed_check_state(
+        &self,
+        owed: &str,
+    ) -> OwedCheckRunState {
+        if self.stale_head {
+            return OwedCheckRunState::Unknown;
+        }
+        let owed = owed.trim();
+        let exact = fold_owed_states(
+            self.check_runs
+                .iter()
+                .filter(|run| run.name == owed)
+                .map(|run| run.owed_state),
+        );
+        if exact != OwedCheckRunState::Unknown {
+            return exact;
+        }
+        let Some((_, job)) = owed.rsplit_once(" / ") else {
+            return OwedCheckRunState::Unknown;
+        };
+        let job = job.trim();
+        let mut matched = self.check_runs.iter().filter(|run| run.name == job);
+        let Some(first) = matched.next() else {
+            return OwedCheckRunState::Unknown;
+        };
+        if matched.next().is_some() {
+            return OwedCheckRunState::Unknown;
+        }
+        fold_owed_states([first.owed_state])
+    }
+}
+
+fn fold_owed_states(states: impl IntoIterator<Item = Option<CheckState>>) -> OwedCheckRunState {
+    let mut seen = false;
+    let mut pending = false;
+    for state in states {
+        seen = true;
+        match state {
+            Some(CheckState::Failed) | None => return OwedCheckRunState::Failed,
+            Some(CheckState::Pending) => pending = true,
+            Some(CheckState::Passed) => {}
+        }
+    }
+    if !seen {
+        OwedCheckRunState::Unknown
+    } else if pending {
+        OwedCheckRunState::Waiting
+    } else {
+        OwedCheckRunState::Passed
     }
 }
 

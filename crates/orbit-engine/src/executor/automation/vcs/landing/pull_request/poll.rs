@@ -32,7 +32,7 @@ use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
 };
-use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;
+use crate::executor::automation::vcs::pr::check_run::{CommitCheckRuns, OwedCheckRunState};
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
@@ -432,6 +432,47 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
     }
 
+    /// Refresh the cached owed-check verdict from an unambiguous same-head
+    /// lightweight check-runs poll. Absent or ambiguous entries preserve the
+    /// prior full-rollup state so a commit status omitted from `check-runs`
+    /// is never blamed falsely. Merge authorization stays on the full read.
+    fn refresh_observed_owed(
+        &mut self,
+        head_sha: &str,
+        runs: &CommitCheckRuns,
+        previous: &OwedHostedChecks,
+    ) -> Option<OwedHostedChecks> {
+        if runs.stale_head || runs.commit != head_sha || self.context.owed_hosted_checks.is_empty()
+        {
+            return None;
+        }
+        let previous_waiting = match previous {
+            OwedHostedChecks::Waiting(names) => names.as_slice(),
+            OwedHostedChecks::Passed => &[],
+            OwedHostedChecks::Failed(_) => return None,
+        };
+        let mut waiting = Vec::new();
+        for name in &self.context.owed_hosted_checks {
+            match runs.owed_check_state(name) {
+                OwedCheckRunState::Passed => {}
+                OwedCheckRunState::Waiting => waiting.push(name.clone()),
+                OwedCheckRunState::Failed => return None,
+                OwedCheckRunState::Unknown => {
+                    if previous_waiting.iter().any(|prev| prev == name) {
+                        waiting.push(name.clone());
+                    }
+                }
+            }
+        }
+        let fresh = if waiting.is_empty() {
+            OwedHostedChecks::Passed
+        } else {
+            OwedHostedChecks::Waiting(waiting)
+        };
+        self.record_observed_owed(Some(head_sha), &fresh);
+        Some(fresh)
+    }
+
     /// The check that opens every pass. Once the budget is spent it ends the
     /// landing through [`LandingPoll::stop_at_deadline`], which returns the
     /// completed landing when an accepted merge is confirmed as merged.
@@ -484,9 +525,16 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         {
             return Ok(completed);
         }
-        if let Some((target, owed)) = poll.pending_check_wait.clone() {
+        if let Some((target, mut owed)) = poll.pending_check_wait.clone() {
             if let Some(runs) = poll.poll_pending_check_runs(&target)? {
                 let observation = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
+                if let Some(fresh_owed) = poll.refresh_observed_owed(&target.head_sha, &runs, &owed)
+                {
+                    owed = fresh_owed;
+                    if let Some((_, stored_owed)) = poll.pending_check_wait.as_mut() {
+                        *stored_owed = owed.clone();
+                    }
+                }
                 poll.note_elapsed()?;
                 if let Some(completed) = poll.wait_or_time_out(
                     &host.run_settings().execution.delivery,
