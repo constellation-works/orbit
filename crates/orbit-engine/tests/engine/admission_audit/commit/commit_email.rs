@@ -1,7 +1,7 @@
 //! Focused real-Git checks for workspace `[commit]` role email overrides:
 //! unset, partial, all-four, shared, invalid, multi-implementer, Orbit author
 //! fallback, reviewer repair ownership, detached snapshots, and multi-author
-//! squash composition with human and legacy identities.
+//! squash composition with human, legacy and historical model-free identities.
 
 #![cfg(unix)]
 
@@ -816,4 +816,182 @@ fn squash_message_preserves_configured_override_overlapping_builtin_or_legacy_ro
             "unexpected co-authors:\n{rendered}"
         );
     }
+}
+
+#[test]
+fn squash_message_normalizes_historical_model_free_identities_and_deduplicates() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::squash_message_normalizes_historical_model_free_identities_and_deduplicates"
+    )) {
+        return;
+    }
+
+    let impl_email = "claude-reviewer@orbit.local";
+    let rev_email = "reviewer@example.org";
+    let rec_email = "recovery@example.org";
+    let orbit_email = "committer@example.org";
+
+    let temp = initialized_git_repo();
+    let repo = temp.path();
+    let base = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+    // Historical implementers (family and slug) and a historical recovery
+    // co-author. Their emails are not configured, so each becomes `orbit` at
+    // the effective role address and duplicates collapse.
+    raw_commit(
+        repo,
+        "a.txt",
+        "1\n",
+        ("codex", "codex@orbit.local"),
+        ("orbit", "orbit@orbit.local"),
+        "feat: historical implementer [ORB-53]\n\nOrbit-Task: ORB-53\n\
+         Co-authored-by: gemini <gemini@orbit.local>\n\
+         Co-authored-by: grok <grok@orbit.local>\n\
+         Co-authored-by: orbit-recovery <orbit-recovery@orbit.local>",
+    );
+    // Historical reviewers, as an author and a co-author trailer, normalize
+    // to one model-free reviewer identity.
+    raw_commit(
+        repo,
+        "b.txt",
+        "2\n",
+        ("codex-reviewer", "codex-reviewer@orbit.local"),
+        ("orbit", "orbit@orbit.local"),
+        "feat: historical reviewer [ORB-53]\n\nOrbit-Task: ORB-53\n\
+         Co-authored-by: gemini-reviewer <gemini-reviewer@orbit.local>",
+    );
+    // A slug implementer and a current model-free recovery both meet an
+    // identity already produced above.
+    raw_commit(
+        repo,
+        "c.txt",
+        "3\n",
+        ("orbit", "recovery@orbit.invalid"),
+        ("orbit", "orbit@orbit.invalid"),
+        "feat: current recovery [ORB-53]\n\nOrbit-Task: ORB-53\n\
+         Co-authored-by: my-custom-agent <my-custom-agent@orbit.local>",
+    );
+    // Current Orbit and implementer identities. The legacy committer address
+    // normalizes to committer_email; the default implementer address takes
+    // the configured overlap.
+    raw_commit(
+        repo,
+        "d.txt",
+        "4\n",
+        ("orbit[gemini]", "implementer@orbit.invalid"),
+        ("orbit", "orbit@orbit.invalid"),
+        "feat: current implementer [ORB-53]\n\nOrbit-Task: ORB-53\n\
+         Co-authored-by: orbit <orbit@orbit.local>",
+    );
+    // The same model written at the configured overlap deduplicates. A
+    // current reviewer at an unconfigured legacy address keeps its model.
+    raw_commit(
+        repo,
+        "e.txt",
+        "5\n",
+        ("orbit[haiku]", "codex-reviewer@orbit.local"),
+        ("orbit", "orbit@orbit.invalid"),
+        &format!(
+            "feat: current reviewer [ORB-53]\n\nOrbit-Task: ORB-53\n\
+             Co-authored-by: orbit[gemini] <{impl_email}>"
+        ),
+    );
+    // A current recovery keeps its model. An Orbit name at the configured
+    // overlap stays on that address instead of moving to the reviewer role.
+    raw_commit(
+        repo,
+        "f.txt",
+        "6\n",
+        ("orbit[haiku]", impl_email),
+        ("orbit", orbit_email),
+        "feat: model recovery [ORB-53]\n\nOrbit-Task: ORB-53\n\
+         Co-authored-by: orbit[gpt-6.1-sol] <orbit-recovery@orbit.local>",
+    );
+    // The historical reviewer name at the configured overlap stays written:
+    // a configured address wins over historical normalization.
+    raw_commit(
+        repo,
+        "g.txt",
+        "7\n",
+        ("claude-reviewer", impl_email),
+        ("orbit", orbit_email),
+        "feat: configured historical name [ORB-53]\n\nOrbit-Task: ORB-53",
+    );
+    // Humans at a built-in role address, an unconfigured legacy address and
+    // the configured overlap stay as written.
+    raw_commit(
+        repo,
+        "h.txt",
+        "8\n",
+        ("Daniel", "reviewer@orbit.invalid"),
+        ("Daniel", "reviewer@orbit.invalid"),
+        &format!(
+            "feat: humans [ORB-53]\n\nOrbit-Task: ORB-53\n\
+             Co-authored-by: Alex <codex-reviewer@orbit.local>\n\
+             Co-authored-by: Sam <{impl_email}>"
+        ),
+    );
+    // A non-role orbit.invalid address is not a historical role identity.
+    raw_commit(
+        repo,
+        "i.txt",
+        "9\n",
+        ("orbit[claude-opus-5-5]", "agent@orbit.invalid"),
+        ("orbit", "orbit@orbit.invalid"),
+        "feat: other local part [ORB-53]\n\nOrbit-Task: ORB-53",
+    );
+    let head = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+    let task = task_with_file("ORB-53", "Historical identities", "a.txt", "codex");
+    let emails = pr_config_with(CommitEmails {
+        implementer: Some(impl_email.to_string()),
+        reviewer: Some(rev_email.to_string()),
+        recovery: Some(rec_email.to_string()),
+        committer: Some(orbit_email.to_string()),
+    });
+    let squash = orbit_engine::compose_squash_merge_message(
+        &orbit_common::Env::capture(),
+        repo,
+        std::slice::from_ref(&task),
+        &emails,
+        Some(&base),
+        &head,
+        504,
+    );
+    let rendered = format!("{}\n\n{}", squash.title, squash.body);
+    validate(&rendered).expect("squash message meets standard");
+
+    let co_authors: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.starts_with("Co-authored-by: "))
+        .collect();
+    assert_eq!(
+        co_authors,
+        vec![
+            format!("Co-authored-by: orbit <{impl_email}>"),
+            format!("Co-authored-by: orbit <{rec_email}>"),
+            format!("Co-authored-by: orbit <{rev_email}>"),
+            format!("Co-authored-by: orbit <{orbit_email}>"),
+            format!("Co-authored-by: orbit[gemini] <{impl_email}>"),
+            format!("Co-authored-by: orbit[haiku] <{rev_email}>"),
+            format!("Co-authored-by: orbit[gpt-6.1-sol] <{rec_email}>"),
+            format!("Co-authored-by: orbit[haiku] <{impl_email}>"),
+            format!("Co-authored-by: claude-reviewer <{impl_email}>"),
+            "Co-authored-by: Alex <codex-reviewer@orbit.local>".to_string(),
+            format!("Co-authored-by: Sam <{impl_email}>"),
+            "Co-authored-by: Daniel <reviewer@orbit.invalid>".to_string(),
+            "Co-authored-by: orbit[claude-opus-5-5] <agent@orbit.invalid>".to_string(),
+        ],
+        "unexpected co-authors:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("codex@orbit.local")
+            && !rendered.contains("gemini@orbit.local")
+            && !rendered.contains("grok@orbit.local")
+            && !rendered.contains("orbit-recovery@orbit.local")
+            && !rendered.contains("gemini-reviewer@orbit.local")
+            && !rendered.contains("my-custom-agent@orbit.local"),
+        "historical role addresses must be normalized:\n{rendered}"
+    );
 }
