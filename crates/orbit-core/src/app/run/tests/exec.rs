@@ -7,16 +7,22 @@
 use chrono::Utc;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    JobRunState, PipelineState, ReviewEvidenceHold, ReviewEvidenceKind, ReviewEvidenceRequirement,
+    JobRun, JobRunState, JobRunTrigger, PipelineState, ReviewEvidenceHold, ReviewEvidenceKind,
+    ReviewEvidenceRequirement, TaskCancellationPolicy,
 };
 use serde_json::{Value, json};
 
 use crate::app;
 use crate::app::audit::audit_failure_incidents;
-use crate::app::run::exec::{V2JobRunResult, V2RunFinalizationOptions};
+use crate::app::run::exec::{
+    V2JobRunResult, V2RunFinalizationOptions, record_delivered_worktree_cleanup,
+};
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::get_job_run_backend;
+use crate::app::run::plan_job_run_resume;
+use crate::app::run::seed_v2_pipeline_run;
 use crate::app::run::write_run_state;
+use crate::runtime::Run;
 
 #[derive(Clone, Copy, Debug)]
 enum SummaryFault {
@@ -533,4 +539,356 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     assert_eq!(state_of("implement"), JobRunState::Failed);
     assert_eq!(state_of("check"), JobRunState::Success);
     assert_eq!(state_of("hanging"), JobRunState::Failed);
+}
+
+/// Commit `competing` to `run_id`'s stored state after `writer` has started
+/// and before its first write lands: a second connection holds the write lock
+/// with the change until `writer` waits for it. A writer that read the state
+/// before its write transaction overwrites the change.
+fn with_competing_state_write<T: Send + 'static>(
+    runtime: &Run,
+    run_id: &str,
+    run_state: Option<JobRunState>,
+    competing: impl FnOnce(&mut PipelineState),
+    writer: impl FnOnce(&Run) -> T + Send + 'static,
+) -> T {
+    use std::cell::RefCell;
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    use std::time::Duration;
+
+    thread_local! {
+        static UNLOCK: RefCell<Option<(SyncSender<()>, Receiver<()>)>> =
+            const { RefCell::new(None) };
+    }
+
+    let run = get_job_run_backend(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    let mut state = app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap_or_else(|| {
+            PipelineState::new(
+                run.run_id.clone(),
+                run.job_id.clone(),
+                run.input.clone().unwrap_or_else(|| json!({})),
+            )
+        });
+    competing(&mut state);
+
+    let store = runtime.stored().sqlite_store().unwrap();
+    let path = store
+        .connection()
+        .lock()
+        .unwrap()
+        .path()
+        .unwrap()
+        .to_owned();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let mut connection = rusqlite::Connection::open(path).unwrap();
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    transaction
+        .execute(
+            "INSERT INTO job_run_states(workspace_id, run_id, pipeline_state_json) \
+             VALUES (?1, ?2, ?3) ON CONFLICT(workspace_id, run_id) \
+             DO UPDATE SET pipeline_state_json = excluded.pipeline_state_json",
+            rusqlite::params![workspace_id, run_id, serde_json::to_string(&state).unwrap()],
+        )
+        .unwrap();
+    if let Some(run_state) = run_state {
+        transaction
+            .execute(
+                "UPDATE job_runs SET state = ?3 WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![workspace_id, run_id, run_state.to_string()],
+            )
+            .unwrap();
+    }
+    let (waiting_tx, waiting_rx) = sync_channel(1);
+    let (committed_tx, committed_rx) = sync_channel(1);
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .busy_handler(Some(|_| {
+            UNLOCK.with(|gate| {
+                let Some((waiting, committed)) = gate.borrow_mut().take() else {
+                    return false;
+                };
+                waiting.send(()).unwrap();
+                committed.recv_timeout(Duration::from_secs(5)).is_ok()
+            })
+        }))
+        .unwrap();
+    let worker_runtime = runtime.clone();
+    let worker = std::thread::spawn(move || {
+        UNLOCK.with(|gate| *gate.borrow_mut() = Some((waiting_tx, committed_rx)));
+        writer(&worker_runtime)
+    });
+    waiting_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the writer reached the competing transaction");
+    transaction.commit().unwrap();
+    committed_tx.send(()).unwrap();
+    let result = worker.join().unwrap();
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .busy_handler(None::<fn(i32) -> bool>)
+        .unwrap();
+    result
+}
+
+fn write_operator_controls(state: &mut PipelineState) {
+    let now = Utc::now();
+    assert!(state.set_drain_worker_limit(2, 8, "operator".into(), None, None));
+    assert!(state.extend_drain_window(
+        now,
+        now + chrono::Duration::hours(1),
+        "operator".into(),
+        None
+    ));
+    assert!(state.set_drain_cancel("operator".into(), "fixture".into(), Some("stop".into())));
+    state.task_cancellation_policy = Some(TaskCancellationPolicy {
+        block: false,
+        note: "operator: stop".into(),
+        provenance: None,
+    });
+}
+
+fn assert_operator_controls(state: &PipelineState, case: &str) {
+    let drain = &state.pull_drain;
+    assert_eq!(state.effective_max_active_leaf_runs(8), 2, "{case}");
+    assert!(drain.drain_window_extension.is_some(), "{case}");
+    assert_eq!(
+        drain
+            .drain_admissions_stop
+            .as_ref()
+            .map(|stop| stop.actor.as_str()),
+        Some("operator"),
+        "{case}"
+    );
+    assert!(drain.drain_cancel.is_some(), "{case}");
+    assert!(state.task_cancellation_policy.is_some(), "{case}");
+}
+
+fn interleaving_fixture(job: &str) -> (tempfile::TempDir, Run, JobRun) {
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    let jobs_dir = global.join("resources/jobs");
+    std::fs::create_dir_all(&jobs_dir).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        jobs_dir.join("interleaving_fixture.yaml"),
+        serde_json::to_string(&json!({
+            "schemaVersion": 2, "kind": "Job",
+            "metadata": {"name": "interleaving_fixture"},
+            "spec": {"state": "enabled", "steps": [{"id": "inspect", "spec": {
+                "type": "deterministic", "action": "list_backlog_tasks", "config": {}
+            }}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
+    let run = runtime
+        .stored()
+        .stores()
+        .jobs()
+        .insert_job_run(job, 1, Utc::now(), Some(json!({})), None)
+        .unwrap();
+    (root, runtime, run)
+}
+
+fn started(runtime: &Run, run: &JobRun) {
+    runtime
+        .stored()
+        .stores()
+        .jobs()
+        .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+        .unwrap();
+}
+
+/// Controls an operator writes while a queued run is being seeded hold for a
+/// new run and win over the ones a resumed run copies from its source.
+#[test]
+fn seeding_keeps_controls_written_while_it_runs() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &seeding_keeps_controls_written_while_it_runs,
+    )) {
+        return;
+    }
+    for resumed in [false, true] {
+        let case = format!("resumed={resumed}");
+        let (_root, runtime, source) = interleaving_fixture("interleaving_fixture");
+        let jobs = runtime.stored().stores().jobs();
+        started(&runtime, &source);
+        let mut progress =
+            PipelineState::new(source.run_id.clone(), source.job_id.clone(), json!({}));
+        progress.record_step(0, JobRunState::Success, Some(json!({"done": true})), None);
+        assert!(progress.set_drain_worker_limit(5, 8, "source".into(), None, None));
+        assert!(progress.set_drain_admissions_stop("source".into(), None));
+        write_run_state(runtime.stored(), &source.run_id, &progress).unwrap();
+        jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(0))
+            .unwrap();
+        let before = app::run::read_run_state(runtime.stored(), &source.run_id).unwrap();
+
+        let target = jobs
+            .insert_job_run(
+                &source.job_id,
+                2,
+                Utc::now(),
+                Some(json!({})),
+                resumed.then(|| source.run_id.clone()),
+            )
+            .unwrap();
+        let (source_id, target_run) = (source.run_id.clone(), target.clone());
+        with_competing_state_write(
+            &runtime,
+            &target.run_id,
+            None,
+            write_operator_controls,
+            move |rt| {
+                let plan = resumed.then(|| plan_job_run_resume(rt, &source_id).unwrap());
+                seed_v2_pipeline_run(
+                    rt.host(),
+                    &target_run,
+                    &json!({}),
+                    plan.as_ref(),
+                    JobRunTrigger::cli(),
+                )
+            },
+        )
+        .unwrap();
+
+        let seeded = app::run::read_run_state(runtime.stored(), &target.run_id)
+            .unwrap()
+            .unwrap();
+        assert_operator_controls(&seeded, &case);
+        assert_eq!(seeded.run_id, target.run_id, "{case}");
+        assert!(seeded.trigger.is_some(), "{case}");
+        assert_eq!(seeded.step_states.contains_key(&0), resumed, "{case}");
+        assert_eq!(
+            app::run::read_run_state(runtime.stored(), &source.run_id).unwrap(),
+            before,
+            "{case}: seeding never writes to the source run"
+        );
+    }
+}
+
+/// A control written while a run finishes survives, and a run cancelled in
+/// that window keeps the state its cancellation recorded.
+#[test]
+fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &finishing_keeps_controls_and_a_cancel_written_while_it_runs,
+    )) {
+        return;
+    }
+    for cancelled in [false, true] {
+        let case = format!("cancelled={cancelled}");
+        let (_root, runtime, run) = interleaving_fixture("interleaving_fixture");
+        started(&runtime, &run);
+        write_run_state(
+            runtime.stored(),
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
+        )
+        .unwrap();
+        let finishing = run.clone();
+        with_competing_state_write(
+            &runtime,
+            &run.run_id,
+            cancelled.then_some(JobRunState::Cancelled),
+            move |state| {
+                write_operator_controls(state);
+                if cancelled {
+                    state.pipeline = json!({"cancelled": true});
+                }
+            },
+            move |rt| {
+                let result = V2JobRunResult {
+                    run_id: finishing.run_id.clone(),
+                    job_name: finishing.job_id.clone(),
+                    success: true,
+                    evidence_hold: None,
+                    forge_hold: None,
+                    child_cancelled: false,
+                    pipeline: json!({"inspect": {"done": true}}),
+                    message: None,
+                    failure_code: None,
+                    events_emitted: 0,
+                    parked: None,
+                };
+                finalize_v2_pipeline_run(
+                    rt,
+                    &finishing,
+                    &json!({}),
+                    Utc::now(),
+                    Utc::now(),
+                    Ok(&result),
+                    V2RunFinalizationOptions::DETACHED_WORKER,
+                )
+            },
+        )
+        .unwrap();
+
+        let stored = app::run::read_run_state(runtime.stored(), &run.run_id)
+            .unwrap()
+            .unwrap();
+        assert_operator_controls(&stored, &case);
+        let (state, pipeline) = if cancelled {
+            (JobRunState::Cancelled, json!({"cancelled": true}))
+        } else {
+            (JobRunState::Success, json!({"inspect": {"done": true}}))
+        };
+        assert_eq!(stored.pipeline, pipeline, "{case}");
+        assert_eq!(
+            get_job_run_backend(runtime.stored(), &run.run_id)
+                .unwrap()
+                .unwrap()
+                .state,
+            state,
+            "{case}"
+        );
+    }
+}
+
+/// The cleanup report adds one entry to the finished run's stored state.
+#[test]
+fn a_cleanup_report_keeps_state_written_while_it_runs() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_cleanup_report_keeps_state_written_while_it_runs,
+    )) {
+        return;
+    }
+    let (_root, runtime, run) = interleaving_fixture("task_pr_pipeline");
+    started(&runtime, &run);
+    write_run_state(
+        runtime.stored(),
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
+    )
+    .unwrap();
+    runtime
+        .stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run.run_id, JobRunState::Success, Utc::now(), Some(0))
+        .unwrap();
+    let run_id = run.run_id.clone();
+    with_competing_state_write(
+        &runtime,
+        &run.run_id,
+        None,
+        write_operator_controls,
+        move |rt| record_delivered_worktree_cleanup(rt, &run_id),
+    );
+    let stored = app::run::read_run_state(runtime.stored(), &run.run_id)
+        .unwrap()
+        .unwrap();
+    assert_operator_controls(&stored, "cleanup");
+    assert!(stored.pipeline.get("worktree_cleanup").is_some());
 }

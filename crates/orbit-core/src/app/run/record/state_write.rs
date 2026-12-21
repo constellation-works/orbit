@@ -1,4 +1,5 @@
-//! The one create-or-update run-state write the run controls share.
+//! The one create-or-update run-state write the run controls and the run's
+//! own seeding and finalization share.
 //!
 //! Cancellation, admissions-stop and graceful drain-cancel each need
 //! "mutate the pipeline state row transactionally; if the row does not
@@ -27,7 +28,7 @@ thread_local! {
 /// Whether [`update_or_create_run_state`] initialises a
 /// missing pipeline state row before applying the caller's update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunStateCreation {
+pub(in crate::app::run) enum RunStateCreation {
     /// Initialise an empty state from `job_id`/`input` and retry the
     /// transaction; never returns [`RunStateUpdate::NoState`].
     CreateIfMissing,
@@ -42,7 +43,7 @@ pub(super) enum RunStateCreation {
 ///
 /// A missing run is a not-found error either way. On success the
 /// result is [`RunStateUpdate::Updated`].
-pub(super) fn update_or_create_run_state(
+pub(in crate::app::run) fn update_or_create_run_state(
     rt: &Stored,
     run_id: &str,
     job_id: &str,

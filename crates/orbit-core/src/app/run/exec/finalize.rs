@@ -4,7 +4,7 @@ use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::{
     HeldFailure, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
-    ReviewGateRefusal,
+    ReviewGateRefusal, RunStateUpdate,
 };
 use serde_json::{Value, json};
 
@@ -18,12 +18,11 @@ use crate::app::run::diagnostic_step;
 use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::log_best_effort;
-use crate::app::run::read_run_state;
 use crate::app::run::reconcile_resume_task_ownership;
+use crate::app::run::record::{RunStateCreation, update_or_create_run_state};
 use crate::app::run::record_held_deferral;
 use crate::app::run::record_pipeline_diagnostic_step;
 use crate::app::run::stamp_run_starter;
-use crate::app::run::write_run_state;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -70,36 +69,18 @@ pub(crate) fn seed_v2_pipeline_run(
     };
     stamp_run_starter(&mut trigger, || rt.local_record_actor());
     initial_state.trigger = Some(trigger);
-    // [ORB-11283] A queued drain can carry an operator stop (or worker
-    // ceiling, or window extension) written before the worker seeded this
-    // document. Replacing the whole state would silently resume
-    // admissions.
-    if let Some(existing) = read_run_state(rt.stored(), &run.run_id)? {
-        if initial_state.pull_drain.drain_worker_limit.is_none() {
-            initial_state.pull_drain.drain_worker_limit = existing.pull_drain.drain_worker_limit;
-        }
-        if initial_state.pull_drain.drain_admissions_stop.is_none() {
-            initial_state.pull_drain.drain_admissions_stop =
-                existing.pull_drain.drain_admissions_stop;
-        }
-        if initial_state.pull_drain.drain_window_extension.is_none() {
-            initial_state.pull_drain.drain_window_extension =
-                existing.pull_drain.drain_window_extension;
-        }
-        if initial_state.pull_drain.drain_cancel.is_none() {
-            initial_state.pull_drain.drain_cancel = existing.pull_drain.drain_cancel;
-        }
-        if initial_state.child_dispatches.is_empty() {
-            initial_state.child_dispatches = existing.child_dispatches;
-        }
-        if existing.trigger.is_some() {
-            initial_state.trigger = existing.trigger;
-        }
-    }
-    rt.stored()
-        .stores()
-        .jobs()
-        .write_run_state(&run.run_id, &initial_state)?;
+    update_or_create_run_state(
+        rt.stored(),
+        &run.run_id,
+        &run.job_id,
+        Some(input),
+        RunStateCreation::CreateIfMissing,
+        &mut |_, state| {
+            let recorded = std::mem::replace(state, initial_state.clone());
+            keep_recorded_controls(state, recorded);
+            Ok(())
+        },
+    )?;
     if let Some(plan) = resume
         && input
             .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
@@ -108,6 +89,37 @@ pub(crate) fn seed_v2_pipeline_run(
         reconcile_resume_task_ownership(rt.stored(), plan, &run.run_id)?;
     }
     Ok(())
+}
+
+/// Carry what this run already recorded into the state that seeds it.
+///
+/// [ORB-11283] A queued drain can carry an operator stop (or worker ceiling,
+/// or window extension) written before its worker started. Those were written
+/// for this run, so each wins over the value a resumed run copied from its
+/// source; dropping one would silently resume admissions.
+fn keep_recorded_controls(seeded: &mut PipelineState, recorded: PipelineState) {
+    let controls = recorded.pull_drain;
+    let drain = &mut seeded.pull_drain;
+    drain.drain_worker_limit = controls
+        .drain_worker_limit
+        .or(drain.drain_worker_limit.take());
+    drain.drain_admissions_stop = controls
+        .drain_admissions_stop
+        .or(drain.drain_admissions_stop.take());
+    drain.drain_window_extension = controls
+        .drain_window_extension
+        .or(drain.drain_window_extension.take());
+    drain.drain_cancel = controls.drain_cancel.or(drain.drain_cancel.take());
+    // A graceful cancel records what happens to its tasks beside the request.
+    seeded.task_cancellation_policy = recorded
+        .task_cancellation_policy
+        .or(seeded.task_cancellation_policy.take());
+    if seeded.child_dispatches.is_empty() {
+        seeded.child_dispatches = recorded.child_dispatches;
+    }
+    if recorded.trigger.is_some() {
+        seeded.trigger = recorded.trigger;
+    }
 }
 
 /// Persist the common terminal lifecycle for foreground and detached v2
@@ -381,7 +393,7 @@ pub(crate) fn finalize_v2_pipeline_run(
 /// is best-effort: a retained report makes a failed Git safety check
 /// visible to `run show`, while the hourly GC routine remains the backstop
 /// for an infrastructure error here.
-fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
+pub(in crate::app::run) fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
     let cleanup = match JobGc(rt).cleanup_delivered_worktree(run_id) {
         Ok(Some(result)) => serde_json::to_value(result).unwrap_or_else(|error| {
             json!({
@@ -400,22 +412,27 @@ fn record_delivered_worktree_cleanup(rt: &Run, run_id: &str) {
         }),
     };
 
-    let Ok(Some(mut state)) = read_run_state(rt.stored(), run_id) else {
-        tracing::warn!(
+    let update = rt
+        .stored()
+        .stores()
+        .jobs()
+        .update_run_state(run_id, &mut |_, state| {
+            if let Some(object) = state.pipeline.as_object_mut() {
+                object.insert("worktree_cleanup".to_string(), cleanup.clone());
+            }
+            Ok(())
+        });
+    match update {
+        Ok(RunStateUpdate::Updated) => {}
+        Ok(RunStateUpdate::NoState | RunStateUpdate::NotFound) => tracing::warn!(
             run_id,
-            "delivery cleanup completed but its report could not read the pipeline state",
-        );
-        return;
-    };
-    if let Some(object) = state.pipeline.as_object_mut() {
-        object.insert("worktree_cleanup".to_string(), cleanup);
-        if let Err(error) = write_run_state(rt.stored(), run_id, &state) {
-            tracing::warn!(
-                run_id,
-                %error,
-                "delivery cleanup completed but its report could not be persisted",
-            );
-        }
+            "delivery cleanup completed but the run has no pipeline state to report it in",
+        ),
+        Err(error) => tracing::warn!(
+            run_id,
+            %error,
+            "delivery cleanup completed but its report could not be persisted",
+        ),
     }
 }
 
@@ -427,21 +444,34 @@ fn persist_v2_run_state(
     final_state: JobRunState,
     options: V2RunFinalizationOptions,
 ) -> Result<(), OrbitError> {
-    let mut state = read_run_state(rt, &run.run_id)?.unwrap_or_else(|| {
-        PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone())
-    });
-    state.sync_pipeline(result.pipeline.clone());
-    // A resumed run starts from its source's hold; its own outcome
-    // replaces it, so only a run that is held carries one.
-    state.pull_drain.forge_hold = result.forge_hold.clone();
-    // [ORB-10002] Per-step checkpoints already maintain step records for
-    // this run; only fall back to the legacy single-summary step record
-    // when no checkpoint was ever written, so a later `resume` never sees
-    // a whole-run summary clobbering step 0's real checkpoint.
-    if options.write_legacy_summary_step && state.step_states.is_empty() {
-        state.record_step(0, final_state, Some(result.pipeline.clone()), None);
-    }
-    rt.stores().jobs().write_run_state(&run.run_id, &state)
+    update_or_create_run_state(
+        rt,
+        &run.run_id,
+        &run.job_id,
+        Some(input),
+        RunStateCreation::CreateIfMissing,
+        &mut |run_state, state| {
+            // A cancel or reconciliation that finished the run first keeps
+            // the state it recorded; the late result does not replace it.
+            if run_state.is_terminal() {
+                return Ok(());
+            }
+            state.sync_pipeline(result.pipeline.clone());
+            // A resumed run starts from its source's hold; its own outcome
+            // replaces it, so only a run that is held carries one.
+            state.pull_drain.forge_hold = result.forge_hold.clone();
+            // [ORB-10002] Per-step checkpoints already maintain step records
+            // for this run; only fall back to the legacy single-summary step
+            // record when no checkpoint was ever written, so a later `resume`
+            // never sees a whole-run summary clobbering step 0's real
+            // checkpoint.
+            if options.write_legacy_summary_step && state.step_states.is_empty() {
+                state.record_step(0, final_state, Some(result.pipeline.clone()), None);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
 }
 
 /// Record a terminal summary without promoting its output to a run error.

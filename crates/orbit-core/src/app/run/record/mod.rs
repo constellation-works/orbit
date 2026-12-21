@@ -22,7 +22,8 @@
 //! - `root_cause` — typed root causes of cascaded failures, folding a listing by incident, and the
 //!   run-failure observation query run views share.
 //! - `step_recovery` — authenticating executor-owned recovery before it mutates Git.
-//! - `state_write` — the one create-or-update run-state write and terminal-run refusal the run controls share.
+//! - `state_write` — the one create-or-update run-state write, shared by the run controls, seeding
+//!   and finalization, and the terminal-run refusal the controls share.
 //! - `audit_record` — the job-run audit writers (`record_pipeline_audit`,
 //!   `record_pipeline_diagnostic_step`) every module that audits a run shares, and the completion
 //!   audit the stop, worker-ceiling and extension controls share.
@@ -158,6 +159,7 @@ pub(crate) use standing_drain::{
     DrainAdmissionWindow, drain_admission_windows_since, drain_intent_json,
     record_drain_start_intent,
 };
+pub(in crate::app::run) use state_write::{RunStateCreation, update_or_create_run_state};
 pub(crate) use state_write::{ensure_run_not_terminal, terminal_run_error};
 pub(crate) use step_recovery::{recovery_run_descends_from, validate_step_recovery_mutation};
 pub use types::{
