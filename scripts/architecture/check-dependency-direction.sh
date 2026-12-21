@@ -2520,8 +2520,8 @@ done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
 if ! super_chains_into "$vcs_src" candidate \
-  "$vcs_path::delivery|vcs::delivery|$vcs_path::landing|vcs::landing|$vcs_path::review_gate|vcs::review_gate|crate::review_gate" named-path; then
-  echo "orbit-engine vcs candidate must not depend on delivery, landing or review_gate"
+  "$vcs_path::*|vcs::*|$vcs_path::base|vcs::base|$vcs_path::delivery|vcs::delivery|$vcs_path::landing|vcs::landing|$vcs_path::review_gate|vcs::review_gate|crate::review_gate|crate::landing_wait_gate_cleared" named-path; then
+  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review_gate"
   fail=1
 fi
 

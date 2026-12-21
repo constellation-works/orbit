@@ -192,11 +192,7 @@ pub(in crate::executor::automation) fn claim_validate<
             input,
         )?
     };
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, &workspace_path, &candidate)?;
 
     let light = light_validation(host, &context, &workspace_path, &candidate)?;
     let (replays, commands) = if light.is_some() {
@@ -218,11 +214,7 @@ pub(in crate::executor::automation) fn claim_validate<
 
     // A later required command must not invalidate logs from an earlier one.
     // Publish them only after the whole suite has kept the candidate intact.
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, &workspace_path, &candidate)?;
     if pending {
         let summary = summary(&context, &candidate, &results);
         let known_red = known_red_records(&summary, &results);
@@ -330,11 +322,7 @@ pub(super) fn run_claimed_commands<H: ReviewGate + HostEnvironment + ?Sized>(
                 },
             )?
         };
-        require_clean_candidate(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            candidate,
-        )?;
+        require_clean_candidate(host, workspace_path, candidate)?;
         results.push(ClaimedResult {
             command: run.command,
             output: flaky
@@ -364,11 +352,7 @@ fn pin_prevalidated<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         context,
         input,
     )?;
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace_path, &candidate)?;
     if input_string_field(prevalidated, "publication").as_deref() != Some("pending") {
         return Err(OrbitError::InvalidInput(
             "prevalidated must be the output of a pre-publication claim_validate step".to_string(),
@@ -668,11 +652,7 @@ fn claim_failure<H: HostEnvironment + ?Sized>(
             None,
         ));
     }
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        validation.path(),
-        candidate,
-    )?;
+    require_clean_candidate(host, validation.path(), candidate)?;
     Ok((None, record))
 }
 

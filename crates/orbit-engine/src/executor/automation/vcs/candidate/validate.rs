@@ -82,7 +82,7 @@ use crate::context::{
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
 use crate::executor::automation::vcs::commit::{WideningProvenance, attribute_candidate_paths};
 use crate::executor::automation::vcs::deferred_sandbox::{deferred_replays, with_replays};
-use crate::executor::automation::vcs::git::{git_output, git_output_paths};
+use crate::executor::automation::vcs::git::{git_output, git_output_paths, is_ancestor};
 use crate::executor::automation::vcs::handoff::completed_task_ids_from_input;
 use crate::executor::automation::vcs::light_delivery::{
     light_delivery_decision, record_light_delivery,
@@ -102,6 +102,8 @@ pub(in crate::executor::automation::vcs) struct Repair<'a> {
     pub(in crate::executor::automation::vcs) revision: &'a str,
     pub(in crate::executor::automation::vcs) base: &'a str,
     pub(in crate::executor::automation::vcs) base_ref: &'a str,
+    /// Delivery classifies a moved pin without changing unrelated validation failures.
+    pub(in crate::executor::automation::vcs) on_drift: &'a dyn Fn(String) -> OrbitError,
 }
 
 impl Repair<'_> {
@@ -128,7 +130,7 @@ impl Repair<'_> {
             || output["branch"].as_str() != Some(self.branch)
             || output["base_sha"].as_str() != Some(self.base)
         {
-            return Err(OrbitError::PolicyDenied(format!(
+            return Err((self.on_drift)(format!(
                 "repair validation does not describe candidate {revision}; rerun validation"
             )));
         }
@@ -205,7 +207,19 @@ where
         if let Some(owned_paths) = owned_paths {
             output["owned_paths"] = json!(owned_paths);
         }
-        observe_unvalidated_candidate(&env, input, &mut output)?;
+        if let Some(repair) = pinned {
+            let (branch, head) = checked_checkout(
+                host,
+                std::path::Path::new(repair.workspace),
+                Some(repair.base),
+                pinned,
+            )?;
+            output["tested_head"] = json!(head);
+            output["branch"] = json!(branch);
+            output["base_sha"] = json!(repair.base);
+        } else {
+            observe_unvalidated_candidate(&env, input, &mut output)?;
+        }
         return Ok(output);
     }
     let run_id = required_job_run_id(input, "candidate_validate")?.to_string();
@@ -219,51 +233,8 @@ where
         .map(std::path::PathBuf::from)
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
 
-    let branch = git_output(
-        &env,
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
-    if branch.trim().is_empty() || branch == "HEAD" {
-        return Err(OrbitError::PolicyDenied(
-            "required validation runs on a named candidate branch; this checkout has a \
-             detached HEAD"
-                .to_string(),
-        ));
-    }
-    let candidate = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "HEAD"],
-    )?;
-    if let Some(expected) = pinned
-        && (candidate != expected.revision || branch != expected.branch)
-    {
-        return Err(OrbitError::PolicyDenied(format!(
-            "repair candidate moved from {} at {} to {branch} at {candidate}; rerun validation",
-            expected.branch, expected.revision
-        )));
-    }
     let base_sha = input_string_field(input, "base_sha");
-    if let Some(base_sha) = base_sha.as_deref()
-        && !crate::executor::automation::vcs::git::is_ancestor(
-            &host.run_settings().execution.delivery,
-            &workspace_path,
-            base_sha,
-            &candidate,
-        )?
-    {
-        return Err(OrbitError::PolicyDenied(format!(
-            "candidate '{candidate}' does not descend from synchronized base '{base_sha}'"
-        )));
-    }
-    require_clean_checkout(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &branch,
-        &candidate,
-        "the candidate",
-    )?;
+    let (branch, candidate) = checked_checkout(host, &workspace_path, base_sha.as_deref(), pinned)?;
     if let Some(base_sha) = base_sha.as_deref()
         && let Some(decision) = light_delivery_decision(
             host,
@@ -387,13 +358,7 @@ where
             }));
         }
         if let Some(recovered) = judged.flaky() {
-            require_clean_checkout(
-                &host.run_settings().execution.delivery,
-                &workspace_path,
-                &branch,
-                &candidate,
-                "the candidate",
-            )?;
+            require_clean_checkout(host, &workspace_path, &branch, &candidate, "the candidate")?;
             attach_logs(&validation, host, &task_ids, &run_id, &logs)?;
             for task_id in &task_ids {
                 host.record_flaky_validation(task_id, recovered)?;
@@ -404,23 +369,11 @@ where
         }
         if let Some(known) = known {
             record_known_red(host, &task_ids, &known)?;
-            require_clean_checkout(
-                &host.run_settings().execution.delivery,
-                &workspace_path,
-                &branch,
-                &candidate,
-                "the candidate",
-            )?;
+            require_clean_checkout(host, &workspace_path, &branch, &candidate, "the candidate")?;
             known_red.push(known);
             continue;
         }
-        require_clean_checkout(
-            &host.run_settings().execution.delivery,
-            &workspace_path,
-            &branch,
-            &candidate,
-            "the candidate",
-        )?;
+        require_clean_checkout(host, &workspace_path, &branch, &candidate, "the candidate")?;
         passed.push(run.command);
     }
 
@@ -476,6 +429,43 @@ where
         output["owned_paths"] = json!(owned_paths);
     }
     Ok(output)
+}
+
+/// Check the pin before a command can run or produce reusable evidence.
+/// Repairs also require this proof when there is no command to run.
+fn checked_checkout(
+    host: &(impl HostEnvironment + ?Sized),
+    workspace_path: &std::path::Path,
+    base_sha: Option<&str>,
+    pinned: Option<&Repair<'_>>,
+) -> Result<(String, String), OrbitError> {
+    let env = &host.run_settings().execution.delivery;
+    let branch = git_output(env, workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if branch.trim().is_empty() || branch == "HEAD" {
+        return Err(OrbitError::PolicyDenied(
+            "required validation runs on a named candidate branch; this checkout has a \
+             detached HEAD"
+                .to_string(),
+        ));
+    }
+    let candidate = git_output(env, workspace_path, &["rev-parse", "HEAD"])?;
+    if let Some(expected) = pinned
+        && (candidate != expected.revision || branch != expected.branch)
+    {
+        return Err((expected.on_drift)(format!(
+            "repair candidate moved from {} at {} to {branch} at {candidate}; rerun validation",
+            expected.branch, expected.revision
+        )));
+    }
+    if let Some(base_sha) = base_sha
+        && !is_ancestor(env, workspace_path, base_sha, &candidate)?
+    {
+        return Err(OrbitError::PolicyDenied(format!(
+            "candidate '{candidate}' does not descend from synchronized base '{base_sha}'"
+        )));
+    }
+    require_clean_checkout(host, workspace_path, &branch, &candidate, "the candidate")?;
+    Ok((branch, candidate))
 }
 
 /// [ORB-35393] Record the head, named branch and base a run of no command

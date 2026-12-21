@@ -9,11 +9,9 @@ use std::path::Path;
 use super::mutation::record_completion_mutation;
 use super::poll::state::{DriveScope, WaitBudget};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::candidate::candidate_validate;
-use crate::executor::automation::vcs::candidate::claim::SKIPPED_NO_REQUIRED_COMMANDS;
-use crate::executor::automation::vcs::candidate::push_batch_changes;
-use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::candidate::require_clean_checkout;
+use crate::executor::automation::vcs::candidate::{
+    Repair, push_batch_changes, remote_branch_sha, require_clean_checkout,
+};
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
@@ -134,31 +132,15 @@ where
             DeliveryRefusal::BaseChaseExhausted,
         ));
     }
-    let validation = candidate_validate(
-        host,
-        &json!({
-            "job_run_id": input.get("job_run_id").cloned().unwrap_or_default(),
-            "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or_default(),
-            "workspace_path": refresh.workspace_path,
-            "base_sha": refresh.base_head,
-            "base_ref": refresh.base_ref,
-        }),
-    )?;
-    if validation["tested_head"].as_str() != Some(refreshed_head)
-        && validation["decision"] != SKIPPED_NO_REQUIRED_COMMANDS
-    {
-        return Err(stopped(
-            refresh.pr_number,
-            "validation ran on a different refreshed head",
-        ));
+    Repair {
+        workspace: refresh.workspace_path,
+        branch: refresh.source_branch,
+        revision: refreshed_head,
+        base: refresh.base_head,
+        base_ref: refresh.base_ref,
+        on_drift: &|reason| stopped(refresh.pr_number, &reason),
     }
-    require_clean_checkout(
-        env,
-        workspace,
-        refresh.source_branch,
-        refreshed_head,
-        "the refreshed candidate",
-    )
+    .validate(host, input)
 }
 
 /// Prepare and validate the merge locally. Conflicts go to ordinary recovery.
@@ -173,7 +155,7 @@ where
 {
     let workspace = Path::new(refresh.workspace_path);
     require_clean_checkout(
-        env,
+        host,
         workspace,
         refresh.source_branch,
         refresh.previous_head,

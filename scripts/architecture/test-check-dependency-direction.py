@@ -1948,6 +1948,9 @@ class RelativeImportTests(unittest.TestCase):
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
                ("candidate/validate.rs", "use super::super::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
+               ("candidate/checkout.rs", "use super::super::base::chase;\n"),
+               ("candidate/checkout.rs", "use super::super::*;\n"),
+               ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
                ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")],
             rejected=True, base=vcs, shared={
                 "validation/mod.rs": (

@@ -15,12 +15,10 @@ use identity::{Identity, Summary};
 pub(super) use checkout::require_clean_checkout;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{
-    BranchFreshness, OntoBase, PrBase, PrBaseError, abort_owned_rebase,
-    branch_freshness_against_ref, discard_rewrite, ensure_branch_fresh_against_base,
-    ensure_clean_for_rewrite, original_base_sha, perform_rebase_onto_base,
-    rebase_belongs_to_attempt, rebase_provenance_summary, recorded_workspace_matches,
-    recovered_head_checkpoint, recovery_pinned_base, recovery_run_id, remote_branch_sha,
-    resolve_pr_base, unmerged_paths,
+    BranchFreshness, PrBase, PrBaseError, branch_freshness_against_ref,
+    ensure_branch_fresh_against_base, original_base_sha, rebase_belongs_to_attempt,
+    rebase_provenance_summary, recorded_workspace_matches, recovered_head_checkpoint,
+    recovery_pinned_base, remote_branch_sha, resolve_pr_base, unmerged_paths,
 };
 pub(in crate::executor::automation) use freshness::{prepare_pr_handoff, rebase_pr_branch};
 pub use publication::push_batch_changes;

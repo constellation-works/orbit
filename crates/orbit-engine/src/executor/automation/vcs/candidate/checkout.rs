@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use crate::context::VcsEnvironment;
+use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::git::{LocalReader, Reader, git_output};
 use crate::executor::automation::vcs::worktree::Checkout;
 
@@ -43,14 +43,15 @@ impl<'a> Observation<'a> {
 /// the named branch still points there and no tracked or untracked input
 /// differs from it. Ignored build output is intentionally outside this check.
 pub(in crate::executor::automation::vcs) fn require_clean_checkout(
-    process_env: &dyn VcsEnvironment,
+    host: &(impl HostEnvironment + ?Sized),
     workspace_path: &Path,
     branch: &str,
     commit: &str,
     subject: &str,
 ) -> Result<(), OrbitError> {
+    let settings = host.run_settings();
     let observed = git_output(
-        process_env,
+        &settings.execution.delivery,
         workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -59,5 +60,11 @@ pub(in crate::executor::automation::vcs) fn require_clean_checkout(
             "the checked-out source branch moved from '{branch}' to '{observed}'; rerun validation"
         )));
     }
-    Observation::new(&LocalReader::new(process_env), workspace_path, commit).verify(subject)
+    let fallback = LocalReader::for_run(&settings);
+    Observation::new(
+        host.git_reader().unwrap_or(&fallback),
+        workspace_path,
+        commit,
+    )
+    .verify(subject)
 }

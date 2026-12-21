@@ -1,5 +1,7 @@
 //! PR handoff preparation and deterministic branch rebasing.
 
+mod chase;
+
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -29,7 +31,7 @@ use crate::executor::automation::vcs::handoff::{
 use crate::executor::automation::vcs::orbit_committer_identity;
 
 /// Branch, checkpoint, and process-scoped committer for one onto-base rewrite.
-pub(in crate::executor::automation::vcs) struct OntoBase<'a> {
+struct OntoBase<'a> {
     /// Candidate branch name.
     pub head: &'a str,
     /// Durable pre-rewrite HEAD the caller has already checked out.
@@ -318,7 +320,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + 
         )));
     }
     if let RecoveredRewrite::Overtaken(checkpoint) = &recovery {
-        return crate::executor::automation::vcs::base::chase::chase_advanced_base(
+        return chase::chase_advanced_base(
             host,
             writer,
             input,
@@ -486,7 +488,7 @@ fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized
 /// A clean result is self-verifying and needs no stored evidence; a conflict
 /// routes into the existing supported conflict-recovery path via
 /// [`rebase_conflict_error`].
-pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
+fn perform_rebase_onto_base(
     writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
@@ -559,7 +561,7 @@ pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
 /// the way, with nothing recorded afterward. Refuse instead of resetting
 /// whenever the worktree is not already clean, naming every dirty path so an
 /// operator can recover the state themselves before retrying.
-pub(in crate::executor::automation::vcs) fn discard_rewrite(
+fn discard_rewrite(
     writer: Option<&dyn git::Rewriter>,
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,

@@ -233,7 +233,12 @@ where
         let field = |key: &str| {
             rebased[key]
                 .as_str()
-                .ok_or_else(|| completion_conflict_error(pr_number))
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    OrbitError::Execution(format!(
+                        "pr_complete: rebase of pull request #{pr_number} returned no {key}"
+                    ))
+                })
         };
         Repair {
             workspace: workspace_path,
@@ -241,6 +246,7 @@ where
             revision: field("head_sha")?,
             base: field("base_sha")?,
             base_ref: field("base_ref")?,
+            on_drift: &OrbitError::PolicyDenied,
         }
         .validate(host, input)?;
     }

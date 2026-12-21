@@ -85,11 +85,7 @@ pub(in crate::executor::automation) fn claim_handoff<
              evidence pins the candidate that is still checked out",
         ));
     }
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, &workspace_path, &candidate)?;
     let validation: Vec<HandoffArtifactRef> = input
         .get("validation")
         .cloned()

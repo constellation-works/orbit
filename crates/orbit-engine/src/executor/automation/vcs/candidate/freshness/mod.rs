@@ -8,7 +8,7 @@ mod rebase;
 mod rebase_recovery;
 
 pub(in crate::executor::automation::vcs) use checkpoint::{
-    recorded_workspace_matches, recovered_head_checkpoint, recovery_run_id,
+    recorded_workspace_matches, recovered_head_checkpoint,
 };
 pub(in crate::executor::automation::vcs) use divergence::{
     BranchFreshness, branch_freshness_against_ref, ensure_branch_fresh_against_base,
@@ -16,11 +16,7 @@ pub(in crate::executor::automation::vcs) use divergence::{
 };
 pub(in crate::executor::automation::vcs) use pr_base::{PrBase, PrBaseError, resolve_pr_base};
 pub(crate) use preparation::refreshed_input;
-pub(in crate::executor::automation::vcs) use rebase::{
-    OntoBase, discard_rewrite, perform_rebase_onto_base,
-};
 pub(in crate::executor::automation) use rebase::{prepare_pr_handoff, rebase_pr_branch};
 pub(in crate::executor::automation::vcs) use rebase_recovery::{
-    abort_owned_rebase, ensure_clean_for_rewrite, rebase_belongs_to_attempt,
-    rebase_provenance_summary, recovery_pinned_base, unmerged_paths,
+    rebase_belongs_to_attempt, rebase_provenance_summary, recovery_pinned_base, unmerged_paths,
 };

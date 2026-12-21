@@ -131,6 +131,7 @@ where
         revision: &local,
         base: &base_sha,
         base_ref: &base_ref,
+        on_drift: &OrbitError::PolicyDenied,
     }
     .validate(host, input)?;
     if reviewed {

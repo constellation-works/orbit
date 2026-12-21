@@ -217,11 +217,7 @@ pub(super) fn validate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             evidence: evidence.clone(),
         },
     )?;
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace, &candidate)?;
     if skips_validation(&report) {
         // An implementer's deferral or already-resolved selectors name tests
         // for a gate this route does not run, so neither replays either.
@@ -244,11 +240,7 @@ pub(super) fn validate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     results.extend(already_resolved::replay(
         host, context, workspace, &candidate, &resolved,
     )?);
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace, &candidate)?;
     // Commands may have changed task artifacts too; recheck the checkpoint.
     verify_leaf(host, context, workspace, &evidence)?;
     let references = attach_handoff_logs(host, context, &candidate, &results)?;
