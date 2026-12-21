@@ -1839,9 +1839,14 @@ class RelativeImportTests(unittest.TestCase):
             ("checks/head.rs", "use super::rerun::RerunPlanRequest;\n", 1),
             ("checks/rerun/conclusion.rs", "use super::send::admit_rerun;\n", 1),
         ])
+        consumers = (
+            ("delivery", "super::super::"),
+            ("base", "super::super::"),
+            ("candidate/claim", "super::super::super::"),
+        )
         self.check_rows([
-            (f"{consumer}/probe.rs", source + "\n")
-            for consumer in ("delivery", "base", "candidate/claim")
+            (f"{consumer}/probe.rs", source.replace("super::super::", parent) + "\n")
+            for consumer, parent in consumers
             for source in (
                 "use super::super::landing::checks::Probe;",
                 "fn probe() { super::super::landing::checks::read(); }",
@@ -1860,7 +1865,10 @@ class RelativeImportTests(unittest.TestCase):
              'const EVIDENCE: &str = "the landing waits";\n'),
             *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("delivery", "base", "candidate/claim")],
+              for consumer in ("delivery", "base")],
+            # Candidate cannot import landing, even under an alias.
+            ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
+             "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
         ], rejected=False, base=vcs)
         self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
                          rejected=False, base=vcs)
@@ -3757,10 +3765,10 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/sqlite/probe.rs", "use crate::contract::Probe;\n"),
             ("repository/probe.rs", "use crate::driver::sqlite::Probe;\n"),
             ("repository/task_bundle/probe.rs", "use crate::contract::Probe;\n"),
-            ("candidate/claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+            ("claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
         ], rejected=False, base=store)
         self.check_rows([
-            ("candidate/claim/probe.rs", "use crate::task::Probe;\n"),
+            ("claim/probe.rs", "use crate::task::Probe;\n"),
         ], rejected=True, base=store)
 
     def test_store_facade_cannot_import_claim_rules_or_root_exports(self):
