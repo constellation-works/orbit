@@ -300,7 +300,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             return Ok(Step::Proceed);
         }
         if self.max_wait_seconds == 0 {
-            return Err(self.timeout(&self.context.owed_hosted_checks)?);
+            return Err(self.timeout(&[])?);
         }
         self.wait_one_poll()?;
         Ok(Step::Continue)

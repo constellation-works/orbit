@@ -258,7 +258,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         let number = self.number;
         let pr_number = self.pr_number.clone();
         if self.deadline_passed()? {
-            return Err(self.timeout(&context.owed_hosted_checks)?);
+            return Err(self.timeout(&[])?);
         }
         if updated_head && let Step::Continue = self.wait_for_current_gates(status)? {
             return Ok(Step::Continue);
@@ -274,7 +274,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 )
             })?;
         if self.deadline_passed()? {
-            return Err(self.timeout(&context.owed_hosted_checks)?);
+            return Err(self.timeout(&[])?);
         }
         let observed = observe_candidate(process_env, context, Some(status), self.view)
             .map_err(|e| self.stop_on(e))?;
