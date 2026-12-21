@@ -19,6 +19,7 @@ mod fixture_crew;
 #[path = "../support/generation_fixture.rs"]
 mod generation_fixture;
 mod generation_participation;
+mod generation_pin;
 #[path = "../support/git_repo.rs"]
 mod git_repo;
 #[cfg(unix)]

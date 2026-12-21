@@ -92,7 +92,11 @@ pub fn export_tasks(
     selection: ExportSelection,
     out_path: &Path,
 ) -> Result<ExportOutcome, OrbitError> {
-    let registry = open_task_registry(rt)?;
+    // Export only reads the registry, so it works on a read-only root. A
+    // registry that cannot be opened that way (missing, or needing a writable
+    // migration) takes the ordinary writable open.
+    let registry = TaskRegistryStore::open_read_only(&task_registry_path(&rt.global_root()))
+        .or_else(|_| open_task_registry(rt))?;
     let workspace_id = resolve_migration_workspace(rt, workspace_id)?;
     store_task::export_tasks(&registry, &workspace_id, selection, out_path, Utc::now())
 }

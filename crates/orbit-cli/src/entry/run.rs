@@ -378,6 +378,14 @@ fn bootstrap(
                 actor.clone(),
             )
         }
+        (RuntimeNeed::RequiredNoReconcile, PreOpenRoute::Selected(selection)) => {
+            RegisteredRuntimeFactory::initialize_read_only_with_overrides(
+                env,
+                root_override,
+                selection,
+                actor.clone(),
+            )
+        }
         (RuntimeNeed::SelectedWorkspace { selector }, PreOpenRoute::Selected(_)) => {
             RegisteredRuntimeFactory::initialize_cli_with_overrides(
                 env,

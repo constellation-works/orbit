@@ -39,13 +39,13 @@ impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
 }
 
 impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
-    /// Read the full audit trail of a run.
+    /// Read the full audit trail of a run as stored, without reconciling it.
     pub fn trace(run_id: Option<&'a str>) -> Self {
         Self::new(
             Operation::command("run", "trace").target(Some("job_run"), run_id.map(str::to_owned)),
             move |core| {
                 let rt = core.run()?;
-                let run = resolve_run(rt, run_id, RunRead::Reconcile)?;
+                let run = resolve_run(rt, run_id, RunRead::Observe)?;
                 let events = rt.stored().collect_run_audit_events(&run.run_id)?;
                 Ok((run, events))
             },
