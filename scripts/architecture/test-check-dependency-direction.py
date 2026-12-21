@@ -1866,8 +1866,8 @@ class RelativeImportTests(unittest.TestCase):
                          rejected=False, base=vcs)
 
     def test_vcs_pr_dependency_direction(self):
-        # Only operations is below the PR model. Keep the path-segment bans
-        # on workflows and discover both directory and single-file siblings.
+        # PR may use operations and worktree may use Git. Keep the path-segment
+        # bans on workflows and discover both directory and single-file siblings.
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         above = (
             "use super::delivery::Probe;",
@@ -1891,6 +1891,18 @@ class RelativeImportTests(unittest.TestCase):
             "use super::super::new_leaf::Probe;",
             "fn probe() { crate::executor::automation::vcs::new_subject::read(); }",
         )
+        outside_worktree = (
+            "use super::super::delivery::Probe;",
+            "use super::super::{git::Reader, admission::Probe};",
+            "use crate::executor::automation::{vcs::{handoff as changed}};",
+            "use crate::executor::automation::vcs as repo;\nuse repo::{operations::Key};",
+            "use super::super::delivery_marker as evidence;",
+            "use super::super::cleanup::remove;",
+            "mod inner { use super::super::super::r#pr::Probe; }",
+            "use super::super::*;",
+            "use super::super::new_leaf::Probe;",
+            "fn probe() { crate::executor::automation::vcs::new_subject::read(); }",
+        )
         named_delivery = (
             "use super::delivery::Probe;",
             "use super::super::delivery::Probe;",
@@ -1900,6 +1912,7 @@ class RelativeImportTests(unittest.TestCase):
         )
         self.check_rows(
             [("pr/probe.rs", source + "\n") for source in above]
+            + [("worktree/probe.rs", source + "\n") for source in outside_worktree]
             + [(consumer, source + "\n")
                for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
                for source in named_delivery]
@@ -1927,6 +1940,14 @@ class RelativeImportTests(unittest.TestCase):
              'const NOTE: &str = "delivery::checks landing base push claim";\n'
              "// crate::executor::automation::vcs::git::read\n"
              "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
+            ("worktree/probe.rs",
+             "use super::cleanup::remove;\n"
+             "use super::super::git as local;\n"
+             "use crate::executor::automation::vcs::{git::Reader, worktree::cleanup};\n"
+             "use orbit_types::workflow::handoff::LandingRefusalReason;\n"
+             "fn keep() { local::read(); cleanup::remove(); }\n"
+             "// crate::executor::automation::vcs::delivery::publish\n"
+             'const NOTE: &str = "vcs::pr::Reader";\n'),
             ("checks/probe.rs",
              "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"

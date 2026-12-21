@@ -2,8 +2,8 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::{
-    ForgeUnavailableHold, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker, PrAutoFixPush,
-    pr_auto_fix_pushes,
+    EngineDeterministicAction, ForgeUnavailableHold, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker,
+    PrAutoFixPush, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -265,8 +265,9 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
 
     let settings = host.run_settings();
     let fallback = git::LocalReader::for_run(&settings);
-    let repository = git::ReadView::new(host.git_reader().unwrap_or(&fallback));
-    let local_sha = repository.revision(workspace_path, &branch)?;
+    let repository =
+        super::worktree::Checkout::new(host.git_reader().unwrap_or(&fallback), workspace_path);
+    let local_sha = repository.revision(&branch)?;
     let expected_local = input_string_field(input, "expected_local_sha");
     if let Some(expected) = &expected_local
         && expected != &local_sha
@@ -383,14 +384,15 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         && let Some(observed) = remote_sha.as_deref()
     {
         let repo_root = canonicalize_existing_dir(host.run_settings().repo_root()?, "repo_root")?;
-        super::worktree::merge_remote_head_into_base(
-            &host.run_settings().execution.delivery,
-            &repo_root,
-            &branch,
-            observed,
+        let integration = git::Integration::bind(
+            host,
+            &settings.execution.delivery,
+            EngineDeterministicAction::GitPush,
+            executing,
         )?;
+        super::worktree::merge_remote_head_into_base(&integration, &repo_root, &branch, observed)?;
         integrated_remote = true;
-        local_sha = repository.revision(workspace_path, &branch)?;
+        local_sha = repository.revision(&branch)?;
         decision = push_decision(
             &host.run_settings().execution.delivery,
             workspace_path,

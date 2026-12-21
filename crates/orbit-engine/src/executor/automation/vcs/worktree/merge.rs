@@ -1,320 +1,235 @@
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, requires_security_state_review};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::resolve_shared_worktree_path;
-use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
-use crate::executor::automation::vcs::delivery::tagged_candidate_requires_pr_review;
 use crate::executor::automation::vcs::git::{
-    BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
-    git_command_success, git_failure_error, git_output, git_output_paths, git_output_raw, git_run,
-    git_success, git_timeout_error, git_worktrees, normalize_base_branch,
-    resolve_worktree_start_point, timeout_recovery_error,
+    BaseSyncMode, Integration, base_sync_mode_from_input, git_command_success, git_output,
+    git_output_paths, git_output_raw, git_worktrees, is_ancestor, normalize_base_branch,
+    rebase_in_progress, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::handoff::rebase_in_progress;
 
 const DEFAULT_BASE: &str = "main";
 
 const MAX_REBASE_RETRY_ATTEMPTS: usize = 2;
 
-/// Base tip before a successful fast-forward, and the commit the base is at
-/// afterwards. They match when Git moved nothing, including an ancestor
-/// candidate. `after` reflects any rebase retry.
-struct FastForwardLanding {
-    before: String,
-    after: String,
+/// Base tips before and after a batch lands. They match when the base
+/// already contains the candidate. `after` reflects any rebase retry.
+pub(in crate::executor::automation::vcs) struct BatchResult {
+    pub(in crate::executor::automation::vcs) before: String,
+    pub(in crate::executor::automation::vcs) after: String,
 }
 
-/// The base branch a batch worktree fast-forwards, the checkout holding it,
-/// and the worktree branch that lands.
-struct FastForwardTarget<'a> {
-    repo_root: &'a Path,
-    base_checkout: &'a Path,
-    workspace_path: &'a Path,
-    base: &'a str,
-    workspace_branch: &'a str,
+/// One inspected batch checkout and the linked checkout holding its base.
+pub(in crate::executor::automation::vcs) struct Batch {
+    repo_root: PathBuf,
+    base_checkout: PathBuf,
+    pub(in crate::executor::automation::vcs) workspace_path: PathBuf,
+    pub(in crate::executor::automation::vcs) base: String,
+    pub(in crate::executor::automation::vcs) workspace_branch: String,
     base_sync_mode: BaseSyncMode,
-    security_review: bool,
 }
 
-pub(in crate::executor::automation) fn merge_batch_worktree_into_base<
-    H: RunLifecycle + HostEnvironment + ?Sized,
->(
-    host: &H,
-    input: &Value,
-    batch_tasks: &[Task],
-) -> Result<Value, OrbitError> {
-    let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
-    let run_id = super::require_run_id(input, "merge_batch_worktree_into_base")?;
-    let repo_root_str = host.run_settings().repo_root()?.to_owned();
-    let repo_root = canonicalize_existing_dir(&repo_root_str, "repo_root")?;
-    let workspace_path = match input_string_field(input, "workspace_path") {
-        Some(path) => canonicalize_existing_dir(&path, "workspace_path")?,
-        None => resolve_shared_worktree_path(
-            &host.run_settings().execution.delivery,
-            &repo_root,
-            run_id,
-        )?,
-    };
+impl Batch {
+    pub(in crate::executor::automation::vcs) fn open(
+        env: &dyn VcsEnvironment,
+        repo_root: PathBuf,
+        run_id: &str,
+        input: &Value,
+    ) -> Result<Self, OrbitError> {
+        let workspace_path = match input_string_field(input, "workspace_path") {
+            Some(path) => canonicalize_existing_dir(&path, "workspace_path")?,
+            None => resolve_shared_worktree_path(env, &repo_root, run_id)?,
+        };
 
-    ensure_clean_checkout(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        "shared batch worktree",
-    )?;
+        ensure_clean_checkout(env, &workspace_path, "shared batch worktree")?;
 
-    let workspace_branch = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
-    let workspace_branch = workspace_branch.trim().to_string();
-    if workspace_branch == "HEAD" {
-        return Err(OrbitError::Execution(
-            "merge_batch_worktree_into_base: shared worktree is in detached HEAD state".to_string(),
-        ));
-    }
+        let workspace_branch =
+            git_output(env, &workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+        let workspace_branch = workspace_branch.trim().to_string();
+        if workspace_branch == "HEAD" {
+            return Err(OrbitError::Execution(
+                "merge_batch_worktree_into_base: shared worktree is in detached HEAD state"
+                    .to_string(),
+            ));
+        }
 
-    // Same spelling rule as the worktree start point: `origin/main` names the
-    // local `main` branch this step lands on, not a detached remote ref.
-    let base = normalize_base_branch(
-        &input_string_field(input, "base").unwrap_or_else(|| DEFAULT_BASE.to_string()),
-    )?;
-    let base_sync_mode = base_sync_mode_from_input(input)?;
-    let base_checkout =
-        checkout_holding_branch(&host.run_settings().execution.delivery, &repo_root, &base)?
-            .unwrap_or(repo_root.clone());
-    ensure_base_checkout_ready(
-        &host.run_settings().execution.delivery,
-        &base_checkout,
-        None,
-    )?;
-    let request = |before, after| orbit_types::workflow::automation::DirectLandingRequest {
-        run_id: run_id.into(),
-        branch: base.clone(),
-        before_commit: before,
-        after_commit: after,
-        task_ids: vec![],
-        handoff_id: None,
-    };
-    let landed = merge_with_rebase_retry(
-        &host.run_settings().execution.delivery,
-        &|before, after| host.record_direct_landing_intent(&request(before, after)),
-        FastForwardTarget {
-            repo_root: &repo_root,
-            base_checkout: &base_checkout,
-            workspace_path: &workspace_path,
-            base: &base,
-            workspace_branch: &workspace_branch,
+        // Same spelling rule as the worktree start point: `origin/main` names the
+        // local `main` branch this step lands on, not a detached remote ref.
+        let base = normalize_base_branch(
+            &input_string_field(input, "base").unwrap_or_else(|| DEFAULT_BASE.to_string()),
+        )?;
+        let base_sync_mode = base_sync_mode_from_input(input)?;
+        let base_checkout =
+            checkout_holding_branch(env, &repo_root, &base)?.unwrap_or(repo_root.clone());
+        ensure_base_checkout_ready(env, &base_checkout, None)?;
+        Ok(Self {
+            repo_root,
+            base_checkout,
+            workspace_path,
+            base,
+            workspace_branch,
             base_sync_mode,
-            security_review: batch_tasks
-                .iter()
-                .any(|task| requires_security_state_review(&task.tags)),
-        },
-    )?;
-    // A moved branch is a fact even if recording its diff stats fails.
-    let FastForwardLanding { before, after } = landed;
-    if before != after
-        && let Err(error) = host.record_direct_landing(&request(before.clone(), after.clone()))
-    {
-        tracing::warn!(%error, run_id, "recording the local landing's diff stats failed");
+        })
     }
 
-    let mut output = json!({
-        "merged": before != after,
-        "already_contained": before == after,
-        "completion_held": false,
-        "base": base,
-        "base_commit": after,
-        "workspace_path": workspace_path.to_string_lossy().to_string(),
-        "workspace_branch": workspace_branch,
-    });
-    if before != after {
-        output["landed_commit"] = json!(after);
+    /// Check for a previously landed candidate without applying it or recording intent.
+    pub(in crate::executor::automation::vcs) fn verify_contained(
+        &self,
+        integration: &Integration<'_>,
+    ) -> Result<Option<BatchResult>, OrbitError> {
+        let (before, candidate) = self.prepare_heads(integration)?;
+        if !is_ancestor(
+            integration.environment(),
+            &self.repo_root,
+            &candidate,
+            &before,
+        )? {
+            return Ok(None);
+        }
+        Ok(Some(BatchResult {
+            before: before.clone(),
+            after: before,
+        }))
     }
-    Ok(output)
+
+    pub(in crate::executor::automation::vcs) fn integrate(
+        &self,
+        integration: &Integration<'_>,
+        record_intent: &dyn Fn(String, String) -> Result<(), OrbitError>,
+    ) -> Result<BatchResult, OrbitError> {
+        let env = integration.environment();
+        for attempt in 0..=MAX_REBASE_RETRY_ATTEMPTS {
+            let (before, candidate) = self.prepare_heads(integration)?;
+            if before != candidate && is_ancestor(env, &self.repo_root, &before, &candidate)? {
+                record_intent(before.clone(), candidate.clone())?;
+            }
+            // Recheck on every attempt, after base synchronization and intent
+            // recording: operator files can appear while the candidate is built.
+            ensure_base_checkout_ready(env, &self.base_checkout, Some(&candidate))?;
+            if integration.fast_forward(&self.base_checkout, &candidate)? {
+                let after = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
+                if after != before && after != candidate {
+                    return Err(OrbitError::Execution(
+                        "merge_batch_worktree_into_base: base moved to an unexpected \
+                         commit during merge"
+                            .into(),
+                    ));
+                }
+                return Ok(BatchResult { before, after });
+            }
+            if attempt == MAX_REBASE_RETRY_ATTEMPTS {
+                break;
+            }
+            self.rebase_for_retry(integration)?;
+        }
+
+        Err(OrbitError::Execution(format!(
+            "merge_batch_worktree_into_base: failed to fast-forward merge '{}' into '{}' after {} rebase retry attempts",
+            self.workspace_branch, self.base, MAX_REBASE_RETRY_ATTEMPTS
+        )))
+    }
+
+    /// Synchronize the base and read both tips again on every retry.
+    fn prepare_heads(&self, integration: &Integration<'_>) -> Result<(String, String), OrbitError> {
+        let env = integration.environment();
+        let start_point =
+            resolve_worktree_start_point(env, &self.repo_root, &self.base, self.base_sync_mode)?;
+        if self.base_checkout == self.repo_root {
+            checkout_base_branch(
+                integration,
+                &self.repo_root,
+                &self.base,
+                &start_point,
+                self.base_sync_mode,
+            )?;
+        } else {
+            let checked_out = git_output(
+                env,
+                &self.base_checkout,
+                &["rev-parse", "--abbrev-ref", "HEAD"],
+            )?;
+            if checked_out != self.base {
+                return Err(OrbitError::Execution(format!(
+                    "linked base worktree '{}' moved from branch '{}' to '{checked_out}'",
+                    self.base_checkout.display(),
+                    self.base
+                )));
+            }
+            if self.base_sync_mode == BaseSyncMode::Remote {
+                fast_forward_local_base_to_remote(
+                    integration,
+                    &self.base_checkout,
+                    &self.base,
+                    &start_point,
+                )?;
+            }
+        }
+        let before = git_output(env, &self.base_checkout, &["rev-parse", "HEAD"])?;
+        let candidate = git_output(env, &self.workspace_path, &["rev-parse", "HEAD"])?;
+        Ok((before, candidate))
+    }
+
+    fn rebase_for_retry(&self, integration: &Integration<'_>) -> Result<(), OrbitError> {
+        let env = integration.environment();
+        let workspace = &self.workspace_path;
+        let updated_base =
+            resolve_worktree_start_point(env, &self.repo_root, &self.base, self.base_sync_mode)?;
+        let pre_existing = rebase_in_progress(env, workspace)?;
+        let outcome = integration.rebase(workspace, &updated_base)?;
+        if let Err(failure) = outcome.checked(workspace, &["rebase", &updated_base]) {
+            if pre_existing {
+                return Err(failure.with_message_suffix(
+                    ". No abort was attempted because a pre-existing rebase was detected.",
+                ));
+            }
+            return Err(match integration.abort_rebase(workspace) {
+                Ok(()) if matches!(failure, OrbitError::ExecutionTimeout { .. }) => failure
+                    .with_message_suffix(
+                        ". The rebase started by this attempt was aborted during timeout recovery.",
+                    ),
+                Ok(()) => failure,
+                Err(abort) => failure.with_message_suffix(&format!(
+                    ". Failed to abort the rebase: {abort}. Inspect '{}' before retrying.",
+                    workspace.display()
+                )),
+            });
+        }
+        ensure_clean_checkout(env, workspace, "shared batch worktree")
+    }
 }
 
 fn checkout_base_branch(
-    process_env: &dyn VcsEnvironment,
+    integration: &Integration<'_>,
     repo_root: &Path,
     base: &str,
     start_point: &str,
     base_sync_mode: BaseSyncMode,
 ) -> Result<(), OrbitError> {
+    let process_env = integration.environment();
     if git_command_success(
         process_env,
         repo_root,
         &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
     )? {
-        git_success(
-            process_env,
-            repo_root,
-            &["checkout", "--no-overwrite-ignore", base],
-        )?;
+        integration.checkout(repo_root, base, None)?;
         if base_sync_mode == BaseSyncMode::Remote {
-            fast_forward_local_base_to_remote(process_env, repo_root, base, start_point)?;
+            fast_forward_local_base_to_remote(integration, repo_root, base, start_point)?;
         }
         return Ok(());
     }
 
-    git_success(
-        process_env,
-        repo_root,
-        &["checkout", "--no-overwrite-ignore", "-B", base, start_point],
-    )?;
+    integration.checkout(repo_root, base, Some(start_point))?;
     Ok(())
-}
-
-fn merge_with_rebase_retry(
-    process_env: &dyn VcsEnvironment,
-    record_intent: &dyn Fn(String, String) -> Result<(), OrbitError>,
-    target: FastForwardTarget<'_>,
-) -> Result<FastForwardLanding, OrbitError> {
-    let FastForwardTarget {
-        repo_root,
-        base_checkout,
-        workspace_path,
-        base,
-        workspace_branch,
-        base_sync_mode,
-        security_review,
-    } = target;
-    for attempt in 0..=MAX_REBASE_RETRY_ATTEMPTS {
-        let start_point =
-            resolve_worktree_start_point(process_env, repo_root, base, base_sync_mode)?;
-        if base_checkout == repo_root {
-            checkout_base_branch(process_env, repo_root, base, &start_point, base_sync_mode)?;
-        } else {
-            let checked_out = git_output(
-                process_env,
-                base_checkout,
-                &["rev-parse", "--abbrev-ref", "HEAD"],
-            )?;
-            if checked_out.trim() != base {
-                return Err(OrbitError::Execution(format!(
-                    "linked base worktree '{}' moved from branch '{base}' to '{}'",
-                    base_checkout.display(),
-                    checked_out.trim()
-                )));
-            }
-            if base_sync_mode == BaseSyncMode::Remote {
-                fast_forward_local_base_to_remote(process_env, base_checkout, base, &start_point)?;
-            }
-        }
-        let before = git_output(process_env, base_checkout, &["rev-parse", "HEAD"])?;
-        let after = git_output(process_env, workspace_path, &["rev-parse", "HEAD"])?;
-        if security_review {
-            if !crate::executor::automation::vcs::git::is_ancestor(
-                process_env,
-                repo_root,
-                after.trim(),
-                before.trim(),
-            )? {
-                return Err(tagged_candidate_requires_pr_review());
-            }
-            return Ok(FastForwardLanding {
-                before: before.trim().to_string(),
-                after: before.trim().to_string(),
-            });
-        }
-        if before.trim() != after.trim()
-            && crate::executor::automation::vcs::git::is_ancestor(
-                process_env,
-                repo_root,
-                before.trim(),
-                after.trim(),
-            )?
-        {
-            record_intent(before.trim().into(), after.trim().into())?;
-        }
-        // Recheck on every attempt, after base synchronization and intent
-        // recording: operator files can appear while the candidate is built.
-        ensure_base_checkout_ready(process_env, base_checkout, Some(after.trim()))?;
-        if git_command_success(
-            process_env,
-            base_checkout,
-            &["merge", "--ff-only", "--no-overwrite-ignore", after.trim()],
-        )? {
-            let actual = git_output(process_env, base_checkout, &["rev-parse", "HEAD"])?;
-            let actual = actual.trim();
-            if actual != before.trim() && actual != after.trim() {
-                return Err(OrbitError::Execution(
-                    "merge_batch_worktree_into_base: base moved to an unexpected commit during merge".to_string(),
-                ));
-            }
-            return Ok(FastForwardLanding {
-                before: before.trim().to_string(),
-                after: actual.to_string(),
-            });
-        }
-        if attempt == MAX_REBASE_RETRY_ATTEMPTS {
-            return Err(OrbitError::Execution(format!(
-                "merge_batch_worktree_into_base: failed to fast-forward merge '{workspace_branch}' into '{base}' after {} rebase retry attempts",
-                MAX_REBASE_RETRY_ATTEMPTS
-            )));
-        }
-
-        let updated_base =
-            resolve_worktree_start_point(process_env, repo_root, base, base_sync_mode)?;
-        let rebase_already = rebase_in_progress(process_env, workspace_path)?;
-        let rebase_outcome = git_run(process_env, workspace_path, &["rebase", &updated_base])?;
-        if rebase_outcome.timed_out || !rebase_outcome.success {
-            if !rebase_already {
-                let _ = git_success(process_env, workspace_path, &["rebase", "--abort"]);
-            }
-            if rebase_outcome.timed_out {
-                return Err(timeout_recovery_error(
-                    rebase_outcome.timeout_ms,
-                    format!(
-                        "{}; merge_batch_worktree_into_base: Git rebase timed out. {} This is timeout recovery, not conflict or failure-handoff recovery.",
-                        git_timeout_error(
-                            workspace_path,
-                            &["rebase", &updated_base],
-                            rebase_outcome.timeout_ms,
-                            &rebase_outcome.stderr,
-                        ),
-                        if rebase_already {
-                            "Pre-existing rebase state was left intact."
-                        } else {
-                            "The rebase started by this attempt was aborted."
-                        }
-                    ),
-                ));
-            }
-            if rebase_already {
-                return Err(OrbitError::Execution(format!(
-                    "merge_batch_worktree_into_base: a pre-existing rebase is in progress; not aborting. {}",
-                    git_failure_error(
-                        workspace_path,
-                        &["rebase", &updated_base],
-                        rebase_outcome.exit_code,
-                        &rebase_outcome.stderr,
-                    )
-                )));
-            }
-            return Err(git_failure_error(
-                workspace_path,
-                &["rebase", &updated_base],
-                rebase_outcome.exit_code,
-                &rebase_outcome.stderr,
-            ));
-        }
-        ensure_clean_checkout(process_env, workspace_path, "shared batch worktree")?;
-    }
-
-    Err(OrbitError::Execution(
-        "merge_batch_worktree_into_base: fast-forward ended without a landed commit".to_string(),
-    ))
 }
 
 /// Locate the linked worktree that already has `base` checked out. Git refuses
 /// to check the same branch out in the primary checkout, so stacked local
 /// pipelines must merge directly in the owning worktree.
-pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
+pub(super) fn checkout_holding_branch(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
@@ -327,11 +242,12 @@ pub(in crate::executor::automation::vcs) fn checkout_holding_branch(
 }
 
 fn fast_forward_local_base_to_remote(
-    process_env: &dyn VcsEnvironment,
+    integration: &Integration<'_>,
     repo_root: &Path,
     base: &str,
     remote_base: &str,
 ) -> Result<(), OrbitError> {
+    let process_env = integration.environment();
     let divergence = git_output(
         process_env,
         repo_root,
@@ -359,11 +275,7 @@ fn fast_forward_local_base_to_remote(
 
     if remote_only > 0 {
         ensure_base_checkout_ready(process_env, repo_root, Some(remote_base))?;
-        git_success(
-            process_env,
-            repo_root,
-            &["merge", "--ff-only", "--no-overwrite-ignore", remote_base],
-        )?;
+        integration.advance_base(repo_root, remote_base)?;
     }
 
     Ok(())
@@ -390,7 +302,7 @@ fn parse_divergence_count(
 /// Uses [`git_output_raw`] rather than [`git_output`]: the latter trims the
 /// whole output, which would misalign the index/worktree columns of a
 /// single-line result by one byte (see `git_output`'s doc comment).
-pub(in crate::executor::automation::vcs) fn ensure_clean_checkout(
+pub(super) fn ensure_clean_checkout(
     process_env: &dyn VcsEnvironment,
     path: &Path,
     label: &str,
@@ -406,7 +318,7 @@ pub(in crate::executor::automation::vcs) fn ensure_clean_checkout(
 /// Setup has no candidate yet, so it checks tracked work only. Landing also
 /// checks untracked paths against the incoming tree's changes, without
 /// requiring the operator to remove unrelated notes from the base checkout.
-pub(in crate::executor::automation::vcs) fn ensure_base_checkout_ready(
+pub(super) fn ensure_base_checkout_ready(
     process_env: &dyn VcsEnvironment,
     path: &Path,
     incoming: Option<&str>,

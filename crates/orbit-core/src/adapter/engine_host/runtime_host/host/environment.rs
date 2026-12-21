@@ -9,7 +9,7 @@ use orbit_tools::ToolContext;
 use orbit_types::identity::AgentModelPair;
 use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
-use orbit_types::workflow::JobRun;
+use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -218,6 +218,15 @@ impl HostEnvironment for EngineHost<'_> {
         Ok(Some(self))
     }
 
+    fn git_integrator(
+        &self,
+        action: EngineDeterministicAction,
+        run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
+        self.authorize_integration(action, run_id)?;
+        Ok(Some(self))
+    }
+
     fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
         Some(self)
     }
@@ -227,7 +236,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn pr_merger(&self) -> pr::Binding<'_, dyn pr::Merger + '_> {
-        if self.can_merge_pull_requests() {
+        if self.has_owner_checkout() {
             pr::Binding::Bound(self)
         } else {
             pr::Binding::Unavailable

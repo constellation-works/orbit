@@ -1,4 +1,5 @@
 mod classify;
+mod collector;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod held;
 // Native Linux and macOS collection uses held no-follow directories.
@@ -15,9 +16,15 @@ mod host_targets {
     use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
     use crate::context::VcsEnvironment;
 
+    pub(in crate::executor::automation::vcs) trait HostOutput:
+        Sync
+    {
+    }
+
     pub(super) fn run_has_host_target(
         _process_env: &dyn VcsEnvironment,
         _repo_root: &Path,
+        _output: &dyn HostOutput,
         _run: &JobRun,
     ) -> bool {
         false
@@ -26,6 +33,7 @@ mod host_targets {
     pub(super) fn collect_host_targets(
         _process_env: &dyn VcsEnvironment,
         _repo_root: &Path,
+        _output: &dyn HostOutput,
         _run_paths: &[(&JobRun, Vec<PathBuf>)],
         _options: &WorktreeGcOptions,
         _removed_worktrees: &BTreeSet<PathBuf>,
@@ -42,9 +50,12 @@ mod rescue;
 mod sweep;
 mod workers;
 
+pub(in crate::executor::automation::vcs) use collector::Collector;
+pub(in crate::executor::automation::vcs) use host_targets::HostOutput;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in crate::executor::automation::vcs) use host_targets::ScratchOwner;
 pub use paths::run_worktree_paths;
-pub use reclaim::run_worktree_has_reclaim_output;
-pub use sweep::{WorktreeGcOptions, WorktreeGcResult, collect_worktrees};
+pub use sweep::{WorktreeGcOptions, WorktreeGcResult};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),

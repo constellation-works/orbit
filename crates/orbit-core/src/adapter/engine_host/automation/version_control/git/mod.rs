@@ -5,6 +5,7 @@ use orbit_common::OrbitError;
 use orbit_engine::{RuntimeHostRunSettings, git};
 use orbit_exec::git::Command;
 use orbit_exec::{NoSandbox, run_process};
+use orbit_types::workflow::EngineDeterministicAction;
 use std::path::Path;
 
 use crate::adapter::engine_host::EngineHost;
@@ -58,6 +59,32 @@ impl git::Rewriter for EngineHost<'_> {
         request: git::RewriteRequest<'_>,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
         self.authorize_vcs_write("git_rebase", None)?;
+        request.execute(self.run_settings().execution.delivery_environment())
+    }
+}
+
+impl EngineHost<'_> {
+    pub(in crate::adapter::engine_host) fn authorize_integration(
+        &self,
+        action: EngineDeterministicAction,
+        run_id: Option<&str>,
+    ) -> Result<(), OrbitError> {
+        if !self.has_owner_checkout() {
+            return Err(OrbitError::JobValidation(format!(
+                "{} local integration requires an owner checkout",
+                action.name()
+            )));
+        }
+        self.authorize_vcs_write(action.name(), run_id)
+    }
+}
+
+impl git::Integrator for EngineHost<'_> {
+    fn integrate(
+        &self,
+        request: git::IntegrationRequest<'_>,
+    ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        self.authorize_integration(request.action(), None)?;
         request.execute(self.run_settings().execution.delivery_environment())
     }
 }

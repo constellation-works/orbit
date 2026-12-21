@@ -11,11 +11,6 @@ use crate::adapter::engine_host::EngineHost;
 use crate::app::task::audited_private_vcs_merge;
 
 impl EngineHost<'_> {
-    pub(in crate::adapter::engine_host) fn can_merge_pull_requests(&self) -> bool {
-        let role = self.forge_store().base().role();
-        !role.is_replica() && !role.is_worker()
-    }
-
     fn run_forge(&self, operation: &str, input: &Value) -> Result<Value, OrbitError> {
         let forge = Forge::new(self.forge_store().base().env(), operation, input);
         orbit_engine::run_private_vcs_operation(&forge, operation, input)
@@ -49,7 +44,7 @@ impl pr::Publisher for EngineHost<'_> {
 
 impl pr::Merger for EngineHost<'_> {
     fn authorize(&self) -> Result<(), OrbitError> {
-        if !self.can_merge_pull_requests() {
+        if !self.has_owner_checkout() {
             return Err(OrbitError::JobValidation(
                 "PR merge requires an owner merger".into(),
             ));

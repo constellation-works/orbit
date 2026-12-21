@@ -2,7 +2,7 @@
 title: "Eval Harness — Design"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 last_validated: 2026-12-11
 status: Deprecated
 feature: eval-harness
@@ -38,14 +38,14 @@ The starting view asks for "run task T at base commit B with crew C, leave a bra
 
 | Requirement | Today | Code |
 |---|---|---|
-| Pin the base to a commit | The base is a branch name (`base` or `base_branch`, default `main`). The commit is resolved from it once and is an output, never an input | `setup_worktree`, `crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs:49-51`, `:105-118` |
-| Leave the lifecycle alone | Worktree setup admits every task to `in-progress` and stamps the run on it | `setup.rs:195-204` |
+| Pin the base to a commit | The base is a branch name (`base` or `base_branch`, default `main`). The commit is resolved from it once and is an output, never an input | [`Setup::pin`](../../../../crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs) |
+| Leave the lifecycle alone | Worktree setup admits every task to `in-progress` and stamps the run on it | [`setup_worktree`](../../../../crates/orbit-engine/src/executor/automation/vcs/admission/mod.rs) |
 | Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/app/task/transition/admission.rs:100-111` |
 | Hide later task state | The implementer's task context is built from the live record: status, plan, external refs (the PR link), execution summary and every comment | `agent_task_context_json`, `crates/orbit-core/src/adapter/engine_host/actions/task_context.rs:360-427` |
 | Choose the crew per run | **Exists.** An explicit `crew` run input wins over the task's crew and the workspace default | `select_crew_name`, `crates/orbit-runtime/src/run/engine/crew/resolution.rs:206-227` |
-| Several runs of one task at once | Each run overwrites the task's single `job_run_id` (`setup.rs:195-204`); `orbit run ship` refuses a task with a run in flight (`crates/orbit-core/src/app/run/pipeline/submit/ship.rs::submit_ship_run`); opening a PR closes the task's other open delivery PRs (`close_earlier_task_pull_requests`, `crates/orbit-engine/src/executor/automation/vcs/pr/open/superseded.rs:84-99`) | as cited |
+| Several runs of one task at once | Each run overwrites the task's single `job_run_id` ([`setup_worktree`](../../../../crates/orbit-engine/src/executor/automation/vcs/admission/mod.rs)); `orbit run ship` refuses a task with a run in flight (`crates/orbit-core/src/app/run/pipeline/submit/ship.rs::submit_ship_run`); opening a PR closes the task's other open delivery PRs ([`close_earlier_task_pull_requests`](../../../../crates/orbit-engine/src/executor/automation/vcs/delivery/open/superseded.rs)) | as cited |
 | No PR, no landing | `task_pr_pipeline` always pushes, opens a PR and promotes; `task_local_pipeline` always merges. A custom job can omit those steps, but still goes through worktree setup above | `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`, `task_local_pipeline.yaml` |
-| Keep the branch afterwards | Worktree GC deletes the worktree and its branch once the run is terminal and the task is `done`, `rejected` or `archived`, which a closed task already is | `task_status_permits_deletion`, `crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs:29-34` |
+| Keep the branch afterwards | Worktree GC deletes the worktree and its branch once the run is terminal and the task is `done`, `rejected` or `archived`, which a closed task already is | [`task_status_permits_deletion`](../../../../crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs) |
 
 The crew override and the per-run branch name (`orbit/<task>-<hash of run id>`) are the only parts that exist.
 
@@ -178,7 +178,7 @@ For the first two, the first version detects and does not prevent. Each invocati
 
 Each candidate task carries a `delivery:eval_replay_candidate` tag, which routes it to the plugin's delivery job through the same gate as the shipped pipelines ([plugins 2_design.md §4.5](../../plugins/2_design.md)). The job declares `task_delivery: { modes: [local] }` and `owns_task_worktree: true`. Its step sequence and the candidate task's lifecycle status at each step:
 
-1. `worktree_setup` at the entry's base commit (§1.4). Admission moves the candidate from `backlog` to `in-progress` and binds the run ID (`setup.rs:195-204`).
+1. `worktree_setup` at the entry's base commit (§1.4). Admission moves the candidate from `backlog` to `in-progress` and binds the run ID ([`setup_worktree`](../../../../crates/orbit-engine/src/executor/automation/vcs/admission/mod.rs)).
 2. `agent_implement`, the shipped activity, unchanged (`in-progress`).
 3. `git_commit` snapshots the candidate changes onto the run branch (`in-progress`).
 4. `eval.candidate-capture` (plugin tool): writes the candidate's diff (`eval/diff.patch`) and commit id as task artifacts and keeps the commit under `refs/orbit/eval/<replay>/<candidate task>` (`in-progress`).
@@ -188,7 +188,7 @@ Each candidate task carries a `delivery:eval_replay_candidate` tag, which routes
 
 **Completion authorization and completion holds.** The shipped `task_complete` activity requires the candidate to be in `review` and runs only for tasks a run was explicitly authorized to complete (`crates/orbit-core/assets/activities/task_complete.yaml:6-14`, `complete.rs:140-152`). Authorization is per invocation and cannot come from the job: `submit_ship_run` raises `completion` only from a per-invocation operator flag, never from workspace configuration (`crates/orbit-core/src/app/run/pipeline/submit/ship.rs::submit_ship_run`). A replay candidate run receives it from the evaluation workspace's drain started with `--complete` (`orbit run auto --complete --for <window> --concurrency <n>`, §9). The drain's gate passes `completion` explicitly to the delivery job (`task_gate_pipeline.yaml:170`), and explicit run input overrides a job's `default_input` (`merge_job_input`, `crates/orbit-engine/src/activity_job/job_executor/templating.rs:58-66`). A `completion: done` default in `eval_replay_candidate` would therefore be overridden to `review` on every drain not started with `--complete`, so the job must not set one. The replay job's `task_complete` step is guarded on `input.completion == done`, as the shipped pipeline guards its own (`task_local_pipeline.yaml:211`). Without that input the step is skipped and the candidate ends in `review`, with its diff and scores already captured by steps 4 and 5. Under `completion: done`, `task_complete` evaluates the workspace's `completion.hold` rules against the candidate's complexity, type, or tags (`complete.rs:89-104`):
 
-- When no hold matches, the task moves to `done`. It never pushes, opens a PR or merges. Worktree GC then removes the worktree and branch as it does for any settled task (`task_status_permits_deletion`, `crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs:29-34`); the kept ref and the task artifacts are what remain.
+- When no hold matches, the task moves to `done`. It never pushes, opens a PR or merges. Worktree GC then removes the worktree and branch as it does for any settled task ([`task_status_permits_deletion`](../../../../crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs)); the kept ref and the task artifacts are what remain.
 - When a `completion.hold` rule matches, `task_complete` leaves the candidate in `review`, records the hold on the task, and reports it in `held_task_ids`. Because worktree GC deletes worktrees and branches only for settled tasks (`done`, `rejected`, or `archived`), GC fails closed: the candidate's worktree, branch, and worktree claim remain intact on disk for operator inspection.
 
 In every outcome (done, held, or left in `review` without authorization), the step sequence ensures the candidate's diff and scores are captured as durable task artifacts (`eval.candidate-capture` and scoring steps) before `task_complete` or worktree GC can remove the branch.
@@ -319,7 +319,7 @@ A candidate that fails (blocked, validation red, implementer blocker) is simply 
 A person picks. `eval.bakeoff-pick` (mutating, so operator-only under the plugin authority model) takes T, the winning candidate and a reason. It:
 
 1. records the pick (§8.6);
-2. rejects each losing candidate with a note naming the winner. Rejection is a terminal decision, on which Orbit closes the candidate's delivery PR (the terms are documented at `superseded.rs:84-99`), and a `rejected` task's worktree and branch are removed by worktree GC (`sweep.rs:29-34`). Task 7 of §13 confirms the PR close on rejection and adds remote-branch deletion if GC leaves the pushed branch;
+2. rejects each losing candidate with a note naming the winner. Rejection is a terminal decision, on which Orbit closes the candidate's delivery PR (the terms are documented at [`close_earlier_task_pull_requests`](../../../../crates/orbit-engine/src/executor/automation/vcs/delivery/open/superseded.rs)), and a `rejected` task's worktree and branch are removed by worktree GC ([`task_status_permits_deletion`](../../../../crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs)). Task 7 of §13 confirms the PR close on rejection and adds remote-branch deletion if GC leaves the pushed branch;
 3. returns the winner's task id and PR for landing.
 
 The tool does not merge. Landing is `orbit.workflow.land`, an operator-only operation (`crates/orbit-common/src/governance/authorization/catalog/operation.rs`), and a plugin callback holds no operator capability; the operator lands the winner the usual way. When the winner's task reaches `done`, a plugin routine (or the next `bakeoff-status` call) completes T with a verdict citing the winner's merge commit and removes `no-drain`.

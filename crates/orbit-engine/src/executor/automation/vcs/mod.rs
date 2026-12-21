@@ -1,4 +1,5 @@
 pub(crate) mod absorbed;
+mod admission;
 mod attribution;
 mod base;
 mod baseline;
@@ -7,6 +8,7 @@ mod candidate_resume;
 mod candidate_validate;
 mod checks;
 pub mod claim;
+mod cleanup;
 mod commit;
 mod completion_deadline;
 pub(crate) mod completion_hold;
@@ -38,8 +40,12 @@ mod scratch_target;
 pub(crate) mod unmet_criteria;
 mod validation_log;
 mod validation_scope;
-mod worktree;
+pub(crate) mod worktree;
 
+pub(super) use admission::setup_worktree;
+pub use admission::{
+    DependencyDeliveryEvidence, DependencyDeliveryScan, undelivered_dependency_for_admission,
+};
 pub use base::claim::{
     ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,
 };
@@ -49,6 +55,7 @@ pub(super) use candidate_validate::candidate_validate;
 pub use checks::verify_refreshed_head_from_base;
 pub use checks::{MergedBaseRefresh, verify_merged_base_refresh};
 pub(super) use claim::{claim_candidate_carry, claim_handoff, claim_validate};
+pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
 pub use commit::git_commit;
 pub(crate) use commit::{
     PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
@@ -92,12 +99,9 @@ pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
-pub(super) use worktree::setup_worktree;
 pub use worktree::{
-    DependencyDeliveryEvidence, DependencyDeliveryScan, WORKTREE_IDENTITY_INPUT_KEYS,
-    WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult, WorktreeReclaimReport,
-    collect_worktrees, run_worktree_has_reclaim_output, run_worktree_paths,
-    undelivered_dependency_for_admission,
+    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult,
+    WorktreeReclaimReport, run_worktree_paths,
 };
 
 #[cfg(feature = "test-support")]

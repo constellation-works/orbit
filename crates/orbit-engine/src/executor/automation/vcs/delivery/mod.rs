@@ -11,6 +11,7 @@ mod gate;
 mod head_lag;
 mod infrastructure;
 mod labels;
+mod local;
 mod merge;
 mod open;
 mod promote;
@@ -33,7 +34,6 @@ pub(in crate::executor::automation::vcs) use gate::{
 };
 pub(in crate::executor::automation) use merge::git_merge;
 pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
-pub(in crate::executor::automation::vcs) use merge::tagged_candidate_requires_pr_review;
 pub(in crate::executor::automation) use open::pr_open;
 pub(in crate::executor::automation::vcs) use open::{
     UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,

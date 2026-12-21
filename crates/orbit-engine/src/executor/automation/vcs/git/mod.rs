@@ -1,13 +1,16 @@
 mod command;
 mod fetch;
+mod integration;
 mod local;
 mod port;
 mod scratch;
 mod status;
 mod timeout;
 
+pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
 pub use crate::context::git::{
-    IndexWrite, IndexWriter, Lease, Push, PushResult, Reader, RewriteRequest, Rewriter, Writer,
+    IndexWrite, IndexWriter, IntegrationRequest, Integrator, Lease, Push, PushResult, Reader,
+    RewriteRequest, Rewriter, Writer,
 };
 pub use command::BaseSyncMode;
 pub(in crate::executor::automation) use command::base_sync_mode_from_input;
@@ -26,11 +29,13 @@ pub(crate) use fetch::fetch_remote_base_within;
 pub(in crate::executor::automation) use fetch::{
     normalize_base_branch, resolve_worktree_start_point, resolve_worktree_start_point_for_admission,
 };
+pub(in crate::executor::automation::vcs) use integration::Integration;
 pub(in crate::executor::automation::vcs) use local::{rewrite, write_index};
 pub(in crate::executor::automation::vcs) use orbit_exec::git::{IndexChange, Rewrite};
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub use port::{HostWriter, LocalReader, ReadView, publish_with};
+pub(in crate::executor::automation::vcs) use scratch::rebase_in_progress;
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,

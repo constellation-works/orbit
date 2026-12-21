@@ -4,7 +4,7 @@ use orbit_tools::ToolContext;
 use orbit_types::identity::AgentModelPair;
 use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
-use orbit_types::workflow::JobRun;
+use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -222,6 +222,15 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
         &self,
         _run_id: Option<&str>,
     ) -> Result<Option<&dyn git::Rewriter>, OrbitError> {
+        Ok(None)
+    }
+
+    /// Integration is opt-in. A missing grant refuses before any local write.
+    fn git_integrator(
+        &self,
+        _action: EngineDeterministicAction,
+        _run_id: Option<&str>,
+    ) -> Result<Option<&dyn git::Integrator>, OrbitError> {
         Ok(None)
     }
 

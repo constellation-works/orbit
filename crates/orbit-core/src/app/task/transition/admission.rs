@@ -13,7 +13,7 @@ use crate::runtime::Run;
 /// have been delivered into the base the run will be cut from — that
 /// question needs the effective base, which only the worktree step knows,
 /// and is answered there before the worktree is created (ORB-10464,
-/// `orbit-engine`'s `vcs::worktree::dependency_delivery`). Both halves
+/// `orbit-engine`'s `vcs::admission::dependency_delivery`). Both halves
 /// must hold for a task to be genuinely ready.
 ///
 /// [ORB-11305] The set is exactly `backlog` (fresh authorized work) and

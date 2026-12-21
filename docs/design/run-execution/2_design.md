@@ -294,13 +294,15 @@ EngineHost implements
   activity::shell::Port                → activity/shell.rs
   activity::script::Port               → activity/script.rs
   activity::tool::Port                 → activity/tool.rs
-  automation::vcs::git::{Reader, IndexWriter, Rewriter, Writer} → automation/version_control/git/
+  automation::vcs::git::{Reader, IndexWriter, Rewriter, Writer, Integrator} → automation/version_control/git/
   automation::vcs::pr::{Reader, Publisher, Merger} → automation/version_control/forge/
   automation::vcs::validation::CommandPort  → automation/version_control/command.rs
   automation::vcs::validation::EvidencePort → automation/version_control/evidence.rs
 ```
 
 The adapter translates a typed refusal, stale revision or uncertain effect without silently retrying it. Check the bound run before a mutation. Pre-run lookups use narrower read capabilities without a fabricated run ID. Preserve current audit attribution, worker routing and the refusal of writes to terminal runs.
+
+Local integration already uses this binding. [`git::Integration::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/git/integration.rs) asks [`HostEnvironment::git_integrator`](../../../crates/orbit-engine/src/context/hosts/runtime_host/environment.rs) for the executing run's integration port. The binding and every write carry the calling action (`git_merge`, `handoff_land` or `git_push`) so a refusal identifies the correct operation. The [Core adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs) requires an owner, checks any supplied execution ID against the live bound run and rechecks ownership and liveness before every write. A resumed batch can still name its original run for attribution. Custom hosts and test fixtures must grant integration explicitly. If the grant is missing, binding fails before the action records landing intent or issues an integration write.
 
 ### What each consumer receives
 
@@ -315,6 +317,7 @@ Only composition sees the complete host. At construction, lend a trait object fo
 | Validation | Revision facts or a Git reader, command and evidence ports | Git writes, publication and merge |
 | Candidate publication | Pinned identity, scoped checkout, validation and publication collaborators | Merge and owner settlement |
 | VCS review | Immutable identity, evidence, status and requirements | All effect ports, including reads and clocks |
+| Local landing | Checkout facts and a bound Git integration operation | Forge publication and merge |
 | Authorized PR landing | Reviewed identity, decision and the PR merge operation | Raw forge client or alternate dispatch path |
 
 Narrow the concrete collaborator too. A reader cannot return a writable repository. Only an admitted owner gets a landing operation. The [Core forge adapter](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/mod.rs) rechecks the owner role at merge dispatch. Both publication and merge require a [live bound run](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/host/private_vcs.rs). Preserve the [requested and outcome audit records](../../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs), including run, step, task and reviewed head. A lost response permits observation and reconciliation only.

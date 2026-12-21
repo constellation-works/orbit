@@ -1,8 +1,7 @@
 //! Host validation output of run checkouts.
 //!
 //! Configured required validation builds into host-owned output outside the
-//! checkout, keyed by the checkout's canonical path
-//! (`build_output::host_validation_target`).
+//! checkout, keyed by the checkout's canonical path.
 //! Removing the checkout leaves that target behind. GC attributes a target to
 //! runs only by re-deriving each recorded run's worktree path with the same
 //! key rule; a directory name no run record derives is never inferred to
@@ -10,7 +9,7 @@
 //!
 //! Detached scratch checkouts (base reruns, host evidence, recovery) are
 //! keyed by paths no run record names. Their targets are attributed only by a
-//! durable record of what built them (`scratch_target`), and reclaimed only
+//! durable record of what built them, and reclaimed only
 //! while holding the lock every user of the target holds. A target neither a
 //! run record nor a scratch record derives stays
 //! `skipped:unattributed_host_target`.
@@ -70,11 +69,6 @@ use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::baseline::recorded_base_runs;
-use crate::executor::automation::vcs::build_output::{
-    HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
-};
-use crate::executor::automation::vcs::scratch_target::{LEASE_LABEL, leased_target};
 
 #[cfg(feature = "test-support")]
 pub use removal_fixture::with_host_target_removal_hook;
@@ -82,7 +76,21 @@ pub use removal_fixture::with_host_target_removal_hook;
 const UNATTRIBUTED_DETAIL: &str = "Neither a recorded run's checkout nor a base-rerun, \
      host-evidence or recovery record derives this host validation target. GC retains it.";
 
-const BASE_RUN_LABEL: &str = "base run cache";
+/// Read-only rules and attribution records supplied by the host output
+/// producer. The collector holds and rechecks the directory itself.
+pub(in crate::executor::automation::vcs) trait HostOutput:
+    Sync
+{
+    fn directory(&self) -> &[&str];
+    fn primary(&self, process_env: &dyn VcsEnvironment, repo_root: &Path) -> Option<PathBuf>;
+    fn key(&self, source: &Path) -> String;
+    fn recorded(
+        &self,
+        process_env: &dyn VcsEnvironment,
+        repo_root: &Path,
+    ) -> BTreeMap<String, ScratchOwner>;
+    fn leased(&self, primary: &Path, key: &str) -> Option<ScratchOwner>;
+}
 
 /// The runs whose checkout one host target was built for.
 struct Attribution<'a> {
@@ -95,20 +103,40 @@ struct Attribution<'a> {
 
 /// The scratch checkout one host target was built for, and the lock its
 /// users hold while they build there.
-struct ScratchOwner {
+pub(in crate::executor::automation::vcs) struct ScratchOwner {
     /// `base-rerun`, `host-evidence` or `recovery`.
-    kind: &'static str,
+    pub(in crate::executor::automation::vcs) kind: &'static str,
     /// The canonical checkout path the target's name hashes.
-    source: PathBuf,
-    lock: PathBuf,
-    lock_label: &'static str,
+    pub(in crate::executor::automation::vcs) source: PathBuf,
+    pub(in crate::executor::automation::vcs) lock: PathBuf,
+    pub(in crate::executor::automation::vcs) lock_label: &'static str,
     /// A lease's lineage record, retired with the target.
-    record: Option<PathBuf>,
+    pub(in crate::executor::automation::vcs) record: Option<PathBuf>,
+}
+
+impl ScratchOwner {
+    /// A recorded checkout may already be gone. Derive its original path
+    /// from the managed parent just as for a run checkout.
+    pub(in crate::executor::automation::vcs) fn from_checkout(
+        kind: &'static str,
+        checkout: &Path,
+        lock: PathBuf,
+        lock_label: &'static str,
+    ) -> Option<Self> {
+        Some(Self {
+            kind,
+            source: canonical_source(checkout)?,
+            lock,
+            lock_label,
+            record: None,
+        })
+    }
 }
 
 /// The host validation targets directory `repo_root`'s runs build into, held
 /// open, when it exists.
-struct TargetsRoot {
+struct TargetsRoot<'a> {
+    output: &'a dyn HostOutput,
     process_env: crate::context::DeliverySettings,
     primary: PathBuf,
     path: PathBuf,
@@ -133,16 +161,17 @@ enum TargetOwner<'i, 'r> {
 /// Open the targets directory of `repo_root` from `/` without following any
 /// component: a redirect anywhere is refused rather than followed, and every
 /// later check and change goes through the descriptor, not the path.
-fn targets_root(
+fn targets_root<'a>(
+    output: &'a dyn HostOutput,
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
-) -> Result<Option<TargetsRoot>, OrbitError> {
-    let Some(primary) = targets_primary(process_env, repo_root) else {
+) -> Result<Option<TargetsRoot<'a>>, OrbitError> {
+    let Some(primary) = output.primary(process_env, repo_root) else {
         return Ok(None);
     };
     let mut held = HeldDirectory::open(&primary)?;
     let mut path = primary.clone();
-    for component in HOST_VALIDATION_TARGETS_DIR {
+    for &component in output.directory() {
         path.push(component);
         held = match held.open_child(&entry_name(OsStr::new(component))?) {
             Ok(child) => child,
@@ -157,6 +186,7 @@ fn targets_root(
         };
     }
     Ok(Some(TargetsRoot {
+        output,
         process_env: process_env.delivery_settings(),
         primary,
         path,
@@ -164,23 +194,8 @@ fn targets_root(
     }))
 }
 
-/// The canonical primary checkout whose targets directory holds the output of
-/// `repo_root`'s runs. The builder places a checkout's target under the
-/// primary that owns its Git common directory
-/// (`build_output::host_validation_source`), so a workspace that is itself a
-/// linked worktree, as a replica checkout can be, has its runs' targets under
-/// that primary rather than its own root [ORB-16398].
-fn targets_primary(process_env: &dyn VcsEnvironment, repo_root: &Path) -> Option<PathBuf> {
-    let checkout = fs::canonicalize(repo_root).ok()?;
-    if fs::symlink_metadata(checkout.join(".git")).is_ok_and(|meta| meta.is_dir()) {
-        return Some(checkout);
-    }
-    let (primary, _) = host_validation_source(process_env, &checkout).ok()?;
-    fs::canonicalize(primary).ok()
-}
-
 /// The size of a retained target, measured through the held root.
-fn retained_bytes(root: &TargetsRoot, name: &CStr, options: &WorktreeGcOptions) -> Option<u64> {
+fn retained_bytes(root: &TargetsRoot<'_>, name: &CStr, options: &WorktreeGcOptions) -> Option<u64> {
     if !(options.delete || options.estimate_bytes) {
         return None;
     }
@@ -192,7 +207,7 @@ fn retained_bytes(root: &TargetsRoot, name: &CStr, options: &WorktreeGcOptions) 
     measure(root, name, entry.identity).ok()
 }
 
-fn measure(root: &TargetsRoot, name: &CStr, identity: Identity) -> std::io::Result<u64> {
+fn measure(root: &TargetsRoot<'_>, name: &CStr, identity: Identity) -> std::io::Result<u64> {
     root.held.open_entry(name, identity)?.contents_bytes()
 }
 
@@ -208,6 +223,7 @@ fn canonical_source(worktree: &Path) -> Option<PathBuf> {
 /// checkouts. Runs share the managed worktree root, so each parent directory
 /// is canonicalized once; a key no listed target has is never indexed.
 fn attributions<'a>(
+    output: &dyn HostOutput,
     run_paths: &[(&'a JobRun, Vec<PathBuf>)],
     names: &[CString],
 ) -> BTreeMap<String, Attribution<'a>> {
@@ -234,7 +250,7 @@ fn attributions<'a>(
             else {
                 continue;
             };
-            let key = host_validation_target_key(&source);
+            let key = output.key(&source);
             if !present.contains(key.as_str()) {
                 continue;
             }
@@ -252,53 +268,15 @@ fn attributions<'a>(
     index
 }
 
-/// Base runs' scratch checkouts by the target key their path derives.
-fn base_run_owners(
-    process_env: &dyn VcsEnvironment,
-    repo_root: &Path,
-) -> BTreeMap<String, ScratchOwner> {
-    recorded_base_runs(process_env, repo_root)
-        .into_iter()
-        .filter_map(|run| {
-            let source = canonical_source(&run.worktree)?;
-            Some((
-                host_validation_target_key(&source),
-                ScratchOwner {
-                    kind: "base-rerun",
-                    source,
-                    lock: run.lock,
-                    lock_label: BASE_RUN_LABEL,
-                    record: None,
-                },
-            ))
-        })
-        .collect()
-}
-
-fn scratch_owner(
-    root: &TargetsRoot,
-    base_runs: &mut BTreeMap<String, ScratchOwner>,
-    key: &str,
-) -> Option<ScratchOwner> {
-    base_runs.remove(key).or_else(|| {
-        leased_target(&root.primary, key).map(|leased| ScratchOwner {
-            kind: leased.record.kind.label(),
-            source: leased.record.source,
-            lock: leased.lock,
-            lock_label: LEASE_LABEL,
-            record: Some(leased.record_path),
-        })
-    })
-}
-
 /// Whether a run's checkout has a host validation target. A prefilter only:
 /// collection still applies every run, worker and containment gate.
 pub(super) fn run_has_host_target(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
+    output: &dyn HostOutput,
     run: &JobRun,
 ) -> bool {
-    let Ok(Some(root)) = targets_root(process_env, repo_root) else {
+    let Ok(Some(root)) = targets_root(output, process_env, repo_root) else {
         return false;
     };
     run_worktree_paths(process_env, repo_root, run)
@@ -306,7 +284,7 @@ pub(super) fn run_has_host_target(
         .iter()
         .filter_map(|worktree| canonical_source(worktree))
         .any(|source| {
-            entry_name(OsStr::new(&host_validation_target_key(&source)))
+            entry_name(OsStr::new(&root.output.key(&source)))
                 .and_then(|name| root.held.entry(&name))
                 .is_ok_and(|entry| entry.is_directory)
         })
@@ -320,17 +298,18 @@ pub(super) fn run_has_host_target(
 pub(super) fn collect_host_targets(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
+    output: &dyn HostOutput,
     run_paths: &[(&JobRun, Vec<PathBuf>)],
     options: &WorktreeGcOptions,
     removed_worktrees: &BTreeSet<PathBuf>,
 ) -> Vec<WorktreeGcReport> {
-    let root = match targets_root(process_env, repo_root) {
+    let root = match targets_root(output, process_env, repo_root) {
         Ok(Some(root)) => root,
         Ok(None) => return Vec::new(),
         Err(error) => {
             let mut report = WorktreeGcReport::blank(
                 repo_root
-                    .join(HOST_VALIDATION_TARGETS_DIR.iter().collect::<PathBuf>())
+                    .join(output.directory().iter().collect::<PathBuf>())
                     .as_path(),
             );
             report.action = format!("failed:{error}");
@@ -345,8 +324,8 @@ pub(super) fn collect_host_targets(
             return vec![report];
         }
     };
-    let index = attributions(run_paths, &names);
-    let mut base_runs = base_run_owners(process_env, repo_root);
+    let index = attributions(root.output, run_paths, &names);
+    let mut recorded = root.output.recorded(process_env, repo_root);
     let mut targets = Vec::new();
     for name in names {
         let path = root.path.join(OsStr::from_bytes(name.to_bytes()));
@@ -354,11 +333,11 @@ pub(super) fn collect_host_targets(
         let attribution = target.name.to_str().ok().and_then(|key| index.get(key));
         let Some(attribution) = attribution else {
             if options.run_id.is_none() {
-                let owner = target
-                    .name
-                    .to_str()
-                    .ok()
-                    .and_then(|key| scratch_owner(&root, &mut base_runs, key));
+                let owner = target.name.to_str().ok().and_then(|key| {
+                    recorded
+                        .remove(key)
+                        .or_else(|| root.output.leased(&root.primary, key))
+                });
                 targets.push((target, TargetOwner::Scratch(owner)));
             }
             continue;
@@ -408,7 +387,7 @@ pub(super) fn collect_host_targets(
 /// checkout derives.
 fn collect_run_target(
     repo_root: &Path,
-    root: &TargetsRoot,
+    root: &TargetsRoot<'_>,
     target: &Target,
     attribution: &Attribution<'_>,
     selected: &JobRun,
@@ -442,7 +421,7 @@ fn collect_run_target(
 /// Decide `report`'s action, removing the target when the sweep deletes.
 fn classify(
     repo_root: &Path,
-    root: &TargetsRoot,
+    root: &TargetsRoot<'_>,
     target: &Target,
     attribution: &Attribution<'_>,
     options: &WorktreeGcOptions,
@@ -507,7 +486,7 @@ fn classify(
 /// names it, and reclaimed only while holding the lock its users hold.
 fn collect_scratch_target(
     repo_root: &Path,
-    root: &TargetsRoot,
+    root: &TargetsRoot<'_>,
     target: &Target,
     owner: Option<&ScratchOwner>,
     options: &WorktreeGcOptions,
@@ -535,7 +514,7 @@ fn collect_scratch_target(
 
 fn classify_scratch(
     repo_root: &Path,
-    root: &TargetsRoot,
+    root: &TargetsRoot<'_>,
     target: &Target,
     owner: &ScratchOwner,
     options: &WorktreeGcOptions,
@@ -597,7 +576,7 @@ fn classify_scratch(
 /// through the held root after re-establishing containment.
 fn reclaim(
     repo_root: &Path,
-    root: &TargetsRoot,
+    root: &TargetsRoot<'_>,
     target: &Target,
     observed: Identity,
     options: &WorktreeGcOptions,
@@ -619,7 +598,7 @@ fn reclaim(
     // Re-establish containment immediately before deletion: the same real
     // root still at its path, holding the directory that was classified,
     // never a substitute.
-    let unchanged = targets_root(&root.process_env, repo_root)
+    let unchanged = targets_root(root.output, &root.process_env, repo_root)
         .ok()
         .flatten()
         .is_some_and(|current| {

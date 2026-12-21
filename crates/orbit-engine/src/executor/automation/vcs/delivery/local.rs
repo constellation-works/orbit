@@ -1,0 +1,74 @@
+//! Local batch delivery owns eligibility, attribution and the step answer.
+
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, requires_security_state_review};
+use orbit_types::workflow::EngineDeterministicAction;
+use orbit_types::workflow::automation::DirectLandingRequest;
+use serde_json::{Value, json};
+
+use super::merge::tagged_candidate_requires_pr_review;
+use crate::context::{HostEnvironment, RunLifecycle};
+use crate::executor::automation::input::canonicalize_existing_dir;
+use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard, Integration};
+use crate::executor::automation::vcs::handoff::executing_git_run;
+use crate::executor::automation::vcs::worktree::{Batch, BatchResult, require_run_id};
+
+pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    batch_tasks: &[Task],
+) -> Result<Value, OrbitError> {
+    let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
+    let run_id = require_run_id(input, "merge_batch_worktree_into_base")?;
+    let settings = host.run_settings();
+    let repo_root = canonicalize_existing_dir(settings.repo_root()?, "repo_root")?;
+    let env = &settings.execution.delivery;
+    let batch = Batch::open(env, repo_root, run_id, input)?;
+    let executing = executing_git_run(host, input)?;
+    let integration = Integration::bind(
+        host,
+        env,
+        EngineDeterministicAction::GitMerge,
+        executing.as_deref(),
+    )?;
+    let request = |before, after| DirectLandingRequest {
+        run_id: run_id.into(),
+        branch: batch.base.clone(),
+        before_commit: before,
+        after_commit: after,
+        task_ids: vec![],
+        handoff_id: None,
+    };
+    let BatchResult { before, after } = if batch_tasks
+        .iter()
+        .any(|task| requires_security_state_review(&task.tags))
+    {
+        batch
+            .verify_contained(&integration)?
+            .ok_or_else(tagged_candidate_requires_pr_review)?
+    } else {
+        batch.integrate(&integration, &|before, after| {
+            host.record_direct_landing_intent(&request(before, after))
+        })?
+    };
+    // A moved branch is a fact even if recording its diff stats fails.
+    if before != after
+        && let Err(error) = host.record_direct_landing(&request(before.clone(), after.clone()))
+    {
+        tracing::warn!(%error, run_id, "recording the local landing's diff stats failed");
+    }
+
+    let mut output = json!({
+        "merged": before != after,
+        "already_contained": before == after,
+        "completion_held": false,
+        "base": batch.base,
+        "base_commit": after,
+        "workspace_path": batch.workspace_path.to_string_lossy().to_string(),
+        "workspace_branch": batch.workspace_branch,
+    });
+    if before != after {
+        output["landed_commit"] = json!(after);
+    }
+    Ok(output)
+}

@@ -3,15 +3,17 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskComment, TaskStatus};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
 use crate::context::RuntimeHostRunSettings;
-use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::context::{RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
+
+pub(super) use super::git::rebase_in_progress;
 
 pub(super) const FAILED_HANDOFF_ACTOR: &str = "system";
 
@@ -395,17 +397,4 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
     let rest = line.strip_prefix(MARKER)?;
     let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     (digits > 0).then_some(&line[..MARKER.len() + digits])
-}
-
-pub(super) fn rebase_in_progress(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-) -> Result<bool, OrbitError> {
-    for state_dir in ["rebase-merge", "rebase-apply"] {
-        let path = super::git::git_path(process_env, workspace_path, state_dir)?;
-        if path.is_dir() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
