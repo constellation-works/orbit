@@ -264,7 +264,7 @@ so the report is built from the set difference, not from the header.
 | | `gh` mode | `app` mode |
 |---|---|---|
 | Pull request author, merger, commenter | the token's account | the App's bot, `<slug>[bot]` |
-| Commit author and committer | `orbit[<model>] <<role>@orbit.invalid>` | the same; git identity does not depend on who pushes |
+| Commit author and committer | `orbit[<model>] <<role>@orbit.invalid>` by default ([workflow identities](../../config/12-delivery.md#identities)) | the same; git identity does not depend on who pushes |
 | Commit signature | none | none; a commit pushed with git is unsigned unless signed locally |
 | Who Orbit thinks it is | `gh api user` | the bot login, read from `GET /app` at mint and kept in the token store |
 

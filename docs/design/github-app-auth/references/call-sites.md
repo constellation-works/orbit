@@ -235,7 +235,7 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
   settlement and repair adoption.
 - No code runs `gh pr review`. GitHub's `reviewDecision` is read and gates landing
   (`crates/orbit-engine/src/executor/automation/vcs/landing/wait_gate.rs:73`).
-- Commit identity is fixed: `orbit[<model>] <<role>@orbit.invalid>`
+- Commit identity is `orbit[<model>] <<role>@orbit.invalid>` by default; the `commit.*_email` settings change the address and keep the `orbit[<model>]` name ([workflow identities](../../../config/12-delivery.md#identities))
   (`crates/orbit-engine/src/executor/automation/vcs/commit/author.rs`), set through
   `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. There is no sign-off and no commit signing.
 
