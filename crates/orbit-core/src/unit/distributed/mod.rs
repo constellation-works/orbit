@@ -41,8 +41,7 @@
 #[cfg(feature = "test-support")]
 pub(crate) mod admission_checkpoint;
 mod admission_port;
-mod auth_failures;
-mod auth_recovery;
+mod auth;
 mod auto_task_port;
 mod claimed_review;
 mod contract;
@@ -64,8 +63,10 @@ mod task_port;
 mod work_fit;
 
 pub(crate) use admission_port::DistributedAdmissionPort;
-pub(crate) use auth_failures::{pilot_run_crew_from_draws, provider_auth_failures};
-pub(crate) use auth_recovery::{active_pull_auth_exclusions, recover_pull_auth_exclusions};
+pub(crate) use auth::{
+    active_pull_auth_exclusions, pilot_run_crew_from_draws, provider_auth_failures,
+    recover_pull_auth_exclusions,
+};
 pub(crate) use auto_task_port::DistributedAutoTaskPort;
 pub(crate) use claimed_review::claimed_review_carry;
 #[cfg_attr(

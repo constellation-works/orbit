@@ -33,7 +33,7 @@ use orbit_types::workflow::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
+use super::auth::{SCAN_LIMIT, clearing_at, host_of};
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::read_run_states;
 use crate::runtime::Base;
@@ -84,7 +84,7 @@ fn project_host_provider_holds(
     now: DateTime<Utc>,
 ) -> Result<Vec<HostProviderHold>, OrbitError> {
     let since = now - LOOKBACK;
-    let fallback = super::auth_failures::fallback_host(rt);
+    let fallback = super::auth::fallback_host(rt);
     let aliases = host_aliases(rt, &fallback);
     let observations = super::provider_observation::provider_invocation_observations(rt, since)?
         .into_iter()
@@ -131,7 +131,7 @@ fn project_host_provider_holds(
         .into_iter()
         .filter(|run| on_this_host(run, &aliases, &fallback))
         .collect::<Vec<_>>();
-    let crews = super::auth_failures::recorded_run_crews(
+    let crews = super::auth::recorded_run_crews(
         rt,
         failures.iter().map(|(run, ..)| run).chain(successes.iter()),
     )?;
@@ -159,14 +159,13 @@ fn project_host_provider_holds(
     }
     for run in &successes {
         for crew_name in crews.crews(run, None) {
-            let Some(provider) = super::auth_failures::provider_of_crew(rt.base(), &crew_name)
-            else {
+            let Some(provider) = super::auth::provider_of_crew(rt.base(), &crew_name) else {
                 continue;
             };
             if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
                 continue;
             }
-            let account = super::auth_failures::account_of_crew(rt.base(), &crew_name);
+            let account = super::auth::account_of_crew(rt.base(), &crew_name);
             let at = clearing_at(run);
             note_later(&mut provider_success, (provider.clone(), account), at);
             note_later(&mut crew_success, (provider, crew_name), at);
@@ -315,7 +314,7 @@ fn open_failure(
     let named = message.and_then(failed_provider).map(canonical_provider);
     let crew_provider = ran_as
         .as_deref()
-        .and_then(|crew| super::auth_failures::provider_of_crew(rt, crew));
+        .and_then(|crew| super::auth::provider_of_crew(rt, crew));
     let provider = named.or(crew_provider.clone())?;
     let crew = match class {
         ProviderFailureClass::Capacity => {

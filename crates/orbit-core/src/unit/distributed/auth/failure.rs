@@ -21,13 +21,14 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::auth_recovery::relogin_hint;
+use super::recovery::relogin_hint;
 use crate::app::run::read_run_states;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::canonical_provider;
 use crate::unit::crew_pool::complexity_crews_key;
+use crate::unit::distributed::provider_observation;
 
 /// How far back the drain card looks for an authentication failure or the
 /// success that clears it. Older runs are not shown.
@@ -162,7 +163,7 @@ fn project_provider_auth_failures(
     now: DateTime<Utc>,
 ) -> Result<Vec<ProviderAuthFailure>, OrbitError> {
     let since = now - WINDOW;
-    let observations = super::provider_observation::provider_invocation_observations(rt, since)?;
+    let observations = provider_observation::provider_invocation_observations(rt, since)?;
     // Authentication runs now end `held` on owner-local pipelines; keep
     // reading `failed` too, for claimed leaves and older executors.
     let mut failures = rt.stores().jobs().list_job_runs_filtered(&bounded_query(
@@ -284,7 +285,7 @@ fn project_provider_auth_failures(
         })
         .collect::<BTreeMap<_, _>>();
     if !open_bounds.is_empty() {
-        let extra = super::provider_observation::provider_clearing_observations_for_open(
+        let extra = provider_observation::provider_clearing_observations_for_open(
             rt,
             since,
             &open_bounds,
@@ -338,11 +339,8 @@ fn project_provider_auth_failures(
         }
         if !candidate_runs.is_empty() {
             let candidate_ids: Vec<String> = candidate_runs.into_iter().collect();
-            let per_run = super::provider_observation::provider_observations_for_runs(
-                rt,
-                since,
-                &candidate_ids,
-            )?;
+            let per_run =
+                provider_observation::provider_observations_for_runs(rt, since, &candidate_ids)?;
             for (key, at) in per_run.cleared_at {
                 cleared_at
                     .entry(key)
@@ -428,7 +426,7 @@ fn project_provider_auth_failures(
         }
         let host = host_displays.get(&host_key).cloned().unwrap_or(host_key);
         let fix_command = match &account {
-            Some(account) => super::auth_recovery::account_relogin_hint(rt.base(), account),
+            Some(account) => super::recovery::account_relogin_hint(rt.base(), account),
             None => fix_command(rt, &provider),
         };
         items.push(ProviderAuthFailure {

@@ -18,6 +18,7 @@ use crate::app::run::{PULL_DRAIN_JOB, read_run_state};
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
+use crate::unit::distributed::settlement;
 
 const INITIAL_DELAY: Duration = Duration::minutes(10);
 
@@ -38,7 +39,7 @@ pub fn active_pull_auth_exclusions(rt: &Run) -> Result<Vec<PullAuthExclusion>, O
             ..Default::default()
         })?
     {
-        if let Some(window) = super::settlement::pull_drain_crew_window(rt, &run.run_id)? {
+        if let Some(window) = settlement::pull_drain_crew_window(rt, &run.run_id)? {
             exclusions.extend(window.auth_exclusions);
         }
     }
@@ -67,8 +68,7 @@ pub(crate) fn pull_auth_incident(
     let Some(unavailable) = &evidence.provider_unavailable else {
         return Ok(None);
     };
-    if !super::settlement::leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref())
-    {
+    if !settlement::leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref()) {
         return Ok(None);
     }
     if let Some(recovery) = stored.get(&record.request.request_id) {
