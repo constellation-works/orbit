@@ -130,7 +130,7 @@ pub(crate) fn copilot_cache_dir(
 ///
 /// `muse login` writes `auth.json` here, but `muse exec` also reads the login
 /// keychain, so Muse is a keychain provider as well; that read-only carve-out
-/// lives in `compile.rs`. Like the other per-lane entries, this is gated on
+/// lives in `compile/credential.rs`. Like the other per-lane entries, this is gated on
 /// the active provider by its caller so an unrelated lane is not handed
 /// Muse's credential store.
 pub(crate) fn muse_state_dirs(
