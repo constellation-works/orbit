@@ -133,7 +133,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | Delivery-leaf job ids and membership predicates (one owner for store, runtime, engine and core) | `crates/orbit-types/src/workflow/job.rs` | [ORB-24042] |
 | Shared task projections for delivery conventions, PR rendering, commit and handoff admission (owned by the lower conventions module) | `crates/orbit-engine/src/executor/automation/vcs/conventions.rs` | [ORB-24097] |
 | Shared hosted-check evidence, classification, rerun planning and recovery for landing, PR auto-fix/completion, base refresh and claim | `crates/orbit-engine/src/executor/automation/vcs/checks/` | [ORB-25310] |
-| PR read model (provider answers, merge-state classification, delivery pin, bounded diagnostics, source-repair identity comparison). Order: `pr_answers < candidate_resume < pr` | `crates/orbit-engine/src/executor/automation/vcs/pr_answers/` | [ORB-25311], [ORB-25493] |
+| PR read model (provider answers, merge-state classification, delivery pin, bounded diagnostics, source-repair identity comparison). Order: `operations < pr < candidate_resume < delivery` | `crates/orbit-engine/src/executor/automation/vcs/pr/` | [ORB-25311], [ORB-25493] |
 | Seeded reference activities and pipeline jobs | `crates/orbit-core/assets/activities/`, `crates/orbit-core/assets/jobs/` | [T20260419-2347], [T20260419-0622-3], [T20260419-0623] |
 
 ---
