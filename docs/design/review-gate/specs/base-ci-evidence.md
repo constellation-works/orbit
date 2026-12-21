@@ -109,13 +109,19 @@ a failing rerun is therefore a failure, and so is a green push run beside a red 
 
 | Scope | Proven when |
 |---|---|
-| `all` | Every workflow with a trusted run on `M` has a passing result, and every check the landing branch requires has an explicit `success` job in one of those runs. At least one workflow must have passed. |
+| `all` | No workflow has a failed or unfinished result on `M`. Every workflow that ran on `M` and can be started by hand has a passing one. Every check the landing branch requires has an explicit `success` job in one of those runs. At least one workflow must have passed. |
 | `tests` | The `ci.yml` result on `M` is passing, and the shard reports of that run list every named test as passed. |
 
 The `tests` reader is the existing `bubblewrap_coverage.rs` reader with a different source:
 the trusted `ci.yml` run on `M` in place of the pull request run. The reports already list
-every passing Linux test, not only Bubblewrap ones. Run 50659533985 lists 5,636 tests on
+every passing Linux test, not only Bubblewrap ones. Run 50659533985 lists 5,634 distinct tests on
 `5ecc0d3ee2`, including the one [ORB-39577] needed.
+
+"Can be started by hand" means the workflow file at `M` declares `workflow_dispatch`. In Orbit
+that covers `ci.yml`, `ci-macos.yml` and, when it ran, `codeql.yml`. It leaves out `msrv.yml` and `ci-cache-seed.yml`: when
+their push run was cancelled, nobody can get a new result reliably, because a rerun joins the
+same queue and can be replaced again. Their missing result is shown but does not hold the
+criterion. A failure in either still does.
 
 **Never proof:** a pull request run, a run on any other commit including a later tip, a
 skipped or neutral job, a test missing from the reports, an incomplete page of results, an
@@ -158,7 +164,19 @@ report against it in the commit that ends the claim, and refuses a non-empty lis
 revoked authority. `required_checks` and `bubblewrap_tests` come from
 `merged_landing_evidence`, which already applies the review, decision and check gates. It is
 called only when the report owes one of those kinds, so a stopped handoff with no shortfall
-settles exactly as it does now.
+settles exactly as it does now. Where that function refuses because a check is missing or
+failed, settlement records the matching `owed` state for each criterion instead.
+
+Two rules of the claim path stay in force:
+
+- **The claim's own review contract.** `check_external_merge_settlement` keeps calling
+  `check_handoff_landing` for unrevoked authority. The review test inside
+  `merged_landing_evidence` is not enough by itself: it looks up the run in the owner's store,
+  and a run from another machine may not be there.
+- **Operator approval.** An operator who approved the handoff already accepted its shortfall, so
+  `CompleteLanding` holds nothing for it. External settlement holds the same handoff today. It
+  will follow `CompleteLanding`, through the same `owner_policy_unmet_hold` function. Post-deploy
+  criteria and every other fence still hold.
 
 Nothing here restores authority, releases a live claim, merges again or forces a close.
 Post-deploy criteria, unapplied mutation proposals, completion holds and open decisions hold
@@ -180,7 +198,7 @@ written only together with the move to `done`.
 |---|---|---|
 | `waiting` | No push run listed yet, or one is unfinished | Yes |
 | `unreadable` | GitHub did not answer completely | Yes |
-| `no_run` | Every run on `M` was cancelled | No |
+| `no_run` | A workflow that must pass has only cancelled runs on `M` | No |
 | `failed` | A deciding result failed | No |
 | `test_missing` | A named test is not among the passes | No |
 | `no_report` | The run published no test reports, or they expired | No |
@@ -201,7 +219,7 @@ twice, so a task normally gains one to three entries of under 1 KB each.
 it prints the trusted runs it found with their results, the state of each criterion and the
 next command.
 
-- **`no_run`:** start both workflows on the exact commit, as
+- **`no_run`:** start each workflow it names on the exact commit, as
   [hosted CI](../../../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha)
   describes, then retry. Reports expire after 14 days.
 - **`scope_missing`:** Orbit shows the evidence and says that the report does not name what it
@@ -221,7 +239,10 @@ No new acceptance command is added.
 | #15595, test named, then a failing rerun before the write | `tests` | Held, `failed`. |
 | #15596, #15598 | No shortfall | No change. No base CI read. |
 | #15603, #15604 | `partial`, no `owed_to` | Held as today. No base CI read. |
-| Any of those four, had it owed `base_ci` | Either scope | Held, `no_run`: every run on the four merge commits was cancelled. |
+| Any of those four, had it owed `base_ci` | Either scope | Held, `no_run`: `ci.yml` and `ci-macos.yml` were cancelled on all four merge commits. |
+| `ci.yml` and `ci-macos.yml` then started by hand and green, `msrv.yml` still cancelled | `all` | Settles. The missing `msrv.yml` result is recorded. |
+| Stopped handoff an operator had approved | Any | Settles once its merge and other fences pass, as `CompleteLanding` does. |
+| Claim whose contract required review, with no accepted review | Any | Refused, as today. |
 | Formation #787 | Required check skipped | Held. A skipped job is not a success. |
 | Satellites #204 | Merged from a head Orbit did not publish | Refused, `unverified_merged_head`. Base CI is not read. Belongs to [ORB-39798]. |
 | Report replaced after the read | Any | Weighed as it is at the write, or refused because the task or handoff changed. |
@@ -249,7 +270,8 @@ Each slice is useful alone and lands in this order.
 | 3. Observe `base_ci` | The trusted-run reader, both scopes, the `owed` states and the two-hour limit | Slices 1 and 2 |
 
 Slice 1 tests the refusals and an older report. Slice 2 runs the stopped-handoff cases
-through the store. Slice 3 runs the outcome table through the forge fake, including a rerun
+through the store, including an approved handoff and a claim from another machine whose contract
+required review. Slice 3 runs the outcome table through the forge fake, including a rerun
 that fails and a report that changes between read and write. Each slice updates the
 [unmet-criteria reference](../../../config/11-review.md#unmet-criteria-hold) and
 [RB-33](../../../runbooks/RB-33-settle-merged-delivery-prs.md).
@@ -260,14 +282,18 @@ that fails and a report that changes between read and write. Each slice updates 
    build slice 3 only after five new reports correctly owe `base_ci`.* Only 3 of 12 past
    reports were about the merged commit, so slice 1 may leave slice 3 little to do. The cost
    of waiting is that those few tasks still need an operator.
-2. **What "all of base CI" means.** *Recommended: every workflow that ran on the commit.*
-   Counting only required checks would settle more tasks, but it would have called
-   `5ecc0d3ee2` green while a macOS test failed.
+2. **What "all of base CI" means.** *Recommended: nothing failed, and every workflow that ran and
+   can be started by hand passed.* For Orbit that is mainly the Linux and macOS suites. Requiring every
+   workflow would leave some commits that can never pass. Counting only required checks would
+   have called `5ecc0d3ee2` green while a macOS test failed.
 3. **Who starts a missing run.** *Recommended: the operator.* Orbit could start one for each
    `no_run`, but that spends runner time on about two of every three merge commits that owe
    `all`.
 4. **Whether a named test may settle a task while another base workflow is red.**
    *Recommended: yes.* The task promised that test. The red workflow has its own repair task.
+5. **Whether operator approval also covers a stopped handoff's shortfall.** *Recommended: yes*, as
+   it already does when Orbit completes the landing itself. The approval was for that candidate,
+   and settlement still authenticates the merged head against it.
 
 ## Alternatives Rejected
 
