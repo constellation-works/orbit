@@ -8,8 +8,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::act_approval::ActApproval;
-use super::council_ballot::{CouncilBallot, CouncilPanel};
+use super::approval::ActApproval;
+use crate::task::decision::request::{CouncilBallot, CouncilPanel};
 
 /// The writer of a council's approval and of every call it releases. An
 /// automation actor: no guard that asks for a person accepts it.
