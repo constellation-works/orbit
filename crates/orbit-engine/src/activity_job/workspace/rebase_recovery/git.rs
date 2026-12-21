@@ -13,7 +13,9 @@ use crate::activity_job::workspace::fingerprint::{
 };
 use crate::activity_job::workspace::recovery::safe_relative_path;
 use crate::context::{ReviewGate, VcsEnvironment};
-use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
+use crate::executor::automation::vcs::git::{
+    BaseSyncMode, GitBytesOutcome, git_run_bytes_with_env,
+};
 
 /// What lets a conflict recovery resolve a completion's stopped rebase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,13 +210,23 @@ pub(in crate::activity_job::workspace) fn git_mutation_output(
     root: &Path,
     args: &[&str],
 ) -> Result<GitBytesOutcome, DispatchError> {
-    let output = git_run_bytes(process_env, root, args, None).map_err(|error| {
-        DispatchError::CliInvocationPermanent(format!(
-            "mutate Git state in '{}' with `git {}`: {error}",
-            root.display(),
-            args.join(" ")
-        ))
-    })?;
+    git_mutation_output_with_env(process_env, root, args, &[])
+}
+
+pub(in crate::activity_job::workspace) fn git_mutation_output_with_env(
+    process_env: &dyn VcsEnvironment,
+    root: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Result<GitBytesOutcome, DispatchError> {
+    let output =
+        git_run_bytes_with_env(process_env, root, args, None, extra_env).map_err(|error| {
+            DispatchError::CliInvocationPermanent(format!(
+                "mutate Git state in '{}' with `git {}`: {error}",
+                root.display(),
+                args.join(" ")
+            ))
+        })?;
     if output.timed_out {
         return Err(DispatchError::GitTimeout {
             operation: args.join(" "),

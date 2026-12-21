@@ -22,6 +22,7 @@ mod tagged_no_diff;
 
 pub(super) use actions::commit_failure_candidate;
 pub use actions::git_commit;
+pub(crate) use author::orbit_committer_identity;
 pub(super) use checkpoint::{
     claimed_clean_base_checkpoint, verified_clean_tree_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,

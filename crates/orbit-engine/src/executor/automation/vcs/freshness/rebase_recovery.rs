@@ -275,14 +275,20 @@ pub(in crate::executor::automation::vcs) fn abort_owned_rebase(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
-    git::rewrite(writer, process_env, workspace_path, git::Rewrite::Abort)
-        .and_then(|outcome| outcome.checked(workspace_path, &["rebase", "--abort"]))
-        .map(|_| ())
-        .map_err(|error| {
-            OrbitError::Execution(format!(
-                "git_rebase: failed to abort an interrupted rebase started by this attempt: {error}"
-            ))
-        })
+    git::rewrite(
+        writer,
+        process_env,
+        workspace_path,
+        git::Rewrite::Abort,
+        None,
+    )
+    .and_then(|outcome| outcome.checked(workspace_path, &["rebase", "--abort"]))
+    .map(|_| ())
+    .map_err(|error| {
+        OrbitError::Execution(format!(
+            "git_rebase: failed to abort an interrupted rebase started by this attempt: {error}"
+        ))
+    })
 }
 
 pub(in crate::executor::automation::vcs) fn rebase_belongs_to_attempt(

@@ -102,13 +102,31 @@ impl Rewrite<'_> {
         }
     }
 
+    /// Run the rewrite. `committer` is `(name, email)` for [`Self::Onto`], which
+    /// records that committer on each rewritten commit and leaves the author
+    /// to Git's rebase. Abort and reset ignore it. The pair is process-scoped
+    /// and does not change repository Git identity.
     pub fn execute(
         self,
         env: &Env,
         dir: &Path,
         timeout_ms: u64,
+        committer: Option<(&str, &str)>,
     ) -> Result<Outcome<String>, OrbitError> {
-        Command::new(env, dir, &self.args(), timeout_ms).run(&[])
+        let overrides;
+        let extra: &[(&str, &str)] = if matches!(self, Self::Onto(_)) {
+            let Some((name, email)) = committer else {
+                return Err(OrbitError::Execution(
+                    "rebasing a delivery candidate requires the workspace committer identity"
+                        .to_string(),
+                ));
+            };
+            overrides = [("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)];
+            &overrides
+        } else {
+            &[]
+        };
+        Command::new(env, dir, &self.args(), timeout_ms).run(extra)
     }
 }
 

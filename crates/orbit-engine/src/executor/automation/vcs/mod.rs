@@ -58,7 +58,8 @@ pub(super) use claim::{claim_candidate_carry, claim_handoff, claim_validate};
 pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
 pub use commit::git_commit;
 pub(crate) use commit::{
-    PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
+    PUBLISHED_REPLAY_STEPS, orbit_committer_identity, published_candidate_matches,
+    require_implementer_no_diff_artifacts,
 };
 pub(crate) use commit::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
