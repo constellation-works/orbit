@@ -2036,11 +2036,12 @@ record projects the hold as `completion_hold` while the task is still in the
 review it was held in; `orbit task show` prints it as `Completion Hold:`, and
 the dashboard shows it under **Held for review** and in the task history.
 
-**Worked example.** Orbit's own workspace holds CI workflows, release and
-installer files, store migrations, sandbox and credential code, and `xhard`
-tasks; the rules are listed in
-[configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review).
-The on-call applies them to the owner's workspace config after this ships.
+**Worked example.** The [configuration reference](../../config/11-review.md#completionhold--keep-risky-completions-in-review)
+gives an example set of rules for a repository like Orbit's: CI workflows,
+release and installer files, store migrations, sandbox and credential code,
+and `xhard` tasks. It is an example to adapt, not a setting Orbit applies. The
+built-in default is no rules, and whether a workspace sets any is the
+operator's decision; `orbit config show` reports the rules a workspace has set.
 
 **Out of scope.** Approval tiers, a model-based risk classifier, and automatic
 tightening on revert rate (a possible follow-up once escaped-regression data is
