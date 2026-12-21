@@ -112,11 +112,12 @@ The primary diagnostic remains intact.
 - Unavailability and capacity keep the same backoffs and probe rules.
 - Only a successful invocation or run of the same provider account on the same host
   clears it, and only one that started strictly after the failing invocation ended.
-  Readiness matches hosts by machine ID when recorded. On the readiness card, a run
-  with no trusted `provider.invocation.observed` event for the provider still clears
-  the account the owner configures for its crew, and, when the owner defines that crew
-  without `env`, the crew's own account name. Once the run records an observation for
-  the provider, only a matching successful observation clears the account.
+  Readiness matches hosts by machine ID when recorded. A run with no trusted
+  `provider.invocation.observed` event for the provider still clears the account the
+  owner configures for its crew, and, on the readiness card when the owner defines
+  that crew without `env`, the crew's own account name. Once the run records an
+  observation for the provider, only a matching successful observation clears the
+  account.
 - A successful primary invocation does not stand in for its recovery provider.
 - Historical invocation ledgers, and free-text recovery decisions without trusted outcome
   events, remain unknown. Orbit does not infer authentication from agent prose or an exit
