@@ -5,6 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_engine::V2AuditWriter;
 use orbit_engine::{Recovery, RunLifecycle};
 use orbit_store::contract::JobRunStepParams;
+use orbit_types::identity::CrewEnvVar;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
@@ -153,9 +154,21 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
+    // The Claude guard refuses a child without a worker credential wherever
+    // Desktop login detection is active (macOS). The fixture supplies one as an
+    // owner-only file holding a placeholder, not a credential: the fake
+    // executable never reads it, and no login, network call or host setting is
+    // involved. The guard's own checks are unchanged.
+    let token = fx.repo.join("claude-worker-token");
+    std::fs::write(&token, "fixture-placeholder-not-a-credential\n").unwrap();
+    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
     let spec = AgentLoopSpec {
         crew_name: Some("credits".into()),
         crew_account: Some("credits".into()),
+        crew_env: vec![
+            CrewEnvVar::parse(&format!("CLAUDE_CODE_OAUTH_TOKEN=file:{}", token.display()))
+                .unwrap(),
+        ],
         require_response_envelope: true,
         ..AgentLoopSpec::for_provider(
             "Return a recovery decision.".to_string(),
