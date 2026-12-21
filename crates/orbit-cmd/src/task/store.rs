@@ -26,6 +26,9 @@
 //! leftover partition stays classifiable [ORB-12223].
 
 use orbit_common::OrbitError;
+use orbit_core::app::doctor::{
+    TaskStorePartition, TaskStorePartitions, UnreachableTaskStorePartition,
+};
 use orbit_registry::workspace_registry;
 use orbit_runtime::UNBOUND_DATA_DIR_PARTITION_ID;
 use orbit_store::maintenance::task_registry::{
@@ -41,56 +44,6 @@ pub use orbit_store::maintenance::task_registry::task_workspaces_dir;
 /// Dot-prefixed, so partition scans treat it as infrastructure, not a bundle.
 const RETAINED_NAME_FILE: &str = ".workspace-name";
 
-/// One partition directory that no registry claims, with the amount of task
-/// data it still holds.
-#[derive(Debug, Clone)]
-pub struct UnclaimedPartition {
-    /// The partition directory itself.
-    pub path: PathBuf,
-    /// Task bundles directly inside it — each a directory named for a task id.
-    pub task_bundles: usize,
-}
-
-/// A populated partition whose bound checkout the filesystem could not answer
-/// for — neither present nor confirmed absent.
-#[derive(Debug, Clone)]
-pub struct UnreachablePartition {
-    /// The partition and the task data deleting it would cost.
-    pub partition: UnclaimedPartition,
-    /// The path that could not be resolved and what the filesystem said.
-    pub reason: String,
-}
-
-/// What a scan of `<global_root>/tasks/workspaces/` found.
-///
-/// Unclaimed partitions are split into confirmed-dead checkout bindings, empty
-/// residue, populated partitions with no binding, and populated partitions
-/// whose checkout could not be reached. Deleting task bundles requires
-/// positive evidence from a populated, readable immediate parent: a
-/// confirmed-absent checkout [ORB-12143, ORB-14516, ORB-29342]. Anything else
-/// populated stays recoverable with `orbit task reindex` [ORB-12131].
-#[derive(Debug, Clone)]
-pub struct TaskStorePartitions {
-    /// Partition directories present on this host.
-    pub scanned: usize,
-    /// Unclaimed and empty of task bundles: nothing to lose by deleting them.
-    pub removable: Vec<UnclaimedPartition>,
-    /// Partitions whose task-registry checkout binding points at a repository
-    /// root (`repo_root`) confirmed absent beneath a populated, readable
-    /// immediate parent. That the checkout is gone is sufficient evidence to
-    /// remove the partition, including its bundles.
-    pub stale: Vec<UnclaimedPartition>,
-    /// Unclaimed but still holding task bundles, which `orbit task reindex`
-    /// can rebind from the bundles themselves. Never deleted automatically.
-    pub unowned: Vec<UnclaimedPartition>,
-    /// Populated partitions whose bound checkout could not be confirmed
-    /// absent — an empty or missing mount point, a permission or I/O error, a
-    /// dangling parent or checkout entry, or a non-directory parent. Never
-    /// deleted automatically: the checkout may still exist on an offline
-    /// volume or behind the failure.
-    pub unreachable: Vec<UnreachablePartition>,
-}
-
 /// Partitions actually deleted by [`remove_unclaimed_task_stores`], split by
 /// whether removing them cost any task data — so a caller can report each
 /// count honestly instead of collapsing both into one "empty" figure
@@ -101,7 +54,7 @@ pub struct RemovedTaskStores {
     pub empty: Vec<PathBuf>,
     /// Populated partitions removed because their bound checkout was
     /// confirmed gone, each with the task bundles it held.
-    pub stale: Vec<UnclaimedPartition>,
+    pub stale: Vec<TaskStorePartition>,
 }
 
 impl RemovedTaskStores {
@@ -193,7 +146,7 @@ pub fn inspect_task_store_partitions(
         }
 
         let task_bundles = count_task_bundles(&path);
-        let partition = UnclaimedPartition { path, task_bundles };
+        let partition = TaskStorePartition { path, task_bundles };
         // An empty partition costs nothing to delete, so any binding that is
         // not a live claim reclaims it; only bundles need stronger evidence.
         if partition.task_bundles == 0 {
@@ -201,7 +154,7 @@ pub fn inspect_task_store_partitions(
         } else if claims.gone.contains(&id) {
             stale.push(partition);
         } else if let Some(reason) = claims.unreachable.get(&id) {
-            unreachable.push(UnreachablePartition {
+            unreachable.push(UnreachableTaskStorePartition {
                 partition,
                 reason: reason.clone(),
             });
@@ -416,7 +369,7 @@ pub fn retain_task_store_on_catalog_remove(
     catalog_workspace_id: &str,
     slug: &str,
     catalog_checkout: Option<&WorkspaceCheckout>,
-) -> Result<Option<UnclaimedPartition>, OrbitError> {
+) -> Result<Option<TaskStorePartition>, OrbitError> {
     let leftover = leftover_task_partition(global_root, catalog_workspace_id);
     if let Some(partition) = &leftover {
         // The registry sanitizes the slug, so keep the display name beside the
@@ -431,13 +384,13 @@ pub fn retain_task_store_on_catalog_remove(
     Ok(leftover)
 }
 
-fn leftover_task_partition(global_root: &Path, partition_id: &str) -> Option<UnclaimedPartition> {
+fn leftover_task_partition(global_root: &Path, partition_id: &str) -> Option<TaskStorePartition> {
     let path = task_store_partition_path(global_root, partition_id);
     if !path.is_dir() {
         return None;
     }
     let task_bundles = count_task_bundles(&path);
-    Some(UnclaimedPartition { path, task_bundles })
+    Some(TaskStorePartition { path, task_bundles })
 }
 
 fn ensure_checkout_evidence(

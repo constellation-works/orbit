@@ -95,33 +95,52 @@ pub struct KitProblem {
     pub fix: String,
 }
 
-/// One task-store partition no registry claims.
+/// One task-store partition no registry claims, with the amount of task
+/// data it still holds.
+#[derive(Debug, Clone)]
 pub struct TaskStorePartition {
-    /// The partition directory.
+    /// The partition directory itself.
     pub path: PathBuf,
-    /// Task bundles directly inside it.
+    /// Task bundles directly inside it — each a directory named for a task id.
     pub task_bundles: usize,
 }
 
-/// A populated partition whose checkout could not be confirmed present or
-/// absent.
+/// A populated partition whose bound checkout the filesystem could not answer
+/// for — neither present nor confirmed absent.
+#[derive(Debug, Clone)]
 pub struct UnreachableTaskStorePartition {
-    /// The partition.
+    /// The partition and the task data deleting it would cost.
     pub partition: TaskStorePartition,
     /// The path that could not be resolved and what the filesystem said.
     pub reason: String,
 }
 
-/// What a scan of the host's task-store partitions found.
+/// What a scan of `<global_root>/tasks/workspaces/` found.
+///
+/// Unclaimed partitions are split into confirmed-dead checkout bindings, empty
+/// residue, populated partitions with no binding, and populated partitions
+/// whose checkout could not be reached. Deleting task bundles requires
+/// positive evidence from a populated, readable immediate parent: a
+/// confirmed-absent checkout [ORB-12143, ORB-14516, ORB-29342]. Anything else
+/// populated stays recoverable with `orbit task reindex` [ORB-12131].
+#[derive(Debug, Clone)]
 pub struct TaskStorePartitions {
     /// Partition directories present on this host.
     pub scanned: usize,
-    /// Unclaimed and empty.
+    /// Unclaimed and empty of task bundles: nothing to lose by deleting them.
     pub removable: Vec<TaskStorePartition>,
-    /// Bound to a checkout confirmed absent.
+    /// Partitions whose task-registry checkout binding points at a repository
+    /// root (`repo_root`) confirmed absent beneath a populated, readable
+    /// immediate parent. That the checkout is gone is sufficient evidence to
+    /// remove the partition, including its bundles.
     pub stale: Vec<TaskStorePartition>,
-    /// Unclaimed but holding task bundles.
+    /// Unclaimed but still holding task bundles, which `orbit task reindex`
+    /// can rebind from the bundles themselves. Never deleted automatically.
     pub unowned: Vec<TaskStorePartition>,
-    /// Bound to a checkout that could not be reached.
+    /// Populated partitions whose bound checkout could not be confirmed
+    /// absent — an empty or missing mount point, a permission or I/O error, a
+    /// dangling parent or checkout entry, or a non-directory parent. Never
+    /// deleted automatically: the checkout may still exist on an offline
+    /// volume or behind the failure.
     pub unreachable: Vec<UnreachableTaskStorePartition>,
 }
