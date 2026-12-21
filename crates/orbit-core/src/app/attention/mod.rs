@@ -23,8 +23,7 @@ mod drain_keeper_source;
 mod host;
 mod next_run;
 mod notice_source;
-mod provider_read;
-mod provider_source;
+mod provider;
 pub(super) mod query;
 mod routine_source;
 mod runtime_source;
@@ -54,10 +53,7 @@ pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use provider_read::ci_in_flight_waiter_count_for_test;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use provider_source::expire_ci_cache_for_test;
+pub use provider::{ci_in_flight_waiter_count_for_test, expire_ci_cache_for_test};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use query::{

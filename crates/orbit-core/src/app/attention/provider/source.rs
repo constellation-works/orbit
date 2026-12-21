@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::provider_read::{CI_BRANCH_RUN_LIMIT, call_provider};
-use super::source::{
+use super::read::{CI_BRANCH_RUN_LIMIT, call_provider};
+use crate::app::attention::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
+    pending_commit_message, workspace_degraded,
 };
-use super::stranded_repair::{StrandedRepair, stranded_repair};
+use crate::app::attention::stranded_repair::{StrandedRepair, stranded_repair};
+use crate::app::attention::{ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Stored;
@@ -360,7 +361,7 @@ pub(super) fn newest_red_candidates(
     (on_head, missing_history)
 }
 
-pub(super) fn read_ci_attention(
+pub(in crate::app::attention) fn read_ci_attention(
     context: &AttentionSourceContext<'_>,
     session: &ToolSessionContext,
     candidates: &mut AttentionCandidates,
@@ -422,7 +423,7 @@ pub(super) fn read_ci_attention(
     // current-head evidence visible with explicit stale freshness semantics;
     // it never substitutes for a different head or suppresses degradation.
     let cache_key = workspace.id.clone();
-    let cache_ttl = Duration::from_secs(super::ATTENTION_CI_CACHE_SECONDS);
+    let cache_ttl = Duration::from_secs(ATTENTION_CI_CACHE_SECONDS);
     let (fresh_cached, stale_same_head) = {
         let cache = ci_cache().lock().unwrap_or_else(|p| p.into_inner());
         match cache.get(&cache_key) {
@@ -437,7 +438,7 @@ pub(super) fn read_ci_attention(
                 } else {
                     #[cfg(feature = "test-support")]
                     let age = if entry.force_expired {
-                        elapsed.as_secs().max(super::ATTENTION_CI_CACHE_SECONDS)
+                        elapsed.as_secs().max(ATTENTION_CI_CACHE_SECONDS)
                     } else {
                         elapsed.as_secs()
                     };
@@ -574,7 +575,7 @@ pub(super) fn read_ci_attention(
     // A pending task commit makes the repair-task association
     // unavailable: history reads would settle it. The CI evidence itself
     // is still safe to report, degraded explicitly below.
-    let pending_commit = super::source::pending_commit_message(runtime.stored());
+    let pending_commit = pending_commit_message(runtime.stored());
     let mut repair_lookup_degraded = false;
     let mut repair_lookup: Option<RepairLookup> = None;
     for (workflow_key, run) in newest_by_workflow {
@@ -604,7 +605,7 @@ pub(super) fn read_ci_attention(
             continue;
         };
         let age = (now - since).num_seconds().max(0) as u64;
-        let critical = age >= u64::from(super::ATTENTION_AGE_BUMP_HOURS[1]) * 3600;
+        let critical = age >= u64::from(ATTENTION_AGE_BUMP_HOURS[1]) * 3600;
         let severity = if critical {
             AttentionSeverity::Critical
         } else {

@@ -1,193 +1,58 @@
-//! The human answer entry and its per-gate apply transaction.
+//! Answer author/admission wrappers and the shared answer entry flow.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ActAllowCitation, ActCouncilState, DECISION_ANSWERED_EVENT,
-    DecisionAct, DecisionActApply, DecisionActState, DecisionAction, DecisionApplyRecord,
-    DecisionApplyState, DecisionGate, DecisionRequest, DecisionResolution, MachineApproval,
-    PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
+    ACT_COUNCIL_ACTOR, ActAllowCitation, DECISION_ANSWERED_EVENT, DecisionAct, DecisionActApply,
+    DecisionActState, DecisionAction, DecisionApplyRecord, DecisionApplyState, DecisionGate,
+    DecisionRequest, DecisionResolution, TaskHistoryEntry,
 };
 
-use super::act::{
-    ActCalled, admit_act_answer, complete_when_every_act_applied, preflight_backlog_returns,
-    run_act_apply,
-};
-#[cfg(feature = "test-support")]
-use super::answer_checkpoint;
-use super::fresh::{admit_derived_answer, evaluate_derived_answer};
-use super::plugin_apply::{admit_plugin_apply, run_plugin_decision_apply};
-use super::resident::resident_triage_refusal;
-use super::{
-    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, ensure_request_answerable,
-};
+use super::apply::apply_decision_answer;
 use crate::app::port::TaskJob;
-use crate::app::port::TaskResident;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
-use crate::app::task::TaskUpdateParams;
-use crate::app::task::TriageTarget;
 use crate::app::task::decision::act::checked_write_call;
 use crate::app::task::decision::act::operator_session;
-use crate::app::task::decision::allow_settle::ActAllows;
-use crate::app::task::decision::council::{ActCouncils, council_call_session};
+use crate::app::task::decision::answering::act::{
+    ActCalled, complete_when_every_act_applied, preflight_backlog_returns, run_act_apply,
+};
+#[cfg(feature = "test-support")]
+use crate::app::task::decision::answering::answer_checkpoint;
+use crate::app::task::decision::answering::fresh::{admit_derived_answer, evaluate_derived_answer};
+use crate::app::task::decision::answering::plugin_apply::run_plugin_decision_apply;
+use crate::app::task::decision::answering::resident::resident_triage_refusal;
+use crate::app::task::decision::answering::{decision_comment, ensure_request_answerable, option};
+use crate::app::task::decision::council::council_call_session;
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::handoff_landing::handoff_answer_refused;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
-use crate::app::task::pilot::PilotAdmissionHold;
-use crate::app::task::pilot::pilot_admission_hold;
-use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
-use crate::app::task::{get_decision_request, get_task_decision_requests};
+use crate::app::task::get_decision_request;
+use crate::app::task::get_task_decision_requests;
+use crate::app::task::{TaskDispatchPort, TaskRecords, TaskReviewPort};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
-use crate::runtime::record_actor::actor_for_label;
 
 /// Who an answer is recorded as: the writer label, the surface or source
 /// it arrived through, and the pre-approved line it settles, if any.
-struct AnswerAuthor {
-    human: bool,
-    label: String,
-    provenance: Option<String>,
-    allowed: Option<ActAllowCitation>,
+pub(super) struct AnswerAuthor {
+    pub(super) human: bool,
+    pub(super) label: String,
+    pub(super) provenance: Option<String>,
+    pub(super) allowed: Option<ActAllowCitation>,
 }
 
 /// What an answer's apply step takes besides the request: the history its
 /// own status update records, and the backlog returns the delivery refused
 /// when read before the lock.
-struct AnswerAdmission {
-    resolution_history: Vec<TaskHistoryEntry>,
-    backlog_refusals: Vec<String>,
+pub(super) struct AnswerAdmission {
+    pub(super) resolution_history: Vec<TaskHistoryEntry>,
+    pub(super) backlog_refusals: Vec<String>,
 }
 
-impl ActCouncils<'_> {
-    /// Answer the act request `request_id` with `answer_id` as the council of
-    /// run `run_id`, whose ballots reached its threshold. The writer is
-    /// `act:council`, an automation actor, and the provenance names the run.
-    ///
-    /// Under the holder's write lock the approval is judged again as the host's
-    /// `[acts]` table reads now: refused, with nothing applied, unless the
-    /// table is `on` and unchanged since the council sat, and every act of the
-    /// option is still one a council may approve. A refusal leaves the request
-    /// open for the operator.
-    pub(in crate::app::task::decision) fn answer(
-        &self,
-        request_id: &str,
-        answer_id: &str,
-        run_id: &str,
-    ) -> Result<DecisionRequest, OrbitError> {
-        let rt = self.0;
-        rt.stored().ensure_coordination_task_write_permitted()?;
-        let mut write = task::current_task_write_provenance().unwrap_or_default();
-        write.actor = Some(Box::new(actor_for_label(ACT_COUNCIL_ACTOR)));
-        task::with_task_write_provenance(write, || {
-            answer_decision_request_admitted(
-                rt,
-                request_id,
-                answer_id,
-                None,
-                AnswerAuthor {
-                    human: false,
-                    label: ACT_COUNCIL_ACTOR.to_string(),
-                    provenance: Some(format!("council {run_id}")),
-                    allowed: None,
-                },
-                (
-                    |request| self.approval_admitted(request, answer_id, run_id),
-                    || {},
-                ),
-            )
-        })
-    }
-
-    /// Whether the council of run `run_id` may approve `request` with
-    /// `answer_id` now.
-    fn approval_admitted(
-        &self,
-        request: &DecisionRequest,
-        answer_id: &str,
-        run_id: &str,
-    ) -> Result<(), OrbitError> {
-        let refused = |why: String| {
-            OrbitError::decision_refused(
-                DecisionRefusalCode::CallerNotAllowed,
-                format!(
-                    "decision request `{}` was not approved by its council: {why}. Nothing was applied; it is the operator's",
-                    request.id
-                ),
-            )
-        };
-        let council = request
-            .act_council
-            .as_deref()
-            .filter(|council| council.run_id == run_id)
-            .ok_or_else(|| refused(format!("run `{run_id}` is not its council run")))?;
-        if council.shadow {
-            return Err(refused(
-                "the council sat in shadow, where its ballots are only recorded".to_string(),
-            ));
-        }
-        if council.state != ActCouncilState::Approved || council.answer_id != answer_id {
-            return Err(refused(
-                "its ballots have not reached the threshold for this option".to_string(),
-            ));
-        }
-        let plan = self.plan(request).map_err(&refused)?;
-        if plan.acts.machine_approval != MachineApproval::On {
-            return Err(refused(format!(
-                "acts.machine_approval is {}",
-                plan.acts.machine_approval
-            )));
-        }
-        if plan.table_revision() != council.table_revision || plan.answer_id != answer_id {
-            return Err(refused(
-                "the [acts] table changed since the council sat".to_string(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-impl ActAllows<'_> {
-    /// Answer the act request `request_id` with `answer_id` as a pre-approved
-    /// line: the writer is `act:allow`, an automation actor, the provenance
-    /// names the entry, and the resolution records `allowed`, the entry and the
-    /// words its run executes. `admit` judges the request again on the fresh
-    /// read under the holder's write lock; a refusal applies nothing and leaves
-    /// the request open for its approval.
-    pub(in crate::app::task::decision) fn answer(
-        &self,
-        request_id: &str,
-        answer_id: &str,
-        allowed: ActAllowCitation,
-        admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
-    ) -> Result<DecisionRequest, OrbitError> {
-        let rt = self.0;
-        rt.stored().ensure_coordination_task_write_permitted()?;
-        let mut write = task::current_task_write_provenance().unwrap_or_default();
-        write.actor = Some(Box::new(actor_for_label(ACT_ALLOW_ACTOR)));
-        let provenance = Some(allowed.entry.clone());
-        task::with_task_write_provenance(write, || {
-            answer_decision_request_admitted(
-                rt,
-                request_id,
-                answer_id,
-                None,
-                AnswerAuthor {
-                    human: false,
-                    label: ACT_ALLOW_ACTOR.to_string(),
-                    provenance,
-                    allowed: Some(allowed),
-                },
-                (admit, || {}),
-            )
-        })
-    }
-}
-
-/// Apply `answer_id` to the open request `request_id` as the human
 /// `actor_label`, returning the request as it then reads (`answered`).
 ///
 /// `provenance` names the surface the answer arrived through (for
@@ -375,7 +240,7 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
 /// the request is known answerable with `answer_id` and before anything
 /// applies; the caller has already refused any writer label its entry
 /// does not accept.
-fn answer_decision_request_admitted(
+pub(super) fn answer_decision_request_admitted(
     rt: &Run,
     request_id: &str,
     answer_id: &str,
@@ -582,7 +447,7 @@ fn answer_decision_request_admitted(
             }
             if effects.requirements_rewritten {
                 let via = provenance.as_deref().unwrap_or("cli");
-                super::option::request_pilot_after_decision_rewrite(
+                option::request_pilot_after_decision_rewrite(
                     rt,
                     &task_id,
                     &actor_label,
@@ -696,319 +561,4 @@ fn answer_decision_request_admitted(
             "decision request `{request_id}` vanished after its answer was applied"
         ))
     })
-}
-
-fn prepare_block_triage_answer(
-    rt: &Run,
-    request: &DecisionRequest,
-    answer_id: &str,
-    chosen: &str,
-    via: &str,
-    note: Option<&str>,
-) -> Result<(TaskUpdateParams, DecisionAnswerEffects), OrbitError> {
-    if answer_id == "dismiss" {
-        let comment = decision_comment(
-            request,
-            answer_id,
-            chosen,
-            via,
-            note,
-            "The task stays blocked for this episode.",
-        );
-        return Ok((
-            TaskUpdateParams {
-                comment: Some(comment),
-                ..Default::default()
-            },
-            DecisionAnswerEffects::default(),
-        ));
-    }
-    let task_id = request.task_id.as_str();
-    let edit = super::option::triage_option_edit(rt.stored(), task_id, answer_id)?;
-    let consequence = format!(
-        "The task's {} is replaced and it returns to backlog.\nReplacement text:\n{}",
-        edit.target.as_str(),
-        edit.replacement
-    );
-    let (description, acceptance_criteria) = match edit.target {
-        TriageTarget::AcceptanceCriteria => (None, Some(edit.criteria)),
-        TriageTarget::Description => (Some(edit.replacement), None),
-    };
-    let task = task::get_task(rt.stored(), task_id)?;
-    let discard_candidate = task::rewrite_strands_candidate(
-        rt,
-        &task,
-        description.as_deref(),
-        acceptance_criteria.as_deref(),
-    )?;
-    let consequence = if discard_candidate {
-        format!("{consequence}{CANDIDATE_DISCARDED_NOTE}")
-    } else {
-        consequence
-    };
-    let comment = decision_comment(request, answer_id, chosen, via, note, &consequence);
-    Ok((
-        TaskUpdateParams {
-            description,
-            acceptance_criteria,
-            comment: Some(comment),
-            status: Some(TaskStatus::Backlog),
-            discard_candidate,
-            ..Default::default()
-        },
-        DecisionAnswerEffects {
-            requirements_rewritten: true,
-            ..Default::default()
-        },
-    ))
-}
-
-fn prepare_pilot_admission_comment(
-    rt: &Run,
-    request: &DecisionRequest,
-    answer_id: &str,
-    via: &str,
-    note: Option<&str>,
-) -> Result<String, OrbitError> {
-    let task_id = request.task_id.as_str();
-    let verdict = match answer_id {
-        value if value == PilotAdmissionVerdict::ApproveAnyway.as_str() => {
-            PilotAdmissionVerdict::ApproveAnyway
-        }
-        value if value == PilotAdmissionVerdict::Clear.as_str() => PilotAdmissionVerdict::Clear,
-        value if value == PilotAdmissionVerdict::Evaluated.as_str() => {
-            PilotAdmissionVerdict::Evaluated
-        }
-        other => {
-            return Err(OrbitError::decision_refused(
-                DecisionRefusalCode::AnswerNotAllowed,
-                format!("`{other}` is not a pilot-admission verdict; nothing was applied"),
-            ));
-        }
-    };
-    // Requests raised before the offer was hold-aware still list
-    // `evaluated`, and older requests exist for stale holds.
-    // Refuse before the comment: a successful apply is what
-    // appends `decision_answered`, and these verdicts record no
-    // resolution for the hold.
-    if let Some(hold) = pilot_admission_hold(rt.host(), task_id)?
-        && !hold.accepts_decision_answer(verdict)
-    {
-        let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
-            format!(
-                "`{answer_id}` does not resolve a stale pilot assessment, which needs a new pilot; nothing was applied"
-            )
-        } else if matches!(hold, PilotAdmissionHold::StableTierBreaking(_)) {
-            format!(
-                "`{answer_id}` does not resolve a stable-tier-breaking hold; use `clear` or `approve_anyway` instead. Nothing was applied and the request stays open"
-            )
-        } else {
-            format!(
-                "`{answer_id}` does not resolve a duplicate, already-landed or unresolved-footprint pilot hold; nothing was applied and the request stays open"
-            )
-        };
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            message,
-        ));
-    }
-    // The trusted human path records the typed resolution from
-    // this comment's header; the lines after it are its evidence.
-    let evidence = note.unwrap_or("The operator answered the decision request for this hold.");
-    let record = PilotAdmissionOperatorRecord::from_verdict(verdict, evidence).map_err(|_| {
-        OrbitError::Execution(format!(
-            "pilot-admission verdict `{answer_id}` could not be recorded"
-        ))
-    })?;
-    Ok(format!(
-        "{}\nAnswered decision request {} via {via}.",
-        record.comment(),
-        request.id
-    ))
-}
-
-/// The gate's own write for one allowed answer, as the human. The
-/// caller holds the task's write lock and has already refused every
-/// stale or disallowed answer. The returned effects include any
-/// approval work deferred until that lock is released, and whether
-/// a rewrite may need a pilot once the resolution is recorded.
-/// `admission.resolution_history` is
-/// non-empty only for a blocked task's reject option, which writes it in
-/// its own status update; every other answer's caller records it after.
-fn apply_decision_answer(
-    rt: &Run,
-    request: &DecisionRequest,
-    answer_id: &str,
-    note: Option<&str>,
-    actor_label: &str,
-    provenance: Option<&str>,
-    admission: AnswerAdmission,
-) -> Result<DecisionAnswerEffects, OrbitError> {
-    let AnswerAdmission {
-        resolution_history,
-        backlog_refusals,
-    } = admission;
-    let task_id = request.task_id.as_str();
-    let via = provenance.unwrap_or("operator surface");
-    let chosen = request
-        .answers
-        .iter()
-        .find(|answer| answer.id == answer_id)
-        .map(|answer| answer.label.as_str())
-        .unwrap_or(answer_id);
-    if matches!(
-        request.gate,
-        DecisionGate::BlockTriage | DecisionGate::ProposedApproval
-    ) && let Some(answer) = request.answers.iter().find(|answer| answer.id == answer_id)
-        && let Some(option) = &answer.option
-    {
-        return super::option::apply_option_answer(
-            rt,
-            request,
-            answer,
-            option,
-            (note, actor_label, via),
-            resolution_history,
-        );
-    }
-    match request.gate {
-        DecisionGate::BlockTriage => {
-            let (params, effects) =
-                prepare_block_triage_answer(rt, request, answer_id, chosen, via, note)?;
-            task::update_task_as_human(rt, task_id, params, actor_label.to_string())?;
-            Ok(effects)
-        }
-        DecisionGate::PilotAdmission => {
-            let comment = prepare_pilot_admission_comment(rt, request, answer_id, via, note)?;
-            task::update_task_as_human(
-                rt,
-                task_id,
-                TaskUpdateParams {
-                    comment: Some(comment),
-                    ..Default::default()
-                },
-                actor_label.to_string(),
-            )?;
-            Ok(DecisionAnswerEffects::default())
-        }
-        DecisionGate::AgentRequest | DecisionGate::ActRequest => {
-            let task = task::get_task(rt.stored(), task_id)?;
-            if !rt.host().is_human_crew(task.crew.as_deref()) {
-                return Err(OrbitError::decision_refused(
-                    DecisionRefusalCode::AnswerNotApplicable,
-                    format!(
-                        "task {task_id} is no longer assigned to a human crew, so its decision cannot complete it; nothing was applied and the request stays open"
-                    ),
-                ));
-            }
-            let (update, effects) = if request.gate == DecisionGate::ActRequest {
-                admit_act_answer(
-                    rt,
-                    request,
-                    answer_id,
-                    note,
-                    actor_label,
-                    via,
-                    backlog_refusals,
-                )?
-            } else {
-                let consequence = request
-                    .answer(answer_id)
-                    .map(|answer| format!("Consequence: {}", answer.consequence))
-                    .unwrap_or_default();
-                let update = TaskUpdateParams {
-                    comment: Some(decision_comment(
-                        request,
-                        answer_id,
-                        chosen,
-                        via,
-                        note,
-                        &consequence,
-                    )),
-                    status: Some(TaskStatus::Done),
-                    ..Default::default()
-                };
-                (update, DecisionAnswerEffects::default())
-            };
-            match actor_label {
-                ACT_COUNCIL_ACTOR => ActCouncils(rt).write_holder(task_id, update)?,
-                ACT_ALLOW_ACTOR => ActAllows(rt).write_holder(task_id, update)?,
-                _ => task::update_task_as_human(rt, task_id, update, actor_label.to_string())?,
-            };
-            Ok(effects)
-        }
-        DecisionGate::ProposedApproval | DecisionGate::ReviewApproval => {
-            let comment = decision_comment(request, answer_id, chosen, via, note, "");
-            match answer_id {
-                "approve" => {
-                    if request.gate == DecisionGate::ProposedApproval {
-                        super::option::ensure_proposal_admissible(rt.host(), task_id)?;
-                    }
-                    let (_, effects) = task::approve_task_guarded_deferring_effects(
-                        rt,
-                        task_id,
-                        note.map(str::to_string),
-                        Some(comment),
-                    )?;
-                    Ok(DecisionAnswerEffects {
-                        deferred_approval: Some(effects),
-                        ..Default::default()
-                    })
-                }
-                "reject" => {
-                    let reason = note
-                        .map(str::to_string)
-                        .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    task::reject_task(rt.host(), task_id, reason, Some(comment))?;
-                    Ok(DecisionAnswerEffects::default())
-                }
-                other => Err(OrbitError::decision_refused(
-                    DecisionRefusalCode::AnswerNotAllowed,
-                    format!("`{other}` is not an approval answer; nothing was applied"),
-                )),
-            }
-        }
-        // [ORB-22808] Decision assistance was removed: a review request
-        // recorded before then can no longer be answered.
-        DecisionGate::ModelAnswerReview => Err(OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            format!(
-                "decision request `{}` reviews a model answer, and decision assistance was \
-                 removed; reverse the answered request with `orbit decision reverse` \
-                 instead. Nothing was applied",
-                request.id
-            ),
-        )),
-        DecisionGate::ResidentAuthority => {
-            TaskResident(rt).apply_resident_authority_decision_answer(
-                request,
-                answer_id,
-                actor_label,
-            )?;
-            Ok(DecisionAnswerEffects::default())
-        }
-        DecisionGate::PluginRequest => Ok(DecisionAnswerEffects {
-            plugin_apply: Some(admit_plugin_apply(
-                rt,
-                request,
-                answer_id,
-                note,
-                actor_label,
-                via,
-            )?),
-            ..Default::default()
-        }),
-        DecisionGate::ScriptGrant => {
-            TaskJob(rt).answer_script_grant_decision(request, answer_id, actor_label, via)?;
-            Ok(DecisionAnswerEffects::default())
-        }
-        // Resident consensus is gone: its requests stay readable, and
-        // nothing answers them.
-        DecisionGate::ConsensusDecision | DecisionGate::ConsensusCall => {
-            Err(OrbitError::decision_refused(
-                DecisionRefusalCode::AnswerNotApplicable,
-                "resident consensus has been removed, so this request takes no answer",
-            ))
-        }
-    }
 }

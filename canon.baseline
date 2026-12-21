@@ -213,7 +213,6 @@ STD-12 §R13	1	crates/orbit-core/src/app/agent/rank/render.rs
 STD-12 §R13	1	crates/orbit-core/src/app/agent/role/implementer/evidence.rs
 STD-12 §R13	3	crates/orbit-core/src/app/agent/role/implementer/performance.rs
 STD-12 §R13	1	crates/orbit-core/src/app/agent/role/implementer/tier_reference.rs
-STD-12 §R13	7	crates/orbit-core/src/app/agent/role/pilots.rs
 STD-12 §R13	6	crates/orbit-core/src/app/agent/role/reviewers.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/drain_keeper_source.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/notice_source.rs
@@ -932,7 +931,6 @@ STD-12 §R22	1	crates/orbit-core/src/adapter/tool_host/artifact_redaction/saniti
 STD-12 §R22	2	crates/orbit-core/src/app/agent/fact/attempts.rs
 STD-12 §R22	2	crates/orbit-core/src/app/agent/query.rs
 STD-12 §R22	3	crates/orbit-core/src/app/agent/rank/season.rs
-STD-12 §R22	3	crates/orbit-core/src/app/agent/role/pilots.rs
 STD-12 §R22	1	crates/orbit-core/src/app/agent/score.rs
 STD-12 §R22	1	crates/orbit-core/src/app/attention/source/subject.rs
 STD-12 §R22	1	crates/orbit-core/src/app/automation/members/host.rs
