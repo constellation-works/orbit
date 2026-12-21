@@ -14,7 +14,8 @@ use orbit_types::workflow::{
 
 use super::authority::{
     ResidentGrantOutcome, append_resident_authority_change, ensure_grantable_workspaces,
-    grant_mandate_ended, invalid, read_authority,
+    ensure_request_bound_to_authority, grant_mandate_ended, invalid, not_applicable,
+    read_authority,
 };
 use super::input::ResidentGrantCaller;
 use crate::app::resident::default_right::apply_default_rights_grant_answer;
@@ -149,12 +150,6 @@ pub(in crate::app::resident) fn apply_resident_grant_answer(
     answer_id: &str,
     actor_label: &str,
 ) -> Result<(), OrbitError> {
-    let not_applicable = |why: String| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            format!("{why}; nothing was applied and the request stays open"),
-        )
-    };
     match answer_id {
         RESIDENT_AUTHORITY_REJECT => return Ok(()),
         RESIDENT_AUTHORITY_GRANT => {}
@@ -183,7 +178,6 @@ pub(in crate::app::resident) fn apply_resident_grant_answer(
             request,
             grant,
             default_rights,
-            answer_id,
             actor_label,
         );
     }
@@ -201,21 +195,7 @@ pub(in crate::app::resident) fn apply_resident_grant_answer(
         )));
     }
     let authority = read_authority(&history)?;
-    let DecisionBinding::ResidentAuthority { revision } = request.binding else {
-        return Err(not_applicable(format!(
-            "decision request `{}` is not bound to an authority revision",
-            request.id
-        )));
-    };
-    if revision != authority.revision {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::RequestSuperseded,
-            format!(
-                "the authority changed since decision request `{}` was raised; nothing was applied",
-                request.id
-            ),
-        ));
-    }
+    ensure_request_bound_to_authority(request, &authority, "the authority")?;
     let mandate = resident_mandate_from_artifact(rt, task_id)?
         .map_err(|reason| not_applicable(format!("the mandate is not usable: {reason}")))?;
     ensure_grantable_workspaces(rt.stored(), &mandate, &grant.workspaces)
