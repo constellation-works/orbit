@@ -99,8 +99,10 @@ requires a documented single-record command under the accepted contract.
 ## Run history
 
 `orbit run history` shows TASK (comma-separated task IDs) and DURATION
-(human-readable recorded wall time). Runs without task bindings have an empty
-TASK cell; missing durations have an empty DURATION cell. The ERROR cell is
+(human-readable recorded wall time). Absent values render `-`, never an empty
+cell ([../specs/table-rendering.md](../specs/table-rendering.md) §6): runs
+without task bindings have a `-` TASK cell, missing durations a `-` DURATION
+cell, and rows without an error a `-` ERROR cell. The ERROR cell is
 capped at 60 characters. `--failures` replaces that table with one row per task
 and root cause: TASK, the root-cause RUN_ID, STEP, CREW, CAUSE (the first line
 of that run's error, uncapped, and the only flexible column), and SHOW
@@ -127,5 +129,6 @@ never reads task records; title lookup is reserved for detail views.
 - [ORB-11597] — Move doctor repair notices to stderr and include repair counts in structured result rows.
 - [ORB-14829] — Show full workspace-doctor findings and remediation below its terminal table.
 - [ORB-21575] — Add full detail recovery for audited truncated views.
+- [ORB-40002] — Render `-` for absent TASK, DURATION and ERROR cells in `orbit run history`, per `specs/table-rendering.md` §6.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

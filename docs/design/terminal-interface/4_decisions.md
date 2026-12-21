@@ -2,7 +2,7 @@
 title: Terminal Interface — Decisions
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-11-27
+updated_date: 2026-12-21
 last_validated: 2026-10-10
 status: Accepted
 feature: terminal-interface
@@ -117,6 +117,8 @@ Color is a semantic token attached to a value's meaning, resolved once at the si
 - Color is never the sole carrier of meaning. A status cell prints its word, and the word is legible with color stripped — this is what makes the `NO_COLOR` and piped paths correct rather than merely degraded.
 - Roles apply to values, not rows. A failed row is not painted red; its status cell is.
 
+**Amendment (2026-12-21, [ORB-40002]):** `CLICOLOR_FORCE` no longer enables color. The shared ANSI policy (`ansi_allowed` in `crates/orbit-common/src/observability/logging.rs`, changed in commit `929a376454`) ignores it: it never overrides an off condition (`TERM=dumb`, non-empty `NO_COLOR`, non-terminal) and never enables color on a non-terminal, matching [specs/color-and-styling.md](./specs/color-and-styling.md) §2. This note supersedes the `CLICOLOR_FORCE` clause of the emission bullet above; the rest of the decision stands.
+
 Rejected alternative: keep the eight functions and add a test asserting the pairs agree. Rejected because it preserves the two-edit requirement, only catches drift after it is written, and says nothing about the two functions that have no pair to compare against.
 
 Rejected alternative: drop `colored` and route all line output through `comfy-table`. Rejected because `comfy_table::Color` is the backend that ignores `NO_COLOR`, and single-value output has no table to build.
@@ -175,6 +177,7 @@ Rejected alternative: **a thread-local rather than a `OnceLock`.** Correct for c
 - [ORB-10570] — Gate color and width at the sink, convert audit tables, and move errors to stderr.
 - [ORB-10585] — Record the interim process-global sink decision.
 - [ORB-10586] — Convert command bodies to payload returns and give the shared renderer stdout ownership.
+- [ORB-40002] — Record the `CLICOLOR_FORCE` amendment above: the shared ANSI policy ignores it.
 - [T20260411-0335] — Introduce the earlier dynamic full-width table arrangement.
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 

@@ -2,7 +2,7 @@
 title: Terminal Interface — Design
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 last_validated: 2026-12-19
 status: Accepted
 feature: terminal-interface
@@ -21,7 +21,7 @@ This document describes what `orbit-cli` renders today. It is deliberately a rec
 
 ## 1. The Output Module
 
-`crates/orbit-cli/src/output/` holds one file per top-level command whose output has its own rendering (`attention.rs`, `config.rs`, `doctor.rs`, `notice.rs`) and `common/` for the modules every command shares. `common/table.rs` owns list rendering, `common/color.rs` maps domain values to roles, `common/payload.rs` carries records and their human view, `common/render.rs` projects that view into bytes, `common/json.rs` serializes payloads and error envelopes, `common/sink.rs` resolves the invocation's rendering answers, `common/wrap.rs` is the one display-width word-wrapping engine behind prose, `doctor`, `config show` and help wrapping, and `common/pipe.rs` turns a closed stdout into a silent exit. Command bodies return payloads; `common/render.rs` is the shared renderer, while `common/table.rs` retains the layout policy (§2).
+`crates/orbit-cli/src/output/` holds one file per top-level command whose output has its own rendering (`attention.rs`, `doctor.rs`, `inventory.rs` for `orbit ps`, `notice.rs`), the `config/` directory (`mod.rs`, `crew.rs`, `json.rs`, `payload.rs`, `text.rs`) for `config show`, and `common/` for the modules every command shares. `common/table.rs` owns list rendering, `common/color.rs` maps domain values to roles, `common/payload.rs` carries records and their human view, `common/render.rs` projects that view into bytes, `common/json.rs` serializes payloads and error envelopes, `common/sink.rs` resolves the invocation's rendering answers, `common/wrap.rs` is the one display-width word-wrapping engine behind prose, `doctor`, `config show` and help wrapping, `common/record_actor.rs` reads a record's structured actor attribution, `common/timestamp.rs` formats the short UTC stamp human views print, and `common/pipe.rs` turns a closed stdout into a silent exit. Command bodies return payloads; `common/render.rs` is the shared renderer, while `common/table.rs` retains the layout policy (§2).
 
 `common/payload.rs` is the normal-output contract and `common/render.rs` owns its projection. `common/json.rs` still owns `error_payload`, which projects an `OrbitError` into `{error, code}` plus optional `did_you_mean`, `artifact_origin`, and task-bundle corruption fields. Two caveats remain: `error_code` maps recognized variants explicitly and falls back to `OrbitError::wire_code()` for the rest, rather than using a literal `internal_error` catch-all; and a `RemoteTool` error starts from its remote payload. When a failed resident action key is available and that payload is an object, `error_payload` adds or replaces `action_key`; otherwise the remote payload is unchanged. Locally built error objects also include `action_key` when available. Consumers still cannot assume a remote payload has a `code` field.
 
@@ -127,6 +127,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 - [ORB-21940] — Wrap diagnostic summary prose to the terminal width.
 - [ORB-24274] — Stack narrow help-footer explanations under their command when the shared column leaves fewer than 24 columns.
 - [ORB-24289] — Qualify the help-footer stacking rule with its all-rows-fit exception.
+- [ORB-40002] — Correct §1's output-module file list (`config/` directory, `inventory.rs`, `common/record_actor.rs`, `common/timestamp.rs`).
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

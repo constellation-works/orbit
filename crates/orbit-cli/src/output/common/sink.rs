@@ -67,7 +67,8 @@ pub struct SinkEnv {
     pub format: Option<String>,
     /// `NO_COLOR` — any non-empty value disables color.
     pub no_color: Option<String>,
-    /// `CLICOLOR_FORCE` — any non-empty value forces color on a terminal.
+    /// `CLICOLOR_FORCE` — captured but ignored by the shared ANSI policy: it
+    /// never overrides an off condition or enables color on a non-terminal.
     pub clicolor_force: Option<String>,
     /// `TERM` — `dumb` disables color unconditionally.
     pub term: Option<String>,

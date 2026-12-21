@@ -485,8 +485,15 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         .lines()
         .find(|line| line.starts_with("jrun-history-failed "))
         .unwrap();
+    let duration_start = header.find("DURATION").unwrap();
+    let duration_end = header.find("ERROR").unwrap_or(header.len());
     assert!(
-        row.contains(&task_id) && row.ends_with("3h 39m 51s"),
+        row.contains(&task_id)
+            && row
+                .get(duration_start..duration_end)
+                .unwrap_or_default()
+                .trim()
+                == "3h 39m 51s",
         "{text}"
     );
     let task_start = header.find("TASK").unwrap();
@@ -495,16 +502,18 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         .lines()
         .find(|line| line.starts_with("jrun-history-unrelated "))
         .unwrap();
-    assert!(
-        no_task.get(task_start..task_end).unwrap().trim().is_empty(),
+    // Absent cells render `-`, never empty (`specs/table-rendering.md` §6).
+    assert_eq!(
+        no_task.get(task_start..task_end).unwrap().trim(),
+        "-",
         "{text}"
     );
-    assert!(
+    assert_eq!(
         no_task
-            .get(header.find("DURATION").unwrap()..)
+            .get(duration_start..duration_end)
             .unwrap_or_default()
-            .trim()
-            .is_empty(),
+            .trim(),
+        "-",
         "{text}"
     );
     // Plain output labels its timestamp and duration columns only on request,
@@ -637,12 +646,9 @@ fn history_error_column_names_failed_runs_at_the_end_capped() {
         "root cause jrun-error-leaf at implement (provider_limit)"
     );
     for id in ["jrun-error-held", "jrun-error-success"] {
-        assert!(
-            row(id)
-                .get(error_start..)
-                .unwrap_or_default()
-                .trim()
-                .is_empty(),
+        assert_eq!(
+            row(id).get(error_start..).unwrap_or_default().trim(),
+            "-",
             "{id} has no recorded error: {text}"
         );
     }
