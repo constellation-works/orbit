@@ -227,6 +227,9 @@ case "$1 ${2:-}" in
         [ -f "$forge/base-applied" ] && [ ! -f "$forge/gates-pending" ] && [ ! -f "$forge/blocked-lag" ] || { echo 'merge before checks' >&2; exit 1; }
         case "$*" in *"sha=$head"*) ;; *) echo 'merge lease' >&2; exit 1 ;; esac
         printf 'merge\n' >> "$forge/mutations"
+        # `accepted-unread`: the provider accepts the merge, yet the pull request
+        # keeps reading open and the base does not move.
+        if [ -f "$forge/accepted-unread" ]; then printf '{"sha":"%s","merged":true,"message":"merged"}\n' "$head"; exit 0; fi
         tree=$(git --git-dir="$remote" rev-parse "$head^{tree}")
         landed=$(git --git-dir="$remote" commit-tree "$tree" -p "$base_sha" -m 'Squash PR 42')
         git --git-dir="$remote" update-ref "refs/heads/$base" "$landed" "$base_sha"

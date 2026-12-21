@@ -498,6 +498,28 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         Ok(Step::Continue)
     }
 
+    /// Ends a landing whose budget is spent, recording its timeout stop. An
+    /// open merge intent means the merge request was sent, and that request
+    /// may have run past the deadline, so the pull request is read before any
+    /// stop. The read is the final-pass read without the deadline: a
+    /// deadline-bounded read would be refused as expired at this point. A
+    /// merged pinned head completes the landing. Otherwise the intent resolves
+    /// as unmerged, since the store refuses a stop while an intent is open.
+    pub(super) fn stop_at_deadline(
+        &mut self,
+        process_env: &dyn VcsEnvironment,
+        owed: &[String],
+    ) -> Result<Value, OrbitError> {
+        if self.intent.is_some() {
+            let status = read_pr_status_final(self.host, &self.workspace, &self.pr_number)?;
+            if let Some(completed) = self.complete_explicit_merge(process_env, &status)? {
+                return Ok(completed);
+            }
+            self.release_intent_at_deadline()?;
+        }
+        Err(self.timeout(owed)?)
+    }
+
     /// Read-only observations while GitHub already has this merge in flight.
     ///
     /// The counter is the same ceiling completion uses, and it is independent
@@ -522,7 +544,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 self.read_confirming_status()?
             };
             if let Some(done) = self.complete_explicit_merge(process_env, &status)? {
-                return Ok(done);
+                return Ok(Step::Done(done));
             }
             if self.in_progress_budget_spent()? {
                 return self.stop_in_progress_at_deadline();
@@ -560,16 +582,12 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         &mut self,
         process_env: &dyn VcsEnvironment,
         status: &PullRequestStatus,
-    ) -> Result<Option<Step>, OrbitError> {
+    ) -> Result<Option<Value>, OrbitError> {
         if !matches!(classify_pr_state(status), PrMergeState::Merged) {
             return Ok(None);
         }
         match self.pin.ensure_delivered(status, &self.pr_number) {
-            Ok(_) => Ok(Some(Step::Done(self.settle_merged(
-                process_env,
-                status,
-                None,
-            )?))),
+            Ok(_) => Ok(Some(self.settle_merged(process_env, status, None)?)),
             Err(error) => {
                 self.resolve_merge_intent(
                     true,
@@ -596,6 +614,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// intent so the existing timeout can record, and do not claim the
     /// ceiling was reached.
     fn stop_in_progress_at_deadline(&mut self) -> Result<Step, OrbitError> {
+        self.release_intent_at_deadline()?;
+        Err(self.timeout(&self.context.owed_hosted_checks)?)
+    }
+
+    /// Resolves an open intent as unmerged for a deadline stop, after a read
+    /// showed the pull request open.
+    fn release_intent_at_deadline(&mut self) -> Result<(), OrbitError> {
         self.resolve_merge_intent(
             false,
             &json!({
@@ -603,8 +628,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "pull_request": self.number,
                 "reason": "landing deadline",
             }),
-        )?;
-        Err(self.timeout(&self.context.owed_hosted_checks)?)
+        )
     }
 
     fn resolve_merge_intent(&mut self, merged: bool, evidence: &Value) -> Result<(), OrbitError> {
