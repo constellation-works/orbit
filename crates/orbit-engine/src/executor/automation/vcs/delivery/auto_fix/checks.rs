@@ -688,6 +688,16 @@ fn classified_required_failures<H: HostEnvironment + ?Sized>(
             "its required checks have not all concluded; no repair is admitted".into(),
         ));
     }
+    let optional_failed = failed
+        .iter()
+        .filter(|(workflow, name)| !required.requires(workflow.as_deref(), name))
+        .map(
+            |(workflow, name)| match workflow.as_deref().filter(|w| !w.is_empty()) {
+                Some(workflow) => format!("{workflow} / {name}"),
+                None => name.clone(),
+            },
+        )
+        .collect::<Vec<_>>();
     let mut failed = failed
         .iter()
         .filter(|(workflow, name)| required.requires(workflow.as_deref(), name))
@@ -710,10 +720,42 @@ fn classified_required_failures<H: HostEnvironment + ?Sized>(
         }
     }
     if failed.is_empty() {
-        return Err(RequiredFailuresStop {
-            reason: "only optional checks failed; the merge is blocked by something else".into(),
-            hold: None,
-        });
+        let unpassed_required = required
+            .checks
+            .iter()
+            .filter(|check| {
+                check.state == Some(CheckState::Passed)
+                    && check.owed_state != Some(CheckState::Passed)
+            })
+            .map(|check| {
+                let conclusion = check.unpassed_conclusion().unwrap_or("non-success");
+                let proof = if required.never_failed(check) {
+                    "accepted by branch protection with no prior failure on this head, no explicit passing run"
+                } else {
+                    "no passing run on this head; prior failure or incomplete check history"
+                };
+                format!("{} ({conclusion}: {proof})", check.display_name())
+            })
+            .collect::<Vec<_>>();
+        let reason = if unpassed_required.is_empty() {
+            "only optional checks failed; the merge is blocked by something else".into()
+        } else {
+            let skipped = unpassed_required.join(", ");
+            if optional_failed.is_empty() {
+                format!(
+                    "no required check failed on the auto_fix check-repair route, but required \
+                     check(s) completed without an explicit passing run: {skipped}"
+                )
+            } else {
+                let optional = optional_failed.join(", ");
+                format!(
+                    "no required check failed on the auto_fix check-repair route, but required \
+                     check(s) completed without an explicit passing run: {skipped}; \
+                     optional check failure(s) ({optional}) did not cause this refusal"
+                )
+            }
+        };
+        return Err(RequiredFailuresStop { reason, hold: None });
     }
     Ok((failed, required))
 }

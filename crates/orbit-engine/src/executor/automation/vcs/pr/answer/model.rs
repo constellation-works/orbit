@@ -280,6 +280,16 @@ impl StatusCheck {
         self.conclusion_token == "cancelled"
     }
 
+    /// The lowercased provider conclusion when this check run completed
+    /// without an explicit `SUCCESS` (for example `skipped` or `neutral`),
+    /// for diagnostics only.
+    pub(in crate::executor::automation::vcs) fn unpassed_conclusion(&self) -> Option<&str> {
+        (self.state == Some(CheckState::Passed)
+            && self.owed_state != Some(CheckState::Passed)
+            && !self.conclusion_token.is_empty())
+        .then_some(self.conclusion_token.as_str())
+    }
+
     /// Whether `name` answers this entry: its own name, or
     /// `<workflow> / <name>` as the forge displays a workflow's job. An empty
     /// workflow qualifies nothing.
