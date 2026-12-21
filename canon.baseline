@@ -303,7 +303,6 @@ STD-12 §R13	1	crates/orbit-core/src/unit/backlog_forecast/persistence.rs
 STD-12 §R13	6	crates/orbit-core/src/unit/backlog_forecast/projection.rs
 STD-12 §R13	1	crates/orbit-core/src/unit/backlog_forecast/review_modes.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/backlog_forecast/rework.rs
-STD-12 §R13	5	crates/orbit-core/src/unit/backlog_forecast/scoring.rs
 STD-12 §R13	6	crates/orbit-core/src/unit/backlog_forecast/simulation.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/pull_drain/crew_health.rs
 STD-12 §R13	1	crates/orbit-core/src/unit/pull_drain/drain/reconcile.rs
@@ -983,7 +982,6 @@ STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/outcomes.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/review_modes.rs
 STD-12 §R22	7	crates/orbit-core/src/unit/backlog_forecast/rework.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/backlog_forecast/schedule.rs
-STD-12 §R22	2	crates/orbit-core/src/unit/backlog_forecast/scoring.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/pull_drain/drain/reconcile.rs
 STD-12 §R22	6	crates/orbit-core/src/unit/pull_drain/drain/settlement.rs
 STD-12 §R22	1	crates/orbit-core/src/unit/pull_drain/refill/pass.rs

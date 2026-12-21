@@ -21,7 +21,7 @@ use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::unit::distributed::auth_recovery::pull_auth_incident;
+use crate::unit::distributed::auth::pull_auth_incident;
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own

@@ -7,7 +7,7 @@ use orbit_store::{V2AuditEventFilter, V2AuditEventRow};
 use orbit_types::workflow::{JobRun, ProviderFailureClass, V2AuditEvent, V2AuditEventKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::auth_failures::{SCAN_LIMIT, fallback_host_location, host_key_of, host_of};
+use super::auth::{SCAN_LIMIT, fallback_host_location, host_key_of, host_of};
 use crate::runtime::Stored;
 use crate::unit::crew_pool::canonical_provider;
 
