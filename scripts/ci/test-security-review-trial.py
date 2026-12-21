@@ -196,14 +196,19 @@ class SecurityReviewTrialTests(unittest.TestCase):
         # PyYAML reads the key `on` as true.
         self.assertEqual(list(workflow[True]), ["pull_request"])
         self.assertEqual(workflow["permissions"], {})
-        self.assertEqual(list(workflow["jobs"]), ["record"])
+        self.assertEqual(list(workflow["jobs"]), ["pr-state", "record"])
+        steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+        self.assertTrue(all(step["continue-on-error"] is True for step in steps))
+        for job in workflow["jobs"].values():
+            # Each step gives up before its job's limit would cancel the job.
+            self.assertLess(sum(step["timeout-minutes"] for step in job["steps"]),
+                            job["timeout-minutes"])
         job = workflow["jobs"]["record"]
         self.assertEqual(job["permissions"],
                          {"contents": "read", "pull-requests": "read", "statuses": "write"})
         self.assertNotIn(job["name"], ("Security review", CONTEXT))
         self.assertEqual((job["concurrency"]["cancel-in-progress"], job["concurrency"]["queue"]),
                          (False, "max"))
-        self.assertTrue(all(step["continue-on-error"] is True for step in job["steps"]))
         checkout = next(step for step in job["steps"] if "uses" in step)["with"]
         self.assertEqual(checkout["ref"], "${{ github.event.repository.default_branch }}")
         self.assertIs(checkout["persist-credentials"], False)

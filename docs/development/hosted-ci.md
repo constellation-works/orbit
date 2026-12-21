@@ -44,7 +44,7 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 
 Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
 
-In `ci.yml`, `desktop.yml`, and `website-check.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
+In `ci.yml`, `desktop.yml`, `website-check.yml`, and `security-review-record.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
 
 The event payload never supplies fallback state. Stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. Push, scheduled, and manual runs skip this gate, so `agent-main`, `main`, and CodeQL runs still cover merged changes.
 
@@ -603,7 +603,7 @@ It would hold a pull request in these cases:
 - it has the `security` label. The hold stays on that commit after the label is removed, and a new push is decided again;
 - GitHub's file list could not be read in full. The next event reads it again.
 
-It records nothing for a pull request from a fork, whose token cannot post a status, or while a pull request has a merge conflict, because GitHub then starts no `pull_request` workflow.
+It records nothing for a pull request from a fork, whose token cannot post a status, or while a pull request has a merge conflict, because GitHub then starts no `pull_request` workflow. It also records nothing for a pull request that closed or merged before its jobs started.
 
 To set the answers beside what merged, use the time the trial landed as the start:
 
