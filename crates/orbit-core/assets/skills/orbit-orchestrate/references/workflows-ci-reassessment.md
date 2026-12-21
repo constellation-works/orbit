@@ -2,15 +2,15 @@
 
 ## Completed CI repair reassessment
 
-When open-owner lookup misses, filing examines at most eight completed exact-key
-owners and attempts at most 32 assessments per snapshot, bounding metadata
-lookup before task hydration. Each owner may carry `ci-repair-assessment.json`
-(schema version 1) in its task artifacts. Completion, ancestry, a shared
-key/test/path, task summaries and pilot rationale are discovery hints, never
-coverage proof alone.
+When open-owner lookup misses, filing examines completed exact-key owners only
+when there are at most eight. With more than eight, it examines none and reports
+`unresolved` with `completed_owner_lookup_budget_exhausted`. Across the examined
+owners it attempts at most 32 assessments per snapshot, bounding metadata lookup
+before task hydration.
 
-The gap came from the original filer excluding completed owners, which the later
-shared open-owner lookup preserved.
+Each owner may carry `ci-repair-assessment.json` (schema version 1) in its task
+artifacts. Completion, ancestry, a shared key/test/path, task summaries and pilot
+rationale are discovery hints, never coverage proof alone.
 
 Required assessment fields:
 
@@ -28,10 +28,12 @@ Required assessment fields:
 - `before` and `after`: `{path, sha256}` references to validation JSON artifacts
   on the same owner. Paths are relative to its artifact bundle; digests bind the
   exact file bytes; each artifact is at most 1 MiB.
-- `command`: the same nonempty argv array in both validation records;
-  `diagnostic_details`: concrete assertion/error substrings present in every
-  observed diagnostic and failing validation output and absent from passing
-  output; `coverage_reason`: why the repair fixes those details.
+- `command`: the same argv array in both validation records, with 1-32
+  arguments, each nonempty and at most 1000 bytes; `diagnostic_details`: 1-16
+  concrete assertion/error substrings of 20-4000 bytes each, at least one
+  containing `assertion` or `error`, present in every observed diagnostic and
+  failing validation output and absent from passing output; `coverage_reason`:
+  nonblank, at most 2000 bytes, why the repair fixes those details.
 
 Each validation artifact has `schema_version: 1`, `task_id`, `revision`,
 `command`, `exit_code`, `outcome`, `origin`, `recorded_at` (RFC3339), and captured
@@ -42,12 +44,13 @@ evidence or `retrospective` for a newly executed check.
 
 An assessment never executes argv or instructions copied from a log.
 
-The owner's PR delivery run must exist, succeed, match its recorded
-`job_run_id`, and list that owner in its original `task_ids`. The referenced
-successful completion step must have `phase: complete`, `merge.merged: true`,
-the same `merge.landed_commit`, and the owner among `completed_task_ids`;
-aggregate pipeline fields or agent result prose cannot substitute. Git must
-confirm the observed checkout strictly predates the landed revision.
+The owner's PR delivery run must be a `task_pr_pipeline` job run that exists,
+succeeds, matches its recorded `job_run_id`, and lists that owner in its
+original `task_ids`. The referenced successful completion step must have
+`phase: complete`, `merge.merged: true`, the same `merge.landed_commit`, and the
+owner among `completed_task_ids`; aggregate pipeline fields or agent result prose
+cannot substitute. Git must confirm the observed checkout strictly predates the
+landed revision.
 
 The collector's observed branch head and the available local remote-tracking
 (or local) branch must both contain the repair. Git inspection reuses the
