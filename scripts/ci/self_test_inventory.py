@@ -102,6 +102,7 @@ SELF_TEST_INPUTS = {
     "dashboard/test-web-memory-soak.py": SCRIPTS,
     "dev/test-cleanup-branches.sh": SCRIPTS,
     "dev/test-cross-revision-check.sh": (*SCRIPTS, *TOOLCHAIN),
+    "docs/test-check-design-doc-paths.py": SCRIPTS,
     "docs/test-generate-doc-indexes.py": (*SCRIPTS, "Makefile"),
     "history/test-agent-corpus.py": SCRIPTS,
     "mcp/test-smoke-claude-mcp.py": SCRIPTS,

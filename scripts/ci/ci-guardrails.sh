@@ -844,6 +844,8 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/check-unused-dependencies.py"
   run_guard "$repo_root/docs/standards/check.sh"
   run_guard "$repo_root/scripts/docs/check-doc-links.py"
+  run_guard "$repo_root/scripts/docs/check-design-doc-paths.py"
+  run_guard "$repo_root/scripts/docs/test-check-design-doc-paths.py"
   run_guard "$repo_root/scripts/test-guards/unit-test-inventory.py" --check "$repo_root/scripts/test-guards/unit-test-baseline.json"
   run_guard "$repo_root/scripts/docs/check-doctest-fences.sh"
   run_guard "$repo_root/scripts/docs/generate-doc-indexes.sh" --check
