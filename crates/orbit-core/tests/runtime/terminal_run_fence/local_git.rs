@@ -293,8 +293,10 @@ fn stopped_rebase(repo: &Path) -> StoppedRebase {
 
 fn start_running(fx: &FenceFixture) -> String {
     let id = fx.queue_pipeline_run();
+    // Reconciliation can run while Git is busy. A placeholder PID would
+    // turn a live delivery into an interrupted run on slower hosts.
     fx.jobs
-        .mark_job_run_running(&id, Utc::now(), 999_999_999)
+        .mark_job_run_running(&id, Utc::now(), std::process::id())
         .unwrap();
     id
 }
