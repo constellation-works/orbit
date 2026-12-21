@@ -19,6 +19,8 @@ mod quota;
 use orbit_engine::HandoffLandingStep;
 use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::accepted_landing::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
@@ -661,6 +663,82 @@ fn owner_landing_retries_a_base_modified_merge_refusal_on_fresh_evidence() {
                     resolved, 3,
                     "every refused intent is resolved before the stop"
                 );
+            });
+        },
+    );
+}
+
+/// An accepted merge whose request ran past the landing deadline is confirmed
+/// before any stop. A stop recorded while the merge intent is open is refused
+/// by the store, which would fail a merge GitHub accepted and completed.
+/// Runs a 10s landing whose merge request reports a clock a minute past the
+/// deadline, as a slow request does, and returns the landing's outcome.
+fn land_when_merge_runs_past_the_deadline(host: &AcceptedLanding) -> Result<Value, OrbitError> {
+    let start = 1_000_000_u64;
+    let clock = Arc::new(AtomicU64::new(start));
+    let sent = Arc::clone(&clock);
+    host.before_merge(move || sent.store(start + 60_000, Ordering::SeqCst));
+    let read = Arc::clone(&clock);
+    orbit_engine::test_support::with_prerequisite_clock(
+        move || read.load(Ordering::SeqCst),
+        |_, _| {},
+        || land_with_wait(host, 10, |_| {}).0,
+    )
+}
+
+#[test]
+fn an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop() {
+    isolated(
+        "landing_transport::an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+
+                let landed = land_when_merge_runs_past_the_deadline(&host)
+                    .unwrap_or_else(|error| panic!("accepted merge: {error}"));
+
+                assert_eq!(landed["phase"], "landed", "{landed}");
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "merged once");
+                assert_eq!(mutations(&fx), "merge\n");
+                assert_eq!(
+                    steps(&host),
+                    landed_steps(),
+                    "the confirmed merge resolves its intent; no stop is recorded"
+                );
+            });
+
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+                // Accepted, yet the pull request still reads open: the intent
+                // resolves as unmerged, so the timeout stop can be recorded.
+                fs::write(fx.forge.join("accepted-unread"), "unread").unwrap();
+
+                let error = land_when_merge_runs_past_the_deadline(&host)
+                    .expect_err("an unread merge does not complete");
+
+                assert!(
+                    error
+                        .to_string()
+                        .contains("did not reach a merged state within 10s"),
+                    "{error}"
+                );
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "never resent");
+                assert_eq!(
+                    steps(&host),
+                    [
+                        HandoffLandingStep::PublishIntent {
+                            intent_id: INTENT.into()
+                        },
+                        HandoffLandingStep::ResolveIntent {
+                            intent_id: INTENT.into(),
+                            merged: false,
+                        },
+                        HandoffLandingStep::Stop { repairable: false },
+                    ],
+                    "the intent resolves before the stop"
+                );
+                let resolved = host.updates.lock().unwrap()[1].evidence.clone();
+                assert!(resolved.contains("landing deadline"), "{resolved}");
             });
         },
     );

@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
+use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
@@ -161,8 +162,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     pub(super) fn deadline_passed(&self) -> Result<bool, OrbitError> {
-        Ok(self.max_wait_seconds > 0
-            && crate::executor::automation::vcs::completion_deadline::now_ms()? >= self.deadline_ms)
+        Ok(self.max_wait_seconds > 0 && now_ms()? >= self.deadline_ms)
     }
 
     pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
@@ -281,17 +281,6 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
-    fn ensure_within_deadline(&self) -> Result<(), OrbitError> {
-        if self.max_wait_seconds > 0
-            && (self.waited_seconds >= self.max_wait_seconds
-                || crate::executor::automation::vcs::completion_deadline::now_ms()?
-                    >= self.deadline_ms)
-        {
-            return Err(self.timeout(&self.context.owed_hosted_checks)?);
-        }
-        Ok(())
-    }
-
     /// Full-read observation for a wait that is still on pending checks.
     /// The base tip is the one the last required-checks read reported.
     fn pending_observation(&self, status: &PullRequestStatus) -> PendingPollObservation {
@@ -303,11 +292,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
-        self.waited_seconds = self.waited_seconds.max(
-            crate::executor::automation::vcs::completion_deadline::now_ms()?
-                .saturating_sub(self.started_ms)
-                / 1000,
-        );
+        self.waited_seconds = self
+            .waited_seconds
+            .max(now_ms()?.saturating_sub(self.started_ms) / 1000);
         Ok(())
     }
 
@@ -421,19 +408,40 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
+    /// The check that opens every pass. Once the budget is spent it ends the
+    /// landing through [`LandingPoll::stop_at_deadline`], which returns the
+    /// completed landing when an accepted merge is confirmed as merged.
+    fn ensure_within_deadline(
+        &mut self,
+        process_env: &dyn VcsEnvironment,
+    ) -> Result<Option<Value>, OrbitError> {
+        if self.max_wait_seconds > 0
+            && (self.waited_seconds >= self.max_wait_seconds || now_ms()? >= self.deadline_ms)
+        {
+            let context = self.context;
+            return self
+                .stop_at_deadline(process_env, &context.owed_hosted_checks)
+                .map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Sleeps one poll, or ends the landing once its wait budget is spent.
     fn wait_or_time_out(
         &mut self,
+        process_env: &dyn VcsEnvironment,
         owed: &OwedHostedChecks,
         pending: Option<&PendingPollObservation>,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<Option<Value>, OrbitError> {
         if self.waited_seconds >= self.max_wait_seconds {
             let waiting = match owed {
                 OwedHostedChecks::Waiting(names) if self.intent.is_none() => names.as_slice(),
                 _ => &[],
             };
-            return Err(self.timeout(waiting)?);
+            return self.stop_at_deadline(process_env, waiting).map(Some);
         }
-        self.sleep_for(pending)
+        self.sleep_for(pending)?;
+        Ok(None)
     }
 }
 
@@ -449,12 +457,22 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
 ) -> Result<Value, OrbitError> {
     let mut poll = LandingPoll::new(host, context, number, budget, view, run_id);
     loop {
-        poll.ensure_within_deadline()?;
+        if let Some(completed) =
+            poll.ensure_within_deadline(&host.run_settings().execution.delivery)?
+        {
+            return Ok(completed);
+        }
         if let Some((target, owed)) = poll.pending_check_wait.clone() {
             if let Some(runs) = poll.poll_pending_check_runs(&target)? {
                 let observation = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
                 poll.note_elapsed()?;
-                poll.wait_or_time_out(&owed, Some(&observation))?;
+                if let Some(completed) = poll.wait_or_time_out(
+                    &host.run_settings().execution.delivery,
+                    &owed,
+                    Some(&observation),
+                )? {
+                    return Ok(completed);
+                }
                 continue;
             }
             poll.pending_check_wait = None;
@@ -551,6 +569,12 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         // intent, a recovery wait, or any other pause stays on the base interval.
         let pending = (!waiting_on_recovery && poll.intent.is_none() && poll.waiting_for_checks)
             .then(|| poll.pending_observation(&status));
-        poll.wait_or_time_out(&owed, pending.as_ref())?;
+        if let Some(completed) = poll.wait_or_time_out(
+            &host.run_settings().execution.delivery,
+            &owed,
+            pending.as_ref(),
+        )? {
+            return Ok(completed);
+        }
     }
 }
