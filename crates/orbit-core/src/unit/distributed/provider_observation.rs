@@ -36,8 +36,9 @@ pub(super) struct ProviderInvocationObservation {
 
 pub(super) struct ClearingObservationScan {
     pub cleared_at: BTreeMap<AuthFailureKey, DateTime<Utc>>,
-    /// `(run_id, provider)` pairs with a trusted invocation observation,
-    /// suppressing the owner-config `crew_base_name` fallback.
+    /// `(run_id, provider)` pairs with a trusted invocation observation.
+    /// Readiness skips owner-config account inference and the crew-name
+    /// fallback for these pairs.
     pub observed_providers: HashSet<(String, String)>,
 }
 

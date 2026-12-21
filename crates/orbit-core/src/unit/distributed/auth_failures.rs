@@ -5,7 +5,9 @@
 //! failed: [ORB-17288] the crew account the failure names (a crew that sets
 //! `env`), else the provider's default login. A successful run of that same
 //! account on that same host drops the group when it started after the
-//! failure. Nothing is written: the projection is the recent job history.
+//! failure. When the run has a trusted invocation observation, only that
+//! observation's account counts. Nothing is written: the projection is the
+//! recent job history.
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
@@ -297,8 +299,11 @@ fn project_provider_auth_failures(
         observed_providers.extend(extra.observed_providers);
     }
 
-    // Apply `JobRunState::Success` rows last so any explicit observation
-    // account takes precedence over the owner-config `crew_base_name` fallback.
+    // Apply `JobRunState::Success` rows last. A trusted observation names the
+    // account that actually ran, so the enclosing success must not also infer
+    // the owner's configured account or the crew-name fallback. Those
+    // inferences stay for observation-free runs. Matching successful
+    // observations were recorded in `cleared_at` above.
     let mut crew_name_cleared_at: BTreeMap<(String, String, Option<String>), DateTime<Utc>> =
         BTreeMap::new();
     for run in &successes {
@@ -314,6 +319,9 @@ fn project_provider_auth_failures(
             let Some(provider) = provider_of_crew(rt.base(), &crew) else {
                 continue;
             };
+            if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                continue;
+            }
             let account = account_of_crew(rt.base(), &crew);
             let at = clearing_at(run);
             let key = (host_key.clone(), provider.clone(), account.clone());
@@ -325,27 +333,21 @@ fn project_provider_auth_failures(
                     }
                 })
                 .or_insert(at);
-            // When the owner host defines a follower's crew without `env`,
-            // `account_of_crew` returns `None`, which would never clear a
-            // failure tagged `account=<crew>`. Allow that exact crew (or its
-            // `<crew>@<effort>` variants) to clear its own account name only
-            // when the run has no trusted observation for that provider; once
-            // observed, only a matching successful observation clears it.
+            // When the owner defines this crew without `env`,
+            // `account_of_crew` is the default login and misses a failure
+            // tagged `account=<crew>`. Let that exact crew, or its
+            // `<crew>@<effort>` variants, clear its own account name.
             if account.is_none() {
                 let base_name = orbit_types::identity::crew_reference_base(&crew);
-                let has_observation =
-                    observed_providers.contains(&(run.run_id.clone(), provider.clone()));
-                if !has_observation {
-                    let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
-                    crew_name_cleared_at
-                        .entry(fallback_key)
-                        .and_modify(|latest| {
-                            if at > *latest {
-                                *latest = at;
-                            }
-                        })
-                        .or_insert(at);
-                }
+                let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
+                crew_name_cleared_at
+                    .entry(fallback_key)
+                    .and_modify(|latest| {
+                        if at > *latest {
+                            *latest = at;
+                        }
+                    })
+                    .or_insert(at);
             }
         }
     }
