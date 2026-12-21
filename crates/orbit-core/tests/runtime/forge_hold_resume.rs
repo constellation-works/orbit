@@ -1,6 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 //! [ORB-14617] The clock retries a run held because the forge refused its
 //! push: each tick inside the retry window resumes it once, a run held for
 //! another reason is left alone, and past the window the clock stops and
