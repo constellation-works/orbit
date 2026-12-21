@@ -169,6 +169,31 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertIn("crates/beta/src/b.rs", dirty.stdout)
             self.assertIn("crates/beta/src/new.rs", dirty.stdout)
 
+    def test_staged_edit_restored_in_worktree_still_reports_overlap(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            write_file(repo, "docs/design/alpha/2_design.md", design_doc(["crates/alpha/**"]))
+            base = commit_all(repo, "base")
+
+            # Stage an edit, then restore the base bytes in the working tree only.
+            # The next commit still takes the staged bytes, so the path counts.
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() { /* staged */ }\n")
+            git(repo, "add", "crates/alpha/src/a.rs")
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            self.assertEqual(
+                git(repo, "diff", "--cached", "--name-only", base).stdout.split(),
+                ["crates/alpha/src/a.rs"],
+            )
+            self.assertEqual(git(repo, "diff", "--name-only", base).stdout, "")
+
+            result = run_checker(repo, "--base", base)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(
+                "docs/design/alpha/2_design.md untouched; changed: crates/alpha/src/a.rs",
+                result.stdout,
+            )
+
     def test_modified_doc_is_suppressed_while_other_untouched_doc_reports(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)
