@@ -54,6 +54,9 @@ pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use provider_read::ci_in_flight_waiter_count_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use provider_source::expire_ci_cache_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

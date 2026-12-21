@@ -1775,6 +1775,262 @@ fn call_with_timeouts(
     .unwrap_or_else(|error| panic!("attention call failed: {error}"))
 }
 
+fn wait_for_ci_waiters(ws_id: &str, expected: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while orbit_core::app::attention::ci_in_flight_waiter_count_for_test(ws_id) != expected {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {expected} in-flight ci_red waiter(s) on {ws_id}, saw {}",
+            orbit_core::app::attention::ci_in_flight_waiter_count_for_test(ws_id)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn fixture_workspace_id(fixture: &Fixture) -> String {
+    call(&fixture.runtime, json!({"kind": "friction_untriaged"}))["filters"]["workspace"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn setup_history_fixture(fixture: &Fixture) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut failing = fixture.run(90, "failure", &now, &fixture.head);
+    failing["workflowDatabaseId"] = json!(9);
+    failing["workflowName"] = json!("FastCI");
+    let mut pending = fixture.run(101, "", &now, &fixture.head);
+    pending["status"] = json!("queued");
+    pending["workflowDatabaseId"] = json!(7);
+    pending["workflowName"] = json!("SlowHistoryCI");
+    let mut runs = vec![failing, pending];
+    for id in 1..99 {
+        let mut other = fixture.run(id, "success", &now, &fixture.head);
+        other["workflowDatabaseId"] = json!(8);
+        other["workflowName"] = json!("Other");
+        runs.push(other);
+    }
+    fixture.set_runs(json!(runs));
+    let mut green_history = fixture.run(77, "success", &now, &fixture.head);
+    green_history["workflowDatabaseId"] = json!(7);
+    green_history["workflowName"] = json!("SlowHistoryCI");
+    std::fs::write(
+        fixture.state.join("history.json"),
+        serde_json::to_string(&json!([green_history])).unwrap(),
+    )
+    .unwrap();
+}
+
+fn ci_red_longer_budget_waiter_crosses_auth_to_list_boundary() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_auth = fixture.state.join("release-auth");
+    orbit_common::test_env::create_fixture_fifo(&release_auth).expect("create release-auth FIFO");
+    let now = chrono::Utc::now().to_rfc3339();
+    fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") touch \"$state/auth-started\"; read -r _ < \"$state/release-auth\"; touch \"$state/auth-done\"; exit 0 ;;\n  \"run list\") cat \"$state/runs.json\" ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let short_runtime = fixture.runtime.clone();
+    let short_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &short_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("auth-started");
+    let first = short_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=auth"), "{first_msg}");
+    assert!(!first_msg.contains("in_flight=true"), "{first_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    // A longer-budget caller joining before auth completes must keep the
+    // single-flight worker alive past the auth-to-list boundary.
+    let long_runtime = fixture.runtime.clone();
+    let long_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &long_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+    });
+    wait_for_ci_waiters(&ws_id, 1);
+    orbit_common::test_env::release_fixture_fifo(
+        &release_auth,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-auth FIFO");
+
+    let second = long_handle.join().unwrap();
+    assert!(
+        second["degraded"].as_array().unwrap().is_empty(),
+        "longer-budget waiter must not inherit starter's auth timeout: {second}"
+    );
+    let items = second["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{second}");
+    assert_eq!(items[0]["refs"]["run_id"], "42", "{second}");
+    assert_eq!(items[0]["detail"]["freshness"], "live", "{second}");
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "longer-budget waiter must reuse the in-flight auth call: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("run list"),
+        1,
+        "worker must advance to run list for the live waiter: {}",
+        fixture.calls()
+    );
+}
+
+fn ci_red_longer_budget_waiter_crosses_list_to_history_boundary() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_list = fixture.state.join("release-list");
+    orbit_common::test_env::create_fixture_fifo(&release_list).expect("create release-list FIFO");
+    setup_history_fixture(&fixture);
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) touch \"$state/history-started\"; cat \"$state/history.json\" ;; *) touch \"$state/list-started\"; read -r _ < \"$state/release-list\"; touch \"$state/list-done\"; cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let short_runtime = fixture.runtime.clone();
+    let short_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &short_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("list-started");
+    let first = short_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=list"), "{first_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    // A longer-budget caller joining before initial listing finishes must
+    // keep the worker alive through workflow history enrichment.
+    let long_runtime = fixture.runtime.clone();
+    let long_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &long_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )
+    });
+    wait_for_ci_waiters(&ws_id, 1);
+    orbit_common::test_env::release_fixture_fifo(
+        &release_list,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-list FIFO");
+
+    let second = long_handle.join().unwrap();
+    assert!(
+        second["degraded"].as_array().unwrap().is_empty(),
+        "longer-budget waiter must receive complete history enrichment: {second}"
+    );
+    let items = second["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{second}");
+    assert_eq!(items[0]["refs"]["run_id"], "90", "{second}");
+    assert_eq!(items[0]["detail"]["freshness"], "live", "{second}");
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "longer-budget waiter must reuse the in-flight worker: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("--workflow"),
+        1,
+        "worker must run history enrichment for the live waiter: {}",
+        fixture.calls()
+    );
+
+    // Complete history result must be cached.
+    let cached = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    assert!(
+        cached["degraded"].as_array().unwrap().is_empty(),
+        "{cached}"
+    );
+    assert_eq!(
+        cached["items"][0]["detail"]["freshness"], "cached",
+        "{cached}"
+    );
+    assert_eq!(fixture.count_calls("auth status"), 1, "{}", fixture.calls());
+}
+
+fn ci_red_worker_stops_before_history_when_all_waiters_expired() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new(true);
+    let ws_id = fixture_workspace_id(&fixture);
+    let release_list = fixture.state.join("release-list");
+    orbit_common::test_env::create_fixture_fifo(&release_list).expect("create release-list FIFO");
+    setup_history_fixture(&fixture);
+    fixture.write_gh_script(
+        "printf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${2:-}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) touch \"$state/history-started\"; cat \"$state/history.json\" ;; *) touch \"$state/list-started\"; read -r _ < \"$state/release-list\"; touch \"$state/list-done\"; cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac",
+    );
+
+    let first_runtime = fixture.runtime.clone();
+    let first_handle = std::thread::spawn(move || {
+        call_with_timeouts(
+            &first_runtime,
+            json!({"kind": "ci_red"}),
+            Duration::from_secs(2),
+            Duration::from_millis(200),
+        )
+    });
+    fixture.wait_for_marker("list-started");
+    let first = first_handle.join().unwrap();
+    let first_msg = first["degraded"][0]["message"].as_str().unwrap();
+    assert!(first_msg.contains("phase=list"), "{first_msg}");
+
+    let second = call_with_timeouts(
+        &fixture.runtime,
+        json!({"kind": "ci_red"}),
+        Duration::from_secs(2),
+        Duration::from_millis(100),
+    );
+    let second_msg = second["degraded"][0]["message"].as_str().unwrap();
+    assert!(second_msg.contains("phase=list"), "{second_msg}");
+    assert!(second_msg.contains("in_flight=true"), "{second_msg}");
+    wait_for_ci_waiters(&ws_id, 0);
+
+    orbit_common::test_env::release_fixture_fifo(
+        &release_list,
+        Instant::now() + Duration::from_secs(3),
+    )
+    .expect("release release-list FIFO");
+    fixture.wait_for_marker("list-done");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        fixture.count_calls("auth status"),
+        1,
+        "must not spawn overlapping auth calls: {}",
+        fixture.calls()
+    );
+    assert_eq!(
+        fixture.count_calls("--workflow"),
+        0,
+        "worker must skip history enrichment once every waiter expired: {}",
+        fixture.calls()
+    );
+}
+
 fn ci_red_timeout_distinguishes_delayed_auth_and_prevents_overlap() {
     use std::time::Duration;
     let fixture = Fixture::new(true);
@@ -2293,6 +2549,9 @@ crate::scenario_table!(
     ci_red_wait_wakes_when_degraded_workflow_membership_changes,
     ci_red_wait_keeps_polling_when_provider_diagnostic_changes,
     ci_red_wait_wakes_when_same_named_degraded_workflows_swap,
+    ci_red_longer_budget_waiter_crosses_auth_to_list_boundary,
+    ci_red_longer_budget_waiter_crosses_list_to_history_boundary,
+    ci_red_worker_stops_before_history_when_all_waiters_expired,
     ci_red_timeout_distinguishes_delayed_auth_and_prevents_overlap,
     ci_red_timeout_distinguishes_delayed_initial_listing,
     ci_red_timeout_distinguishes_slow_history_and_keeps_initial_items,
