@@ -609,3 +609,211 @@ fn squash_message_maps_roles_preserves_humans_and_deduplicates_without_rewriting
         "{partial_rendered}"
     );
 }
+
+#[test]
+fn squash_message_preserves_configured_override_overlapping_builtin_or_legacy_role_address() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::squash_message_preserves_configured_override_overlapping_builtin_or_legacy_role_address"
+    )) {
+        return;
+    }
+
+    let rev_email = "reviewer@example.org";
+    let rec_email = "recovery@example.org";
+    let orbit_email = "committer@example.org";
+
+    // Case 1: configured implementer_email overlaps Reviewer's built-in
+    // `reviewer@orbit.invalid` address while reviewer_email is separate.
+    {
+        let temp = initialized_git_repo();
+        let repo = temp.path();
+        let base = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+        let overlap = "reviewer@orbit.invalid";
+
+        // Implementer commit using the admitted overlapping address, carrying a
+        // human co-author trailer at that same address.
+        raw_commit(
+            repo,
+            "a.txt",
+            "1\n",
+            ("orbit[gemini]", overlap),
+            ("orbit", orbit_email),
+            &format!(
+                "feat: impl [ORB-51]\n\nOrbit-Task: ORB-51\n\
+                 Co-authored-by: Alex <{overlap}>"
+            ),
+        );
+        // Duplicate model authored under default implementer@orbit.invalid must
+        // normalize to the configured implementer address and deduplicate.
+        raw_commit(
+            repo,
+            "b.txt",
+            "2\n",
+            ("orbit[gemini]", "implementer@orbit.invalid"),
+            ("orbit", "orbit@orbit.invalid"),
+            "feat: dup [ORB-51]\n\nOrbit-Task: ORB-51",
+        );
+        // Distinct historical implementer under legacy orbit.local normalizes to
+        // the configured implementer address.
+        raw_commit(
+            repo,
+            "c.txt",
+            "3\n",
+            ("orbit[claude-opus-5-5]", "claude@orbit.local"),
+            ("orbit", "orbit@orbit.local"),
+            "feat: other model [ORB-51]\n\nOrbit-Task: ORB-51",
+        );
+        // Historical reviewer under legacy orbit.local (not configured) still
+        // normalizes to reviewer_email.
+        raw_commit(
+            repo,
+            "d.txt",
+            "4\n",
+            ("orbit[haiku]", "claude-reviewer@orbit.local"),
+            ("orbit", "orbit@orbit.local"),
+            "feat: repair [ORB-51]\n\nOrbit-Task: ORB-51\nOrbit-Review-Attempt: a1",
+        );
+        // Historical recovery under legacy orbit.local normalizes to recovery_email.
+        raw_commit(
+            repo,
+            "e.txt",
+            "5\n",
+            ("orbit[gpt-6.1-sol]", "orbit-recovery@orbit.local"),
+            ("orbit", "orbit@orbit.local"),
+            "feat: recovery [ORB-51]\n\nOrbit-Task: ORB-51\nOrbit-Recovery-Run: run-1",
+        );
+        // Historical Orbit author under legacy orbit.local normalizes to committer_email.
+        raw_commit(
+            repo,
+            "f.txt",
+            "6\n",
+            ("orbit", "orbit@orbit.local"),
+            ("orbit", "orbit@orbit.local"),
+            "feat: aggregate [ORB-51]\n\nOrbit-Task: ORB-51",
+        );
+        // Human author sharing the overlapping built-in address stays untouched.
+        raw_commit(
+            repo,
+            "g.txt",
+            "7\n",
+            ("Daniel", overlap),
+            ("Daniel", overlap),
+            "feat: human [ORB-51]\n\nOrbit-Task: ORB-51",
+        );
+        let head = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+        let task = task_with_file("ORB-51", "Overlap builtin", "a.txt", "gemini");
+        let emails = pr_config_with(CommitEmails {
+            implementer: Some(overlap.to_string()),
+            reviewer: Some(rev_email.to_string()),
+            recovery: Some(rec_email.to_string()),
+            committer: Some(orbit_email.to_string()),
+        });
+        let squash = orbit_engine::compose_squash_merge_message(
+            &orbit_common::Env::capture(),
+            repo,
+            std::slice::from_ref(&task),
+            &emails,
+            Some(&base),
+            &head,
+            502,
+        );
+        let rendered = format!("{}\n\n{}", squash.title, squash.body);
+        validate(&rendered).expect("squash message meets standard");
+
+        let co_authors: Vec<&str> = rendered
+            .lines()
+            .filter(|line| line.starts_with("Co-authored-by: "))
+            .collect();
+        assert_eq!(
+            co_authors,
+            vec![
+                format!("Co-authored-by: Alex <{overlap}>"),
+                format!("Co-authored-by: orbit[gemini] <{overlap}>"),
+                format!("Co-authored-by: orbit[claude-opus-5-5] <{overlap}>"),
+                format!("Co-authored-by: orbit[haiku] <{rev_email}>"),
+                format!("Co-authored-by: orbit[gpt-6.1-sol] <{rec_email}>"),
+                format!("Co-authored-by: orbit <{orbit_email}>"),
+                format!("Co-authored-by: Daniel <{overlap}>"),
+            ],
+            "unexpected co-authors:\n{rendered}"
+        );
+        assert!(!rendered.contains("@orbit.local"), "{rendered}");
+    }
+
+    // Case 2: configured implementer_email overlaps Reviewer's legacy
+    // `claude-reviewer@orbit.local` address while reviewer_email is separate.
+    {
+        let temp = initialized_git_repo();
+        let repo = temp.path();
+        let base = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+        let legacy_overlap = "claude-reviewer@orbit.local";
+
+        raw_commit(
+            repo,
+            "a.txt",
+            "1\n",
+            ("orbit[gemini]", legacy_overlap),
+            ("orbit", orbit_email),
+            &format!(
+                "feat: impl [ORB-52]\n\nOrbit-Task: ORB-52\n\
+                 Co-authored-by: Alex <{legacy_overlap}>"
+            ),
+        );
+        // Same model with built-in implementer@orbit.invalid normalizes to the
+        // configured legacy address and deduplicates.
+        raw_commit(
+            repo,
+            "b.txt",
+            "2\n",
+            ("orbit[gemini]", "implementer@orbit.invalid"),
+            ("orbit", "orbit@orbit.invalid"),
+            "feat: dup [ORB-52]\n\nOrbit-Task: ORB-52",
+        );
+        // Built-in reviewer@orbit.invalid (not configured) still normalizes to
+        // reviewer_email.
+        raw_commit(
+            repo,
+            "c.txt",
+            "3\n",
+            ("orbit[haiku]", "reviewer@orbit.invalid"),
+            ("orbit", "orbit@orbit.invalid"),
+            "feat: repair [ORB-52]\n\nOrbit-Task: ORB-52\nOrbit-Review-Attempt: a2",
+        );
+        let head = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+        let task = task_with_file("ORB-52", "Overlap legacy", "a.txt", "gemini");
+        let emails = pr_config_with(CommitEmails {
+            implementer: Some(legacy_overlap.to_string()),
+            reviewer: Some(rev_email.to_string()),
+            recovery: Some(rec_email.to_string()),
+            committer: Some(orbit_email.to_string()),
+        });
+        let squash = orbit_engine::compose_squash_merge_message(
+            &orbit_common::Env::capture(),
+            repo,
+            std::slice::from_ref(&task),
+            &emails,
+            Some(&base),
+            &head,
+            503,
+        );
+        let rendered = format!("{}\n\n{}", squash.title, squash.body);
+        validate(&rendered).expect("squash message meets standard");
+
+        let co_authors: Vec<&str> = rendered
+            .lines()
+            .filter(|line| line.starts_with("Co-authored-by: "))
+            .collect();
+        assert_eq!(
+            co_authors,
+            vec![
+                format!("Co-authored-by: Alex <{legacy_overlap}>"),
+                format!("Co-authored-by: orbit[gemini] <{legacy_overlap}>"),
+                format!("Co-authored-by: orbit[haiku] <{rev_email}>"),
+            ],
+            "unexpected co-authors:\n{rendered}"
+        );
+    }
+}

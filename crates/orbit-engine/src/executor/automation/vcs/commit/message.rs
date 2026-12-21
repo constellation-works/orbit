@@ -5,7 +5,7 @@
 
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskRelationType};
 use orbit_types::workflow::{
-    CommitEmails, CommitMessage, CommitType, Trailer, TrailerKey, collect_trailers,
+    CommitEmails, CommitMessage, CommitRole, CommitType, Trailer, TrailerKey, collect_trailers,
     compose_subject, orbit_identity_with_emails, orbit_role_for_email, validate_subject,
 };
 use std::collections::BTreeMap;
@@ -481,23 +481,57 @@ fn regression_trailers(
     trailers
 }
 
-/// `name <email>` in the current scheme when `email` is a role address Orbit
-/// writes at `orbit.invalid` or a historical `orbit.local` address (see
-/// [`orbit_role_for_email`]), applying workspace-configured [`CommitEmails`]
-/// for that role when set; anyone else's identity (including configured
-/// addresses and arbitrary matching human addresses) is kept as written.
+/// `name <email>` in the current scheme when `name` is an Orbit identity
+/// (`orbit` or `orbit[<model>]`) and `email` is a built-in `orbit.invalid`
+/// role address or a historical `orbit.local` address (see
+/// [`orbit_role_for_email`]) that is not itself configured as an override in
+/// `commit_emails`, applying workspace-configured [`CommitEmails`] for that
+/// role when set; human names and configured addresses (including when an
+/// override overlaps another role's built-in or legacy address) are kept as
+/// written.
 fn current_identity(name: &str, email: &str, commit_emails: &CommitEmails) -> String {
+    let name = name.trim();
+    let email = email.trim();
+    let Some(model) = orbit_identity_model(name) else {
+        return format!("{name} <{email}>");
+    };
+    if is_configured_email(email, commit_emails) {
+        return format!("{name} <{email}>");
+    }
     match orbit_role_for_email(email) {
         Some(role) => {
-            let model = name
-                .trim()
-                .strip_prefix("orbit[")
-                .and_then(|rest| rest.strip_suffix(']'));
             let (name, email) = orbit_identity_with_emails(role, model, commit_emails);
             format!("{name} <{email}>")
         }
-        None => format!("{} <{}>", name.trim(), email.trim()),
+        None => format!("{name} <{email}>"),
     }
+}
+
+/// Extract the model from an Orbit author name: `Some(Some(model))` for
+/// `orbit[<model>]` (with a non-empty model), `Some(None)` for `orbit`, and
+/// `None` for any other name (such as a human name).
+fn orbit_identity_model(name: &str) -> Option<Option<&str>> {
+    if name == "orbit" {
+        return Some(None);
+    }
+    name.strip_prefix("orbit[")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .filter(|model| !model.trim().is_empty())
+        .map(Some)
+}
+
+/// Whether `email` matches any role address explicitly configured in
+/// `commit_emails` (ASCII case-insensitive).
+fn is_configured_email(email: &str, commit_emails: &CommitEmails) -> bool {
+    [
+        CommitRole::Implementer,
+        CommitRole::Reviewer,
+        CommitRole::Recovery,
+        CommitRole::Orbit,
+    ]
+    .into_iter()
+    .filter_map(|role| commit_emails.configured_for(role))
+    .any(|configured| configured.eq_ignore_ascii_case(email))
 }
 
 /// [`current_identity`] for a `name <email>` trailer value.
