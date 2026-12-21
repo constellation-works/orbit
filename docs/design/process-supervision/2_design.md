@@ -2,7 +2,7 @@
 title: Process Supervision — Design
 owner: claude
 created_date: 2026-10-12
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 last_validated: 2026-11-22
 status: Draft
 feature: process-supervision
@@ -242,7 +242,7 @@ Tests that call a supervisor directly are left out.
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |
 | `orbit-tools/src/plugin/tool.rs` (exec backend) | `spawn_owned_supervised_cancellable` | Owned transfer, signal guard over spawn and `bind_pid`, stdin payload, cancellation flag |
 | `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` | `run_process` | Deadline, capture |
-| `orbit-exec/src/git/mod.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
+| `orbit-exec/src/git/command.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
 | `orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs`, `orbit-engine/src/executor/automation/vcs/operations/push_retry.rs` | `run_process` | Branch publication and legacy push attempts |
 | `orbit-engine/src/executor/automation/vcs/commit/git_ops.rs`, `vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture |
 | `orbit-engine/src/context/validation_command.rs` | `run_process_supervised` | Required checks retain the typed stop cause. Host sandbox tests consume the process result as before. |
