@@ -213,23 +213,25 @@ pub(crate) fn run_history_payload(
             )),
         ];
         row.push(Cell::new(&run.job_id));
+        // Absent cells render `-`, never empty (`specs/table-rendering.md` §6).
+        let task_ids = job_run_task_ids(run);
         row.extend([
-            Cell::new(job_run_task_ids(run).join(", ")),
+            Cell::new(if task_ids.is_empty() {
+                "-".to_string()
+            } else {
+                task_ids.join(", ")
+            }),
             Cell::new(run.attempt.to_string()),
             crate::output::common::color::cell(&run.state.to_string(), Domain::JobState),
             Cell::new(format_timestamp(run.started_at)),
             Cell::new(format_timestamp(run.finished_at)),
-            Cell::new(
-                run.duration_ms
-                    .map(|ms| format_duration(Some(ms)))
-                    .unwrap_or_default(),
-            ),
+            Cell::new(format_duration(run.duration_ms)),
         ]);
         if let Some(cascaded) = cascaded {
             row.push(Cell::new(cascaded.len().to_string()));
         }
         if show_errors {
-            row.push(Cell::new(error.as_deref().unwrap_or_default()));
+            row.push(Cell::new(error.as_deref().unwrap_or("-")));
         }
         table.add_row(row);
     }
@@ -305,7 +307,7 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
 
 /// The ERROR cell for one run: the root cause it echoes, else its own failing
 /// step's error. Only a run that ended failed, held, interrupted or timed out
-/// has one, so every other row stays blank.
+/// has one; every other row renders `-` (`specs/table-rendering.md` §6).
 fn history_error(run: &JobRun, state: Option<&PipelineState>) -> Option<String> {
     if !matches!(
         run.state,
