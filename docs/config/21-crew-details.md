@@ -610,8 +610,8 @@ failures, 200 recent held runs and 200 recent successes. Each item has these fie
 - `host` and `provider`;
 - `account`, present only for a crew that sets `env`, which is grouped and cleared on
   its own (when the owner host defines that crew without `env`, a matching run of that
-  same crew can still clear it unless an explicit observation on that run reports a
-  different account);
+  same crew can still clear it when the run has no explicit observation for that
+  provider; once observed, only a matching successful observation clears it);
 - `runs`, as `run_id` and `at`, oldest first;
 - `fix_command`: the executor's auth-probe hint, else the provider's re-login command.
   For a crew account, it names only the variable names its `env` passes (never secret

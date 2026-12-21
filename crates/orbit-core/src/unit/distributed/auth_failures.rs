@@ -17,7 +17,7 @@ use orbit_types::workflow::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::auth_recovery::relogin_hint;
 use crate::app::run::read_run_states;
@@ -194,15 +194,11 @@ fn project_provider_auth_failures(
     let (fallback_id, fallback_name) = fallback_host_location(rt);
     let mut host_displays: HashMap<String, String> = HashMap::new();
     let mut cleared_at: BTreeMap<(String, String, Option<String>), DateTime<Utc>> = BTreeMap::new();
-    let mut observed_success_accounts: HashMap<(String, String), BTreeSet<Option<String>>> =
-        HashMap::new();
+    let mut observed_providers: HashSet<(String, String)> = HashSet::new();
     for item in &observations {
         note_display(&mut host_displays, &item.host_key, &item.host, false);
+        observed_providers.insert((item.run_id.clone(), item.provider.clone()));
         if item.success {
-            observed_success_accounts
-                .entry((item.run_id.clone(), item.provider.clone()))
-                .or_default()
-                .insert(item.account.clone());
             cleared_at
                 .entry((
                     item.host_key.clone(),
@@ -298,12 +294,7 @@ fn project_provider_auth_failures(
                 .and_modify(|latest| *latest = (*latest).max(at))
                 .or_insert(at);
         }
-        for (key, accounts) in extra.observed_accounts {
-            observed_success_accounts
-                .entry(key)
-                .or_default()
-                .extend(accounts);
-        }
+        observed_providers.extend(extra.observed_providers);
     }
 
     // Apply `JobRunState::Success` rows last so any explicit observation
@@ -337,14 +328,14 @@ fn project_provider_auth_failures(
             // When the owner host defines a follower's crew without `env`,
             // `account_of_crew` returns `None`, which would never clear a
             // failure tagged `account=<crew>`. Allow that exact crew (or its
-            // `<crew>@<effort>` variants) to clear its own account name unless
-            // a trusted observation on this run reported a different account.
+            // `<crew>@<effort>` variants) to clear its own account name only
+            // when the run has no trusted observation for that provider; once
+            // observed, only a matching successful observation clears it.
             if account.is_none() {
                 let base_name = orbit_types::identity::crew_reference_base(&crew);
-                let contradicted = observed_success_accounts
-                    .get(&(run.run_id.clone(), provider.clone()))
-                    .is_some_and(|accounts| !accounts.contains(&Some(base_name.to_string())));
-                if !contradicted {
+                let has_observation =
+                    observed_providers.contains(&(run.run_id.clone(), provider.clone()));
+                if !has_observation {
                     let fallback_key = (host_key.clone(), provider, Some(base_name.to_string()));
                     crew_name_cleared_at
                         .entry(fallback_key)
