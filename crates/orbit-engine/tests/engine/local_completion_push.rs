@@ -38,7 +38,17 @@ impl Fixture {
     /// A base checkout on `main` published to a bare remote, plus a task
     /// worktree whose one commit writes `file`.
     fn new(file: &str, contents: &str) -> Self {
-        let root = tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).unwrap();
+        // The state-inspection tests hide the fixture checkout's `.git`
+        // entry and expect Git discovery to fail. That only holds outside
+        // an enclosing checkout: hosted shards set `TMPDIR` inside the
+        // checked-out workspace, where hiding `.git` would instead
+        // discover the enclosing repository and inspect its state.
+        // `unenclosed_temp_dir` picks a parent with no enclosing `.git`
+        // or `.orbit`; canonicalizing it keeps the spelled paths the
+        // assertions compare.
+        let parent = orbit_common::test_env::unenclosed_temp_dir();
+        let parent = std::fs::canonicalize(&parent).unwrap_or(parent);
+        let root = tempfile::tempdir_in(parent).unwrap();
         let (repo, remote_path, other, worktree) = (
             root.path().join("repo"),
             root.path().join("remote.git"),
