@@ -24,6 +24,5 @@ mod state;
 pub(in crate::executor::automation::vcs) use base_guard::confirm_merge_base;
 pub(in crate::executor::automation::vcs::delivery) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{
-    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state,
-    hold_for_owed_hosted_checks, owed_hosted_checks,
+    BlockedCheckWait, UnreportedChecks, checked_pr_state, hold_for_owed_hosted_checks,
 };

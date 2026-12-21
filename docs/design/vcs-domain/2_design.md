@@ -67,7 +67,11 @@ automation/
 
 This tree shows the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces) (aligned with the run execution proposal in [ORB-39570]). The current source lives under `executor/automation/vcs`. The [Core forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects a quota class for each operation, sends GitHub requests and decodes JSON (separated in [ORB-39849]). The [PR domain](../../../crates/orbit-engine/src/executor/automation/vcs/pr/mod.rs) interprets those values, checks identity and selects a permitted merge strategy. [Delivery](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/mod.rs) owns polling, gates, repair and settlement.
 
-Further migration will separate `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review.
+[VCS review](../../../crates/orbit-engine/src/executor/automation/vcs/review/mod.rs) evaluates immutable observations ([ORB-39853]). The public [review gate](../../../crates/orbit-engine/src/executor/automation/vcs/review_gate.rs) still performs Git operations for Core. The separate [automation action](../../../crates/orbit-engine/src/executor/automation/review/mod.rs) normalizes verdict spellings. Core decides who can review and records the verdict.
+
+For example, a reviewer settles head `H` on base `B`. Before opening the PR, delivery reads the checkout and passes both commits to the gate. A different head or a changed pinned base requires a fresh review. Only validation records for this run and both commits can describe the change. During completion a missing reported head cannot satisfy the pin. An owed check that has yet to succeed explicitly can keep delivery waiting even on a mergeable PR. Delivery still checks publication identity, applies its deadline and enforces the merge condition at dispatch.
+
+The [mapped skip decision](../../../crates/orbit-engine/src/executor/automation/vcs/review/light_delivery.rs) can request a guard for one base, head, tag and path. Its caller runs the guard and returns the outcome to that request. The same separation applies to sandbox probes and interrupted repairs. Candidate recovery locates the preserved commit and rechecks deferred commands against the current gates.
 
 The [identifier](../../../crates/orbit-engine/src/executor/automation/vcs/operations/identifier.rs) and [attribution](../../../crates/orbit-engine/src/executor/automation/vcs/operations/attribution.rs) values now stand alone ([ORB-39847]). The private [dispatch adapter](../../../crates/orbit-engine/src/executor/automation/vcs/operations/dispatch.rs) parses the wire label once per dispatch and routes a recognized operation inside the existing quota scope. A final-pass read can spend the delivery reserve while remaining a read.
 
@@ -346,5 +350,6 @@ The review question is whether these boundaries hold for both delivery routes an
 - [ORB-39850] — isolated worktree integration and checkout ownership.
 - [ORB-39851] — separated validation commands, comparison and evidence.
 - [ORB-39852] — grouped validation, claim handoff and repair around the candidate revision.
+- [ORB-39853] — separated review decisions from observations and effects.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

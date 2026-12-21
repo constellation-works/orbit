@@ -2,6 +2,7 @@
 //! evidence or authorize a handoff.
 
 use orbit_types::workflow::handoff::HandoffCandidate;
+use orbit_types::workflow::{FlakyValidation, KnownRedValidation};
 
 use crate::context::ClaimExecutionContext;
 
@@ -74,5 +75,49 @@ impl Summary<'_> {
 
     pub(super) fn decision(&self) -> &'static str {
         self.decision
+    }
+}
+
+/// The two commits of a prepared change. The branch alone can move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct Revision<'a> {
+    pub(in crate::executor::automation::vcs) head: &'a str,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+}
+
+/// A retained command result has a narrower scope than a batch summary.
+/// It can describe the PR, never certify that every required command ran.
+pub(in crate::executor::automation::vcs) struct ValidationRecord<'a> {
+    pub(in crate::executor::automation::vcs) command: &'a str,
+    pub(in crate::executor::automation::vcs) run_id: &'a str,
+    pub(in crate::executor::automation::vcs) tested: Revision<'a>,
+    pub(in crate::executor::automation::vcs) valid: bool,
+}
+
+impl<'a> From<&'a KnownRedValidation> for ValidationRecord<'a> {
+    fn from(record: &'a KnownRedValidation) -> Self {
+        Self {
+            command: &record.command,
+            run_id: &record.run_id,
+            tested: Revision {
+                head: &record.tested_head,
+                base: &record.base_sha,
+            },
+            valid: true,
+        }
+    }
+}
+
+impl<'a> From<&'a FlakyValidation> for ValidationRecord<'a> {
+    fn from(record: &'a FlakyValidation) -> Self {
+        Self {
+            command: &record.command,
+            run_id: &record.run_id,
+            tested: Revision {
+                head: &record.tested_head,
+                base: &record.base_sha,
+            },
+            valid: record.valid(),
+        }
     }
 }

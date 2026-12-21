@@ -113,6 +113,7 @@
 
 mod adopt;
 mod apply;
+mod interrupted;
 mod lookup;
 mod pending;
 mod retained_patch;

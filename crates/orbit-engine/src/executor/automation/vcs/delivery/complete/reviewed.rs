@@ -8,6 +8,7 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
+use crate::executor::automation::vcs::review::Gate;
 
 pub(super) fn merge_wait_timeout(
     pr_number: &str,
@@ -78,19 +79,9 @@ pub(super) fn ensure_pr_head_is_reviewed(
     let Some(reviewed) = reviewed_head_sha else {
         return Ok(());
     };
-    let reported = status.head_sha.as_deref().ok_or_else(|| {
-        OrbitError::Execution(format!(
-            "review_gate_stale: pull request #{pr_number} did not report its head commit, so \
-                 the reviewed candidate {reviewed} cannot be pinned before merging; the task stays \
-                 in review"
-        ))
-    })?;
-    if reported != reviewed {
-        return Err(OrbitError::Execution(format!(
-            "review_gate_stale: pull request #{pr_number} head {reported} is not the reviewed \
-             candidate {reviewed}; later revisions need a fresh review before managed \
-             completion, so the task stays in review"
-        )));
+    Gate {
+        head: reviewed,
+        base: None,
     }
-    Ok(())
+    .verify_hosted(pr_number, status)
 }

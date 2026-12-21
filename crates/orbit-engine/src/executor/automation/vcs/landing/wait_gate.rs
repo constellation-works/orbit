@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::delivery::{
-    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
-    resolve_permitted_merge,
+    BlockedCheckWait, UnreportedChecks, checked_pr_state, resolve_permitted_merge,
 };
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
 use crate::executor::automation::vcs::operations::process;
@@ -22,6 +21,7 @@ use crate::executor::automation::vcs::pr::answer::{
 use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
+use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
@@ -202,5 +202,5 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
         None,
     );
     Ok(matches!(state, Ok(PrMergeState::Mergeable))
-        && owed_hosted_checks(&status, &context.owed_hosted_checks) == OwedHostedChecks::Passed)
+        && Requirements(&context.owed_hosted_checks).verify(&status) == OwedHostedChecks::Passed)
 }

@@ -7,17 +7,10 @@ use std::collections::BTreeMap;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::{Revision, ValidationRecord};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
-
-/// Borrowed fields used to admit and deduplicate either kind of evidence.
-pub(super) struct ValidationRecord<'a> {
-    pub(super) command: &'a str,
-    pub(super) run_id: &'a str,
-    pub(super) base_sha: &'a str,
-    pub(super) tested_head: &'a str,
-    pub(super) valid: bool,
-}
+use crate::executor::automation::vcs::review::Gate;
 
 /// Keep the latest matching record per command, from delivered tasks' history
 /// followed by a claimed leaf's handed validation output. Claimed leaves cannot
@@ -32,8 +25,10 @@ pub(super) fn collect_validation_records<
     input: &Value,
     (event, key): (&str, &str),
     parse: fn(&TaskHistoryEntry) -> Option<T>,
-    fields: impl Fn(&T) -> ValidationRecord<'_>,
-) -> Vec<T> {
+) -> Vec<T>
+where
+    for<'a> ValidationRecord<'a>: From<&'a T>,
+{
     let kind = key.replace('_', "-");
     let head = match git_output(
         &host.run_settings().execution.delivery,
@@ -46,14 +41,14 @@ pub(super) fn collect_validation_records<
             return Vec::new();
         }
     };
+    let gate = Gate {
+        head: &head,
+        base: Some(base_sha),
+    };
     let mut records = BTreeMap::new();
-    let mut insert_matching = |record| {
-        let evidence = fields(&record);
-        if evidence.valid
-            && evidence.run_id == context.batch_id
-            && evidence.base_sha == base_sha
-            && evidence.tested_head == head
-        {
+    let mut insert_matching = |record: T| {
+        let evidence = ValidationRecord::from(&record);
+        if gate.accepts(&context.batch_id, &evidence) {
             records.insert(evidence.command.to_string(), record);
         }
     };
@@ -134,21 +129,15 @@ pub(in crate::executor::automation::vcs) fn ensure_reviewed_candidate(
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
-    if head_sha != reviewed_head {
-        return Err(OrbitError::Execution(format!(
-            "review_gate_stale: checked-out head {head_sha} is not the reviewed candidate \
-             {reviewed_head}; the gate must settle the current candidate before a PR is opened"
-        )));
-    }
-    if let Some(reviewed_base) = input_string_field(input, "reviewed_base_sha")
+    let reviewed_base = input_string_field(input, "reviewed_base_sha")
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        && reviewed_base != base_sha
-    {
-        return Err(OrbitError::Execution(format!(
-            "review_gate_stale: base {base_sha} is not the reviewed base {reviewed_base}; a \
-             candidate rebased onto a different base needs a fresh review"
-        )));
+        .filter(|value| !value.is_empty());
+    Gate {
+        head: &reviewed_head,
+        base: reviewed_base.as_deref(),
     }
-    Ok(())
+    .evaluate(Revision {
+        head: &head_sha,
+        base: base_sha,
+    })
 }

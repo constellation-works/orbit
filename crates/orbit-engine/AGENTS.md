@@ -11,10 +11,11 @@ Run a v2 activity or job to completion: template resolution, dispatch to a provi
   - The dependency guard (`scripts/architecture/check-dependency-direction.sh`) keeps `context` from naming `activity_job` (including test-support code), `sandbox_spawn` from naming any `crate::` module except `context`, `executor/automation` from naming `activity_job` or its crate-root re-exports, and `activity_job` children from reading `DECLARED_FAILURE_EVIDENCE_KEY` from the `activity_job` root.
 - [Module layout](../../docs/architecture/orbit-engine.md#module-layout).
 - `executor/automation/` holds deterministic step actions; give each new operation a file.
-- Among VCS siblings, `pr` imports only `operations`. `worktree` and `validation` import only `git`. Keep `pr < candidate < delivery` and `evidence < command < baseline`. Candidate excludes `base`, `delivery`, `landing` and `review_gate`. Delivery owns policy, polling, repair and settlement.
-- Give checkout observers `worktree::Checkout`. Bind `git::Integration` before local landing intent. Fixtures must grant it explicitly.
-- Parse PR answers once in `pr/answer/` and `pr/current_gate.rs`. Compare source identity in `pr/identity.rs` and record it in `candidate/source_identity.rs`.
-- Give observers a `pr::ReadView` over a `pr::Reader`. Use `pr::Publisher` to publish and `pr::Merger` to merge with the reviewed head and audit attribution. Refuse unavailable grants. Only `Binding::Private` selects the legacy mutation transport.
+- VCS siblings: `pr` imports only `operations`, `worktree` and `validation` only `git`. Keep `pr < candidate < review < delivery` and `evidence < command < baseline`. Candidate excludes base, delivery, landing and review adapters.
+- `vcs::review` decides from immutable candidate, validation and PR facts. Callers own effects. Delivery polls, repairs and settles.
+- Observe via `worktree::Checkout`. Require explicit `git::Integration` before landing intent, including in fixtures.
+- Parse PRs once in `pr/answer/` and `pr/current_gate.rs`. Compare in `pr/identity.rs`, record in `candidate/source_identity.rs`.
+- Use `pr::ReadView` over `pr::Reader`, `pr::Publisher` for publication and `pr::Merger` with reviewed head and audit. Refuse missing grants. Only `Binding::Private` uses legacy transport.
 - `DispatchError`/`CatalogError` translators stay in this crate (`scripts/architecture/check-error-translation.sh`).
 - No local `fn redact_*` in `cli_runner` (`scripts/architecture/check-artifact-redaction-guardrail.sh`); child environments are composed via `orbit_common::security::child_env` over a cleared env, never inherited.
 - Step results are durable: any `job_executor` accounting change needs resume/recovery test coverage, not just the happy path.
