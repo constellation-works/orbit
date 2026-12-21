@@ -319,9 +319,16 @@ pub(in crate::app::task::pilot) fn prepare_comment_hygiene_batch(
         if let Some(rows) = ledger.carried_state.get(path)
             && !rows.is_empty()
         {
+            // An escalation filed on or after the latest attempt answered
+            // these rows, so the path is selectable again.
+            let escalation_done = ledger
+                .completed_escalations
+                .get(path)
+                .is_some_and(|filed_on| *filed_on >= rows[0].attempted_on);
             if rows.len() >= 2
                 && rows[0].outcome.is_skip_or_partial()
                 && rows[1].outcome.is_skip_or_partial()
+                && !escalation_done
             {
                 repeat_skip_held.push(RepeatSkipHold {
                     path: path.clone(),

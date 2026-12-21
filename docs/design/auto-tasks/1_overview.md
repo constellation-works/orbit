@@ -2,7 +2,7 @@
 title: Auto-tasks — Overview
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-17
+updated_date: 2026-12-21
 last_validated: 2026-11-15
 status: Implemented
 stage: shipped
@@ -289,8 +289,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   1,500 lines per run, judged against a generic language-agnostic standard a
   workspace may sharpen through a `comment-hygiene` tag instruction. It
   reuses the doc-duties ledger (`comment-hygiene-ledger.json`, `state`
-  carry-forward, `clean`/`fixed`/`partial`/`skipped`, repeat-skip escalation,
-  clean no-diff evidence), adding a per-row `checked_through` commit so a
+  carry-forward, `clean`/`fixed`/`partial`/`skipped`, repeat-skip escalation
+  that a completed escalation task releases, clean no-diff evidence), adding a per-row `checked_through` commit so a
   file unchanged since its last `clean`/`fixed` check is not re-read. Its
   diff is comment-only, real defects become filed tasks, and it mints as
   `proposed` without `context_files`, so pre-admission preparation (task

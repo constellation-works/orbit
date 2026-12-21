@@ -62,6 +62,8 @@ pub(super) struct LedgerResolution {
     pub(super) v1_layered_task_ids: Vec<String>,
     pub(super) skipped_without_ledger_task_ids: Vec<String>,
     pub(super) carried_state: BTreeMap<String, Vec<AttemptRow>>,
+    /// Path to the latest creation date among its completed escalation tasks.
+    pub(super) completed_escalations: BTreeMap<String, String>,
     pub(super) dropped_untracked_paths: usize,
     pub(super) notes: String,
 }
@@ -135,16 +137,28 @@ pub(super) fn load_carried_ledger(
         return resolution;
     }
 
-    let mut predecessors = candidates
-        .items
-        .into_iter()
-        .filter(|task| {
-            !task
-                .tags
+    let (escalations, mut predecessors): (Vec<_>, Vec<_>) =
+        candidates.items.into_iter().partition(|task| {
+            task.tags
                 .iter()
                 .any(|tag| tag == COMMENT_HYGIENE_ESCALATION_TAG)
-        })
-        .collect::<Vec<_>>();
+        });
+    for escalation in escalations {
+        let filed_on = escalation.created_at.format("%Y-%m-%d").to_string();
+        for path in escalation
+            .context_files
+            .iter()
+            .filter_map(|selector| selector.strip_prefix("file:"))
+        {
+            let latest = resolution
+                .completed_escalations
+                .entry(path.to_string())
+                .or_default();
+            if filed_on > *latest {
+                latest.clone_from(&filed_on);
+            }
+        }
+    }
     // Newest first, with deterministic ID tie-break so later-created tasks win
     // even if two tasks share a coarse timestamp.
     predecessors.sort_by(|left, right| {
