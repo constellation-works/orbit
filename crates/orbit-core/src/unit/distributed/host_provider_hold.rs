@@ -6,7 +6,9 @@
 //! stored record. The window is the failure's own finish time: the projection
 //! carries no backoff of its own. A success of the provider on this host that
 //! started after the failure, or a pull-drain auth probe that records
-//! `recovered_at`, clears unavailability. A success that started before the
+//! `recovered_at`, clears unavailability. When a run has a trusted invocation
+//! observation for that provider, only its observation outcome counts, not the
+//! owner-configured crew account. A success that started before the
 //! failure ran on what then failed, so finishing later does not clear it.
 //! Capacity clears only when such a success is of the held crew, or of any
 //! crew of the provider when the hold covers the whole provider. A probe does
@@ -29,7 +31,7 @@ use orbit_store::contract::{JobRunOrder, JobRunQuery};
 use orbit_types::workflow::{
     JobRun, JobRunState, PipelineState, ProviderFailureClass, failed_account, failed_provider,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
 use crate::app::run::PULL_DRAIN_JOB;
@@ -136,7 +138,12 @@ fn project_host_provider_holds(
 
     let mut provider_success: BTreeMap<AccountKey, DateTime<Utc>> = BTreeMap::new();
     let mut crew_success: BTreeMap<(String, String), DateTime<Utc>> = BTreeMap::new();
-    for item in observations.iter().filter(|item| item.success) {
+    let mut observed_providers: HashSet<(String, String)> = HashSet::new();
+    for item in &observations {
+        observed_providers.insert((item.run_id.clone(), item.provider.clone()));
+        if !item.success {
+            continue;
+        }
         note_later(
             &mut provider_success,
             (item.provider.clone(), item.account.clone()),
@@ -156,6 +163,9 @@ fn project_host_provider_holds(
             else {
                 continue;
             };
+            if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                continue;
+            }
             let account = super::auth_failures::account_of_crew(rt.base(), &crew_name);
             let at = clearing_at(run);
             note_later(&mut provider_success, (provider.clone(), account), at);
