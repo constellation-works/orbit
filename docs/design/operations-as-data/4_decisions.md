@@ -2,7 +2,7 @@
 title: Operations as Data — Decisions
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-10
+updated_date: 2026-12-21
 last_validated: 2026-11-04
 status: Accepted
 feature: operations-as-data
@@ -653,6 +653,11 @@ own row whenever the input carries `granted_tools`, as
 `orbit.routine.control` is for `expected_enabled`. It is not a registered tool,
 so `GOVERNED_TOOL_PLACEMENT` records it unadvertised; denials and operator
 overrides are audited under its id like any other row.
+`orbit.task.link_delivery` is the same kind of row for `orbit.task.update`'s
+`delivery_pr` and `delivery_head`, which link a pull request opened by hand as
+the task's delivery ([RB-33](../../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand)).
+The update handler records its one decision, and both fields stay with the
+operator under any `[acts]` table.
 
 The measured differences against the pre-migration CLI, from an isolated
 fixture run of every verb with and without `ORBIT_OPERATOR=1`:

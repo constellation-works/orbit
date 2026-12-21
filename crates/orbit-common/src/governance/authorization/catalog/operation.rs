@@ -18,7 +18,7 @@ use super::entry::{
     DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
     DASHBOARD_WORKSPACE_REGISTER, GovernedOperation, OperationSurface, PLUGIN_TOOL_AGENT_CALLABLE,
     PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID,
-    TASK_GRANT_TOOLS_OPERATION_ID,
+    TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID,
 };
 
 /// Every governed operation, declared exactly once.
@@ -187,6 +187,17 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "granting a task tools its implementing activity denies widens what that agent may do, so only an operator may set or change `granted_tools`, on a task or on the auto-task definition that mints it",
+    },
+    // Field-level, not a tool: `orbit.task.update` additionally requires it
+    // when its input carries `delivery_pr` or `delivery_head`.
+    GovernedOperation {
+        id: TASK_LINK_DELIVERY_OPERATION_ID,
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "linking a manually opened pull request makes its merge complete the task, \
+                    so only an operator, or a session the operator served with operator \
+                    authority, may link one",
     },
     GovernedOperation {
         id: "orbit.task.review_reset",

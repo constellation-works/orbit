@@ -146,6 +146,26 @@ impl TaskPrForge for GhTaskPrForge {
         )
     }
 
+    fn pull_request_identity(
+        &self,
+        repo_root: &Path,
+        number: u64,
+    ) -> Result<Option<PullRequestIdentity>, OrbitError> {
+        let entry = view_pull_request(&self.env, repo_root, number)?;
+        let merged = has_state(&entry, "merged");
+        if !merged && !has_state(&entry, "open") {
+            return Ok(None);
+        }
+        pull_request_identity_from_json(&entry, merged)
+            .filter(|identity| identity.number == number)
+            .map(Some)
+            .ok_or_else(|| {
+                OrbitError::Execution(format!(
+                    "gh pr view #{number} did not report its matching number, URL, head and base"
+                ))
+            })
+    }
+
     fn merged_pull_requests(&self, repo_root: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         let stdout = task_forge_gh_request(
             &self.env,

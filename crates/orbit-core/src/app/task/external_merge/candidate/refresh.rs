@@ -22,6 +22,7 @@ use crate::app::task::execution_claim_phase_label;
 use crate::app::task::external_merge::entry::backlog_delivery;
 use crate::app::task::external_merge::interrupted;
 use crate::app::task::external_merge::land::anticipated_landing_evidence;
+use crate::app::task::external_merge::manual_link::{self, LinkedManualDelivery};
 use crate::app::task::external_merge::model::{
     BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES,
 };
@@ -32,6 +33,9 @@ use crate::app::task::unsettled_claim_reason;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
+
+/// Why a task with no recorded pull request is not a candidate.
+const NO_DELIVERY_PULL_REQUEST: &str = "Orbit recorded no delivery pull request for it";
 
 /// Lazily-read claim ledger shared by one settlement pass: the outer
 /// `None` means not read yet, the inner `None` means the read failed.
@@ -48,6 +52,10 @@ pub(in crate::app::task::external_merge) struct Candidate {
     /// authority was revoked. Only its candidate PR settles it with the claim.
     pub(in crate::app::task::external_merge) revoked: Option<RevokedHandoff>,
     pub(in crate::app::task::external_merge) interrupted_completion: bool,
+    /// The operator's standing link to a pull request opened by hand. Only
+    /// settlement reads it: Orbit never lands, refreshes or closes that pull
+    /// request, so [`Self::pr_numbers`] leaves it out.
+    pub(in crate::app::task::external_merge) manual_link: Option<LinkedManualDelivery>,
 }
 
 impl Candidate {
@@ -74,6 +82,18 @@ impl Candidate {
             .into_iter()
             .collect::<Vec<_>>();
         numbers.reverse();
+        numbers
+    }
+
+    /// The PRs whose merge may settle the task: [`Self::pr_numbers`] and the
+    /// pull request an operator linked by hand.
+    pub(in crate::app::task::external_merge) fn settlement_pr_numbers(&self) -> Vec<u64> {
+        let mut numbers = self.pr_numbers();
+        if let Some(linked) = &self.manual_link
+            && !numbers.contains(&linked.link.pull_request)
+        {
+            numbers.insert(0, linked.link.pull_request);
+        }
         numbers
     }
 }
@@ -129,15 +149,19 @@ pub(in crate::app::task::external_merge) struct DeliveryLanding {
     /// final candidate of an accepted complete review) when the pull request
     /// merged at a clean base refresh of that head rather than at the head.
     pub(in crate::app::task::external_merge) refreshed_from: Option<String>,
+    /// The operator link this merge matched, when the pull request was opened
+    /// by hand. Its settlement proves the merged head's required checks.
+    pub(in crate::app::task::external_merge) manual_link: Option<LinkedManualDelivery>,
 }
 
 impl DeliveryLanding {
-    pub(super) fn exact(merged: MergedPullRequest) -> Self {
+    pub(in crate::app::task::external_merge) fn exact(merged: MergedPullRequest) -> Self {
         Self {
             merged,
             owner_revision: None,
             replacement: None,
             refreshed_from: None,
+            manual_link: None,
         }
     }
 }
@@ -293,7 +317,9 @@ pub(in crate::app::task::external_merge) fn settlement_candidate(
 /// Every settlement verifies the merge before it writes, so a `partial`
 /// criterion owed to the merge does not refuse the candidate, nor does one
 /// owed to `pre_merge` evidence, nor does a hold that leaves one of them
-/// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. A
+/// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. Nor does a
+/// targeted settlement refuse what the merged head's checks decide for an
+/// interrupted completion or a linked delivery: the write reads them. A
 /// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
 /// never merges an open pull request that leaves any criterion open. The
 /// write rechecks against the evidence it actually observed. A stopped or
@@ -347,12 +373,22 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         .chain(pre_merge.iter().cloned())
         .collect(),
     };
-    if interrupted_completion
-        && matches!(
-            stage,
-            SettlementStage::PostMerge | SettlementStage::PostMergeSweep
-        )
-    {
+    // A manual link settles only a task none of these three already decides.
+    let linked = if revoked.is_none() && backlog_delivery.is_none() && !interrupted_completion {
+        manual_link::standing_manual_link(rt, &task)
+    } else {
+        Ok(None)
+    };
+    // These settlements read the merged head's checks before they write, so
+    // what those checks decide waits for that read. The sweep anticipates
+    // nothing for a linked task: it already keeps a held one, below, until
+    // that hold is recorded.
+    let reads_merged_checks = match stage {
+        SettlementStage::PreMerge => false,
+        SettlementStage::PostMerge => interrupted_completion || matches!(linked, Ok(Some(_))),
+        SettlementStage::PostMergeSweep => interrupted_completion,
+    };
+    if reads_merged_checks {
         anticipated.extend(anticipated_landing_evidence(
             &task::get_task_history(rt.stored(), &task.id).map_err(reason)?,
         ));
@@ -383,32 +419,68 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
             // Keep a held task in the sweep only until this hold has been
             // recorded against its current delivery PR, so later sweeps do not
             // re-poll the forge for an already-recorded hold.
-            let candidate = build_candidate(
-                rt.stored().stores().tasks(),
+            let candidate = build_settlement_candidate(
+                rt,
                 task,
                 claims,
                 backlog_delivery,
                 revoked,
                 interrupted_completion,
+                linked,
             )?;
-            if candidate.pr_numbers().first().copied().is_some_and(|pr| {
-                task::get_task_history(rt.stored(), &candidate.task.id)
-                    .map(|history| {
-                        hold_refusal_already_recorded(
-                            &history,
-                            candidate.task.status,
-                            pr,
-                            owed.code,
-                            &owed.message,
-                        )
-                    })
-                    .unwrap_or(false)
-            }) {
+            if candidate
+                .settlement_pr_numbers()
+                .first()
+                .copied()
+                .is_some_and(|pr| {
+                    task::get_task_history(rt.stored(), &candidate.task.id)
+                        .map(|history| {
+                            hold_refusal_already_recorded(
+                                &history,
+                                candidate.task.status,
+                                pr,
+                                owed.code,
+                                &owed.message,
+                            )
+                        })
+                        .unwrap_or(false)
+                })
+            {
                 return Err(owed.message);
             }
             return Ok(candidate);
         }
     }
+    build_settlement_candidate(
+        rt,
+        task,
+        claims,
+        backlog_delivery,
+        revoked,
+        interrupted_completion,
+        linked,
+    )
+}
+
+/// [`build_candidate`] for a settlement, which also follows `linked`, the
+/// operator's manual delivery link or why it went stale. A stopped or revoked
+/// handoff, a preserved backlog delivery and an interrupted completion settle
+/// only from their own pull request, so they carry none. A stale link refuses
+/// the task only when Orbit recorded no delivery of its own.
+fn build_settlement_candidate(
+    rt: &Run,
+    task: Task,
+    claims: Option<&[ClaimInspection]>,
+    backlog_delivery: Option<BacklogDelivery>,
+    revoked: Option<RevokedHandoff>,
+    interrupted_completion: bool,
+    linked: Result<Option<LinkedManualDelivery>, String>,
+) -> Result<Candidate, String> {
+    let (manual_link, stale) = match linked {
+        Ok(linked) => (linked, None),
+        Err(stale) => (None, Some(stale)),
+    };
+    let id = task.id.clone();
     build_candidate(
         rt.stored().stores().tasks(),
         task,
@@ -416,7 +488,20 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
         backlog_delivery,
         revoked,
         interrupted_completion,
+        manual_link,
     )
+    .map_err(|reason| {
+        if reason != NO_DELIVERY_PULL_REQUEST {
+            return reason;
+        }
+        stale.unwrap_or_else(|| {
+            format!(
+                "{reason}; when its pull request was opened by hand, an operator links it \
+                 with `orbit task update {id} --delivery-pr <number> --delivery-head <commit>` \
+                 (see `orbit task update --help`)"
+            )
+        })
+    })
 }
 
 /// `task` as a refresh candidate (held/blocked or review delivery PR with
@@ -444,12 +529,21 @@ pub(in crate::app::task::external_merge) fn refresh_candidate(
     let mut claims_cache = None;
     let claims = settlement_claims(rt, &mut claims_cache);
     let handoff = refresh_handoff_with_claims(rt, &task, claims)?;
-    build_candidate(rt.stores().tasks(), task, claims, None, handoff, false)
+    build_candidate(
+        rt.stores().tasks(),
+        task,
+        claims,
+        None,
+        handoff,
+        false,
+        None,
+    )
 }
 
 /// Assembles a candidate for `task` with its follower PRs: the single
 /// revoked handoff's PR when there is one, else the released and accepted
-/// claim PRs. Refuses a candidate that has no delivery PR at all.
+/// claim PRs. Refuses a candidate that has no delivery PR at all, recorded
+/// or linked by an operator.
 fn build_candidate(
     tasks: &TaskV2Store,
     task: Task,
@@ -457,6 +551,7 @@ fn build_candidate(
     backlog_delivery: Option<BacklogDelivery>,
     revoked: Option<RevokedHandoff>,
     interrupted_completion: bool,
+    manual_link: Option<LinkedManualDelivery>,
 ) -> Result<Candidate, String> {
     let follower_prs = match &revoked {
         Some(revoked) => BTreeMap::from([(revoked.pull_request, revoked.landing_branch.clone())]),
@@ -474,9 +569,10 @@ fn build_candidate(
         backlog_delivery,
         revoked,
         interrupted_completion,
+        manual_link,
     };
-    if candidate.pr_numbers().is_empty() {
-        return Err("Orbit recorded no delivery pull request for it".to_string());
+    if candidate.settlement_pr_numbers().is_empty() {
+        return Err(NO_DELIVERY_PULL_REQUEST.to_string());
     }
     Ok(candidate)
 }

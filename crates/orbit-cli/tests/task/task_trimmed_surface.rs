@@ -259,6 +259,66 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
     assert_eq!(discards(&requeued), 1);
 }
 
+/// A manual delivery link is operator authority: a caller nothing identifies
+/// as the operator is refused whatever it states. From the operator it names
+/// the pull request and the full delivered head together; a partial or
+/// abbreviated link is refused before any forge read. No refusal records a
+/// link.
+fn update_delivery_link_needs_the_pull_request_and_the_full_head(workspace: &TestWorkspace) {
+    let id = workspace.add_task("Link a delivery");
+    let full_head = "327a2c8671908f8769058e4f31d83b5ea6cad90d";
+    let unidentified = workspace.run_raw(&[
+        "task",
+        "update",
+        &id,
+        "--delivery-pr",
+        "895",
+        "--delivery-head",
+        full_head,
+    ]);
+    assert!(
+        !unidentified.status.success(),
+        "an unidentified caller links nothing"
+    );
+    let refusal = String::from_utf8_lossy(&unidentified.stderr).to_string();
+    assert!(
+        refusal.contains("requires the `operator` capability"),
+        "{refusal}"
+    );
+    for (args, want) in [
+        (
+            &["--delivery-pr", "895"][..],
+            "`--delivery-pr <number> --delivery-head <commit>`",
+        ),
+        (
+            &["--delivery-head", full_head][..],
+            "`--delivery-pr <number> --delivery-head <commit>`",
+        ),
+        (
+            &["--delivery-pr", "895", "--delivery-head", "327a2c8"][..],
+            "full 40-character commit id",
+        ),
+    ] {
+        let refused = crate::task_workspace::run_orbit(
+            &workspace.work,
+            &workspace.home,
+            &[&["task", "update", &id][..], args].concat(),
+            None,
+            true,
+        );
+        assert!(!refused.status.success(), "{args:?} links nothing");
+        let refusal = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert!(refusal.contains(want), "{args:?}: {refusal}");
+    }
+    let current = workspace.task_json(&["task", "show", &id, "--json"]);
+    let linked = current["history"]
+        .as_array()
+        .expect("task history")
+        .iter()
+        .any(|entry| entry["event"] == json!("manual_delivery_linked"));
+    assert!(!linked, "a refused link records nothing");
+}
+
 fn task_update_repeats_dependencies_and_clears_context(workspace: &TestWorkspace) {
     let [dependency_a, dependency_b, id] =
         workspace.add_tasks(["First dependency", "Second dependency", "List update"]);
@@ -1150,6 +1210,10 @@ fn candidate_and_context_updates() {
             "update_discard_candidate_records_the_discard_unless_a_run_is_active",
             update_discard_candidate_records_the_discard_unless_a_run_is_active
                 as fn(&TestWorkspace),
+        ),
+        (
+            "update_delivery_link_needs_the_pull_request_and_the_full_head",
+            update_delivery_link_needs_the_pull_request_and_the_full_head as fn(&TestWorkspace),
         ),
         (
             "task_update_repeats_dependencies_and_clears_context",

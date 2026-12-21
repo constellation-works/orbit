@@ -118,6 +118,11 @@ naming the pull request and merge commit. No work starts, so another task's clai
 files does not refuse it. Each `orbit run auto` pass does the ordinary settlement from the
 recently merged pull requests.
 
+A pull request opened by hand is not a delivery pull request. It settles its task only after an
+operator links it with `orbit task update <task-id> --delivery-pr <number> --delivery-head
+<commit>`, and then only from a merge of exactly that head with passing required checks and any
+review Orbit requires of that head.
+
 ### `orbit workspace readiness`
 
 Run in a replica checkout. Each row reports the relevant readiness evidence and its state (pass,

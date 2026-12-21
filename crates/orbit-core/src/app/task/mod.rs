@@ -260,6 +260,10 @@ pub(crate) use external_merge::{
     land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
     settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
+pub(crate) use external_merge::{
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
+};
 pub(crate) use external_merge::{offer_completion_wait, pending_operator_merge};
 pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
 pub(crate) use final_recovery::{
@@ -549,7 +553,9 @@ pub use contract::{
 };
 pub use create::TaskCreateInput;
 pub use dispatch::{admit, admit_dashboard, admit_malformed_dashboard, exec};
-pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
+pub use external_merge::{
+    ExternalMergeSettlement, ExternalMergeSettlementProfile, ManualDeliveryBind,
+};
 pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};

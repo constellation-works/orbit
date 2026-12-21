@@ -1861,7 +1861,7 @@ fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
 }
 
 fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
-    let (_workspace, mut client) = McpWorkspace::served();
+    let (workspace, mut client) = McpWorkspace::served();
 
     let created = client.call_tool_ok(
         "orbit_task_add",
@@ -1959,6 +1959,185 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         "orbit_task_update",
         json!({ "id": id, "task_type": "feature", "model": "codex" }),
         "invalid_input",
+    );
+
+    // Linking a manually opened pull request is operator authority. An
+    // agent's session is refused at the chokepoint whatever it states; the
+    // same call from a session served with `--operator` is admitted and
+    // reaches the link's own checks, which refuse an abbreviated head.
+    for fields in [
+        json!({ "delivery_pr": 895, "delivery_head": "327a2c8" }),
+        json!({ "delivery_pr": 895 }),
+        json!({ "delivery_head": "327a2c8" }),
+    ] {
+        let mut args = fields;
+        args["id"] = json!(id);
+        let refused = client.call_tool_err("orbit_task_update", args);
+        assert_eq!(refused["code"], "capability_denied", "{refused}");
+        assert!(
+            refused["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("orbit.task.link_delivery")),
+            "{refused}"
+        );
+    }
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let admitted = operator.call_tool_err(
+        "orbit_task_update",
+        json!({ "id": id, "delivery_pr": 895, "delivery_head": "327a2c8" }),
+    );
+    assert_eq!(admitted["code"], "invalid_input", "{admitted}");
+    assert!(
+        admitted["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("full 40-character commit id")),
+        "{admitted}"
+    );
+    let shown = operator.call_tool_ok(
+        "orbit_task_show",
+        json!({ "id": id, "fields": ["history"] }),
+    );
+    assert!(
+        !shown.to_string().contains("manual_delivery_linked"),
+        "no refused call linked the task: {shown}"
+    );
+
+    // A captain's operator session then links a delivery end to end, with
+    // nothing from a person: the forge (a stand-in `gh`) identifies the open
+    // pull request, and the owner's history and audit trail record who linked
+    // it and under what authority. The agent's session stays refused although
+    // the forge would confirm every field it states.
+    let head = "327a2c8671908f8769058e4f31d83b5ea6cad90d";
+    let config = stdout_json(&workspace.run_ok(&["config", "show", "--json"]));
+    let base = config["workspace_binding"]["base_branch"]
+        .as_str()
+        .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
+        .expect("the workspace's delivery branch")
+        .to_string();
+    workspace.run_ok(&["task", "update", &id, "--status", "review", "--force"]);
+    let answer = workspace.home.join("gh-pr-895.json");
+    let pull_request = |base: &str| {
+        json!({
+            "number": 895, "state": "OPEN", "headRefOid": head, "baseRefName": base,
+            "url": "https://github.com/owner/repo/pull/895",
+            "headRefName": "fix/delivered-by-hand",
+        })
+        .to_string()
+    };
+    let bin = McpWorkspace::stub_bin_dir(&workspace.home);
+    plant_agent_cli_stub(&bin, "gh");
+    std::fs::write(
+        bin.join("gh"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n\"pr view 895 \"*) cat '{}' ;;\n*) exit 1 ;;\nesac\n",
+            answer.display()
+        ),
+    )
+    .expect("write gh stub");
+    let mut initialize = McpClient::initialize_params("claude-code", Some(utf8(&workspace.work)));
+    initialize["_meta"]["orbit"]["seat"] = json!("captain");
+    initialize["_meta"]["orbit"]["provider"] = json!("anthropic");
+    initialize["_meta"]["orbit"]["model"] = json!("claude-fable-5-2");
+    let (mut captain, _) = McpClient::initialized(
+        workspace
+            .cmd()
+            .args(["mcp", "serve", "--operator"])
+            .spawn_piped(),
+        initialize,
+    );
+    let link = json!({ "id": id, "delivery_pr": 895, "delivery_head": head });
+
+    // A pull request into another branch is refused even for the captain: a
+    // link never moves a delivery off the task's own branch.
+    std::fs::write(&answer, pull_request("not-the-delivery-branch")).expect("write gh answer");
+    let redirected = captain.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(redirected["code"], "invalid_input", "{redirected}");
+    assert!(
+        redirected["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("not-the-delivery-branch") && m.contains(&base)),
+        "{redirected}"
+    );
+
+    // With the forge confirming every field, the agent's session is still
+    // refused, and so is an operator session that names no agent: its link
+    // could not be attributed, so none is recorded.
+    std::fs::write(&answer, pull_request(&base)).expect("write gh answer");
+    let unprivileged = client.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(unprivileged["code"], "capability_denied", "{unprivileged}");
+    let unattributed = operator.call_tool_err("orbit_task_update", link.clone());
+    assert_eq!(unattributed["code"], "policy_denied", "{unattributed}");
+    assert!(
+        unattributed["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("names no agent")),
+        "{unattributed}"
+    );
+
+    captain.call_tool_ok("orbit_task_update", link);
+    let shown = captain.call_tool_ok(
+        "orbit_task_show",
+        json!({ "id": id, "fields": ["history"] }),
+    );
+    let links: Vec<&Value> = shown["history"]
+        .as_array()
+        .expect("task history")
+        .iter()
+        .filter(|entry| entry["event"] == "manual_delivery_linked")
+        .collect();
+    assert_eq!(links.len(), 1, "one link, the captain's: {shown}");
+    let note: Value = serde_json::from_str(links[0]["note"].as_str().expect("link note"))
+        .expect("the link note is structured");
+    assert_eq!(
+        (
+            &note["pull_request"],
+            &note["head_sha"],
+            &note["base_branch"],
+            &note["authority"]
+        ),
+        (
+            &json!(895),
+            &json!(head),
+            &json!(base),
+            &json!("operator_session")
+        ),
+        "the link binds what the forge confirmed and how its writer was admitted: {note}"
+    );
+    let actor = &links[0]["actor"];
+    assert_eq!(
+        (
+            &links[0]["by"],
+            &actor["actor_kind"],
+            &actor["seat"],
+            &actor["model"]
+        ),
+        (
+            &json!("claude"),
+            &json!("agent_session"),
+            &json!("captain"),
+            &json!("claude-fable-5-2")
+        ),
+        "the link is attributed to the session's agent, never to a person: {shown}"
+    );
+    drop((client, operator, captain));
+    let connection = workspace.store();
+    let decisions: Vec<String> = connection
+        .prepare(
+            "SELECT status FROM audit_events \
+             WHERE command = 'authorization' AND target_id = 'orbit.task.link_delivery' \
+             ORDER BY id",
+        )
+        .expect("prepare the authorization read")
+        .query_map([], |row| row.get(0))
+        .expect("read the authorization rows")
+        .collect::<Result<_, _>>()
+        .expect("authorization statuses");
+    let count = |status: &str| decisions.iter().filter(|seen| *seen == status).count();
+    assert_eq!(
+        (count("success"), count("denied")),
+        (4, 4),
+        "the owner audits every operator-session admission and every agent-session refusal: \
+         {decisions:?}"
     );
 }
 

@@ -28,6 +28,10 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
                        only when the admission and delivery identity match. Use \
                        --recovered-claim, --pull-request and --published-head together for that \
                        rescued form.\n\n\
+                       A pull request you opened by hand settles its task only after an \
+                       operator links it with `orbit task update <task-id> --delivery-pr \
+                       <number> --delivery-head <commit>`. It then settles from a merge of \
+                       exactly that head with passing required checks.\n\n\
                        The rules and the history the command records: installed \
                        orbit-orchestrate skill `references/recovery-settle-rescued-task.md`.\n\n\
                        Examples:\n  \
