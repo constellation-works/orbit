@@ -8,6 +8,7 @@ use std::time::Duration;
 use super::state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::PrBase;
 use crate::executor::automation::vcs::checks::DeferredLogRead;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     self, AutoFix, defer_throttled_read, red_base_wait, stopped,
@@ -118,7 +119,7 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
         };
         if record.landed_base.is_none()
             && let Some(base) = input_string_field(scope.input, "base")
-            && let Ok(crate::executor::automation::vcs::freshness::PrBase { branch, tip, .. }) =
+            && let Ok(PrBase { branch, tip, .. }) =
                 auto_fix::resolve_base(scope.host, scope.workspace(), scope.input, &base, None)
         {
             record.landed_base = Some(tip);

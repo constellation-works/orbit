@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::freshness::{recovered_head_checkpoint, recovery_pinned_base};
+use super::candidate::{recovered_head_checkpoint, recovery_pinned_base};
 use super::git::commit_sha;
 use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use crate::context::RuntimeHostRunSettings;

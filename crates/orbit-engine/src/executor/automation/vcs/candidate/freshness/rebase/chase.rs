@@ -12,14 +12,17 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
+use super::{OntoBase, discard_rewrite, perform_rebase_onto_base};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::freshness::{
-    OntoBase, abort_owned_rebase, branch_freshness_against_ref, discard_rewrite,
-    ensure_clean_for_rewrite, original_base_sha, perform_rebase_onto_base, recovery_run_id,
-    unmerged_paths,
+use crate::executor::automation::vcs::candidate::freshness::checkpoint::recovery_run_id;
+use crate::executor::automation::vcs::candidate::freshness::divergence::{
+    branch_freshness_against_ref, original_base_sha,
+};
+use crate::executor::automation::vcs::candidate::freshness::rebase_recovery::{
+    abort_owned_rebase, ensure_clean_for_rewrite, unmerged_paths,
 };
 use crate::executor::automation::vcs::git::{
     self, commit_sha, git_failure_error, git_timeout_error, timeout_recovery_error,
@@ -45,9 +48,7 @@ const MAX_BASE_CHASES: usize = 2;
 /// the prepared pre-rewrite HEAD, so the ordinary bounded conflict recovery
 /// can be admitted on its stopped rebase. Each chase onto a new base counts
 /// against [`MAX_BASE_CHASES`] in the host's own attempt record.
-pub(in crate::executor::automation::vcs) fn chase_advanced_base<
-    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
->(
+pub(super) fn chase_advanced_base<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     writer: Option<&dyn git::Rewriter>,
     input: &Value,

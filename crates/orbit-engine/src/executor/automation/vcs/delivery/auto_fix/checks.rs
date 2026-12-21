@@ -10,12 +10,12 @@ use super::{admission, ledger, verdict};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::{PrBase, PrBaseError, resolve_pr_base};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
     HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
 };
-use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
 };

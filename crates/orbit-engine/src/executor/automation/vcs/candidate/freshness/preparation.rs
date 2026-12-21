@@ -397,7 +397,11 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?S
         .and_then(|value| value["attempt_trace"].as_array())
         .cloned()
         .unwrap_or_default();
-    trace.push(json!({"previous_base_sha": old_base, "base_sha": new_base, "error": original_error.to_string()}));
+    trace.push(json!({
+        "previous_base_sha": old_base,
+        "base_sha": new_base,
+        "error": original_error.to_string()
+    }));
     next["kind"] = json!("delivery_preparation_refresh");
     next["run_id"] = json!(run_id);
     next["task_ids"] = input["preparation"]["preparation"]["task_ids"].clone();

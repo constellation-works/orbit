@@ -41,13 +41,13 @@ use crate::context::{
 };
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::resolve_pr_base;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
 use crate::executor::automation::vcs::delivery::recover_review_ci;
-use crate::executor::automation::vcs::freshness::resolve_pr_base;
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, read_pr_status_before, read_pr_wait_identity,
 };

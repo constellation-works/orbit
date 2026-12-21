@@ -21,10 +21,10 @@ use std::path::Path;
 use super::checks::{AutoFixPull, required_failures};
 use crate::context::{HostEnvironment, ReviewGate};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::checks::{
     self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
 };
-use crate::executor::automation::vcs::freshness::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::git::{git_output, slug};
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
 

@@ -8,15 +8,15 @@ use std::path::Path;
 use super::{admission, ledger, verdict};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::candidate_resume::source_repair::published_head_in_run;
-use crate::executor::automation::vcs::candidate_validate::candidate_validate;
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::candidate::Repair;
+use crate::executor::automation::vcs::candidate::published_head_in_run;
+use crate::executor::automation::vcs::candidate::push_batch_changes;
+use crate::executor::automation::vcs::candidate::remote_branch_sha;
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_output, resolve_worktree_start_point,
 };
 use crate::executor::automation::vcs::pr::DeliveryPin;
-use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::delivery) enum LocalRepair {
@@ -125,16 +125,15 @@ where
     let base_ref =
         resolve_worktree_start_point(&env, workspace, &base, base_sync_mode_from_input(input)?)?;
     let base_sha = git_output(&env, workspace, &["merge-base", authorized, &base_ref])?;
-    candidate_validate(
-        host,
-        &json!({
-            "job_run_id": input.get("job_run_id").cloned().unwrap_or(Value::Null),
-            "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or(Value::Null),
-            "workspace_path": workspace_path,
-            "base_sha": base_sha,
-            "base_ref": base_ref,
-        }),
-    )?;
+    Repair {
+        workspace: workspace_path,
+        branch: &head,
+        revision: &local,
+        base: &base_sha,
+        base_ref: &base_ref,
+        on_drift: &OrbitError::PolicyDenied,
+    }
+    .validate(host, input)?;
     if reviewed {
         return Ok(LocalRepair::ForReview(json!({
             "head": head,
@@ -153,6 +152,7 @@ where
         "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or(Value::Null),
         "workspace_path": workspace_path,
         "branch": head,
+        "expected_local_sha": local,
         "expected_remote_sha": authorized,
     });
     // A head this run itself published, or reached through its recorded

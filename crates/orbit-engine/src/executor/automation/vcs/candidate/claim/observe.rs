@@ -4,16 +4,17 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use serde_json::Value;
 use std::path::Path;
 
+use super::delivery;
 use super::delivery::repository;
 use super::input::refused;
-use super::{delivery, require_clean_checkout};
-use crate::context::{ClaimExecutionContext, VcsEnvironment};
+use crate::context::{ClaimExecutionContext, HostEnvironment, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::require_clean_checkout;
+use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
     normalize_base_branch, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::review_gate::revision;
 
 /// The checkout and branches one candidate observation reads.
 pub struct CandidateCheckout<'a> {
@@ -97,7 +98,11 @@ pub fn observe_candidate(
         Err(error)
             if base_sync == BaseSyncMode::Remote
                 && !matches!(delivery, HandoffDelivery::NoDiff { .. })
-                && matches!(&error, OrbitError::Execution(message) | OrbitError::ExecutionTimeout { message, .. } if message.starts_with(TRANSIENT_FAILURE_MARKER)) =>
+                && matches!(
+                    &error,
+                    OrbitError::Execution(message) | OrbitError::ExecutionTimeout { message, .. }
+                        if message.starts_with(TRANSIENT_FAILURE_MARKER)
+                ) =>
         {
             let cached = format!("origin/{}", normalize_base_branch(base_branch)?);
             if !git_command_success(
@@ -109,7 +114,11 @@ pub fn observe_candidate(
             {
                 return Err(error);
             }
-            tracing::warn!(base_ref = cached, %error, "observing claimed candidate against cached remote base");
+            tracing::warn!(
+                base_ref = cached,
+                %error,
+                "observing claimed candidate against cached remote base"
+            );
             cached
         }
         Err(error) => return Err(error),
@@ -247,12 +256,12 @@ pub(super) fn observe_with(
 
 /// The claimed candidate must still be the clean checkout it was observed as.
 pub(super) fn require_clean_candidate(
-    process_env: &dyn VcsEnvironment,
+    host: &(impl HostEnvironment + ?Sized),
     workspace_path: &Path,
     candidate: &HandoffCandidate,
 ) -> Result<(), OrbitError> {
     require_clean_checkout(
-        process_env,
+        host,
         workspace_path,
         &candidate.source_branch,
         &candidate.candidate.commit,

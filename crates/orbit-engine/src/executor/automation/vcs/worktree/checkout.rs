@@ -21,6 +21,10 @@ impl<'a> Checkout<'a> {
         }
     }
 
+    pub(in crate::executor::automation::vcs) fn status(&self) -> Result<Vec<u8>, OrbitError> {
+        self.reader.status(self.path)
+    }
+
     pub(in crate::executor::automation::vcs) fn revision(
         &self,
         reference: &str,

@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use super::screenshots::Screenshots;
 use crate::context::PrConfig;
 use crate::executor::automation::vcs::attribution::orchestration_trailer;
+use crate::executor::automation::vcs::candidate::BranchFreshness;
 use crate::executor::automation::vcs::conventions::{
     TaskValues, meaningful_execution_summary, render_acceptance_criteria, render_freshness_list,
     task_url,
 };
 use crate::executor::automation::vcs::forge_text;
-use crate::executor::automation::vcs::freshness::BranchFreshness;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 

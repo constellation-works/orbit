@@ -21,7 +21,7 @@ use orbit_types::workflow::{CommitEmails, ReviewGateAdmissionOutput};
 use serde_json::Value;
 use std::path::Path;
 
-use super::claim::push_candidate_ref;
+use super::candidate::claim::push_candidate_ref;
 use super::commit::{commit_snapshot_detached, commit_worktree_detached};
 use super::commit::{is_partial_repair_message, partial_repair_message};
 use super::git::{git_command_success, git_output, git_output_raw, git_run, working_tree_snapshot};

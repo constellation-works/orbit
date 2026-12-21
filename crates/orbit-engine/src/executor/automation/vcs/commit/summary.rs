@@ -38,7 +38,9 @@ use std::path::Path;
 
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
-use crate::executor::automation::vcs::claim::{carries_implementer_output, implementer_summary};
+use crate::executor::automation::vcs::candidate::claim::{
+    carries_implementer_output, implementer_summary,
+};
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,

@@ -142,7 +142,17 @@ impl_test_host! {
         }
 
         fn required_validation_commands(&self) -> Vec<String> {
+            if let Some(change) = locked(&self.before_validation).take() {
+                change();
+            }
             locked(&self.required_commands).clone()
+        }
+
+        fn git_writer(&self, _run_id: Option<&str>) -> Res<Option<&dyn orbit_engine::git::Writer>> {
+            if let Some(change) = locked(&self.before_push).take() {
+                change();
+            }
+            Ok(None)
         }
 
         fn review_baseline_commands(&self) -> Vec<String> {

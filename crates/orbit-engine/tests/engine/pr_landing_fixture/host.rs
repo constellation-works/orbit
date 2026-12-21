@@ -59,6 +59,8 @@ pub(super) struct DeliveryHost {
     /// Task-history events whose automation writes this host refuses.
     pub(super) fail_history_events: Mutex<Vec<String>>,
     pub(super) before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(super) before_validation: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub(super) before_push: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) artifacts: Mutex<BTreeMap<(String, String), Vec<u8>>>,
     pub(super) artifact_creators: Mutex<BTreeMap<(String, String), String>>,
     releases: Mutex<Vec<ReviewReleaseRequest>>,

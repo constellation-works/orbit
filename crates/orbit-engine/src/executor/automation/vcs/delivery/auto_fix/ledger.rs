@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{admission, verdict};
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::push::record_published_pr_head;
+use crate::executor::automation::vcs::candidate::record_published_pr_head;
 
 /// Retain the failed and passing exact-head evidence before refreshing.
 pub(in crate::executor::automation::vcs::delivery) fn record_landed_repair<

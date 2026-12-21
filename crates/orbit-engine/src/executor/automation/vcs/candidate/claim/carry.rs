@@ -29,9 +29,9 @@ use std::path::Path;
 use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::commit::commit_claimed_partial;
+use crate::executor::automation::vcs::git::ensure_origin_publishes_elsewhere;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::operations::{CANDIDATE_REF_PREFIX, CANDIDATE_REF_PUSH};
-use crate::executor::automation::vcs::push::ensure_origin_publishes_elsewhere;
 
 /// Largest push diagnostic the carry output keeps.
 const MAX_CARRY_REASON_BYTES: usize = 1024;

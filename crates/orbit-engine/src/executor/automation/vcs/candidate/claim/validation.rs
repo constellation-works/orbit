@@ -14,6 +14,7 @@ use super::observe::{claimed_base_sync, observe, observe_with, require_clean_can
 use super::{already_resolved, no_diff};
 use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::{Identity, Summary};
 use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
 use crate::executor::automation::vcs::git::{BaseSyncMode, normalize_base_branch};
 use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
@@ -34,8 +35,10 @@ pub(in crate::executor::automation::vcs) const SKIPPED_LIGHT_DELIVERY: &str =
     "skipped_light_delivery";
 
 /// Why that decision ran nothing, in the step's own output.
-pub(in crate::executor::automation::vcs) const NO_REQUIRED_COMMANDS_NOTE: &str = "no required validation commands configured \
-     (`workflow.required_validation_commands` is empty); no check ran";
+pub(in crate::executor::automation::vcs) const NO_REQUIRED_COMMANDS_NOTE: &str = concat!(
+    "no required validation commands configured ",
+    "(`workflow.required_validation_commands` is empty); no check ran"
+);
 
 /// One required command's result on a claimed candidate: it passed, or it
 /// passed an isolated flaky-test replay, or failed only with tests its base
@@ -90,7 +93,7 @@ struct CommandOutcome<'a> {
 /// that is not the commit and base the commands passed on, and attaches the
 /// logs. A candidate whose validation failed is therefore never published.
 ///
-/// A failing command is compared with the base (see [`super::super::validation`]):
+/// A failing command is compared with the base (see [`crate::validation`]):
 /// its log and the base's are attached to the owner's task, and a failure
 /// the base shares fails as a typed `baseline_red`, which the leaf's
 /// settlement turns into a held release rather than a failed claim.
@@ -189,11 +192,7 @@ pub(in crate::executor::automation) fn claim_validate<
             input,
         )?
     };
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, &workspace_path, &candidate)?;
 
     let light = light_validation(host, &context, &workspace_path, &candidate)?;
     let (replays, commands) = if light.is_some() {
@@ -215,29 +214,25 @@ pub(in crate::executor::automation) fn claim_validate<
 
     // A later required command must not invalidate logs from an earlier one.
     // Publish them only after the whole suite has kept the candidate intact.
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, &workspace_path, &candidate)?;
     if pending {
-        let known_red = known_red_records(&context, &candidate, &results);
+        let summary = summary(&context, &candidate, &results);
+        let known_red = known_red_records(&summary, &results);
         let mut output = json!({
-            "decision": decision(&known_red, &results),
+            "decision": summary.decision(),
             "publication": "pending",
             "candidate": null,
             "validation": [],
             "commands": passed_commands(&results),
             "known_red": known_red,
-        "flaky": results.iter().filter_map(|result| result.flaky.as_ref()).collect::<Vec<_>>(),
+            "flaky": results.iter().filter_map(|result| result.flaky.as_ref()).collect::<Vec<_>>(),
             "results": results,
-            "tested_head": candidate.candidate.commit,
-            "validated_base": candidate.base.commit,
+            "tested_head": summary.revision(),
+            "validated_base": summary.base(),
             "validation_env": validation_env,
             "replayed": replays,
         });
         if commands.is_empty() {
-            output["decision"] = json!(SKIPPED_NO_REQUIRED_COMMANDS);
             output["note"] = json!(NO_REQUIRED_COMMANDS_NOTE);
         }
         mark_light(&mut output, light.as_ref());
@@ -327,11 +322,7 @@ pub(super) fn run_claimed_commands<H: ReviewGate + HostEnvironment + ?Sized>(
                 },
             )?
         };
-        require_clean_candidate(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            candidate,
-        )?;
+        require_clean_candidate(host, workspace_path, candidate)?;
         results.push(ClaimedResult {
             command: run.command,
             output: flaky
@@ -361,11 +352,7 @@ fn pin_prevalidated<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         context,
         input,
     )?;
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace_path, &candidate)?;
     if input_string_field(prevalidated, "publication").as_deref() != Some("pending") {
         return Err(OrbitError::InvalidInput(
             "prevalidated must be the output of a pre-publication claim_validate step".to_string(),
@@ -521,9 +508,10 @@ pub(super) fn passed_output(
     validation_env: Value,
 ) -> Result<Value, OrbitError> {
     let skipped = results.is_empty();
-    let known_red = known_red_records(context, candidate, &results);
+    let summary = summary(context, candidate, &results);
+    let known_red = known_red_records(&summary, &results);
     let mut output = json!({
-        "decision": decision(&known_red, &results),
+        "decision": summary.decision(),
         "candidate": serde_json::to_value(candidate)
             .map_err(|error| OrbitError::Execution(error.to_string()))?,
         "validation": serde_json::to_value(references)
@@ -531,13 +519,12 @@ pub(super) fn passed_output(
         "commands": passed_commands(&results),
         "known_red": known_red,
         "flaky": results.iter().filter_map(|result| result.flaky.as_ref()).collect::<Vec<_>>(),
-        "tested_head": candidate.candidate.commit,
-        "validated_base": candidate.base.commit,
+        "tested_head": summary.revision(),
+        "validated_base": summary.base(),
         "validation_env": validation_env,
         "no_diff_evidence": null,
     });
     if skipped {
-        output["decision"] = json!(SKIPPED_NO_REQUIRED_COMMANDS);
         output["note"] = json!(NO_REQUIRED_COMMANDS_NOTE);
     }
     Ok(output)
@@ -554,11 +541,7 @@ fn passed_commands(results: &[ClaimedResult]) -> Vec<&str> {
 
 /// The known-red record of each known-red result, for the pull request
 /// `pr_open` publishes [ORB-15427].
-fn known_red_records(
-    context: &ClaimExecutionContext,
-    candidate: &HandoffCandidate,
-    results: &[ClaimedResult],
-) -> Vec<KnownRedValidation> {
+fn known_red_records(summary: &Summary<'_>, results: &[ClaimedResult]) -> Vec<KnownRedValidation> {
     results
         .iter()
         .filter_map(|result| {
@@ -566,8 +549,8 @@ fn known_red_records(
             Some(KnownRedValidation {
                 command: result.command.clone(),
                 base_sha: known.base_sha.clone(),
-                tested_head: candidate.candidate.commit.clone(),
-                run_id: context.run_id.clone(),
+                tested_head: summary.revision().to_owned(),
+                run_id: summary.run_id().to_owned(),
                 failures: BaselineRedFailures::new(known.failures.iter().cloned(), ""),
             })
         })
@@ -575,11 +558,20 @@ fn known_red_records(
 }
 
 /// A pass, with known-red or flaky-test evidence when applicable.
-fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'static str {
-    validation_decision(
-        !known_red.is_empty(),
-        results.iter().any(|result| result.flaky.is_some()),
-    )
+fn summary<'a>(
+    context: &'a ClaimExecutionContext,
+    candidate: &'a HandoffCandidate,
+    results: &[ClaimedResult],
+) -> Summary<'a> {
+    let decision = if results.is_empty() {
+        SKIPPED_NO_REQUIRED_COMMANDS
+    } else {
+        validation_decision(
+            results.iter().any(|result| result.known_red.is_some()),
+            results.iter().any(|result| result.flaky.is_some()),
+        )
+    };
+    Identity::claimed(context, candidate).judged(decision)
 }
 
 /// Judge a claimed command that did not pass. A failure whose failing tests
@@ -660,11 +652,7 @@ fn claim_failure<H: HostEnvironment + ?Sized>(
             None,
         ));
     }
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        validation.path(),
-        candidate,
-    )?;
+    require_clean_candidate(host, validation.path(), candidate)?;
     Ok((None, record))
 }
 

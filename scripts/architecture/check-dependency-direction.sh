@@ -2456,7 +2456,7 @@ if ! super_chains_into "$vcs_src" checks landing named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
-for consumer in delivery base claim; do
+for consumer in delivery base candidate/claim; do
   if ! super_chains_into "$vcs_src" "$consumer" 'landing::checks' named-path; then
     echo "orbit-engine vcs ${consumer} must consume checks directly, not landing::checks"
     fail=1
@@ -2472,7 +2472,7 @@ module_paths_into() {
 
 # [ORB-25311] Keep the existing path-segment bans on higher workflows, even
 # through re-exports.
-if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate_resume'; then
+if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate'; then
   echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
@@ -2511,14 +2511,17 @@ check_vcs_siblings validation git
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
-for consumer in checks base push.rs claim/published.rs candidate_resume; do
+for consumer in checks base candidate/publication.rs candidate/claim/published.rs candidate/resume; do
   if ! module_paths_into "$vcs_src" "$consumer" delivery; then
     echo "orbit-engine vcs ${consumer} must not name delivery; read the PR model from pr"
     fail=1
   fi
 done
-if ! super_chains_into "$vcs_src" claim "$vcs_path::delivery|vcs::delivery" named-path; then
-  echo "orbit-engine vcs claim must not depend on vcs::delivery"
+# Candidate may observe the PR and perform a scoped publication. It cannot
+# call back into delivery, review or landing, including via a crate re-export.
+if ! super_chains_into "$vcs_src" candidate \
+  "$vcs_path::*|vcs::*|$vcs_path::base|vcs::base|$vcs_path::delivery|vcs::delivery|$vcs_path::landing|vcs::landing|$vcs_path::review_gate|vcs::review_gate|crate::review_gate|crate::landing_wait_gate_cleared" named-path; then
+  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review_gate"
   fail=1
 fi
 

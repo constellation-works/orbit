@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::freshness::branch_freshness_against_ref;
+use crate::executor::automation::vcs::candidate::branch_freshness_against_ref;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
 };

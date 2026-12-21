@@ -29,6 +29,8 @@ use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::vcs::candidate::claim::carries_no_diff_artifacts;
+use crate::executor::automation::vcs::candidate::claim::import_implementation_evidence;
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::handoff::{
@@ -405,12 +407,7 @@ where
         ));
     }
     if claimed {
-        crate::executor::automation::vcs::claim::import_implementation_evidence(
-            host,
-            &task.id,
-            &workspace_path,
-            input,
-        )?;
+        import_implementation_evidence(host, &task.id, &workspace_path, input)?;
     }
     if published_replay.is_some() {
         // Metadata-only replay preserves the host candidate without staging
@@ -520,7 +517,7 @@ where
         // on the owner, pinned to this run and base for the NoDiff handoff.
         if claimed
             && no_diff_expected
-            && !crate::executor::automation::vcs::claim::carries_no_diff_artifacts(input)
+            && !carries_no_diff_artifacts(input)
             && let Some(base_sha) = base_sha.as_deref()
         {
             return Ok(tagged_no_diff::checkpoint(&task.id, run_id, base_sha));

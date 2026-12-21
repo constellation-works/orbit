@@ -144,9 +144,9 @@ pub(in crate::executor::automation::vcs) fn ensure_clean_for_rewrite(
 /// untracked. A nonempty result means a hard reset could destroy something
 /// that is not recorded anywhere else.
 ///
-/// Uses [`git_output_raw`] rather than [`git_output`]: the latter trims the
-/// whole output, which would eat the leading status column of a single-line
-/// result (` M path` -> `M path`) and misalign every path by one byte.
+/// [`git_output_raw`] preserves the leading status column. Trimming the
+/// whole output would turn ` M path` into `M path` and misalign a one-line
+/// result by one byte.
 fn dirty_worktree_paths(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
@@ -216,7 +216,9 @@ pub(super) fn refuse_or_recover_existing_rebase(
     if rebase_belongs_to_attempt(process_env, workspace_path, head, head_sha_before, base_sha)? {
         abort_owned_rebase(writer, process_env, workspace_path)?;
         return Err(OrbitError::Execution(
-            "git_rebase: interrupted rebase started by this attempt was aborted after a Git timeout. Retry can start clean. This is timeout recovery, not a merge conflict and not failure-handoff recovery.".to_string(),
+            "git_rebase: interrupted rebase started by this attempt was aborted after a \
+             Git timeout. Retry can start clean. This is timeout recovery, not a merge conflict and not \
+             failure-handoff recovery.".to_string(),
         ));
     }
     let provenance = rebase_provenance_summary(process_env, workspace_path);
@@ -364,7 +366,7 @@ fn read_rebase_state(
 /// - `Overtaken`: a certified checkpoint matches this attempt in everything
 ///   but its base, and the prepared base strictly descends from the base the
 ///   checkpoint landed on: the base advanced after recovery certified it. The
-///   caller chases the advance ([`super::super::base::chase::chase_advanced_base`]) rather than reusing
+///   caller chases the advance with chase_advanced_base instead of reusing
 ///   or refusing it [ORB-14393].
 /// - `Err`: a certified checkpoint was found whose recorded provenance does
 ///   not match this attempt. A hard refusal with no redo.

@@ -30,10 +30,10 @@ use crate::executor::automation::vcs::commit::{
     verify_clean_tree_handoff_at_revision,
 };
 use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
+use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, git_output, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::review_gate::revision;
 
 /// The decision `claim_validate` records for a `no-diff-expected` skip.
 pub(super) const SKIPPED_NO_DIFF_EXPECTED: &str = NO_DIFF_EXPECTED_SKIP;
@@ -217,11 +217,7 @@ pub(super) fn validate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             evidence: evidence.clone(),
         },
     )?;
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace, &candidate)?;
     if skips_validation(&report) {
         // An implementer's deferral or already-resolved selectors name tests
         // for a gate this route does not run, so neither replays either.
@@ -244,11 +240,7 @@ pub(super) fn validate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     results.extend(already_resolved::replay(
         host, context, workspace, &candidate, &resolved,
     )?);
-    require_clean_candidate(
-        &host.run_settings().execution.delivery,
-        workspace,
-        &candidate,
-    )?;
+    require_clean_candidate(host, workspace, &candidate)?;
     // Commands may have changed task artifacts too; recheck the checkpoint.
     verify_leaf(host, context, workspace, &evidence)?;
     let references = attach_handoff_logs(host, context, &candidate, &results)?;
