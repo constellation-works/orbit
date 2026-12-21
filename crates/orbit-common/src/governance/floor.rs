@@ -39,6 +39,8 @@ const RESIDENT_CHANGE: &str = "changing the resident configuration";
 
 const TOOL_GRANTS: &str = "granting tools to a task or auto-task";
 
+const DELIVERY_LINK: &str = "linking a manually opened pull request to a task";
+
 const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_enabled";
 
 /// Fields whose presence in an `orbit` act keeps the call with the operator
@@ -49,6 +51,8 @@ const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_en
 const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
     ("orbit.task.add", "granted_tools", TOOL_GRANTS),
     ("orbit.task.update", "granted_tools", TOOL_GRANTS),
+    ("orbit.task.update", "delivery_pr", DELIVERY_LINK),
+    ("orbit.task.update", "delivery_head", DELIVERY_LINK),
     ("orbit.auto_task.add", "granted_tools", TOOL_GRANTS),
     ("orbit.auto_task.update", "granted_tools", TOOL_GRANTS),
     (

@@ -903,13 +903,13 @@
   },
   {
     "name": "orbit_task_update",
-    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
+    "description": "Update a task; rules: Orbit skill `references/task-fields-*.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "repilot": {
           "type": "boolean",
-          "description": "Trigger repilot."
+          "description": "Repilot."
         },
         "id": {
           "type": "string",
@@ -928,39 +928,39 @@
           "items": {
             "type": "string"
           },
-          "description": "New criteria."
+          "description": "Criteria."
         },
         "dependencies": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "New dependency IDs (empty clears)."
+          "description": "Dependencies (empty clears)."
         },
         "relations": {
           "type": "array",
           "items": {
             "type": "object"
           },
-          "description": "New relations."
+          "description": "Relations."
         },
         "accept_shortfall": {
           "type": "array",
           "items": {
             "type": "object"
           },
-          "description": "Resident: accept partial criteria."
+          "description": "Resident: partial criteria."
         },
         "archive_superseded": {
           "type": "string",
-          "description": "Resident: superseding commit or task."
+          "description": "Resident: superseding SHA/task."
         },
         "tags": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "New tags."
+          "description": "Tags."
         },
         "hold": {
           "type": "object",
@@ -971,18 +971,18 @@
           "items": {
             "type": "string"
           },
-          "description": "New granted tools (empty clears)."
+          "description": "Granted tools (empty clears)."
         },
         "requires_labels": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "New host labels (empty clears)."
+          "description": "Host labels (empty clears)."
         },
         "not_before": {
           "type": "string",
-          "description": "Earliest start RFC 3339 (empty clears)."
+          "description": "Start RFC 3339 (empty clears)."
         },
         "allow_drop_system_tags": {
           "type": "boolean",
@@ -1043,7 +1043,7 @@
         },
         "source_task_id": {
           "type": "string",
-          "description": "Source bug ID."
+          "description": "Source ID."
         },
         "planned_by": {
           "type": "string",
@@ -1059,7 +1059,7 @@
         },
         "comment": {
           "type": "string",
-          "description": "Comment to append."
+          "description": "Comment."
         },
         "pr_status": {
           "type": "string",
@@ -1067,7 +1067,7 @@
         },
         "job_run_id": {
           "type": "string",
-          "description": "Job run ID."
+          "description": "Run ID."
         },
         "crew": {
           "type": "string",
@@ -1091,11 +1091,11 @@
           "items": {
             "type": "string"
           },
-          "description": "Selectors (replaces; empty clears)."
+          "description": "Selectors (empty clears)."
         },
         "allow_missing_context": {
           "type": "boolean",
-          "description": "Allow selectors for new files."
+          "description": "Allow new-file selectors."
         },
         "fields": {
           "type": "array",
@@ -1110,11 +1110,11 @@
         },
         "request_id": {
           "type": "string",
-          "description": "Retry-safe; selects guarded update ('verdict', 'complete'; 'comment'; or 'status' edits). Omit for an ordinary update."
+          "description": "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update."
         },
         "expected_revision": {
           "type": "string",
-          "description": "Snapshot revision."
+          "description": "Revision."
         },
         "verdict": {
           "type": "object",
@@ -1122,7 +1122,15 @@
         },
         "complete": {
           "type": "boolean",
-          "description": "Complete accepted review."
+          "description": "Complete review."
+        },
+        "delivery_pr": {
+          "type": "integer",
+          "description": "Operator: manual PR number (needs delivery_head)."
+        },
+        "delivery_head": {
+          "type": "string",
+          "description": "Operator: full PR head SHA."
         },
         "workspace": {
           "type": "string",

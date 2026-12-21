@@ -156,7 +156,9 @@ pub(crate) fn settle_externally_merged_task_as(
     let mut fetched = Vec::new();
     match landed {
         Some(landed) => {
-            if candidate.pr_numbers().contains(&landed.pr_number)
+            if candidate
+                .settlement_pr_numbers()
+                .contains(&landed.pr_number)
                 && let Some(merged) = forge.merged_pull_request(&repo_root, landed.pr_number)?
                 && landed.matches_merged(&merged)
             {
@@ -164,7 +166,7 @@ pub(crate) fn settle_externally_merged_task_as(
             }
         }
         None => {
-            for number in candidate.pr_numbers() {
+            for number in candidate.settlement_pr_numbers() {
                 fetched.extend(forge.merged_pull_request(&repo_root, number)?);
             }
         }
@@ -180,15 +182,19 @@ pub(crate) fn settle_externally_merged_task_as(
             (None, Some(BacklogDelivery::OwnerPublication(number))) => {
                 format!("pull request #{number} has no merge matching its preserved publication")
             }
-            (None, _) => match landed {
-                Some(landed) => format!(
+            (None, _) => match (landed, &candidate.manual_link) {
+                (None, Some(linked)) => format!(
+                    "its manually linked pull request #{} is not merged into {}",
+                    linked.link.pull_request, linked.link.base_branch
+                ),
+                (Some(landed), _) => format!(
                     "landed pull request #{} (head {}, merge {}) does not match a qualifying delivery into {}",
                     landed.pr_number,
                     landed.head_sha,
                     landed.merge_commit,
                     delivery_target_branch(rt.stored(), &candidate.task)
                 ),
-                None => format!(
+                (None, None) => format!(
                     "none of its delivery pull requests is merged into its target branch {}",
                     delivery_target_branch(rt.stored(), &candidate.task)
                 ),

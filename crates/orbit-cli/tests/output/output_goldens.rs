@@ -130,6 +130,9 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.task.delete", Placement::Unadvertised),
     // Field-level: `orbit.task.add`/`update` with `granted_tools` check it.
     ("orbit.task.grant_tools", Placement::Unadvertised),
+    // Field-level: `orbit.task.update` with `delivery_pr` or `delivery_head`
+    // checks it.
+    ("orbit.task.link_delivery", Placement::Unadvertised),
     ("orbit.task.locks.release", Placement::Unadvertised),
     ("orbit.task.locks.reserve", Placement::Unadvertised),
     ("orbit.task.pull", Placement::Unadvertised),

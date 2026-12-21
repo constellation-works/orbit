@@ -2,7 +2,7 @@
 //! `runtime` integration binary: a fake forge, the owner fixture that
 //! drives claims and handoffs through the owner's own mutations, the
 //! sweep tick, and the git helpers for a stopped handoff's revisions.
-//! Used by `task_external_merge` and its `pr_supersession` submodule.
+//! Used by `task_external_merge` and its submodules.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -15,7 +15,7 @@ use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
     ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
-    PullRequestMergeOutcome, TaskPrForge,
+    PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -131,6 +131,12 @@ pub(crate) struct ForgeState {
     pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
+    /// The identity the forge answers for a pull request an operator links
+    /// by hand; a number with none is one the forge cannot identify.
+    pub(crate) identities: BTreeMap<u64, PullRequestIdentity>,
+    /// The required-check answer for a merged pull request's head; a number
+    /// with none has no check evidence matching its merge.
+    pub(crate) merged_checks: BTreeMap<u64, PullRequestBlockers>,
 }
 
 impl ForgeState {
@@ -469,6 +475,23 @@ impl TaskPrForge for FakeForge {
         Ok(PullRequestMergeOutcome::Merged {
             merge_commit: MERGE_COMMIT.into(),
         })
+    }
+
+    fn pull_request_identity(
+        &self,
+        _: &Path,
+        number: u64,
+    ) -> Result<Option<PullRequestIdentity>, OrbitError> {
+        Ok(self.0.lock().unwrap().identities.get(&number).cloned())
+    }
+
+    fn merged_pull_request_checks(
+        &self,
+        _: &Path,
+        merge: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        let state = self.0.lock().unwrap();
+        Ok(state.merged_checks.get(&merge.pull.number).cloned())
     }
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {

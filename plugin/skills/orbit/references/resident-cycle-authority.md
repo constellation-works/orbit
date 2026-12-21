@@ -249,6 +249,7 @@ act instead.
   runs on the operator's approval. Orbit runs the approved call, so never
   repeat it.
 - The operator keeps config keys under `acts.*`, `resident.*` and credentials,
-  and any act carrying `granted_tools` or `expected_enabled`.
+  and any act carrying `granted_tools`, `expected_enabled`, `delivery_pr` or
+  `delivery_head`.
 
 See [Landing and jobs](resident-cycle-authority-operations.md) for the remaining guidance.

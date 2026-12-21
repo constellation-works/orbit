@@ -20,7 +20,8 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, GovernedOperation, OperationSurface,
-    TASK_GRANT_TOOLS_OPERATION_ID, authorize, governed_command, governed_tool,
+    TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID, authorize, governed_command,
+    governed_tool,
 };
 use orbit_common::observability::audit_id::{audit_execution_id, current_dispatch_execution_id};
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
@@ -272,10 +273,16 @@ impl Stored {
                         Some("authorized through the operator override".to_string()),
                         None,
                     );
-                } else if operation.id == TASK_GRANT_TOOLS_OPERATION_ID {
-                    // Grant writes need an authorization trail for ordinary
-                    // operator sessions too, not only explicit CLI overrides.
-                    // Committed before/after sets remain in task history.
+                } else if [
+                    TASK_GRANT_TOOLS_OPERATION_ID,
+                    TASK_LINK_DELIVERY_OPERATION_ID,
+                ]
+                .contains(&operation.id)
+                {
+                    // Grant and manual delivery link writes need an
+                    // authorization trail for ordinary operator sessions
+                    // too, not only explicit CLI overrides. The committed
+                    // change remains in task history.
                     self.record_authorization_event(
                         operation.id,
                         operation.surface,

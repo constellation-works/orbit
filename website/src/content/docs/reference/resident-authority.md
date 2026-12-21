@@ -387,4 +387,4 @@ The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` ac
 
 Under `[acts] machine_approval = "on"`, the act council releases a config change or an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. Store GC always runs on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
-The operator keeps config keys under `acts.*` and `resident.*`, credentials, resident grants, script grants, and any act carrying `granted_tools` or `expected_enabled`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.
+The operator keeps config keys under `acts.*` and `resident.*`, credentials, resident grants, script grants, and any act carrying `granted_tools`, `expected_enabled`, `delivery_pr` or `delivery_head`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.

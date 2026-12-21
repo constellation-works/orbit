@@ -47,6 +47,7 @@ pub(super) struct ToolUpdateExtras {
     pub(super) force: bool,
     pub(super) upsert_artifacts: Vec<TaskArtifact>,
     pub(super) discard_candidate: bool,
+    pub(super) manual_delivery: Option<task::ManualDeliveryBind>,
     pub(super) trusted_artifact_origin: Option<ExecutionLocation>,
     pub(super) shortfall_acceptance: Option<String>,
 }
@@ -238,6 +239,7 @@ pub(super) fn assemble_task_update_from_input(
         job_run_id: optional_raw_string(input, "job_run_id")?.map(empty_string_to_none),
         upsert_artifacts: extras.upsert_artifacts,
         discard_candidate: extras.discard_candidate,
+        manual_delivery: extras.manual_delivery,
         trusted_artifact_origin: extras.trusted_artifact_origin,
         shortfall_acceptance: extras.shortfall_acceptance,
     }));

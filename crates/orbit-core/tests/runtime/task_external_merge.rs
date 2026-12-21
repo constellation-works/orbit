@@ -5,6 +5,7 @@
 
 mod auto_landing;
 mod landing_stop;
+mod manual_link;
 mod owed_evidence;
 #[cfg(unix)]
 mod pinned_source;

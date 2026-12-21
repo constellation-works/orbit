@@ -82,7 +82,7 @@ routing across hosts in full.
 | Command | Purpose |
 |---|---|
 | `orbit task add --title <title> --complexity <low\|medium\|hard\|xhard>` | Create a task. Common options: `--description`, `--acceptance-criteria`, `--context`, and `--crew` ([crews](/concepts/agents/#crews)). |
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task. |
 | `orbit task repilot <id>` | Request one new [task-pilot](/how-to/continuous-delivery/#1-prepare-proposed-work) assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. A live local run requires `--force`. Restore with `orbit task update <id> --status <status> --force`. |
 | `orbit task list` | List tasks, 50 by default. Filter with `--status`, `--tag`, `--type`, `--path`, `--ready`, or `--scheduled`. |
@@ -98,7 +98,7 @@ routing across hosts in full.
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve, and release the file locks that gate parallel dispatch. |
 | `orbit task requeue <id> --reason <text>` | Return a blocked task to the queue onto its published candidate. `--discard-candidate` reruns it from scratch. |
 | `orbit task recheck-blocked` | List tasks blocked by a missing provider launcher or transient infrastructure. `--confirm` returns the cleared ones to `backlog`. |
-| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit. `--recovered-claim` settles a follower delivery rescued by hand. |
+| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request an operator linked with `orbit task update --delivery-pr`. `--recovered-claim` settles a follower delivery rescued by hand. |
 | `orbit task review-reset <id> --lineage <lineage> --reason <text>` | Reset one review lineage's budget. |
 | `orbit task reconcile-review inspect\|status <id>` \| `submit <id> --request <key>` \| `accept-baseline <id>` | Let a `review` task complete when a recovered follower's delivery already merged. `accept-baseline` records a required command already failing at base. |
 | `orbit task retry-handoff <handoff_id>` | Retry a stopped authorized handoff through normal owner landing. |

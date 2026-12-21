@@ -151,6 +151,20 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--discard-candidate` discards the candidate the last failed run preserved,
   so the next run implements fresh instead of resuming it. Combine it with
   `--status backlog` to requeue.
+- `--delivery-pr <number>` with `--delivery-head <full commit>` links a pull
+  request opened by hand as the task's delivery, alone or with
+  `--status review`. `orbit.task.update` takes the same `delivery_pr` and
+  `delivery_head`. Only an operator may link: their own command, or a session
+  served with `orbit mcp serve --operator`; any other caller gets
+  `capability_denied`.
+- An operator session must identify its agent to link: one that names none
+  gets `policy_denied`, since its link could not be attributed.
+- A link needs the task `blocked`, `in-progress` or `review`, no live run or
+  claim, no delivery Orbit recorded, and the forge reporting that pull request
+  at exactly that head, targeting the task's delivery branch. The owner sweep
+  and `orbit task settle-merged` then complete the task from a merge of
+  exactly that head with passing required checks. A link is not a review: a
+  required Orbit review must still cover the merged head.
 - `--tag` replaces the list. `os:linux`, `os:macos` or `os:windows` limits
   which host OS may run the task from its next admission; any other `os:`
   value is rejected. `--allow-drop-system-tags` permits a replacement that

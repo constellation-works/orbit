@@ -1,6 +1,8 @@
 //! The `add` and `update` task write handlers and the update write's lifecycle guards.
 
-use orbit_common::governance::authorization::TASK_REPILOT_REMEDY;
+use orbit_common::governance::authorization::{
+    TASK_LINK_DELIVERY_OPERATION_ID, TASK_LINK_DELIVERY_REMEDY, TASK_REPILOT_REMEDY,
+};
 use orbit_common::governance::task::TASK_CLI_OPTIONS_PARAM;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string,
@@ -489,8 +491,9 @@ fn update_without_repilot(
     input: &Value,
     operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
+    let manual_delivery = manual_delivery_bind(runtime, caller.session_context, input)?;
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
-        return cli_update(runtime, caller, input, options);
+        return cli_update(runtime, caller, input, options, manual_delivery);
     }
     let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
@@ -524,6 +527,13 @@ fn update_without_repilot(
             .task_envelope(&id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.clone()))?;
         if let Some(kind) = guarded_lifecycle_write(current.status, target, input, operator)? {
+            if manual_delivery.is_some() {
+                return Err(OrbitError::InvalidInput(format!(
+                    "task '{id}' cannot link a manually opened pull request in the write that \
+                     moves it to '{target}': that write approves or starts work. Link the \
+                     delivery on its own or with the move to review"
+                )));
+            }
             let written = match kind {
                 GuardedLifecycleWrite::Approve => task::transition_task_to_backlog_screened(
                     runtime,
@@ -562,6 +572,7 @@ fn update_without_repilot(
         input,
         requested_status,
         ToolUpdateExtras {
+            manual_delivery,
             trusted_artifact_origin: origin,
             ..Default::default()
         },
@@ -581,6 +592,7 @@ fn cli_update(
     caller: ToolCaller<'_>,
     input: &Value,
     options: &Value,
+    manual_delivery: Option<task::ManualDeliveryBind>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let ToolCaller {
         agent,
@@ -614,6 +626,7 @@ fn cli_update(
             upsert_artifacts: parse_artifacts(options)?,
             discard_candidate: optional_bool_alias(options, &["discard_candidate"])?
                 .unwrap_or(false),
+            manual_delivery,
             ..Default::default()
         },
     )?;
@@ -632,6 +645,56 @@ fn cli_update(
         note,
     )?;
     screened_write_response(runtime, &written, response_fields.as_ref())
+}
+
+/// The manual delivery link an update states with `delivery_pr` and
+/// `delivery_head` together. The link states no base: the pull request must
+/// target the task's own delivery branch.
+///
+/// Stating any of them is the governed link operation. The caller is admitted
+/// here against its session and the process envelope, after the tool
+/// chokepoint's floor, so the one decision is recorded and the link carries
+/// how its writer held operator authority.
+fn manual_delivery_bind(
+    runtime: &Run,
+    session: &orbit_types::tool::ToolSessionContext,
+    input: &Value,
+) -> Result<Option<task::ManualDeliveryBind>, OrbitError> {
+    let stated = |field: &str| input.get(field).is_some_and(|value| !value.is_null());
+    if !["delivery_pr", "delivery_head"].into_iter().any(stated) {
+        return Ok(None);
+    }
+    let authorizer = runtime
+        .stored()
+        .admit_operator_operation(TASK_LINK_DELIVERY_OPERATION_ID, session)
+        .map_err(|error| match error {
+            OrbitError::CapabilityDenied(message) => {
+                OrbitError::CapabilityDenied(format!("{message} {TASK_LINK_DELIVERY_REMEDY}"))
+            }
+            other => other,
+        })?;
+    let pull_request = input
+        .get("delivery_pr")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value.as_u64().filter(|number| *number > 0).ok_or_else(|| {
+                OrbitError::InvalidInput(
+                    "`delivery_pr` takes the pull request's positive number".to_string(),
+                )
+            })
+        })
+        .transpose()?;
+    match (pull_request, optional_string(input, "delivery_head")?) {
+        (Some(pull_request), Some(head_sha)) => {
+            task::ManualDeliveryBind::admitted(pull_request, head_sha, authorizer.provenance)
+                .map(Some)
+        }
+        _ => Err(OrbitError::InvalidInput(
+            "linking a manually opened pull request takes `delivery_pr` and `delivery_head` \
+             together (`--delivery-pr <number> --delivery-head <commit>`)"
+                .to_string(),
+        )),
+    }
 }
 
 fn reject_fields_for_approve(input: &Value) -> Result<(), OrbitError> {

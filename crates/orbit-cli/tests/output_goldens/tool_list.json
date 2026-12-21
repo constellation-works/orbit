@@ -3792,7 +3792,7 @@
   },
   {
     "name": "orbit.task.update",
-    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
+    "description": "Update a task; rules: Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3800,7 +3800,7 @@
     "parameters": [
       {
         "name": "repilot",
-        "description": "Trigger repilot.",
+        "description": "Repilot.",
         "param_type": "boolean",
         "required": false
       },
@@ -3824,37 +3824,37 @@
       },
       {
         "name": "acceptance_criteria",
-        "description": "New criteria.",
+        "description": "Criteria.",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "dependencies",
-        "description": "New dependency IDs (empty clears).",
+        "description": "Dependencies (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "relations",
-        "description": "New relations.",
+        "description": "Relations.",
         "param_type": "object_array",
         "required": false
       },
       {
         "name": "accept_shortfall",
-        "description": "Resident: accept partial criteria.",
+        "description": "Resident: partial criteria.",
         "param_type": "object_array",
         "required": false
       },
       {
         "name": "archive_superseded",
-        "description": "Resident: superseding commit or task.",
+        "description": "Resident: superseding SHA/task.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "tags",
-        "description": "New tags.",
+        "description": "Tags.",
         "param_type": "string_list",
         "required": false
       },
@@ -3866,19 +3866,19 @@
       },
       {
         "name": "granted_tools",
-        "description": "New granted tools (empty clears).",
+        "description": "Granted tools (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "requires_labels",
-        "description": "New host labels (empty clears).",
+        "description": "Host labels (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "not_before",
-        "description": "Earliest start RFC 3339 (empty clears).",
+        "description": "Start RFC 3339 (empty clears).",
         "param_type": "string",
         "required": false
       },
@@ -3955,7 +3955,7 @@
       },
       {
         "name": "source_task_id",
-        "description": "Source bug ID.",
+        "description": "Source ID.",
         "param_type": "string",
         "required": false
       },
@@ -3979,7 +3979,7 @@
       },
       {
         "name": "comment",
-        "description": "Comment to append.",
+        "description": "Comment.",
         "param_type": "string",
         "required": false
       },
@@ -3991,7 +3991,7 @@
       },
       {
         "name": "job_run_id",
-        "description": "Job run ID.",
+        "description": "Run ID.",
         "param_type": "string",
         "required": false
       },
@@ -4020,13 +4020,13 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (replaces; empty clears).",
+        "description": "Selectors (empty clears).",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "allow_missing_context",
-        "description": "Allow selectors for new files.",
+        "description": "Allow new-file selectors.",
         "param_type": "boolean",
         "required": false
       },
@@ -4044,13 +4044,13 @@
       },
       {
         "name": "request_id",
-        "description": "Retry-safe; selects guarded update ('verdict', 'complete'; 'comment'; or 'status' edits). Omit for an ordinary update.",
+        "description": "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "expected_revision",
-        "description": "Snapshot revision.",
+        "description": "Revision.",
         "param_type": "string",
         "required": false
       },
@@ -4062,8 +4062,20 @@
       },
       {
         "name": "complete",
-        "description": "Complete accepted review.",
+        "description": "Complete review.",
         "param_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "delivery_pr",
+        "description": "Operator: manual PR number (needs delivery_head).",
+        "param_type": "integer",
+        "required": false
+      },
+      {
+        "name": "delivery_head",
+        "description": "Operator: full PR head SHA.",
+        "param_type": "string",
         "required": false
       }
     ],

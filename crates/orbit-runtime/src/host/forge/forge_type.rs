@@ -30,6 +30,24 @@ pub struct MergedPullRequest {
     pub merged_at: DateTime<Utc>,
 }
 
+/// The repository-qualified identity of one open or merged pull request, as
+/// an operator's manual delivery link is checked against it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestIdentity {
+    /// Provider PR number.
+    pub number: u64,
+    /// The forge URL, which identifies the repository as well as the number.
+    pub url: String,
+    /// Head branch name.
+    pub head_branch: String,
+    /// The head commit the forge reports now.
+    pub head_sha: String,
+    /// The branch it targets, or merged into.
+    pub base_branch: String,
+    /// Whether the forge reports it merged; otherwise it is open.
+    pub merged: bool,
+}
+
 /// State of the PR a lease's branch or explicit `#number` binds to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeasePullRequest {
@@ -237,6 +255,17 @@ pub trait TaskPrForge: Send + Sync {
         _repo_root: &Path,
         _number: u64,
     ) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
+
+    /// The identity of pull request `number` while it is open or merged, read
+    /// on its own. `None` when it is closed without a merge, or when this
+    /// forge cannot tell: the default, so a forge without it links nothing.
+    fn pull_request_identity(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+    ) -> Result<Option<PullRequestIdentity>, OrbitError> {
         Ok(None)
     }
 
