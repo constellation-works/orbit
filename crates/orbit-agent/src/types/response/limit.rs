@@ -10,7 +10,9 @@
 //! - Claude Code 2.1.294: messages that start `You've hit your`, `You've
 //!   reached your` or `You're out of usage credits`, such as `You've hit your
 //!   limit · resets 3pm (America/Los_Angeles)`.
-//! - Antigravity: `Individual quota reached. … Resets in 1h37m37s.`
+//! - Antigravity: `Individual quota reached. … Resets in 1h37m37s.` and, for
+//!   the pool its non-Gemini models share, `Third-party quota reached. Please
+//!   switch to Gemini models … Resets in 130h28m28s.`
 //! - Gemini CLI: `TerminalQuotaError: You exceeded your current quota`.
 //! - Muse: `Subscription quota exhausted … resets at <RFC3339>`.
 //! - grok 1.0.46: HTTP `Too Many Requests (` and `Payment Required (`; Grok
@@ -35,6 +37,7 @@ const PROVIDER_LIMIT_PHRASES: &[&str] = &[
     "you're out of credits",
     "you're out of usage credits",
     "individual quota reached",
+    "third-party quota reached",
     "terminalquotaerror",
     "exceeded your current quota",
     "too many requests (",

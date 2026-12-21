@@ -11,4 +11,5 @@ pub(crate) use antigravity_output::{
     normalize_antigravity_stdout, recorded_antigravity_tool_calls,
 };
 pub(crate) use antigravity_runtime::AntigravityFactory;
+pub use antigravity_usage::ANTIGRAVITY_THIRD_PARTY_FAMILIES;
 pub(crate) use antigravity_usage::antigravity_usage_windows;

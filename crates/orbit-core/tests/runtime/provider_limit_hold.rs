@@ -59,6 +59,25 @@ model = "opus-model"
 const ANTIGRAVITY_QUOTA: &str = "Individual quota reached. Please upgrade your subscription to \
      increase your limits. Resets in 1h37m37s.";
 
+/// Antigravity crews on both of its quota pools, and a Claude default.
+const ANTIGRAVITY_POOLS: &str = r#"[workflow]
+default_crew = "opus"
+medium_complexity_crews = ["opus-high", "gemini-flash"]
+provider_limit_explicit_crews = "pool"
+
+[crews.opus-high]
+provider = "antigravity"
+model = "claude-opus-5-5-high"
+
+[crews.gemini-flash]
+provider = "antigravity"
+model = "gemini-3.8-flash-high"
+
+[crews.opus]
+provider = "claude"
+model = "opus-model"
+"#;
+
 /// A step failure carrying `limit` on `provider`.
 fn limit_failure(provider: &str, limit: &ProviderLimitFailure) -> String {
     format!(
@@ -736,3 +755,25 @@ crate::scenario_table!(
     a_newer_reading_below_full_clears_matching_error_rows_and_lifts_gating,
     a_newer_reading_below_full_releases_usage_limit_holds_without_touching_other_holds
 );
+
+/// Antigravity's third-party quota is scoped to the invoked model family, so
+/// the hold leaves the same account's Gemini crew to take the task.
+#[test]
+fn an_antigravity_third_party_limit_leaves_its_gemini_crew_eligible() {
+    if !isolated(
+        "provider_limit_hold::an_antigravity_third_party_limit_leaves_its_gemini_crew_eligible",
+    ) {
+        return;
+    }
+    let fx = fixture(ANTIGRAVITY_POOLS);
+    let task = fx.task("opus-high");
+    let limit = ProviderLimitFailure {
+        model: Some("claude".to_string()),
+        ..resetting_at(Utc::now() + Duration::hours(130))
+    };
+    let run = fx.admit(&task, "opus-high");
+    fx.fail(&run, &limit_failure("antigravity", &limit));
+
+    assert_eq!(fx.last_hold(&task).excluded_crews, ["opus-high"]);
+    assert!(fx.admitted(&task, &[]), "a Gemini crew takes the task");
+}
