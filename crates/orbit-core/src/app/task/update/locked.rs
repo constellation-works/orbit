@@ -79,7 +79,10 @@ pub(super) fn update_task_applied(
     let discarded = params.discard_candidate;
     // A manual delivery link reads the forge before the task lock.
     let manual_delivery = (params.manual_delivery.as_ref())
-        .map(|bind| task::observe_manual_delivery(rt, id, bind))
+        .map(|bind| {
+            task::ensure_link_update_keeps_its_terms(id, &params)?;
+            task::observe_manual_delivery(rt, id, bind)
+        })
         .transpose()?;
     let mut provenance = task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {

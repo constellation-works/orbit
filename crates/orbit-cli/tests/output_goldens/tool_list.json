@@ -4068,13 +4068,13 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator: manual PR number (needs delivery_head).",
+        "description": "Operator: manual PR, with delivery_head and no spec or run edit.",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "delivery_head",
-        "description": "Operator: full PR head SHA.",
+        "description": "Full PR head SHA.",
         "param_type": "string",
         "required": false
       }

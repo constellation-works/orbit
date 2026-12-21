@@ -44,6 +44,7 @@ crate::scenario_table!(
     a_held_run_owing_its_required_checks_settles_from_the_linked_head_by_either_route,
     a_held_run_owing_its_required_checks_keeps_every_other_hold_by_either_route,
     a_link_is_bound_only_to_what_the_forge_and_the_task_confirm,
+    a_link_is_refused_beside_an_edit_to_what_it_records,
     only_an_operator_links_and_free_text_links_nothing,
     a_link_never_overrides_live_work_or_a_delivery_orbit_recorded,
     a_merge_that_differs_from_the_link_is_refused_and_recorded_once,
@@ -243,7 +244,18 @@ fn command_in(
     fx: &Fixture,
     vars: &[(&'static str, &'static str)],
     task: &str,
+    fields: Value,
+) -> Result<(), OrbitError> {
+    command_with(fx, vars, task, fields, json!({}))
+}
+
+/// [`command_in`] with the command's own `options`.
+fn command_with(
+    fx: &Fixture,
+    vars: &[(&'static str, &'static str)],
+    task: &str,
     mut fields: Value,
+    options: Value,
 ) -> Result<(), OrbitError> {
     let _env =
         orbit_common::test_env::scoped(vars.iter().map(|(name, value)| (*name, Some(*value))));
@@ -252,7 +264,7 @@ fn command_in(
         orbit_common::Env::capture(),
     );
     fields["id"] = json!(task);
-    fields[TASK_CLI_OPTIONS_PARAM] = json!({});
+    fields[TASK_CLI_OPTIONS_PARAM] = options;
     cli_update_task(&runtime, fields)
 }
 
@@ -1100,6 +1112,82 @@ fn a_link_is_bound_only_to_what_the_forge_and_the_task_confirm() {
         "stale repository",
     );
     fx.assert_status(&task, Review, "a stale link settles nothing");
+}
+
+/// A link records the task's contract and run as they are when it is written.
+/// An update that also changes one of them would record a link that is stale
+/// at once, so it writes nothing; the same two steps in order settle the task.
+fn a_link_is_refused_beside_an_edit_to_what_it_records() {
+    let fx = Fixture::new();
+    let edits = [
+        ("description", json!("A different description.")),
+        ("acceptance_criteria", json!(["A different promise."])),
+        ("job_run_id", json!("jrun-rebound")),
+    ];
+    let artifacts = json!({"artifacts": [{"path": "evidence.txt", "content": "ran"}]});
+    let task = fx.add_task("Linked beside an edit", Review, &[]);
+    open_pr(&fx, REVIEW_PR, REVIEW_HEAD, &fx.base);
+    let before = task::get_task(fx.runtime.stored(), &task).unwrap();
+    let entries = || {
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len()
+    };
+    let recorded = entries();
+    let refused = |case: &str, field: &str, result: Result<(), OrbitError>| {
+        has_all(
+            &result.expect_err(case).to_string(),
+            &[
+                &format!("this update also sets `{field}`"),
+                "Nothing was written",
+                "then link the pull request in a second update",
+            ],
+            case,
+        );
+        assert_eq!(
+            task::get_task(fx.runtime.stored(), &task).unwrap(),
+            before,
+            "{case}: the task is unchanged"
+        );
+        assert_eq!(entries(), recorded, "{case}: no history is written");
+    };
+    for (field, value) in &edits {
+        let mut fields = link_fields(REVIEW_PR, REVIEW_HEAD);
+        fields[*field] = value.clone();
+        refused(
+            &format!("{field} from a session"),
+            field,
+            session_update(&fx, operator_session(), &task, fields.clone()).map(|_| ()),
+        );
+        refused(
+            &format!("{field} from the command"),
+            field,
+            operator_command(&fx, &task, fields),
+        );
+    }
+    refused(
+        "artifacts from the command",
+        "artifacts",
+        command_with(
+            &fx,
+            &[("ORBIT_OPERATOR", "1")],
+            &task,
+            link_fields(REVIEW_PR, REVIEW_HEAD),
+            artifacts,
+        ),
+    );
+
+    let (_, criteria) = &edits[1];
+    operator_command(&fx, &task, json!({"acceptance_criteria": criteria}))
+        .expect("the operator edits the criteria first");
+    let mut handoff = link_fields(REVIEW_PR, REVIEW_HEAD);
+    handoff["execution_summary"] = json!("Delivered by hand.");
+    session_update(&fx, operator_session(), &task, handoff)
+        .expect("a link beside an edit it does not record is accepted");
+    merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
+    checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
+    fx.settle_one(&task);
+    fx.assert_done(&task, "the link recorded after the edit stands");
 }
 
 fn only_an_operator_links_and_free_text_links_nothing() {

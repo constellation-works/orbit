@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use super::candidate::{DeliveryLanding, delivery_target_branch};
 use super::refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode, SweepMergeError};
 use crate::app::port::{TaskJob, TaskWorkspaceAuto};
-use crate::app::task::{self, TaskPublicationPort, TaskWorkspaceAutoPort};
+use crate::app::task::{self, TaskPublicationPort, TaskUpdateParams, TaskWorkspaceAutoPort};
 use crate::runtime::Run;
 use crate::runtime::task_pr_forge::{MergedPullRequest, PullRequestIdentity};
 
@@ -390,6 +390,42 @@ fn managed_delivery(
         )));
     }
     Ok(None)
+}
+
+/// Refuse an update to task `id` that carries a link and also sets something
+/// the link records: the contract its digest covers, or the run that decides
+/// its lineage and base branch. The link is built from the task as it stands
+/// before the write, so such a link would be stale as soon as it was stored.
+/// Attached evidence counts, because it can resume a held run and rebind the
+/// task to it. Checked before the forge is read and before anything is
+/// written.
+pub(crate) fn ensure_link_update_keeps_its_terms(
+    id: &str,
+    params: &TaskUpdateParams,
+) -> Result<(), OrbitError> {
+    let set = [
+        ("description", params.description.is_some()),
+        ("acceptance_criteria", params.acceptance_criteria.is_some()),
+        ("job_run_id", params.job_run_id.is_some()),
+        ("artifacts", !params.upsert_artifacts.is_empty()),
+    ];
+    let fields = set
+        .into_iter()
+        .filter(|(_, set)| *set)
+        .map(|(field, _)| format!("`{field}`"))
+        .collect::<Vec<_>>();
+    if fields.is_empty() {
+        return Ok(());
+    }
+    Err(link_refused(
+        id,
+        format_args!(
+            "this update also sets {}, and a link must record the task's description, criteria \
+             and run as they stand. Nothing was written. Make that change first, then link the \
+             pull request in a second update",
+            fields.join(", ")
+        ),
+    ))
 }
 
 /// Read the pull request an operator is linking to task `id` and check it

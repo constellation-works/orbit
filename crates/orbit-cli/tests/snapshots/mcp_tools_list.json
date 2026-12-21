@@ -1126,11 +1126,11 @@
         },
         "delivery_pr": {
           "type": "integer",
-          "description": "Operator: manual PR number (needs delivery_head)."
+          "description": "Operator: manual PR, with delivery_head and no spec or run edit."
         },
         "delivery_head": {
           "type": "string",
-          "description": "Operator: full PR head SHA."
+          "description": "Full PR head SHA."
         },
         "workspace": {
           "type": "string",

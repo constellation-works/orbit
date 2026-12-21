@@ -157,6 +157,9 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
   `delivery_head`. Only an operator may link: their own command, or a session
   served with `orbit mcp serve --operator`; any other caller gets
   `capability_denied`.
+- An update that links cannot also set the description, acceptance criteria or
+  `job_run_id`, or attach artifacts: Orbit refuses it and writes nothing. Make
+  that change first, then link in a second update.
 - An operator session must identify its agent to link: one that names none
   gets `policy_denied`, since its link could not be attributed.
 - A link needs the task `blocked`, `in-progress` or `review`, no live run or

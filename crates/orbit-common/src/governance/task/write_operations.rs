@@ -738,14 +738,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Operator: manual PR number (needs delivery_head).",
+                "Operator: manual PR, with delivery_head and no spec or run edit.",
                 flag_named("delivery-pr", "NUMBER"),
-                "Link the pull request opened by hand as this task's delivery (operator only); needs `--delivery-head`",
+                "Link the pull request opened by hand as this task's delivery (operator only); needs `--delivery-head`\n\nThe link records the task's description, acceptance criteria and run as they stand, so this update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.",
             ),
             both(
                 "delivery_head",
                 ParamType::String,
-                "Operator: full PR head SHA.",
+                "Full PR head SHA.",
                 flag_named("delivery-head", "COMMIT"),
                 "Full commit id of the delivered head; the task settles only from a merge of exactly this head",
             ),

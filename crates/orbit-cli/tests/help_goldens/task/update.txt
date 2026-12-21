@@ -132,6 +132,8 @@ Options:
 
       --delivery-pr <NUMBER>
           Link the pull request opened by hand as this task's delivery (operator only); needs `--delivery-head`
+          
+          The link records the task's description, acceptance criteria and run as they stand, so this update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.
 
       --delivery-head <COMMIT>
           Full commit id of the delivered head; the task settles only from a merge of exactly this head

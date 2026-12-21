@@ -183,6 +183,7 @@ Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it wh
 Orbit refuses the link unless all of these hold:
 
 - The task is `blocked`, `in-progress` or `review` after the write, and no live run, execution claim or `run auto` leaf of its own carries it. A write that approves or starts work cannot carry a link.
+- The same update sets nothing the link records: not the description, the acceptance criteria or the task's run, and it attaches no artifacts, which can resume a held run. Orbit refuses the whole update and writes nothing. Make that change first, then link in a second update.
 - Orbit recorded no delivery of its own for the task: no delivery pull request, publication or handoff. A link never replaces one. Settle that delivery under [A delivery pull request merged outside Orbit](#a-delivery-pull-request-merged-outside-orbit).
 - The forge reports the pull request open or merged in this workspace's repository, at exactly the stated head.
 - The pull request targets the task's delivery branch: the base branch of the task's run, else the workspace base branch. No input names another base, so a link cannot move a delivery to another branch.

@@ -141,7 +141,8 @@ pub(crate) use land::{
 pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub use manual_link::ManualDeliveryBind;
 pub(crate) use manual_link::{
-    ObservedManualDelivery, manual_delivery_link_entry, observe_manual_delivery,
+    ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
+    observe_manual_delivery,
 };
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
