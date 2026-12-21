@@ -819,7 +819,7 @@ class Graph:
         while changed:
             changed = False
             for node, callees in edges.items():
-                reach = max(callee.reach for callee in callees)
+                reach = max((callee.reach for callee in callees), default=0)
                 if reach > node.reach:
                     node.reach = reach
                     changed = True
@@ -896,6 +896,8 @@ def via(node):
 
 
 def rust_sources(root):
+    if not (root / CRATES).is_dir():
+        raise ValueError(f"{root}: expected crates/ directory")
     sources = []
     for path in sorted((root / CRATES).glob("*/src/**/*.rs")):
         relative = path.relative_to(root).as_posix()
