@@ -4,11 +4,12 @@ name: Security review trial
 # It blocks nothing: the status it posts is always a success, and the decision
 # is in its text. docs/development/hosted-ci.md explains the trial.
 #
-# `pull_request_target` gives this workflow a write token on pull requests from
-# anyone. It runs the default branch's copy, checks out only that branch, and
-# reads the pull request through the API. Never check out or run its code here.
+# GitHub blocks `pull_request_target` on public repositories by default, so this
+# uses `pull_request`. GitHub takes this file from the pull request, but the
+# script always comes from the default branch, and the pull request is read
+# through the API. Never check out or run its code here.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled, edited]
     branches: [agent-main, main]
 
@@ -19,8 +20,11 @@ jobs:
   # status, because GitHub would report its success under that name.
   record:
     name: Record trial decision
-    # `edited` also fires for titles and bodies; only a new base matters.
-    if: ${{ github.event.action != 'edited' || github.event.changes.base }}
+    # `edited` also fires for titles and bodies; only a new base matters. A
+    # pull request from a fork gets a token that cannot post a status.
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository
+        && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # A cancelled or failed check can stop a delivery that waits on other

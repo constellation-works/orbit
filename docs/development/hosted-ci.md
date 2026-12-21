@@ -595,13 +595,15 @@ Report executed, skipped, cancelled, and missing counts, executed failures, and 
 
 ## Read the security review trial
 
-`.github/workflows/security-review-trial.yml` records what a required security review would decide for each pull request to `agent-main` or `main`. It blocks nothing and is not a required check. It posts a passing status named `Security review (trial)` whose text starts with `Would pass` or `Would hold`, then names the target branch and the reason.
+`.github/workflows/security-review-record.yml` records what a required security review would decide for each pull request to `agent-main` or `main`. It blocks nothing and is not a required check. It posts a passing status named `Security review (trial)` whose text starts with `Would pass` or `Would hold`, then names the target branch and the reason.
 
 It would hold a pull request in these cases:
 
 - it changes a path in `PATHS` in `scripts/ci/security-review-trial.py`, which copies the workspace's security path hold rule. A moved file counts under its old and new path;
 - it has the `security` label. The hold stays on that commit after the label is removed, and a new push is decided again;
 - GitHub's file list could not be read in full. The next event reads it again.
+
+It records nothing for a pull request from a fork, whose token cannot post a status, or while a pull request has a merge conflict, because GitHub then starts no `pull_request` workflow.
 
 To set the answers beside what merged, use the time the trial landed as the start:
 
@@ -611,6 +613,7 @@ python3 scripts/ci/security-review-trial.py compare --since 2026-12-22T00:00
 
 Keep these properties when changing the workflow:
 
-- **It runs with a write token on pull requests from anyone.** It checks out only the default branch and reads the pull request through the API. Never check out or run pull request code in it.
+- **Its token can post statuses.** The script comes from the default branch, not the pull request, and reads the pull request through the API. Never check out or run pull request code in it. GitHub does take the workflow file itself from the pull request, so a change to that file needs a security review.
+- **It uses `pull_request`.** GitHub blocks `pull_request_target` on public repositories by default: such a run ends in a startup failure and posts nothing.
 - **Its job must always pass.** A failed or cancelled check can stop a delivery that is waiting on other checks. No step can fail the job, and runs for one pull request queue instead of replacing each other.
 - **It hides a missing CI run.** Delivery re-requests checks when a pushed head has no workflow run at all, and this run counts as one. Such a head waits for its normal limit instead.

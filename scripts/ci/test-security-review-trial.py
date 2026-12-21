@@ -191,8 +191,10 @@ class SecurityReviewTrialTests(unittest.TestCase):
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 raise
             self.skipTest("PyYAML is not installed")
-        text = (ROOT / ".github/workflows/security-review-trial.yml").read_text()
+        text = (ROOT / ".github/workflows/security-review-record.yml").read_text()
         workflow = yaml.safe_load(text)
+        # PyYAML reads the key `on` as true.
+        self.assertEqual(list(workflow[True]), ["pull_request"])
         self.assertEqual(workflow["permissions"], {})
         self.assertEqual(list(workflow["jobs"]), ["record"])
         job = workflow["jobs"]["record"]
@@ -205,7 +207,8 @@ class SecurityReviewTrialTests(unittest.TestCase):
         checkout = next(step for step in job["steps"] if "uses" in step)["with"]
         self.assertEqual(checkout["ref"], "${{ github.event.repository.default_branch }}")
         self.assertIs(checkout["persist-credentials"], False)
-        self.assertNotIn("pull_request.head", text)
+        self.assertNotIn("pull_request.head.sha", text)
+        self.assertNotIn("pull_request.head.ref", text)
 
 
 if __name__ == "__main__":
