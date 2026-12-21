@@ -68,17 +68,24 @@ def tracked_files(repo: Path, *pathspecs: str) -> list[str]:
     return split_nul_paths(result.stdout)
 
 
+def git_paths(repo: Path, *arguments: str) -> set[str]:
+    """Run a NUL-delimited Git path listing in `repo` and return its paths."""
+    result = git(repo, *arguments)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git {' '.join(arguments)} failed: {detail}")
+    return set(split_nul_paths(result.stdout))
+
+
 def changed_files(repo: Path, base: str) -> list[str]:
-    """Return committed, staged, unstaged, deleted, renamed and untracked paths."""
-    diff = git(repo, "diff", "--name-only", "--no-renames", "-z", base, "--")
-    if diff.returncode != 0:
-        detail = diff.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"git diff against {base} failed: {detail}")
-    others = git(repo, "ls-files", "--others", "--exclude-standard", "-z")
-    if others.returncode != 0:
-        detail = others.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"git ls-files --others failed: {detail}")
-    return sorted(set(split_nul_paths(diff.stdout)) | set(split_nul_paths(others.stdout)))
+    """Return paths that differ from `base` in the index or working tree, plus untracked paths."""
+    # `git diff <base>` compares base with the working tree alone, so a path staged
+    # with an edit and then restored to base bytes would cancel out. Compare the
+    # index separately; the next commit takes the staged bytes.
+    staged = git_paths(repo, "diff", "--cached", "--name-only", "--no-renames", "-z", base, "--")
+    unstaged = git_paths(repo, "diff", "--name-only", "--no-renames", "-z", base, "--")
+    untracked = git_paths(repo, "ls-files", "--others", "--exclude-standard", "-z")
+    return sorted(staged | unstaged | untracked)
 
 
 def resolve_base(repo: Path, base_arg: str | None) -> str | None:
