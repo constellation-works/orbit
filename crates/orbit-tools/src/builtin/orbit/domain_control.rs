@@ -105,8 +105,17 @@ pub(super) fn ensure_operator_leaf(ctx: &ToolContext) -> Result<(), OrbitError> 
 
 pub(super) fn mode_field_error(error: OrbitError, mode: &str) -> OrbitError {
     let suggestions = error.did_you_mean().unwrap_or_default().to_vec();
+    // The invalid-input variants' `Display` already supplies the `invalid input: `
+    // prefix, so wrap only the reason; formatting `{error}` would render it twice.
+    let reason = match error {
+        OrbitError::InvalidInput(reason)
+        | OrbitError::InvalidInputDiagnostic {
+            message: reason, ..
+        } => reason,
+        other => other.to_string(),
+    };
     OrbitError::invalid_input_with_suggestions(
-        format!("{error}; not accepted with {mode}; drop it"),
+        format!("{reason}; not accepted with {mode}; drop it"),
         suggestions,
     )
 }
