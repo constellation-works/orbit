@@ -97,6 +97,20 @@ pub(crate) fn working_tree_snapshot(
     })
 }
 
+pub(in crate::executor::automation::vcs) fn merge_in_progress(
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+) -> Result<bool, OrbitError> {
+    git_path(process_env, workspace_path, "MERGE_HEAD")?
+        .try_exists()
+        .map_err(|error| {
+            OrbitError::Io(format!(
+                "failed to inspect merge state for '{}': {error}",
+                workspace_path.display()
+            ))
+        })
+}
+
 pub(in crate::executor::automation::vcs) fn rebase_in_progress(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,

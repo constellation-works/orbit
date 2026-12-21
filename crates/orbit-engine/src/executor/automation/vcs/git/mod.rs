@@ -35,8 +35,8 @@ pub(in crate::executor::automation::vcs) use orbit_exec::git::{IndexChange, Rewr
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub use port::{HostWriter, LocalReader, ReadView, publish_with};
-pub(in crate::executor::automation::vcs) use scratch::rebase_in_progress;
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
+pub(in crate::executor::automation::vcs) use scratch::{merge_in_progress, rebase_in_progress};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };
