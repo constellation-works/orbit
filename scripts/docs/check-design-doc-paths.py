@@ -8,6 +8,9 @@ Two checks run together:
    `CI_TEST_BASE`, or the `agent-main` merge-base, report every untouched
    `docs/design/*/2_design.md` whose `paths:` match a changed file so code
    changes review their owning design doc before contract drift accumulates.
+   When the default `agent-main` ref resolves but shares no ancestor with
+   HEAD, report overlap coverage as unavailable instead of silently
+   skipping the overlap scan; an absent `agent-main` still skips silently.
 """
 
 import argparse
@@ -88,8 +91,15 @@ def changed_files(repo: Path, base: str) -> list[str]:
     return sorted(staged | unstaged | untracked)
 
 
-def resolve_base(repo: Path, base_arg: str | None) -> str | None:
-    """Resolve the diff base commit, or return None when no default branch exists."""
+def resolve_base(repo: Path, base_arg: str | None) -> tuple[str | None, str | None]:
+    """Resolve the diff base commit and any overlap-unavailable notice.
+
+    Returns `(base, unavailable_notice)`. The notice is set only for the
+    default `agent-main` fallback when that ref resolves but shares no
+    ancestor with HEAD; an absent `agent-main` returns `(None, None)` so
+    overlap discovery is skipped silently. Explicit `--base` and
+    `CI_TEST_BASE` failures still raise `ValueError` as before.
+    """
     runner = lambda *args: git_text(repo, *args)  # noqa: E731
     if base_arg:
         result = runner("rev-parse", "--verify", f"{base_arg}^{{commit}}")
@@ -98,18 +108,20 @@ def resolve_base(repo: Path, base_arg: str | None) -> str | None:
         tip = result.stdout.strip()
         fork = runner("merge-base", tip, "HEAD")
         if fork.returncode == 0 and fork.stdout.strip():
-            return fork.stdout.strip()
+            return fork.stdout.strip(), None
         raise ValueError(
             f"insufficient history: no common ancestor of --base {base_arg!r} and HEAD "
             "in this checkout; fetch enough history to reach it (git fetch --unshallow "
             "in a shallow clone)"
         )
     if os.environ.get("CI_TEST_BASE"):
-        return comparison_base(runner)
+        return comparison_base(runner), None
     try:
-        return comparison_base(runner)
-    except ValueError:
-        return None
+        return comparison_base(runner), None
+    except ValueError as exc:
+        if str(exc).startswith("insufficient history:"):
+            return None, f"design-doc-paths: overlap coverage unavailable: {exc}"
+        return None, None
 
 
 def parse_frontmatter_paths(doc_path: Path, rel_path: str) -> list[str] | None:
@@ -280,7 +292,9 @@ def check_repo(repo: Path, base_arg: str | None = None) -> tuple[list[str], list
         parsed_docs.append((rel_path, matchers))
 
     notices: list[str] = []
-    base = resolve_base(repo, base_arg)
+    base, unavailable_notice = resolve_base(repo, base_arg)
+    if unavailable_notice is not None:
+        notices.append(unavailable_notice)
     if base is not None:
         changed = changed_files(repo, base)
         changed_set = set(changed)

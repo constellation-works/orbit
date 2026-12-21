@@ -480,6 +480,71 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertEqual(bad_env.returncode, 1, bad_env.stdout + bad_env.stderr)
             self.assertIn("cannot resolve CI_TEST_BASE", bad_env.stderr)
 
+    def test_default_agent_main_without_common_ancestor_reports_overlap_unavailable(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() {}\n")
+            write_file(repo, "docs/design/alpha/2_design.md", design_doc(["crates/alpha/**"]))
+            write_file(repo, "docs/design/dead/2_design.md", design_doc(["crates/missing/**"]))
+            base = commit_all(repo, "base")
+
+            # An unrelated agent-main history: the ref resolves, but it
+            # shares no ancestor with HEAD (as in a shallow local clone).
+            git(repo, "checkout", "-q", "--orphan", "agent-main")
+            git(repo, "rm", "-q", "-rf", ".")
+            write_file(repo, "unrelated.txt", "unrelated\n")
+            commit_all(repo, "unrelated agent-main")
+            git(repo, "checkout", "-q", "main")
+
+            write_file(repo, "crates/alpha/src/a.rs", "pub fn a() { /* changed */ }\n")
+            commit_all(repo, "touch alpha")
+
+            # Dead-path diagnostics remain observable in the same run, and
+            # the missing history is reported instead of silently
+            # omitting every overlap.
+            unavailable = run_checker(repo)
+            self.assertEqual(unavailable.returncode, 1, unavailable.stdout + unavailable.stderr)
+            self.assertIn("overlap coverage unavailable", unavailable.stdout)
+            self.assertIn("insufficient history", unavailable.stdout)
+            self.assertIn(
+                "no common ancestor of refs/heads/agent-main and HEAD",
+                unavailable.stdout,
+            )
+            self.assertIn("dead path 'crates/missing/**'", unavailable.stderr)
+            self.assertNotIn("untouched; changed:", unavailable.stdout)
+
+            write_file(
+                repo,
+                "docs/design/dead/2_design.md",
+                design_doc(["crates/alpha/src/a.rs"]),
+            )
+            commit_all(repo, "fix dead path")
+
+            # With no dead paths the unavailable notice is advisory:
+            # the run still reports OK and does not fabricate overlaps.
+            advisory = run_checker(repo)
+            self.assertEqual(advisory.returncode, 0, advisory.stdout + advisory.stderr)
+            self.assertIn("overlap coverage unavailable", advisory.stdout)
+            self.assertIn("insufficient history", advisory.stdout)
+            self.assertIn("design-doc-paths: OK", advisory.stdout)
+            self.assertNotIn("untouched; changed:", advisory.stdout)
+
+            # The successful full-history overlap scan remains observable
+            # when an explicit base with a common ancestor is supplied.
+            full_history = run_checker(repo, "--base", base)
+            self.assertEqual(full_history.returncode, 0, full_history.stdout + full_history.stderr)
+            self.assertIn("docs/design/alpha/2_design.md untouched", full_history.stdout)
+            self.assertIn("crates/alpha/src/a.rs", full_history.stdout)
+            self.assertNotIn("overlap coverage unavailable", full_history.stdout)
+
+            # An absent agent-main still skips overlap discovery silently.
+            git(repo, "branch", "-D", "agent-main")
+            absent = run_checker(repo)
+            self.assertEqual(absent.returncode, 0, absent.stdout + absent.stderr)
+            self.assertIn("design-doc-paths: OK", absent.stdout)
+            self.assertNotIn("overlap coverage unavailable", absent.stdout)
+            self.assertNotIn("untouched; changed:", absent.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
