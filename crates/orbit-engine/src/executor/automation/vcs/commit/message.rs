@@ -481,35 +481,41 @@ fn regression_trailers(
     trailers
 }
 
-/// `name <email>` in the current scheme when `name` is an Orbit identity
-/// (`orbit` or `orbit[<model>]`) and `email` is a built-in `orbit.invalid`
-/// role address or a historical `orbit.local` address (see
-/// [`orbit_role_for_email`]) that is not itself configured as an override in
-/// `commit_emails`, applying workspace-configured [`CommitEmails`] for that
-/// role when set; human names and configured addresses (including when an
-/// override overlaps another role's built-in or legacy address) are kept as
-/// written.
+/// `name <email>` in the current scheme when `email` is a built-in
+/// `orbit.invalid` role address or a historical `orbit.local` address (see
+/// [`orbit_role_for_email`]) that is not configured for any role.
+///
+/// An Orbit name (`orbit` or `orbit[<model>]`) keeps its model. A historical
+/// model-free name — the address local part itself, such as `orbit-recovery`,
+/// `codex-reviewer` or `codex` — becomes `orbit` at the effective role
+/// address. A configured address, including one that overlaps another role's
+/// built-in or legacy address, and any other name (a human at a role
+/// address) stay as written.
 fn current_identity(name: &str, email: &str, commit_emails: &CommitEmails) -> String {
     let name = name.trim();
     let email = email.trim();
-    let Some(model) = orbit_identity_model(name) else {
-        return format!("{name} <{email}>");
-    };
+    let written = format!("{name} <{email}>");
     if is_configured_email(email, commit_emails) {
-        return format!("{name} <{email}>");
+        return written;
     }
-    match orbit_role_for_email(email) {
-        Some(role) => {
-            let (name, email) = orbit_identity_with_emails(role, model, commit_emails);
-            format!("{name} <{email}>")
-        }
-        None => format!("{name} <{email}>"),
-    }
+    let Some(role) = orbit_role_for_email(email) else {
+        return written;
+    };
+    let model = if let Some(model) = orbit_identity_model(name) {
+        model
+    } else if historical_model_free_name(name, email) {
+        None
+    } else {
+        return written;
+    };
+    let (name, email) = orbit_identity_with_emails(role, model, commit_emails);
+    format!("{name} <{email}>")
 }
 
 /// Extract the model from an Orbit author name: `Some(Some(model))` for
 /// `orbit[<model>]` (with a non-empty model), `Some(None)` for `orbit`, and
-/// `None` for any other name (such as a human name).
+/// `None` for any other name. Historical model-free names are not Orbit
+/// names; [`current_identity`] matches those against the email.
 fn orbit_identity_model(name: &str) -> Option<Option<&str>> {
     if name == "orbit" {
         return Some(None);
@@ -518,6 +524,20 @@ fn orbit_identity_model(name: &str) -> Option<Option<&str>> {
         .and_then(|rest| rest.strip_suffix(']'))
         .filter(|model| !model.trim().is_empty())
         .map(Some)
+}
+
+/// Whether `name` is the model-free author the historical Git writers used
+/// for this `orbit.local` address: the local part itself (`orbit-recovery`,
+/// `<family>-reviewer`, or an implementer family or slug). A different name
+/// at that address is a human and stays as written. Comparison is ASCII
+/// case-insensitive, matching role-address recognition.
+fn historical_model_free_name(name: &str, email: &str) -> bool {
+    let Some((local, domain)) = email.rsplit_once('@') else {
+        return false;
+    };
+    domain.eq_ignore_ascii_case("orbit.local")
+        && !local.is_empty()
+        && name.eq_ignore_ascii_case(local)
 }
 
 /// Whether `email` matches any role address explicitly configured in
