@@ -11,7 +11,7 @@
 //! failure, which the judgement then names as the host's condition.
 //!
 //! What counts as passing evidence is
-//! [`judge_host_test_output`](orbit_types::workflow::judge_host_test_output),
+//! [`judge_host_test_output`],
 //! read over the whole output before the log copy is bounded.
 
 use orbit_common::OrbitError;

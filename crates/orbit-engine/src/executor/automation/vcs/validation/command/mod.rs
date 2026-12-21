@@ -156,8 +156,6 @@ impl<'a> Command<'a> {
             command,
             timeout_ms,
             environment: env,
-            #[cfg(any(test, feature = "test-support"))]
-            process_inputs: self.process_env.command_inputs(),
         })
     }
 

@@ -58,6 +58,16 @@ impl<'a> Retention<'a> {
         }
     }
 
+    fn validate_evidence(path: &str, bytes: &[u8]) -> Result<(), OrbitError> {
+        orbit_types::task::validate_relative_artifact_path(path)?;
+        if bytes.len() > MAX_BYTES {
+            return Err(OrbitError::PolicyDenied(
+                "command evidence artifact exceeds the fixed inline ceiling".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Preserve an earlier canonical observation before replacement, including
     /// an absorbed delivery running on a claimed leaf.
     pub(in crate::executor::automation::vcs) fn attach_logs(
@@ -65,6 +75,11 @@ impl<'a> Retention<'a> {
         logs: &[(String, Vec<u8>)],
         previous: impl Fn(&str, &str) -> Result<Option<Vec<u8>>, OrbitError>,
     ) -> Result<Vec<HandoffArtifactRef>, OrbitError> {
+        // Check before reading prior bytes or entering best-effort evidence
+        // retention. A mismatched claim must refuse the whole operation.
+        if let Destination::Claim(_) = self.destination {
+            self.require_claim()?;
+        }
         let mut references = Vec::new();
         for (path, content) in logs {
             let content = self.retain(path, content)?;
@@ -112,7 +127,7 @@ impl<'a> Retention<'a> {
 
     fn require_claim(&self) -> Result<(), OrbitError> {
         match self.destination {
-            Destination::Claim(_) => Ok(()),
+            Destination::Claim(task_id) => self.port.verify_claim(task_id, self.run_id),
             Destination::Owner(_) => Err(OrbitError::PolicyDenied(
                 "claimed validation evidence requires a bound claim".into(),
             )),
@@ -124,19 +139,6 @@ impl<'a> Retention<'a> {
             Destination::Claim(_) => self.port.attach_claim(path, bytes),
             Destination::Owner(_) => self.port.attach_task(task_id, self.run_id, path, bytes),
         }
-    }
-
-    fn attach_evidence(&self, task_id: &str, path: &str, bytes: &[u8]) -> Result<(), OrbitError> {
-        orbit_types::task::validate_relative_artifact_path(path)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(OrbitError::PolicyDenied(
-                "command evidence artifact exceeds the fixed inline ceiling".into(),
-            ));
-        }
-        if let Destination::Claim(_) = self.destination {
-            self.port.verify_claim(task_id, self.run_id)?;
-        }
-        self.attach(task_id, path, bytes.to_vec())
     }
 
     /// Attach every chunk before publishing a manifest that names it. Any
@@ -251,7 +253,8 @@ impl<'a> Retention<'a> {
                     let digest = sha256_hex(&bytes);
                     let path =
                         format!("validation/{}/evidence/{digest}.manifest.json", self.run_id);
-                    self.attach_evidence(task_id, &path, &bytes)?;
+                    Self::validate_evidence(&path, &bytes)?;
+                    self.attach(task_id, &path, bytes)?;
                     // Each task receives an exact task-bound manifest. The shared
                     // canonical log names the task and its durable path together.
                     manifests.push(json!({"task_id": task_id, "path": path, "sha256": digest}));
@@ -281,8 +284,9 @@ impl<'a> Retention<'a> {
                 .map_err(|error| OrbitError::Execution(error.to_string()))?;
             let artifact_digest = sha256_hex(&bytes);
             let path = format!("validation/{}/evidence/{artifact_digest}.json", self.run_id);
+            Self::validate_evidence(&path, &bytes)?;
             for task_id in self.destination.tasks() {
-                self.attach_evidence(task_id, &path, &bytes)?;
+                self.attach(task_id, &path, bytes.clone())?;
             }
             chunks.push(json!({
                 "path": path, "offset": offset, "bytes": data.len(),

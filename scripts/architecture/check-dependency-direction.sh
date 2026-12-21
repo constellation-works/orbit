@@ -1523,7 +1523,29 @@ def run_module_paths_into(args, out, err):
     return 1 if failed else 0
 
 
+def run_validation_facade_paths(args, out, err):
+    """Only direct lower-layer paths are legal inside the validation layers."""
+    source, prefix, *layers = args
+    path = pathlib.Path(source)
+    if not path.is_file():
+        print(f"dependency scan path missing: {path}", file=err)
+        return 1
+    entry = get_file(path)
+    tokens = entry["tokens_split"]
+    # Resolve grouped imports and renames at the facade. These names can also
+    # be reached by climbing to validation with super:: or by a crate alias.
+    names = set(get_named_path_data(entry)[2])
+    for index, (name, _) in enumerate(tokens[:-1]):
+        if name in ("mod", "struct", "enum", "trait", "type", "fn", "const"):
+            names.add(tokens[index + 1][0])
+    blocked = ["crate::validation", f"{prefix}::*"]
+    blocked.extend(f"{prefix}::{name}" for name in sorted(names.difference(layers)))
+    print("|".join(blocked), file=out)
+    return 0
+
+
 HANDLERS = {
+    "validation_facade_paths": run_validation_facade_paths,
     "super_chains_into": run_super_chains_into,
     "module_paths_into": run_module_paths_into,
 }
@@ -2460,6 +2482,12 @@ vcs_path='crate::executor::automation::vcs'
 # orbit_types::workflow::handoff even when a sibling shares their name.
 check_vcs_siblings() {
   local subject="$1" allowed="$2" sibling name forbidden="$vcs_path::*|vcs::*"
+  # lib.rs also exposes these subjects at the crate root.
+  for name in git pr review_gate validation; do
+    if [[ "$name" != "$subject" && "$name" != "$allowed" ]]; then
+      forbidden+="|crate::$name"
+    fi
+  done
   for sibling in "$vcs_src"/*; do
     name="${sibling##*/}"
     if [[ -f "$sibling" && "$name" == *.rs ]]; then
@@ -2497,8 +2525,8 @@ fi
 # Keep the shared check dependencies directed toward lower modules. The
 # matching order is documented in docs/architecture/orbit-engine.md.
 check_module_order() {
-  local root="$1" prefix="$2" higher="" tier unit peer forbidden
-  shift 2
+  local root="$1" prefix="$2" higher="$3" tier unit peer forbidden
+  shift 3
   for tier in "$@"; do
     for unit in $tier; do
       if [[ -f "$root/$unit.rs" && ! -s "$root/$unit.rs" ]]; then
@@ -2512,7 +2540,7 @@ check_module_order() {
       done
       if [[ -n "$forbidden" ]] &&
         ! super_chains_into "$root" "$unit" "${forbidden#|}" named-path; then
-        echo "orbit-engine checks ${unit} must depend on lower modules in ${root##*/}"
+        echo "orbit-engine ${root##*/} ${unit} must depend only on lower modules"
         fail=1
       fi
     done
@@ -2524,18 +2552,21 @@ check_module_order() {
 
 # Only validation coordinates the three layers. Retention does not call
 # commands and commands never consult a baseline.
-check_module_order "$vcs_src/validation" "$vcs_path::validation" \
-  'baseline' 'command' 'evidence'
+validation_layers=(baseline command evidence)
+validation_facade="$(worker_call validation_facade_paths "$vcs_src/validation/mod.rs" \
+  "$vcs_path::validation" "${validation_layers[@]}")"
+check_module_order "$vcs_src/validation" "$vcs_path::validation" "$validation_facade" \
+  "${validation_layers[@]}"
 
 checks_path='crate::executor::automation::vcs::checks'
-check_module_order "$vcs_src/checks" "$checks_path" \
+check_module_order "$vcs_src/checks" "$checks_path" '' \
   'recovery' 'head inherited rerun review_watch' \
   'annotations base_tip classify dependency_excerpt rerun_diagnostic' \
   'log suspect failure_ledger' 'jobs' \
   'base_update changed_path failure history log_cache read_wait rerun_request'
-check_module_order "$vcs_src/checks/rerun" "$checks_path::rerun" \
+check_module_order "$vcs_src/checks/rerun" "$checks_path::rerun" '' \
   'classification plan' 'unreadable_log' 'send' 'conclusion step'
-check_module_order "$vcs_src/checks/recovery" "$checks_path::recovery" \
+check_module_order "$vcs_src/checks/recovery" "$checks_path::recovery" '' \
   'act' 'classify' 'dependency state'
 
 # The RuntimeHost port owns its dispatch contracts below activity execution.

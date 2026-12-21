@@ -90,7 +90,7 @@ struct CommandOutcome<'a> {
 /// that is not the commit and base the commands passed on, and attaches the
 /// logs. A candidate whose validation failed is therefore never published.
 ///
-/// A failing command is compared with the base (see [`super::super::baseline`]):
+/// A failing command is compared with the base (see [`super::super::validation`]):
 /// its log and the base's are attached to the owner's task, and a failure
 /// the base shares fails as a typed `baseline_red`, which the leaf's
 /// settlement turns into a held release rather than a failed claim.

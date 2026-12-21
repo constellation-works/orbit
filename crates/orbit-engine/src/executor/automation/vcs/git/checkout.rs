@@ -88,14 +88,14 @@ fn repo_name(repo_root: &Path) -> Result<&str, OrbitError> {
         })
 }
 
-/// Check `commit` out into a fresh detached worktree at `worktree`, run `f`
-/// there, then remove the worktree whatever `f` returned.
+/// Check `commit` out into a fresh detached worktree at `worktree`, run `operation`
+/// there, then remove the worktree whatever `operation` returned.
 pub(in crate::executor::automation::vcs) fn in_detached_worktree<T>(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     worktree: &Path,
     commit: &str,
-    f: impl FnOnce(&Path) -> T,
+    operation: impl FnOnce(&Path) -> T,
 ) -> Result<T, OrbitError> {
     remove_worktree(process_env, workspace_path, worktree);
     if let Some(parent) = worktree.parent() {
@@ -124,7 +124,7 @@ pub(in crate::executor::automation::vcs) fn in_detached_worktree<T>(
             added.stderr.trim()
         )));
     }
-    let result = f(worktree);
+    let result = operation(worktree);
     remove_worktree(process_env, workspace_path, worktree);
     Ok(result)
 }

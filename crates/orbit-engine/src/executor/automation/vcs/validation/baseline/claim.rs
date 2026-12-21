@@ -675,7 +675,7 @@ pub fn verify_claimed_known_red_base(
 
 /// Why a passing run shows nothing about the disputed check, when it does
 /// not [ORB-15122]: a run that reports a summary must have executed a counted
-/// test, by the rule a base run's pass is held to ([`not_comparable`]). A
+/// test, by the rule a base run's pass is held to ([`super::compare::not_comparable`]). A
 /// command that reports no summary is judged by its exit status.
 fn executed_no_tests(summary: Option<&ValidationSummary>) -> Option<String> {
     match summary?.tests_run {

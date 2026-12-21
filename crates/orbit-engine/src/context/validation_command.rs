@@ -21,8 +21,6 @@ pub struct CommandRequest<'a> {
     pub(crate) command: &'a str,
     pub(crate) timeout_ms: u64,
     pub(crate) environment: Vec<(String, String)>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) process_inputs: &'a Env,
 }
 
 impl CommandRequest<'_> {
@@ -66,17 +64,5 @@ impl CommandRequest<'_> {
             },
             &NoSandbox,
         )
-    }
-}
-
-/// Fixture adapter using the test host's delivery inputs.
-#[cfg(any(test, feature = "test-support"))]
-pub struct LocalCommand;
-
-#[cfg(any(test, feature = "test-support"))]
-impl CommandPort for LocalCommand {
-    fn run(&self, request: CommandRequest<'_>) -> Result<SupervisedOutcome, OrbitError> {
-        let inputs = request.process_inputs;
-        request.execute(inputs)
     }
 }

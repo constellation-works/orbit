@@ -32,7 +32,7 @@
 //! Commands run exactly as on the owner's own delivery path: the same shell,
 //! environment, timeout, output capture and failure text
 //! ([`super::validation`]), the same network reruns and the same
-//! comparison of a failure with the base ([`super::baseline`]).
+//! comparison of a failure with the base.
 
 mod already_resolved;
 mod artifacts;

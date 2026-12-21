@@ -20,7 +20,7 @@ impl<H: ReviewGate + ?Sized> EvidencePort for HostEvidence<'_, H> {
         let claim = self.host.claim_execution_context()?;
         if task_id != claim.task_id || run_id != claim.run_id {
             return Err(OrbitError::PolicyDenied(
-                "command evidence does not belong to the bound claim".into(),
+                "validation evidence does not belong to the bound claim".into(),
             ));
         }
         Ok(())

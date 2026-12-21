@@ -2,7 +2,7 @@
 //! checkouts build into.
 //!
 //! A host validation target is keyed by its checkout's canonical path
-//! ([`super::command::host_validation_target`]). Worktree GC
+//! ([`host_validation_target_key`]). Worktree GC
 //! attributes a run checkout's target by re-deriving the path from the run
 //! record. A scratch checkout is named by no run record and is removed after
 //! use, so its target outlives it. GC reclaims such a target only through a

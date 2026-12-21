@@ -24,7 +24,7 @@
 //! formatting fix) before the one post-recovery attempt reruns every command.
 //!
 //! [ORB-15375] A shared failure whose failing tests all fail on the base too
-//! ([`BaselineCheck::known_red`]) is not held: the candidate introduced none
+//! (`BaselineCheck::known_red`) is not held: the candidate introduced none
 //! of them. The step records the known-red tests in its output, its log and
 //! each delivered task's history ([`KNOWN_RED_VALIDATION_EVENT`]), where
 //! `pr_open` reads them for the pull request, and goes on to the next
@@ -42,7 +42,7 @@
 //! [ORB-16784] A candidate whose tree differs from the last tree this run
 //! passed the full list on only in `workflow.unlocked_context_paths` runs
 //! `workflow.unlocked_path_validation_commands` instead, when that is set
-//! (see [`super::validation_scope`]); every output and log names the scope.
+//! (see [`validation_scope`]); every output and log names the scope.
 //!
 //! [ORB-34199] When the input's `base_synchronized` is true (the `sync_base`
 //! rebase brought in base commits), `workflow.post_sync_check_commands` run
@@ -583,7 +583,7 @@ fn record_known_red<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
+fn attach_logs<H: RunLifecycle + ?Sized>(
     validation: &Validation<'_>,
     host: &H,
     task_ids: &[String],
@@ -594,18 +594,17 @@ fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
     // there is no PR candidate to pin through claim_validate. Route its
     // diagnostic evidence through the trusted claim, never the local store.
     let retention = if host.worker_claim().is_some() {
-        let claim = host.claim_execution_context()?;
-        if task_ids != std::slice::from_ref(&claim.task_id) || run_id != claim.run_id {
+        let [task_id] = task_ids else {
             return Err(OrbitError::PolicyDenied(
                 "validation evidence does not belong to the bound claim".to_string(),
             ));
-        }
-        validation.claim(&task_ids[0], run_id)
+        };
+        validation.claim(task_id, run_id)
     } else {
         validation.owner(task_ids, run_id)
     };
     retention.attach_logs(logs, |task_id, path| {
         host.get_task_artifact(task_id, path)
-            .map(|artifact| artifact.map(|a| a.content))
+            .map(|artifact| artifact.map(|stored| stored.content))
     })
 }
