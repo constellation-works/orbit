@@ -66,7 +66,7 @@ impl Commands {
                     }
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
-                            ("source-remote-show", RuntimeNeed::Required)
+                            ("source-remote-show", RuntimeNeed::ReadOnly)
                         }
                         WorkspaceSourceRemoteSubcommand::Rebind(_) => {
                             ("source-remote-rebind", RuntimeNeed::Required)
@@ -79,7 +79,7 @@ impl Commands {
                             ("publication-bind", RuntimeNeed::Required)
                         }
                         WorkspacePublicationSubcommand::Show(_) => {
-                            ("publication-show", RuntimeNeed::Required)
+                            ("publication-show", RuntimeNeed::ReadOnly)
                         }
                         WorkspacePublicationSubcommand::Rebind(_) => {
                             ("publication-rebind", RuntimeNeed::Required)
@@ -114,18 +114,18 @@ impl Commands {
             }
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;
-                let subcommand = match &command.command {
-                    ConfigSubcommand::Show(_) => "show",
-                    ConfigSubcommand::Get(_) => "get",
-                    ConfigSubcommand::Set(_) => "set",
-                    ConfigSubcommand::Keys(_) => "keys",
-                    ConfigSubcommand::Path(_) => "path",
+                let (subcommand, runtime_need) = match &command.command {
+                    ConfigSubcommand::Show(_) => ("show", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Get(_) => ("get", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Set(_) => ("set", RuntimeNeed::Required),
+                    ConfigSubcommand::Keys(_) => ("keys", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Path(_) => ("path", RuntimeNeed::ReadOnly),
                     ConfigSubcommand::BrowserKit(command) => {
                         return browser_kit_operation(command);
                     }
                 };
                 let mut operation = CommandOperation::new(
-                    RuntimeNeed::Required,
+                    runtime_need,
                     Some(admin_meta("config", Some(subcommand), Some("config"), None)),
                     None,
                     dispatch_config,
@@ -268,7 +268,7 @@ impl Commands {
                         "trace",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        RuntimeNeed::Required,
+                        RuntimeNeed::ReadOnly,
                     ),
                     RunSubcommand::Settlements(args) => (
                         "settlements",
@@ -280,7 +280,8 @@ impl Commands {
                         "settlements-hydrate",
                         Some("execution_claim"),
                         None,
-                        RuntimeNeed::ReadOnly,
+                        // It stores evidence, but promises to change no run.
+                        RuntimeNeed::RequiredNoReconcile,
                     ),
                     RunSubcommand::Cancel(args) => (
                         "cancel",
@@ -523,7 +524,18 @@ impl Commands {
                 };
                 let runtime_need = match &command.command {
                     TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
-                    // Every other task verb keeps cwd (or `--workspace`) as its
+                    TaskSubcommand::Operation(TaskInvocation::Contention(_))
+                    | TaskSubcommand::Export(_) => RuntimeNeed::ReadOnly,
+                    TaskSubcommand::Publication(command)
+                        if matches!(
+                            command.command,
+                            TaskPublicationSubcommand::Status(_)
+                                | TaskPublicationSubcommand::Inspect(_)
+                        ) =>
+                    {
+                        RuntimeNeed::ReadOnly
+                    }
+                    // Every task verb here keeps cwd (or `--workspace`) as its
                     // binding: only a read addressed by a globally unique ID can
                     // be routed from the ID alone.
                     _ => RuntimeNeed::Required,
@@ -569,12 +581,20 @@ impl Commands {
             Commands::Decision(command) => {
                 registry_operation(&command.command, core_dispatch!(Decision))
             }
-            Commands::Audit(_) => {
+            Commands::Audit(command) => {
+                use crate::command::audit::AuditSubcommand;
+                let runtime_need = match &command.command {
+                    AuditSubcommand::Prune(_) => RuntimeNeed::Required,
+                    AuditSubcommand::List(_)
+                    | AuditSubcommand::Show(_)
+                    | AuditSubcommand::Export(_)
+                    | AuditSubcommand::Stats(_) => RuntimeNeed::ReadOnly,
+                };
                 // `audit` emits no command-level audit row (it would audit
                 // reads of the audit log); `app::audit::exec` authorizes
                 // `audit prune --confirm`, so a denial is recorded only by
                 // the authorization row the decision itself writes.
-                CommandOperation::new(RuntimeNeed::Required, None, None, core_dispatch!(Audit))
+                CommandOperation::new(runtime_need, None, None, core_dispatch!(Audit))
             }
             // Fleet notices are registry-driven like friction.
             Commands::Notice(command) => {
@@ -606,12 +626,18 @@ impl Commands {
                     }
                 }
             }
-            Commands::Log(_) => CommandOperation::new(
-                RuntimeNeed::Required,
-                Some(admin_meta("log", Some("tail"), Some("log_feed"), None)),
-                None,
-                core_dispatch!(Log),
-            ),
+            Commands::Log(command) => {
+                use crate::command::log::LogSubcommand;
+                let (subcommand, runtime_need) = match &command.command {
+                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::ReadOnly),
+                };
+                CommandOperation::new(
+                    runtime_need,
+                    Some(admin_meta("log", Some(subcommand), Some("log_feed"), None)),
+                    None,
+                    core_dispatch!(Log),
+                )
+            }
             Commands::Doctor(command) => {
                 use crate::command::doctor::DoctorSubcommand;
                 // Inspection avoids reconciliation on open: the bare report
@@ -704,11 +730,12 @@ impl Commands {
                     };
                 let mut meta = admin_meta("job", Some(subcommand), Some(target_type), target_id);
                 meta.job_run_id = job_run_id.map(String::from);
-                let runtime_need = if matches!(command.command, JobSubcommand::RunPipelineWorker(_))
-                {
-                    RuntimeNeed::PipelineWorker
-                } else {
-                    RuntimeNeed::Required
+                let runtime_need = match &command.command {
+                    JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::ReadOnly,
+                    JobSubcommand::Run(_) | JobSubcommand::Replay(_) | JobSubcommand::Resume(_) => {
+                        RuntimeNeed::Required
+                    }
+                    JobSubcommand::RunPipelineWorker(_) => RuntimeNeed::PipelineWorker,
                 };
                 let mut operation =
                     CommandOperation::new(runtime_need, Some(meta), None, core_dispatch!(Job));
@@ -720,33 +747,8 @@ impl Commands {
             }
             Commands::Tool(command) => tool_operation(command, env),
             // `orbit <ns> <verb>` is `orbit tool run <ns>.<verb>` in another
-            // spelling (§4.6), so it declares the same operation: the same
-            // runtime need, the same audit row, and the same dispatch into
-            // `ToolRunArgs`. A second, group-specific policy here is exactly
-            // the drift the two spellings must not have.
-            Commands::PluginGroup(invocation) => {
-                let args = &invocation.tool_run;
-                CommandOperation::new(
-                    RuntimeNeed::Required,
-                    Some(CommandMeta {
-                        command: "tool".to_string(),
-                        subcommand: Some("run".to_string()),
-                        tool_name: Some(args.name.clone()),
-                        target_type: Some("tool".to_string()),
-                        target_id: Some(args.name.clone()),
-                        role: tool_run_actor_role(args, env),
-                        arguments_json: None,
-                        job_run_id: None,
-                    }),
-                    Some(false),
-                    |command, context| match command {
-                        Commands::PluginGroup(invocation) => invocation
-                            .execute(|args| args.execute_with_env(context.core()?, context.env)),
-                        _ => dispatch_mismatch("PluginGroup"),
-                    },
-                )
-                .plugin_callback_entry_point(true)
-            }
+            // spelling (§4.6), so it shares that operation's routing.
+            Commands::PluginGroup(invocation) => plugin_group_operation(invocation, env),
             Commands::Plugin(command) => {
                 use crate::command::plugin::{PluginSecretSubcommand, PluginSubcommand};
                 let (subcommand, target_id) = match &command.command {

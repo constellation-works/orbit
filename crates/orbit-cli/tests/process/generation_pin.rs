@@ -1,0 +1,264 @@
+//! Each command takes the generation access it needs. Under a live generation
+//! this binary may not write, a command that only reports joins read-only and
+//! records no image digest, and a command that stores state is refused at
+//! admission rather than part-way through its writes.
+
+#![allow(missing_docs)]
+// Integration fixtures use expect/unwrap for concise failure diagnostics.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use orbit_common::fs::generation::GenerationGuard;
+use orbit_common::test_env;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use tempfile::TempDir;
+
+const REFUSAL: &str = "another executable generation is still running";
+
+const IMAGE_DIGEST_CACHE: &str = ".generation-image-digest.json";
+
+struct Workspace {
+    temp: TempDir,
+    home: PathBuf,
+    repo: PathBuf,
+}
+
+impl Workspace {
+    fn new() -> Self {
+        let temp = tempfile::tempdir_in(test_env::unenclosed_temp_dir()).expect("tempdir");
+        let home = temp.path().join("home");
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&home).expect("create home");
+        crate::git_repo::init(&repo);
+        let workspace = Self { temp, home, repo };
+        workspace.ok(&[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "access-host",
+            "--task-prefix",
+            "GA",
+        ]);
+        workspace.ok(&["workspace", "init", "--name", "access"]);
+        workspace
+    }
+
+    fn command(&self, cwd: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orbit"));
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(cwd)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    fn output(&self, cwd: &Path, args: &[&str]) -> Output {
+        self.command(cwd).args(args).output().expect("run orbit")
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.output(&self.repo, args);
+        assert!(
+            output.status.success(),
+            "orbit {args:?} failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("utf-8 stdout")
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.ok(args)).expect("JSON stdout")
+    }
+
+    /// A task with one stored artifact, `note.md`.
+    fn task_with_artifact(&self) -> String {
+        let input = json!({
+            "title": "Generation access fixture",
+            "description": "Disposable task with one artifact",
+            "complexity": "low",
+            "model": "codex",
+        });
+        let task = self.json(&[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            &input.to_string(),
+        ]);
+        let id = task["id"].as_str().expect("task id").to_string();
+        fs::write(self.repo.join("note.md"), "artifact body\n").expect("artifact source");
+        self.ok(&["task", "artifact", "put", &id, "note.md"]);
+        id
+    }
+
+    fn global_root(&self) -> PathBuf {
+        self.home.join(".orbit")
+    }
+
+    /// Hold a generation recorded by another executable, which admits this
+    /// binary's readers and refuses its writers.
+    fn foreign_generation(&self) -> GenerationGuard {
+        GenerationGuard::acquire(
+            &orbit_common::Env::capture(),
+            &self.global_root(),
+            &"a".repeat(64),
+        )
+        .expect("hold foreign generation")
+    }
+}
+
+/// Add or drop owner write permission on every entry under `path`.
+#[cfg(unix)]
+fn set_writable(path: &Path, writable: bool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let metadata = fs::symlink_metadata(path).expect("metadata");
+    if metadata.is_symlink() {
+        return;
+    }
+    let mode = metadata.permissions().mode();
+    let mode = if writable {
+        mode | 0o200
+    } else {
+        mode & !0o222
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path).expect("read directory") {
+            set_writable(&entry.expect("directory entry").path(), writable);
+        }
+    }
+}
+
+#[test]
+fn reporting_commands_join_a_foreign_generation_without_recording_an_image_digest() {
+    let workspace = Workspace::new();
+    let task_id = workspace.task_with_artifact();
+    let jobs = workspace.json(&["job", "list", "--json"]);
+    let job_id = jobs
+        .pointer("/0/job_id")
+        .or_else(|| jobs.pointer("/jobs/0/job_id"))
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("no job in {jobs}"))
+        .to_string();
+    let export = workspace.temp.path().join("tasks.tar.zst");
+    let audit_export = workspace.temp.path().join("audit.json");
+    let outside = workspace.temp.path().join("outside");
+    crate::git_repo::init(&outside);
+
+    let logs = workspace.global_root().join("state/logs");
+    fs::create_dir_all(&logs).expect("log directory");
+    fs::write(logs.join("orbit.jsonl"), "").expect("empty log feed");
+
+    let _generation = workspace.foreign_generation();
+    let cache = workspace.global_root().join(IMAGE_DIGEST_CACHE);
+    let _ = fs::remove_file(&cache);
+
+    for args in [
+        &["config", "show"][..],
+        &["config", "get", "workflow.base_branch"],
+        &["config", "keys"],
+        &["config", "path"],
+        &["job", "list"],
+        &["job", "show", &job_id],
+        &["tool", "show", "orbit.task.show"],
+        &["tool", "doctor"],
+        &["audit", "list"],
+        &["audit", "stats"],
+        &[
+            "audit",
+            "export",
+            "--output",
+            audit_export.to_str().unwrap(),
+        ],
+        &["workspace", "source-remote", "show"],
+        &["workspace", "publication", "show"],
+        &["task", "export", "--output", export.to_str().unwrap()],
+        &["task", "locks", "contention"],
+        &["log", "tail"],
+        &["task", "artifact", "get", &task_id, "note.md"],
+    ] {
+        workspace.ok(args);
+        assert!(!cache.exists(), "orbit {args:?} recorded an image digest");
+    }
+    // The task id alone names the owning workspace, as it does for `task show`.
+    let read = workspace.output(&outside, &["task", "artifact", "get", &task_id, "note.md"]);
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&read.stdout), "artifact body\n");
+
+    #[cfg(unix)]
+    {
+        set_writable(&workspace.global_root(), false);
+        let read = workspace
+            .command(&outside)
+            .env("ORBIT_ROOT", workspace.global_root())
+            .args(["task", "artifact", "get", &task_id, "note.md"])
+            .output()
+            .expect("run orbit");
+        set_writable(&workspace.global_root(), true);
+        assert!(
+            read.status.success(),
+            "read-only data directory: {}",
+            String::from_utf8_lossy(&read.stderr)
+        );
+        assert!(!cache.exists(), "a read-only root recorded an image digest");
+    }
+
+    // These have nothing to report in this fixture; they still pass admission.
+    for args in [
+        &["audit", "show", "missing-event"][..],
+        &["run", "trace", "jrun-20260101-0000-aa"],
+        &["task", "publication", "status"],
+        &[
+            "task",
+            "publication",
+            "inspect",
+            "--workspace-id",
+            "ws_missing",
+            "--source-remote",
+            "missing-source",
+            "--publication-id",
+            "missing",
+            "--authority-machine-id",
+            "missing",
+            "--remote",
+            "missing-remote",
+        ],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains(REFUSAL), "orbit {args:?}: {stderr}");
+        assert!(!cache.exists(), "orbit {args:?} recorded an image digest");
+    }
+}
+
+#[test]
+fn settlement_hydration_is_refused_at_admission_under_a_foreign_generation() {
+    let workspace = Workspace::new();
+    let _generation = workspace.foreign_generation();
+
+    let output = workspace.output(
+        &workspace.repo,
+        &[
+            "run",
+            "settlements-hydrate",
+            "--follower-workspace",
+            "access",
+        ],
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "hydration stores evidence");
+    assert!(stderr.contains(REFUSAL), "{stderr}");
+}
