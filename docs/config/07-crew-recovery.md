@@ -76,6 +76,12 @@ independently of the rules above. When the limit names a model and at least one 
 crews runs a model containing that name, ignoring case, only those crews are excluded.
 Otherwise all of them are.
 
+Antigravity's `Third-party quota reached` covers its non-Gemini models, so its Gemini
+crews stay usable. The limit names the family the run invoked, `claude` or `gpt`. The two
+share the quota, so Orbit records both as exhausted, and
+[delivery admission](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit)
+skips the other family too unless the account's gate is off.
+
 **Refusal.** A refusal is the provider's content policy, so it still excludes every crew
 of the provider, whatever the account.
 
@@ -211,7 +217,7 @@ Under `wait`, the task waits with `provider_backoff` instead of being redirected
 
 | Provider | Text that marks a usage limit |
 |---|---|
-| Antigravity | `Individual quota reached … Resets in 1h37m37s` |
+| Antigravity | `Individual quota reached … Resets in 1h37m37s`, or `Third-party quota reached … Resets in 130h28m28s` |
 | Gemini | `TerminalQuotaError` |
 | Codex | `You've hit your usage limit … try again at <time>`, as an `error` and `turn.failed` pair |
 | Claude | A `result` with `is_error: true` starting `You've hit your` or `You've reached your`, or a `rate_limit_event` with status `rejected` |

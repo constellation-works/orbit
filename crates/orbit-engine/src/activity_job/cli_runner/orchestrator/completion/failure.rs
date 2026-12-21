@@ -119,6 +119,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             provider.as_str(),
             text,
             stdout.protocol_bytes(),
+            spec.model.as_deref(),
             chrono::Utc::now(),
         );
         let message = limit.text(

@@ -24,8 +24,9 @@ use std::borrow::Cow;
 use crate::types::AgentInvocationSpec;
 
 pub use antigravity::{
-    antigravity_background_task_diagnostic, antigravity_print_timeout_diagnostic,
-    antigravity_terminal_error_diagnostic, apply_antigravity_print_timeout,
+    ANTIGRAVITY_THIRD_PARTY_FAMILIES, antigravity_background_task_diagnostic,
+    antigravity_print_timeout_diagnostic, antigravity_terminal_error_diagnostic,
+    apply_antigravity_print_timeout,
 };
 pub use long_prompt::provider_long_prompt_requests;
 pub use muse::{

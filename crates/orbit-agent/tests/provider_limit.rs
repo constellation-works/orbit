@@ -111,6 +111,24 @@ fn well_formed_relative_resets_resolve_against_reference_time() {
 }
 
 #[test]
+fn antigravity_third_party_quota_is_a_limit_with_its_reported_reset() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 20, 20, 28, 22).unwrap();
+    let text = "Antigravity terminal error: Third-party quota reached. Please switch to Gemini \
+         models or upgrade your subscription to increase your limits. Resets in 130h28m28s.";
+
+    assert!(provider_usage_limit(text));
+    let limit = provider_usage_limit_details(text, now, utc());
+    let reset = chrono::Duration::seconds(130 * 3600 + 28 * 60 + 28);
+    assert_eq!(limit.resets_at, Some(now + reset));
+    // The text names a pool, not a model; the run that saw it scopes it.
+    assert_eq!(limit.model, None);
+
+    assert!(!provider_usage_limit(
+        "Antigravity terminal error: Model produced an invalid tool call."
+    ));
+}
+
+#[test]
 fn time_only_reset_across_autumn_dst_transition_preserves_local_clock() {
     // 16:00 PDT on 2026-10-31; 3pm PDT (22:00 UTC) has already passed.
     // Overnight on 2026-11-01, America/Los_Angeles falls back from PDT (UTC-7) to PST (UTC-8).

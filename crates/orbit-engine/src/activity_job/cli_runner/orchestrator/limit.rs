@@ -4,8 +4,9 @@
 
 use chrono::{DateTime, Offset, Utc};
 use orbit_agent::{
-    antigravity_terminal_error_diagnostic, muse_terminal_failure_diagnostic, provider_usage_limit,
-    provider_usage_limit_details, provider_usage_snapshot,
+    ANTIGRAVITY_THIRD_PARTY_FAMILIES, antigravity_terminal_error_diagnostic,
+    muse_terminal_failure_diagnostic, provider_usage_limit, provider_usage_limit_details,
+    provider_usage_snapshot,
 };
 use orbit_common::env_vars;
 use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, TASK_IDENTITY_ENV_VARS};
@@ -63,15 +64,20 @@ pub(super) fn structured_provider_limit(provider: Provider, stdout: &[u8]) -> Op
 }
 
 /// The limit a provider's own `text` and control frames describe, read at
-/// `now` in the host's local time.
+/// `now` in the host's local time. `invoked_model` is the model the run asked
+/// for, which scopes a limit whose text names only a pool of models.
 pub(super) fn reported_limit(
     provider: &str,
     text: &str,
     stdout: &[u8],
+    invoked_model: Option<&str>,
     now: DateTime<Utc>,
 ) -> ProviderLimitFailure {
     let local = chrono::Local::now().offset().fix();
     let mut limit = provider_usage_limit_details(text, now, local);
+    if limit.model.is_none() && is_antigravity_third_party_quota(provider, text) {
+        limit.model = invoked_model.and_then(third_party_scope);
+    }
     if let Some((window, resets_at)) = claude_rate_limit(provider, stdout) {
         if limit.model.is_none() {
             limit.model = window
@@ -89,6 +95,29 @@ pub(super) fn reported_limit(
         .resets_at
         .and_then(|at| DateTime::from_timestamp(at.timestamp(), 0));
     limit
+}
+
+/// Antigravity's refusal of the quota its non-Gemini models share; its Gemini
+/// models stay usable.
+fn is_antigravity_third_party_quota(provider: &str, text: &str) -> bool {
+    provider == Provider::Antigravity.as_str()
+        && text
+            .to_ascii_lowercase()
+            .contains("third-party quota reached")
+}
+
+/// The limit scope for a third-party quota refusal of `model`: its family,
+/// else the model itself. `None`, the whole account, for a Gemini model, which
+/// the third-party quota does not cover.
+fn third_party_scope(model: &str) -> Option<String> {
+    let model = model.trim().to_ascii_lowercase();
+    if model.is_empty() || model.contains("gemini") {
+        return None;
+    }
+    let family = ANTIGRAVITY_THIRD_PARTY_FAMILIES
+        .into_iter()
+        .find(|family| model.contains(family));
+    Some(family.map_or(model, str::to_string))
 }
 
 /// Claude's `rate_limit_info` with `status: "rejected"` on a control frame
@@ -154,6 +183,23 @@ pub(super) fn record_limit(
         partial: false,
     };
     record(host, &observation);
+    // The third-party families share one quota, so the others are exhausted
+    // too, though the failure text and its task hold name only the invoked one.
+    let Some(scope) = limit.model.as_deref().filter(|scope| {
+        provider == Provider::Antigravity.as_str()
+            && ANTIGRAVITY_THIRD_PARTY_FAMILIES.contains(scope)
+    }) else {
+        return;
+    };
+    for family in ANTIGRAVITY_THIRD_PARTY_FAMILIES {
+        if family != scope {
+            let sibling = ProviderLimitObservation {
+                model: Some(family.to_string()),
+                ..observation.clone()
+            };
+            record(host, &sibling);
+        }
+    }
 }
 
 /// [ORB-14696] Record each usage window the provider reported about its own
