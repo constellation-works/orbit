@@ -722,6 +722,12 @@ fn an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop() {
                         .contains("did not reach a merged state within 10s"),
                     "{error}"
                 );
+                assert!(
+                    !error
+                        .to_string()
+                        .contains("owed hosted checks not yet passed"),
+                    "{error}"
+                );
                 assert_eq!(calls(&fx, MERGE_WRITE), 1, "never resent");
                 assert_eq!(
                     steps(&host),
@@ -739,6 +745,11 @@ fn an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop() {
                 );
                 let resolved = host.updates.lock().unwrap()[1].evidence.clone();
                 assert!(resolved.contains("landing deadline"), "{resolved}");
+                let stopped = host.updates.lock().unwrap()[2].evidence.clone();
+                assert!(
+                    !stopped.contains("owed hosted checks not yet passed"),
+                    "{stopped}"
+                );
             });
         },
     );
