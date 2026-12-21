@@ -1244,3 +1244,280 @@ fn lightweight_pending_poll_preserves_absent_and_ambiguous_owed_checks() {
         },
     );
 }
+
+#[test]
+fn lightweight_pending_poll_updates_workflow_qualified_slash_owed_check() {
+    isolated(
+        "landing_transport::pending_check_run::\
+         lightweight_pending_poll_updates_workflow_qualified_slash_owed_check",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, delivery_host) = setup(row, NEW);
+                git(&fx.repo, &["branch", "-f", BASE, &fx.base_sha]);
+                git(&fx.repo, &["push", "--force", "origin", BASE]);
+                let mut host = accepted_landing(&fx, delivery_host);
+                host.context.owed_hosted_checks =
+                    vec!["CI / Check / Clippy / Test".into(), "optional".into()];
+                install_pending_gh(row, &fx.forge);
+
+                let initial_checks = json!([
+                    {
+                        "id": 1,
+                        "name": "Check / Clippy / Test",
+                        "workflow": "CI",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "required": true,
+                    },
+                    check_row(2, "optional", "in_progress", None),
+                ]);
+                set_poll(&fx.forge, 1);
+                write_state(
+                    &fx.forge,
+                    &json!({
+                        "merge_state": "BLOCKED",
+                        "pr_checks": initial_checks,
+                    }),
+                );
+
+                let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+                let read_clock = Arc::clone(&clock);
+                let tick_clock = Arc::clone(&clock);
+                let forge = fx.forge.clone();
+                let poll_counter = AtomicUsize::new(1);
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    move || read_clock.load(Ordering::SeqCst),
+                    |_, _| {},
+                    || {
+                        land_with_wait(&host, 45, move |wait| {
+                            tick_clock.fetch_add(
+                                u64::try_from(wait.as_millis()).unwrap(),
+                                Ordering::SeqCst,
+                            );
+                            let next = poll_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                            set_poll(&forge, next);
+                            if next == 2 {
+                                // Keep pr_checks stale; the same-head lightweight check-runs
+                                // response carries bare job names without workflow prefixes.
+                                write_state(
+                                    &forge,
+                                    &json!({
+                                        "merge_state": "BLOCKED",
+                                        "pr_checks": initial_checks,
+                                        "head_check_runs": [
+                                            check_row(1, "Check / Clippy / Test", "queued", None),
+                                            check_row(2, "optional", "completed", Some("success")),
+                                        ],
+                                    }),
+                                );
+                            }
+                        })
+                    },
+                );
+
+                let error = outcome.expect_err("exhausted 45s budget stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [30, 15], "default 30s poll then remaining 15s");
+                assert!(
+                    message.contains("did not reach a merged state within 45s"),
+                    "{message}"
+                );
+                assert!(
+                    message
+                        .contains("owed hosted checks not yet passed: CI / Check / Clippy / Test)"),
+                    "timeout error must name only CI / Check / Clippy / Test: {message}"
+                );
+                assert!(
+                    !message.contains("optional"),
+                    "timeout error must not blame passed optional check: {message}"
+                );
+
+                let all = logged_calls(&fx.forge);
+                let poll2 = calls_for_poll(&all, 2);
+                assert_eq!(
+                    poll2.len(),
+                    1,
+                    "poll 2 must stay on the single lightweight check-runs read: {poll2:?}"
+                );
+                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert!(
+                    !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
+                    "deadline path must send no merge request: {all:?}"
+                );
+
+                let updates = host.updates.lock().unwrap();
+                assert_eq!(updates.len(), 1, "single durable Stop update");
+                assert_eq!(
+                    updates[0].step,
+                    HandoffLandingStep::Stop { repairable: false }
+                );
+                let stop: Value =
+                    serde_json::from_str(&updates[0].evidence).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("did not reach a merged state within 45s"),
+                    "{reason}"
+                );
+                assert!(
+                    reason
+                        .contains("owed hosted checks not yet passed: CI / Check / Clippy / Test)"),
+                    "durable Stop reason must name only CI / Check / Clippy / Test: {reason}"
+                );
+                assert!(
+                    !reason.contains("optional"),
+                    "durable Stop reason must not blame passed optional check: {reason}"
+                );
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                assert_eq!(
+                    owner_owed,
+                    vec!["CI / Check / Clippy / Test", "optional"],
+                    "structured owner_owed inventory still includes every configured check"
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn lightweight_pending_poll_preserves_absent_slash_owed_check_beside_trailing_match() {
+    isolated(
+        "landing_transport::pending_check_run::\
+         lightweight_pending_poll_preserves_absent_slash_owed_check_beside_trailing_match",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, delivery_host) = setup(row, NEW);
+                git(&fx.repo, &["branch", "-f", BASE, &fx.base_sha]);
+                git(&fx.repo, &["push", "--force", "origin", BASE]);
+                let mut host = accepted_landing(&fx, delivery_host);
+                host.context.owed_hosted_checks =
+                    vec!["Check / Clippy / Test".into(), "optional".into()];
+                install_pending_gh(row, &fx.forge);
+
+                let initial_checks = json!([
+                    {
+                        "id": 1,
+                        "name": "Test",
+                        "workflow": "Other",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "required": false,
+                    },
+                    check_row(2, "optional", "in_progress", None),
+                ]);
+                set_poll(&fx.forge, 1);
+                write_state(
+                    &fx.forge,
+                    &json!({
+                        "merge_state": "BLOCKED",
+                        "pr_checks": initial_checks,
+                    }),
+                );
+
+                let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+                let read_clock = Arc::clone(&clock);
+                let tick_clock = Arc::clone(&clock);
+                let forge = fx.forge.clone();
+                let poll_counter = AtomicUsize::new(1);
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    move || read_clock.load(Ordering::SeqCst),
+                    |_, _| {},
+                    || {
+                        land_with_wait(&host, 45, move |wait| {
+                            tick_clock.fetch_add(
+                                u64::try_from(wait.as_millis()).unwrap(),
+                                Ordering::SeqCst,
+                            );
+                            let next = poll_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                            set_poll(&forge, next);
+                            if next == 2 {
+                                // Same runs on lightweight poll: unrelated "Test" succeeded,
+                                // bare owed "Check / Clippy / Test" is still absent, and
+                                // "optional" stays in progress.
+                                write_state(
+                                    &forge,
+                                    &json!({
+                                        "merge_state": "BLOCKED",
+                                        "pr_checks": initial_checks,
+                                        "head_check_runs": [
+                                            {
+                                                "id": 1,
+                                                "name": "Test",
+                                                "status": "completed",
+                                                "conclusion": "success",
+                                                "required": false,
+                                            },
+                                            check_row(2, "optional", "in_progress", None),
+                                        ],
+                                    }),
+                                );
+                            }
+                        })
+                    },
+                );
+
+                let error = outcome.expect_err("exhausted 45s budget stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [30, 15], "default 30s poll then remaining 15s");
+                assert!(
+                    message.contains("did not reach a merged state within 45s"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains(
+                        "owed hosted checks not yet passed: Check / Clippy / Test, optional)"
+                    ),
+                    "timeout error must keep absent Check / Clippy / Test and pending optional: {message}"
+                );
+
+                let all = logged_calls(&fx.forge);
+                let poll2 = calls_for_poll(&all, 2);
+                assert_eq!(
+                    poll2.len(),
+                    1,
+                    "poll 2 must stay on the single lightweight check-runs read: {poll2:?}"
+                );
+                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert!(
+                    !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
+                    "deadline path must send no merge request: {all:?}"
+                );
+
+                let updates = host.updates.lock().unwrap();
+                assert_eq!(updates.len(), 1, "single durable Stop update");
+                assert_eq!(
+                    updates[0].step,
+                    HandoffLandingStep::Stop { repairable: false }
+                );
+                let stop: Value =
+                    serde_json::from_str(&updates[0].evidence).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("did not reach a merged state within 45s"),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains(
+                        "owed hosted checks not yet passed: Check / Clippy / Test, optional)"
+                    ),
+                    "durable Stop reason must keep absent Check / Clippy / Test and pending optional: {reason}"
+                );
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                assert_eq!(
+                    owner_owed,
+                    vec!["Check / Clippy / Test", "optional"],
+                    "structured owner_owed inventory still includes every configured check"
+                );
+            });
+        },
+    );
+}

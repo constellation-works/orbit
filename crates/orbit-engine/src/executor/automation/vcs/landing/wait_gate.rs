@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::delivery::{
@@ -112,7 +113,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
             .iter()
             .map(|(_, name)| name.clone())
             .collect();
-        match check_runs.assess_required(&required_names, &[]) {
+        match check_runs.assess_required(&required_names, &[], &BTreeMap::new()) {
             PendingChecksVerdict::Pending | PendingChecksVerdict::StaleHead => {
                 return Ok(false);
             }

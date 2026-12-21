@@ -1,6 +1,7 @@
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::context::HostEnvironment;
@@ -221,6 +222,7 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names,
                     owed_names: owed.to_vec(),
+                    owed_bare_names: owed_check_run_aliases(checks, owed),
                     names_are_pending_snapshot: false,
                 });
             }
@@ -247,6 +249,7 @@ impl UnreportedChecks {
                     head_sha: head_sha.to_string(),
                     required_names: pending_check_runs,
                     owed_names: owed.to_vec(),
+                    owed_bare_names: owed_check_run_aliases(checks, owed),
                     names_are_pending_snapshot: true,
                 });
             }
@@ -820,6 +823,54 @@ pub(in crate::executor::automation::vcs) fn hold_for_owed_hosted_checks(
         }
         OwedHostedChecks::Failed(reason) => PrMergeState::Blocked(reason.into()),
     }
+}
+
+/// For each owner-owed check name that matched a check run only through its
+/// `<workflow> / <job>` display name on the full pull-request status read,
+/// record its bare check-run name when that bare name is unique among check
+/// runs in the rollup. Exact matches need no alias, and ambiguous or absent
+/// names stay unaliased so lightweight polling never guesses a `" / "` split.
+fn owed_check_run_aliases(checks: &[StatusCheck], owed: &[String]) -> BTreeMap<String, String> {
+    let mut bare_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for check in checks {
+        if check.is_check_run
+            && let Some(name) = check.name.as_deref()
+        {
+            *bare_counts.entry(name).or_insert(0) += 1;
+        }
+    }
+    let mut aliases = BTreeMap::new();
+    for raw_owed in owed {
+        let owed_name = raw_owed.trim();
+        if owed_name.is_empty() {
+            continue;
+        }
+        let mut matched_bare: Option<&str> = None;
+        let mut skip = false;
+        for check in checks {
+            if !check.is_check_run || !check.matches_name(owed_name) {
+                continue;
+            }
+            let Some(bare) = check.name.as_deref() else {
+                continue;
+            };
+            if bare == owed_name || bare_counts.get(bare).copied().unwrap_or(0) != 1 {
+                skip = true;
+                break;
+            }
+            if let Some(prev) = matched_bare
+                && prev != bare
+            {
+                skip = true;
+                break;
+            }
+            matched_bare = Some(bare);
+        }
+        if !skip && let Some(bare) = matched_bare {
+            aliases.insert(owed_name.to_string(), bare.to_string());
+        }
+    }
+    aliases
 }
 
 /// Judge the hosted checks `names` against the pull request's status rollup.

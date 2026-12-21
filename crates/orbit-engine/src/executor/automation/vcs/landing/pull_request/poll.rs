@@ -438,11 +438,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// is never blamed falsely. Merge authorization stays on the full read.
     fn refresh_observed_owed(
         &mut self,
-        head_sha: &str,
+        target: &PendingCheckTarget,
         runs: &CommitCheckRuns,
         previous: &OwedHostedChecks,
     ) -> Option<OwedHostedChecks> {
-        if runs.stale_head || runs.commit != head_sha || self.context.owed_hosted_checks.is_empty()
+        if runs.stale_head
+            || runs.commit != target.head_sha
+            || self.context.owed_hosted_checks.is_empty()
         {
             return None;
         }
@@ -453,7 +455,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         };
         let mut waiting = Vec::new();
         for name in &self.context.owed_hosted_checks {
-            match runs.owed_check_state(name) {
+            match runs.owed_check_state(name, target.owed_bare_name(name)) {
                 OwedCheckRunState::Passed => {}
                 OwedCheckRunState::Waiting => waiting.push(name.clone()),
                 OwedCheckRunState::Failed => return None,
@@ -469,7 +471,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         } else {
             OwedHostedChecks::Waiting(waiting)
         };
-        self.record_observed_owed(Some(head_sha), &fresh);
+        self.record_observed_owed(Some(&target.head_sha), &fresh);
         Some(fresh)
     }
 
@@ -528,8 +530,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         if let Some((target, mut owed)) = poll.pending_check_wait.clone() {
             if let Some(runs) = poll.poll_pending_check_runs(&target)? {
                 let observation = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
-                if let Some(fresh_owed) = poll.refresh_observed_owed(&target.head_sha, &runs, &owed)
-                {
+                if let Some(fresh_owed) = poll.refresh_observed_owed(&target, &runs, &owed) {
                     owed = fresh_owed;
                     if let Some((_, stored_owed)) = poll.pending_check_wait.as_mut() {
                         *stored_owed = owed.clone();
