@@ -18,6 +18,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - [How make ci-fast runs the guards](#how-make-ci-fast-runs-the-guards)
 - [Rust source style](#rust-source-style)
 - [Doc links](#doc-links)
+- [Design-doc frontmatter paths](#design-doc-frontmatter-paths)
 - [Instruction word budgets](#instruction-word-budgets)
 - [Removed dashboard labels](#removed-dashboard-labels)
 - [Removed code identifiers](#removed-code-identifiers)
@@ -37,7 +38,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - dependency direction, including its shared clean fixture layout;
 - self-test registration and orphan modules;
 - vendored standards integrity (`docs/standards/check.sh`);
-- doc links and indexes, instruction word budgets and the skill mirror check;
+- doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
 - the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`).
 
 The command uses the same bounded pool as `make ci-fast`. It names failing guards, returns a nonzero status on failure, and prints per-guard and total wall times.
@@ -267,6 +268,14 @@ Run `cargo fmt` after it.
 - A `/`-rooted link in `website/src/content/docs/` must reach a content page, with its heading anchor checked, a `website/src/pages/` route or a `website/public/` file. A `_redirects` entry alone is never enough.
 - Code blocks are ignored.
 - Its exclusions are listed in the script: historical decisions, RCAs, templates, the changelog and fixture prose.
+
+## Design-doc frontmatter paths
+
+[check-design-doc-paths.py](../../scripts/docs/check-design-doc-paths.py) reads the YAML frontmatter `paths:` list from every tracked `docs/design/*/2_design.md` file. It runs in `make ci-guards` and `make ci-fast`, and its fixtures are in [test-check-design-doc-paths.py](../../scripts/docs/test-check-design-doc-paths.py).
+
+- **Dead-path check (blocking):** exits 1 and names the design doc and entry when any `paths:` entry matches zero tracked files, or when frontmatter YAML or `paths:` is malformed.
+- **Diff-scoped overlap notice (advisory):** against `--base`, `CI_TEST_BASE`, or the `agent-main` merge-base, prints one line per untouched `docs/design/*/2_design.md` whose `paths:` globs match a changed file (committed, staged, unstaged, deleted, renamed or untracked). Design docs already modified in the diff are omitted. Overlap notices do not change the exit code.
+- **Glob rules:** exact paths match directly, trailing `/` and `/**` match files beneath that directory prefix, and `*`, `**`, `?` and `[...]` match path segments without letting `*` cross `/`.
 
 ## Instruction word budgets
 
