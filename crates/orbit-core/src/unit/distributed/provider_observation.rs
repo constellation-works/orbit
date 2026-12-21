@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::{V2AuditEventFilter, V2AuditEventRow};
 use orbit_types::workflow::{JobRun, ProviderFailureClass, V2AuditEvent, V2AuditEventKind};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::auth_failures::{SCAN_LIMIT, fallback_host_location, host_key_of, host_of};
 use crate::runtime::Stored;
@@ -36,9 +36,9 @@ pub(super) struct ProviderInvocationObservation {
 
 pub(super) struct ClearingObservationScan {
     pub cleared_at: BTreeMap<AuthFailureKey, DateTime<Utc>>,
-    /// `(run_id, provider)` pairs observed with an explicit account that
-    /// should suppress the owner-config `crew_base_name` fallback.
-    pub observed_accounts: HashMap<(String, String), BTreeSet<Option<String>>>,
+    /// `(run_id, provider)` pairs with a trusted invocation observation,
+    /// suppressing the owner-config `crew_base_name` fallback.
+    pub observed_providers: HashSet<(String, String)>,
 }
 
 /// Read completed invocations independently of their parent run's status.
@@ -90,7 +90,7 @@ pub(super) fn provider_clearing_observations_for_open(
 ) -> Result<ClearingObservationScan, OrbitError> {
     let mut scan = ClearingObservationScan {
         cleared_at: BTreeMap::new(),
-        observed_accounts: HashMap::new(),
+        observed_providers: HashSet::new(),
     };
     if open_bounds.is_empty() {
         return Ok(scan);
@@ -199,11 +199,9 @@ fn record_clearing_observations(
     scan: &mut ClearingObservationScan,
 ) {
     for item in parsed {
+        scan.observed_providers
+            .insert((item.run_id.clone(), item.provider.clone()));
         if item.success {
-            scan.observed_accounts
-                .entry((item.run_id.clone(), item.provider.clone()))
-                .or_default()
-                .insert(item.account.clone());
             scan.cleared_at
                 .entry((
                     item.host_key.clone(),

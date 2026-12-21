@@ -114,7 +114,8 @@ The primary diagnostic remains intact.
   clears it, and only one that started strictly after the failing invocation ended.
   Readiness matches hosts by machine ID when recorded, and when an owner defines a
   follower's crew without `env`, a run of that exact crew can clear its account name
-  unless an explicit observation on that run names a different account.
+  only when the run has no explicit observation for that provider; once observed,
+  only a matching successful observation clears it.
 - A successful primary invocation does not stand in for its recovery provider.
 - Historical invocation ledgers, and free-text recovery decisions without trusted outcome
   events, remain unknown. Orbit does not infer authentication from agent prose or an exit

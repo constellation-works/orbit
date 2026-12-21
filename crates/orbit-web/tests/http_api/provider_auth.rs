@@ -901,18 +901,113 @@ fn readiness_matches_host_id_and_preserves_explicit_account_boundaries() {
                 "explicit default-login observation must not clear a crew account"
             );
 
+            // Trusted failed observations (default account, same account, and a
+            // different account buried behind >200 unrelated observations) on
+            // successful enclosing runs resolved to `sol` must not clear
+            // `account=sol` through the crew-name fallback.
+            for (run_id, event_id, offset_min, crew_tag, account) in [
+                (
+                    "jrun-sol-failed-default-obs",
+                    "evt-sol-failed-default-obs",
+                    7,
+                    "sol",
+                    None,
+                ),
+                (
+                    "jrun-sol-failed-same-account-obs",
+                    "evt-sol-failed-same-account-obs",
+                    8,
+                    "sol",
+                    Some("sol"),
+                ),
+                (
+                    "jrun-sol-failed-paged-obs",
+                    "evt-sol-failed-paged-obs",
+                    9,
+                    "sol@high",
+                    Some("sol_file"),
+                ),
+            ] {
+                let mut failed_obs_run = located(
+                    "dk-server-2",
+                    fail_at + Duration::minutes(offset_min),
+                    JobRunState::Success,
+                    Some("sol"),
+                );
+                failed_obs_run.run_id = run_id.into();
+                failed_obs_run.finished_at = Some(fail_at + Duration::minutes(offset_min + 1));
+                fixture.save_run(&failed_obs_run);
+                save_invocation_observation(
+                    &fixture,
+                    ObservationFixture {
+                        event_id,
+                        run_id,
+                        host_id: "mid-dk-server-2",
+                        host_name: Some("dk-server-2"),
+                        provider: "codex",
+                        crew: Some(crew_tag),
+                        account,
+                        started_at: fail_at + Duration::minutes(offset_min),
+                        finished_at: fail_at + Duration::minutes(offset_min + 1),
+                        success: false,
+                        failure_class: Some(orbit_types::workflow::ProviderFailureClass::Capacity),
+                    },
+                );
+            }
+            for idx in 0..205 {
+                let ts = fail_at + Duration::minutes(11) + Duration::seconds(idx);
+                let event_id = format!("evt-boundary-noise-{idx}");
+                let run_id = format!("jrun-boundary-noise-{idx}");
+                save_invocation_observation(
+                    &fixture,
+                    ObservationFixture {
+                        event_id: &event_id,
+                        run_id: &run_id,
+                        host_id: "mid-dk-server-1",
+                        host_name: Some("dk-server-1"),
+                        provider: "claude",
+                        crew: Some("opus"),
+                        account: None,
+                        started_at: ts,
+                        finished_at: ts + Duration::seconds(1),
+                        success: true,
+                        failure_class: None,
+                    },
+                );
+            }
+            let still_open_after_failed = json_ok(server.get(&uri));
+            assert_eq!(
+                still_open_after_failed["provider_auth_failures"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1,
+                "failed observations must not add extra failures or clear account=sol: {}",
+                still_open_after_failed["provider_auth_failures"]
+            );
+            assert_eq!(
+                run_ids(auth_account_item(
+                    &still_open_after_failed["provider_auth_failures"],
+                    "dk-server-2",
+                    "codex",
+                    "sol"
+                )),
+                vec!["jrun-sol-fail".to_string()],
+                "failed observations on enclosing runs must not clear a crew account"
+            );
+
             // A later success on the same machine_id without machine_name (and
             // without an observation event) clears the failure even when the
             // owner defines `sol` without `env` and the run was created >7d ago.
             let mut same_host_success = located(
                 "dk-server-2",
-                fail_at + Duration::minutes(10),
+                fail_at + Duration::minutes(20),
                 JobRunState::Success,
                 Some("sol"),
             );
             same_host_success.run_id = "jrun-sol-same-host-id".into();
             same_host_success.created_at = now - Duration::days(8);
-            same_host_success.finished_at = Some(fail_at + Duration::minutes(11));
+            same_host_success.finished_at = Some(fail_at + Duration::minutes(21));
             same_host_success.executed_on = Some(ExecutionLocation {
                 machine_id: "mid-dk-server-2".into(),
                 machine_name: None,
