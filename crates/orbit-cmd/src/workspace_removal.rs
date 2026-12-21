@@ -5,11 +5,12 @@
 
 use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
+use orbit_core::app::doctor::TaskStorePartition;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
 
-use crate::task_store::{self, UnclaimedPartition};
+use crate::task_store;
 
 /// Repo-local discovery directories a legacy workspace init linked skills into.
 const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
@@ -19,7 +20,7 @@ const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
 pub struct WorkspaceRemovalResult {
     pub workspace: String,
     pub id: String,
-    pub left_task_store: Option<UnclaimedPartition>,
+    pub left_task_store: Option<TaskStorePartition>,
 }
 
 /// Confirmation supplied by the invoking surface.
