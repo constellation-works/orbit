@@ -406,20 +406,22 @@ spec:
       defer a required check to review.
     - `task.final_validation_commands` comes only from the injected execution
       envelope: it is absent when empty and is not an `orbit.task.show` field.
-      Without it, you own every check. With it, the pipeline runs each listed
-      command itself, outside the agent sandbox, on the final committed
-      candidate. For a diff, do not run a listed heavy command whole as a
-      blanket gate (a full-workspace suite the workspace guide reserves for
-      the pipeline); the pipeline runs each listed command.
-      Run focused checks (tests, formatter, linter for what you changed) that
-      show each criterion, every workspace-required check the list does not
-      name, and any listed command the workspace guide names as a pre-handoff
-      check for a diff, fixing its findings before handoff. In the task execution summary, name the pre-handoff phase and
-      record each pre-handoff command with its actual outcome, and name the
-      pipeline final-validation phase and record each listed command as
-      `not_run`. A pre-handoff pass is not pipeline validation. A clean
-      no-op or already-landed handoff skips pipeline validation, so
-      there you run and record every required check.
+      Without it, you own every check. Run every check the workspace guide
+      requires before handoff before handoff, even when
+      `task.final_validation_commands` lists it; appearing in that list
+      never excuses a pre-handoff check. Fix its findings before handoff.
+      With the list, the pipeline also runs each listed command itself,
+      outside the agent sandbox, on the final committed candidate. For a
+      diff, do not run a listed heavy command whole as a blanket gate (a
+      full-workspace suite the workspace guide reserves for the pipeline).
+      Run focused checks (tests, formatter, linter for what you changed)
+      that show each criterion and every workspace-required check the list
+      does not name. In the task execution summary, name the pre-handoff
+      phase and record each pre-handoff command with its actual outcome,
+      separately from the pipeline final-validation phase, where you record
+      each listed command as `not_run`. A pre-handoff pass is not pipeline
+      validation. A clean no-op or already-landed handoff skips pipeline
+      validation, so there you run and record every required check.
     - When the workspace requires an affected-test gate, run the full test
       targets of the changed packages and their transitive workspace
       dependents; formatting passes and focused filters do not replace it.

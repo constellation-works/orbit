@@ -133,10 +133,13 @@ Persist `execution_summary` via `orbit.task.update` **first**.
 
 Before handoff, record each golden or named expected result the diff changed on the task, in the execution summary: its path or test name, and the criterion or decision that justifies the new value. Reviewers check the diff against that record.
 
-Record validation in the same execution summary, with the phase named. Under the
-pre-handoff phase, list each command you ran with its actual outcome (`passed`,
-`failed`, or `not_run` with its reason). Under the pipeline final-validation
-phase, list each `task.final_validation_commands` entry as `not_run`.
+Record validation in the same execution summary, with the phase named. Run
+every workspace-required pre-handoff check before handoff even when
+`task.final_validation_commands` lists it; listing never excuses it. Under
+the pre-handoff phase, list each command you ran with its actual outcome
+(`passed`, `failed`, or `not_run` with its reason). Under the pipeline
+final-validation phase, list each `task.final_validation_commands` entry
+as `not_run`.
 
 Record deferred coverage from a sanctioned sandbox deferral as `not_run` under
 the phase where it was deferred, never as passed. The summary never replaces the
