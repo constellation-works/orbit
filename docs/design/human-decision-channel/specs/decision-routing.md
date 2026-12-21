@@ -213,7 +213,7 @@ reads as it does now. New defaults name `answer`, and `answer_triage` is removed
 record holds it; shifts last a day.
 
 The answer applies as the seat, through the path a resident triage answer uses today
-(`answer_final_recovery_triage_as_resident`, `decision/answering/record.rs`), not through
+(`answer_final_recovery_triage_as_resident`, `decision/answering/record/entry.rs`), not through
 `update_task_as_human`. For `agent_request` the effect is that the question's task completes
 with the answer, which is what the retired model answer applied; that step returns as the
 seat's.

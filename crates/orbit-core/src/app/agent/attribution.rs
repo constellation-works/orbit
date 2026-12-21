@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::fact::{Problem, Record, RegressionLink, Review, TaskFacts, filing_attempt};
 use super::record::{Cause, label};
-use super::role::pilots::{Graded, costly_charge_detail};
+use super::role::pilot::{Graded, costly_charge_detail};
 use super::{AgentFacts, AgentRole, WindowBounds};
 use crate::app::task::FindingVerdict;
 

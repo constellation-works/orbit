@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::provider_source::{newest_red_candidates, parse_time, value_string};
+use super::source::{newest_red_candidates, parse_time, value_string};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
 

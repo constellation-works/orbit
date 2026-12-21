@@ -13,7 +13,7 @@ use super::review::judge_rejects;
 use super::stored::StoredFacts;
 use crate::app::agent::attribution;
 use crate::app::agent::candidate::Candidates;
-use crate::app::agent::role::pilots::grade_all;
+use crate::app::agent::role::pilot::grade_all;
 use crate::app::codebase::{
     PilotEvidence, PilotRuns, codebase_scan_with_tasks, failed_claim_settlements_of,
     landed_task_lines_changed, pilot_evidence,

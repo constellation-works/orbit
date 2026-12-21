@@ -1168,7 +1168,7 @@ answering and apply behavior that remains available for persisted requests.
 ### 12.1 What is missing today
 
 Core retains a `plugin_request` branch in the apply step
-(`apply_decision_answer`, `crates/orbit-core/src/app/task/decision/answering/record.rs`).
+(`apply_decision_answer`, `crates/orbit-core/src/app/task/decision/answering/record/apply.rs`).
 For a persisted request, a human answer can invoke its operator-allowlisted apply tool
 once. Core still does not interpret the domain effect. The current generic task raise
 surface creates ordinary decision requests and does not create this gate.
@@ -1238,7 +1238,7 @@ requests.
 Answering a `plugin_request` uses the existing entry points and their checks unchanged:
 
 - **CLI (`orbit decision answer`):** `answer_decision_request_as_human`
-  (`crates/orbit-core/src/app/task/decision/answering/record.rs`) refuses
+  (`crates/orbit-core/src/app/task/decision/answering/record/entry.rs`) refuses
   automation and `precedent` writers.
 - **Dashboard (`POST /api/decisions/{id}/answer`):** `answer_decision`
   (`crates/orbit-web/src/api/decisions.rs`) must authorize `DecisionGate::PluginRequest`

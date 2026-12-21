@@ -165,9 +165,9 @@ above.
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
-| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider_source.rs:111` |
+| crates/orbit-tools/src/builtin/github/auth.rs:17 (req :40) | `gh auth status` | **`orbit_exec::run_process` direct (bypasses run_gh_request)** | Inherit | `github.auth.status` tool; also called by Core attention `app/attention/provider/read.rs:541` |
 | crates/orbit-tools/src/builtin/github/pr_list.rs:41 | `gh pr list ...` | gh_tool! -> run_gh_request [Agent or Background] | Inherit | `github.pr.list` |
-| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider_source.rs:123,141) |
+| crates/orbit-tools/src/builtin/github/run/list.rs:132 | `gh run list ...` | gh_tool! -> run_gh_request | Inherit | `github.run.list` (attention provider/read.rs:592,673) |
 | crates/orbit-tools/src/builtin/github/run/view.rs:30 | `gh run view <id> --json ...` | gh_tool! -> run_gh_request | Inherit | `github.run.view` |
 | crates/orbit-tools/src/builtin/github/run/logs.rs:115; logs/selection.rs:285-296 (run log), :161-185 (job log / api); spawns logs/stream.rs:87, :262; logs/fallback.rs:240 | `gh run view --log*`, `gh api --method GET repos/{r}/actions/jobs/{id}/logs`, `.../actions/jobs/{id}`, `.../actions/runs/{id}` | `read_run_log_guarded` + `quota_admission` (common.rs:45) -> `admit_gh_request_within_budget`; spawn by `run_process_streaming_stdout` / `run_process_kill_at_once` | Inherit | `github.run.logs` |
 | crates/orbit-tools/src/github_quota/request.rs:178-185 | **`gh auth token --hostname github.com`** | `authenticated_core_request` -> `run_process` | env of the guarded request (gh_env for L1) | quota record keying (pins token into probe env, :190-194) |
