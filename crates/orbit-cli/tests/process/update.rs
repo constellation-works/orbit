@@ -677,6 +677,7 @@ fn applying_an_update_to_a_checkout_build_is_refused_with_the_command_that_works
 
 /// The update remediation may only name verified install routes: no fetched
 /// script piped into a shell, and the npm route at the target version present.
+/// `npx` runs a package without installing it, so it is not one of them.
 fn assert_remediation_names_verified_routes_only(remediation: &str) {
     assert!(
         !remediation.contains("install.sh")
@@ -686,6 +687,10 @@ fn assert_remediation_names_verified_routes_only(remediation: &str) {
             && !remediation.contains("|bash")
             && !remediation.contains("curl"),
         "remediation pipes a fetched script into a shell: {remediation}"
+    );
+    assert!(
+        !remediation.contains("npx"),
+        "remediation presents a one-off run as an install: {remediation}"
     );
     assert!(
         remediation.contains("npm install -g @orbit-tools/cli@9.9.9"),
@@ -740,8 +745,11 @@ fn installed_and_unknown_location_binaries_are_not_checkout_builds() {
     let report = check(&cargo);
     assert_eq!(report["install_channel"], "cargo", "{report}");
     assert_eq!(report["updatable"], false, "{report}");
-    assert_remediation_names_verified_routes_only(
-        report["remediation"].as_str().expect("remediation"),
+    let remediation = report["remediation"].as_str().expect("remediation");
+    assert_remediation_names_verified_routes_only(remediation);
+    assert!(
+        remediation.contains("cargo uninstall orbit-cli"),
+        "switching from a cargo copy removes it first: {remediation}"
     );
 
     let managed = home.path().join(".orbit/bin/orbit");
