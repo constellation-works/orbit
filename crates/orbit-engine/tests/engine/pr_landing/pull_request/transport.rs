@@ -755,6 +755,78 @@ fn an_accepted_merge_crossing_the_deadline_is_confirmed_before_stop() {
     );
 }
 
+/// `request_merge` is entered only after every owed hosted check has
+/// reported an explicit success on the pinned head. A deadline that
+/// crosses while `resolve_permitted_merge` runs must therefore stop the
+/// landing without claiming those passed checks are still owed. The
+/// prerequisite clock crosses the deadline once the capabilities read
+/// has been issued, so the next `deadline_passed` check in
+/// `request_merge` is the one that fires.
+#[test]
+fn request_merge_deadline_timeout_does_not_report_passed_owed_checks() {
+    isolated(
+        "landing_transport::request_merge_deadline_timeout_does_not_report_passed_owed_checks",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, "unused-fault", TLS, false);
+                assert!(
+                    !host.context.owed_hosted_checks.is_empty(),
+                    "the fixture owes a hosted check that reports success on the pinned head"
+                );
+                let start = 1_000_000_u64;
+                let calls_path = fx.forge.join("calls");
+                let outcome = orbit_engine::test_support::with_prerequisite_clock(
+                    move || {
+                        let issued = fs::read_to_string(&calls_path).unwrap_or_default();
+                        if issued.contains("autoMergeAllowed")
+                            || issued.contains("squashMergeAllowed")
+                        {
+                            start + 60_000
+                        } else {
+                            start
+                        }
+                    },
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}).0,
+                );
+
+                let error = outcome.expect_err("the request_merge deadline stops the landing");
+                assert!(
+                    calls(&fx, "autoMergeAllowed") + calls(&fx, "squashMergeAllowed") >= 1,
+                    "the deadline crossed after resolve_permitted_merge read capabilities"
+                );
+                assert!(
+                    error
+                        .to_string()
+                        .contains("did not reach a merged state within 10s"),
+                    "{error}"
+                );
+                assert!(
+                    !error
+                        .to_string()
+                        .contains("owed hosted checks not yet passed"),
+                    "{error}"
+                );
+                assert!(mutations(&fx).is_empty(), "no merge request was sent");
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }],
+                    "no merge intent was published before the deadline stop"
+                );
+                let stopped = host.updates.lock().unwrap()[0].evidence.clone();
+                assert!(
+                    stopped.contains("did not reach a merged state within 10s"),
+                    "{stopped}"
+                );
+                assert!(
+                    !stopped.contains("owed hosted checks not yet passed"),
+                    "{stopped}"
+                );
+            });
+        },
+    );
+}
+
 /// [ORB-27445] `gh` reports a GraphQL read the host could not dial as
 /// `network is unreachable`. That is a transient observation failure, as a
 /// TLS handshake timeout is: a one-shot failure recovers within completion,
