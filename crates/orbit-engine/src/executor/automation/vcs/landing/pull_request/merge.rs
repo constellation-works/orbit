@@ -516,6 +516,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 return Ok(completed);
             }
             self.release_intent_at_deadline()?;
+            // The merge was sent only after every owed check passed, so an
+            // open intent must not report them as still owed.
+            return Err(self.timeout(&[])?);
         }
         Err(self.timeout(owed)?)
     }
@@ -615,7 +618,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// ceiling was reached.
     fn stop_in_progress_at_deadline(&mut self) -> Result<Step, OrbitError> {
         self.release_intent_at_deadline()?;
-        Err(self.timeout(&self.context.owed_hosted_checks)?)
+        Err(self.timeout(&[])?)
     }
 
     /// Resolves an open intent as unmerged for a deadline stop, after a read
