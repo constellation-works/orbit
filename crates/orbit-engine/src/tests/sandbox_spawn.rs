@@ -1,5 +1,3 @@
-#![allow(missing_docs)]
-
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::ExecutorSandboxKind;
 
