@@ -84,6 +84,10 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) merge_accepted: bool,
     pub(super) preflight_bubblewrap: Option<PreflightBubblewrap>,
     pending_check_wait: Option<(PendingCheckTarget, OwedHostedChecks)>,
+    // Latest owed-check verdict observed for the current PR head. Cleared when
+    // the observed head changes or a base refresh restarts polling, so a loop
+    // deadline never blames checks already observed passing on this head.
+    observed_owed: Option<(Option<String>, OwedHostedChecks)>,
     pub(super) diagnostic: Value,
 }
 
@@ -130,6 +134,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             merge_accepted: false,
             preflight_bubblewrap: None,
             pending_check_wait: None,
+            observed_owed: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
                 "required_checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
@@ -323,6 +328,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// Records this observation in the diagnostic and classifies it.
     fn observe_status(&mut self, status: &PullRequestStatus) -> Result<PrMergeState, OrbitError> {
         let (host, context) = (self.host, self.context);
+        if self
+            .observed_owed
+            .as_ref()
+            .is_some_and(|(head, _)| head.as_deref() != status.head_sha.as_deref())
+        {
+            self.observed_owed = None;
+        }
         let has_failures = !failed_checks(status).is_empty();
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
@@ -408,6 +420,18 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
+    fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
+        self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
+    }
+
+    fn owed_at_deadline(&self) -> Vec<String> {
+        match self.observed_owed.as_ref().map(|(_, owed)| owed) {
+            Some(OwedHostedChecks::Waiting(names)) => names.clone(),
+            Some(OwedHostedChecks::Passed | OwedHostedChecks::Failed(_)) => Vec::new(),
+            None => self.context.owed_hosted_checks.clone(),
+        }
+    }
+
     /// The check that opens every pass. Once the budget is spent it ends the
     /// landing through [`LandingPoll::stop_at_deadline`], which returns the
     /// completed landing when an accepted merge is confirmed as merged.
@@ -418,10 +442,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if self.max_wait_seconds > 0
             && (self.waited_seconds >= self.max_wait_seconds || now_ms()? >= self.deadline_ms)
         {
-            let context = self.context;
-            return self
-                .stop_at_deadline(process_env, &context.owed_hosted_checks)
-                .map(Some);
+            let owed = self.owed_at_deadline();
+            return self.stop_at_deadline(process_env, &owed).map(Some);
         }
         Ok(None)
     }
@@ -504,6 +526,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         );
         let refresh = poll.refresh_base(&status, false)?;
         if matches!(refresh, RefreshStep::Changed) {
+            poll.observed_owed = None;
             continue;
         }
         let mut refresh_wait = matches!(
@@ -521,6 +544,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         poll.refuse_draft(&status)?;
         let state = poll.read_required_checks(&status)?;
         if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
+            poll.observed_owed = None;
             continue;
         }
         poll.note_elapsed()?;
@@ -529,6 +553,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         // each reports an explicit success on the pinned head. A skipped or
         // neutral result keeps waiting. Branch protection is separate.
         let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
+        poll.record_observed_owed(status.head_sha.as_deref(), &owed);
         let mut waiting_on_recovery = refresh_wait;
         if let Step::Continue = poll.recover_failed_checks(
             &host.run_settings().execution.delivery,

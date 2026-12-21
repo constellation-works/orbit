@@ -664,6 +664,146 @@ fn owner_landing_retries_a_base_modified_merge_refusal_on_fresh_evidence() {
                     "every refused intent is resolved before the stop"
                 );
             });
+
+            // A 10-second budget runs out during the retry wait after the
+            // first base-modified refusal resolved its intent. The next loop
+            // pass hits ensure_within_deadline before reading another status,
+            // and must not blame owed checks that already passed on this head.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, MERGE_WRITE, BASE_MODIFIED_405, false);
+                assert!(
+                    !host.context.owed_hosted_checks.is_empty(),
+                    "the fixture owes a hosted check that already passed on the pinned head"
+                );
+                let configured_owed = host.context.owed_hosted_checks.clone();
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}),
+                );
+
+                let error = outcome.expect_err("the exhausted retry wait stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [10], "default 30s poll capped to remaining 10s");
+                assert_eq!(calls(&fx, MERGE_WRITE), 1, "no second merge request");
+                assert!(mutations(&fx).is_empty(), "no merge landed");
+                assert!(
+                    message.contains("did not reach a merged state within 10s"),
+                    "{message}"
+                );
+                assert!(
+                    !message.contains("owed hosted checks not yet passed"),
+                    "{message}"
+                );
+                for check in &configured_owed {
+                    assert!(
+                        !message.contains(check),
+                        "passed owed check {check:?} blamed in error: {message}"
+                    );
+                }
+                assert_eq!(
+                    steps(&host),
+                    [
+                        HandoffLandingStep::PublishIntent {
+                            intent_id: INTENT.into()
+                        },
+                        HandoffLandingStep::ResolveIntent {
+                            intent_id: INTENT.into(),
+                            merged: false,
+                        },
+                        HandoffLandingStep::Stop { repairable: false },
+                    ],
+                    "resolved-unmerged intent followed by Stop"
+                );
+                let stop_raw = host.updates.lock().unwrap()[2].evidence.clone();
+                let stop: Value = serde_json::from_str(&stop_raw).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("did not reach a merged state within 10s"),
+                    "{reason}"
+                );
+                assert!(
+                    !reason.contains("owed hosted checks not yet passed"),
+                    "{reason}"
+                );
+                for check in &configured_owed {
+                    assert!(
+                        !reason.contains(check),
+                        "passed owed check {check:?} blamed in stop reason: {reason}"
+                    );
+                }
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                let expected_owed: Vec<&str> = configured_owed.iter().map(String::as_str).collect();
+                assert_eq!(
+                    owner_owed, expected_owed,
+                    "structured owner_owed inventory still lists every configured check"
+                );
+            });
+        },
+    );
+}
+
+/// When the loop hits `ensure_within_deadline` after observing a mix of passed
+/// and still-waiting owed checks on the same head, the outstanding-check
+/// clause names only the still-waiting check while the structured `owner_owed`
+/// inventory still lists every configured check.
+#[test]
+fn loop_deadline_names_only_waiting_owed_checks() {
+    isolated(
+        "landing_transport::loop_deadline_names_only_waiting_owed_checks",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, mut host) = faulty_landing(row, "unused-fault", TLS, false);
+                host.context.owed_hosted_checks = vec!["test".into(), "optional".into()];
+                fx.script_checks(&["optional_pending"]);
+
+                let (outcome, waits) = orbit_engine::test_support::with_prerequisite_clock(
+                    || 1_000_000,
+                    |_, _| {},
+                    || land_with_wait(&host, 10, |_| {}),
+                );
+
+                let error = outcome.expect_err("the exhausted wait stops the landing");
+                let message = error.to_string();
+                assert_eq!(waits, [10], "default 30s poll capped to remaining 10s");
+                assert!(mutations(&fx).is_empty(), "no merge request was sent");
+                assert!(
+                    message.contains("did not reach a merged state within 10s"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains("owed hosted checks not yet passed: optional)"),
+                    "{message}"
+                );
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }],
+                    "deadline stop recorded without a merge intent"
+                );
+                let stop_raw = host.updates.lock().unwrap()[0].evidence.clone();
+                let stop: Value = serde_json::from_str(&stop_raw).expect("valid stop json");
+                let reason = stop["reason"]["value"].as_str().unwrap_or_default();
+                assert!(
+                    reason.contains("owed hosted checks not yet passed: optional)"),
+                    "{reason}"
+                );
+                let owner_owed: Vec<&str> = stop["owner_owed"]["items"]
+                    .as_array()
+                    .expect("owner_owed items")
+                    .iter()
+                    .filter_map(|item| item["value"].as_str())
+                    .collect();
+                assert_eq!(
+                    owner_owed,
+                    vec!["test", "optional"],
+                    "structured owner_owed inventory still lists every configured check"
+                );
+            });
         },
     );
 }
