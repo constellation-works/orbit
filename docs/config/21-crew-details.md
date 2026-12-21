@@ -604,7 +604,11 @@ invocation of that provider account on that host (matched by machine ID when rec
 started strictly after the failure, succeeds. When a failure remains open behind a busy
 `provider.invocation.observed` stream, readiness checks the crew-indexed observations
 first and then scans up to 20 additional 200-event pages backward so unrelated activity
-does not keep a recovered warning standing. The run scan covers at most 200 recent
+does not keep a recovered warning standing. For candidate successful runs on still-open
+host and provider pairs, it also checks up to 200 `provider.invocation.observed` events
+per run so a crowded workspace or per-crew scan cannot fall back to owner configuration
+or the crew-name account. A run that reaches that per-run cap is treated as potentially
+observed and skipped for fallback inference. The run scan covers at most 200 recent
 failures, 200 recent held runs and 200 recent successes. Each item has these fields:
 
 - `host` and `provider`;

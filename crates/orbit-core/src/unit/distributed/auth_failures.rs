@@ -299,6 +299,61 @@ fn project_provider_auth_failures(
         observed_providers.extend(extra.observed_providers);
     }
 
+    // Look up observations for candidate successful runs on still-open
+    // `(host_key, provider)` pairs so a crowded workspace or per-crew scan
+    // cannot make an observed run look observation-free and fall back to
+    // owner configuration or crew-name inference.
+    let open_provider_bounds = open_bounds
+        .iter()
+        .filter(|(key, (_, max_at))| cleared_at.get(*key).is_none_or(|at| *at <= *max_at))
+        .fold(
+            BTreeMap::<(String, String), DateTime<Utc>>::new(),
+            |mut acc, ((host_key, provider, _account), (min_at, _max_at))| {
+                acc.entry((host_key.clone(), provider.clone()))
+                    .and_modify(|earliest| *earliest = (*earliest).min(*min_at))
+                    .or_insert(*min_at);
+                acc
+            },
+        );
+    let mut truncated_runs: HashSet<String> = HashSet::new();
+    if !open_provider_bounds.is_empty() {
+        let mut candidate_runs = BTreeSet::new();
+        for run in &successes {
+            let host_key = host_key_of(run, fallback_id.as_deref(), &fallback_name);
+            let run_end = run.recency_at();
+            for crew in crews.crews(run, None) {
+                let Some(provider) = provider_of_crew(rt.base(), &crew) else {
+                    continue;
+                };
+                if observed_providers.contains(&(run.run_id.clone(), provider.clone())) {
+                    continue;
+                }
+                if open_provider_bounds
+                    .get(&(host_key.clone(), provider))
+                    .is_some_and(|min_at| run_end > *min_at)
+                {
+                    candidate_runs.insert(run.run_id.clone());
+                }
+            }
+        }
+        if !candidate_runs.is_empty() {
+            let candidate_ids: Vec<String> = candidate_runs.into_iter().collect();
+            let per_run = super::provider_observation::provider_observations_for_runs(
+                rt,
+                since,
+                &candidate_ids,
+            )?;
+            for (key, at) in per_run.cleared_at {
+                cleared_at
+                    .entry(key)
+                    .and_modify(|latest| *latest = (*latest).max(at))
+                    .or_insert(at);
+            }
+            observed_providers.extend(per_run.observed_providers);
+            truncated_runs = per_run.truncated_runs;
+        }
+    }
+
     // Apply `JobRunState::Success` rows last. A trusted observation names the
     // account that actually ran, so the enclosing success must not also infer
     // the owner's configured account or the crew-name fallback. Those
@@ -315,6 +370,9 @@ fn project_provider_auth_failures(
             &host_display,
             has_machine_name(run),
         );
+        if truncated_runs.contains(&run.run_id) {
+            continue;
+        }
         for crew in crews.crews(run, None) {
             let Some(provider) = provider_of_crew(rt.base(), &crew) else {
                 continue;
