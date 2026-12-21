@@ -91,8 +91,8 @@ impl Batch {
             return Ok(None);
         }
         Ok(Some(BatchResult {
-            after: before.clone(),
-            before,
+            before: before.clone(),
+            after: before,
         }))
     }
 
