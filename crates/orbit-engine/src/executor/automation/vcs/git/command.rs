@@ -167,8 +167,19 @@ pub(crate) fn git_run_bytes(
     args: &[&str],
     stdin: Option<&[u8]>,
 ) -> Result<GitBytesOutcome, OrbitError> {
+    git_run_bytes_with_env(process_env, current_dir, args, stdin, &[])
+}
+
+/// [`git_run_bytes`] with process-scoped environment added for that command.
+pub(crate) fn git_run_bytes_with_env(
+    process_env: &dyn VcsEnvironment,
+    current_dir: &Path,
+    args: &[&str],
+    stdin: Option<&[u8]>,
+    env: &[(&str, &str)],
+) -> Result<GitBytesOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).run_bytes(stdin, &[])
+    Command::new(process_env.command_inputs(), current_dir, args, timeout_ms).run_bytes(stdin, env)
 }
 
 pub(in crate::executor::automation) fn base_sync_mode_from_input(

@@ -43,6 +43,8 @@ mod local_base_freshness;
 mod post_sync_check;
 pub(crate) mod preparation;
 #[cfg(unix)]
+mod rebase_committer;
+#[cfg(unix)]
 mod resolution_intent;
 mod trash;
 mod unlocked_revalidation;

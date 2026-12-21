@@ -17,8 +17,9 @@ use crate::context::dispatch_contract::DispatchError;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::freshness::{
-    abort_owned_rebase, branch_freshness_against_ref, discard_rewrite, ensure_clean_for_rewrite,
-    original_base_sha, perform_rebase_onto_base, recovery_run_id, unmerged_paths,
+    OntoBase, abort_owned_rebase, branch_freshness_against_ref, discard_rewrite,
+    ensure_clean_for_rewrite, original_base_sha, perform_rebase_onto_base, recovery_run_id,
+    unmerged_paths,
 };
 use crate::executor::automation::vcs::git::{
     self, commit_sha, git_failure_error, git_timeout_error, timeout_recovery_error,
@@ -53,6 +54,7 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
     context: &HandoffContext,
     checkpoint: &Value,
     recovered: &str,
+    committer: (&str, &str),
 ) -> Result<Value, OrbitError> {
     let workspace = context.workspace_path.as_path();
     let head = required_input_string(input, "head")?;
@@ -109,6 +111,7 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
         &host.run_settings().execution.delivery,
         workspace,
         git::Rewrite::Onto(base_sha),
+        Some(committer),
     )?;
     if chased.success {
         let after = branch_freshness_against_ref(
@@ -192,10 +195,13 @@ pub(in crate::executor::automation::vcs) fn chase_advanced_base<
         writer,
         &host.run_settings().execution.delivery,
         workspace,
-        head,
-        head_sha_before,
-        base_ref,
-        base_sha,
+        OntoBase {
+            head,
+            head_sha_before,
+            base_ref,
+            base_sha,
+            committer,
+        },
     )
     .map_err(|error| match error {
         OrbitError::RecoverableVcsConflict(mut conflict) => {

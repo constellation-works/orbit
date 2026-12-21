@@ -73,6 +73,9 @@ pub struct RewriteRequest<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) action: orbit_exec::git::Rewrite<'a>,
     pub(crate) timeout_ms: u64,
+    /// `(name, email)` applied as the committer when `action` rebases onto a
+    /// base. Absent for abort and reset, which do not record commits.
+    pub(crate) committer: Option<(&'a str, &'a str)>,
 }
 
 impl RewriteRequest<'_> {
@@ -81,7 +84,8 @@ impl RewriteRequest<'_> {
         self,
         env: &orbit_common::Env,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
-        self.action.execute(env, self.workspace, self.timeout_ms)
+        self.action
+            .execute(env, self.workspace, self.timeout_ms, self.committer)
     }
 }
 
@@ -154,6 +158,9 @@ pub struct IntegrationRequest<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) step: IntegrationStep<'a>,
     pub(crate) timeout_ms: u64,
+    /// `(name, email)` applied as the committer when `step` rebases. Other
+    /// steps leave it empty.
+    pub(crate) committer: Option<(&'a str, &'a str)>,
 }
 
 impl<'a> IntegrationRequest<'a> {
@@ -176,8 +183,23 @@ impl<'a> IntegrationRequest<'a> {
         self,
         env: &orbit_common::Env,
     ) -> Result<orbit_exec::git::Outcome<String>, OrbitError> {
+        let overrides;
+        let extra: &[(&str, &str)] = if matches!(self.step, IntegrationStep::Rebase(_)) {
+            // Keep the picked commit's author. The committer is process-scoped
+            // and does not change repository Git identity.
+            let Some((name, email)) = self.committer else {
+                return Err(OrbitError::Execution(
+                    "rebasing a delivery candidate requires the workspace committer identity"
+                        .to_string(),
+                ));
+            };
+            overrides = [("GIT_COMMITTER_NAME", name), ("GIT_COMMITTER_EMAIL", email)];
+            &overrides
+        } else {
+            &[]
+        };
         orbit_exec::git::Command::new(env, self.workspace, &self.step.args(), self.timeout_ms)
-            .run(&[])
+            .run(extra)
     }
 }
 

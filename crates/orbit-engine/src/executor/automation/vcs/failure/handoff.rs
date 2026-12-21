@@ -141,7 +141,7 @@ fn abort_owned_handoff_rebase<H: RunLifecycle + HostEnvironment + ?Sized>(
     // rebase for a different run.
     host.git_rewriter(None)?;
     let writer = host.git_rewriter(executing.as_deref())?;
-    let outcome = rewrite(writer, process_env, workspace_path, Rewrite::Abort)?;
+    let outcome = rewrite(writer, process_env, workspace_path, Rewrite::Abort, None)?;
     if outcome.timed_out {
         return Err(git_timeout_error(
             workspace_path,

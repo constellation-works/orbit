@@ -36,13 +36,20 @@ pub(in crate::executor::automation::vcs) fn rewrite(
     env: &dyn VcsEnvironment,
     workspace: &Path,
     action: Rewrite<'_>,
+    committer: Option<(&str, &str)>,
 ) -> Result<GitOutcome, OrbitError> {
+    if matches!(action, Rewrite::Onto(_)) && committer.is_none() {
+        return Err(OrbitError::Execution(
+            "rebasing a delivery candidate requires the workspace committer identity".to_string(),
+        ));
+    }
     let timeout_ms = command_timeout(&action.args())?;
     super::command::record_git_run();
     let request = RewriteRequest {
         workspace,
         action,
         timeout_ms,
+        committer,
     };
     match writer {
         Some(port) => port.rewrite(request),
