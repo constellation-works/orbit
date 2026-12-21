@@ -185,7 +185,12 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
                     body = effective[index + 1:close]
                     if body.startswith("!"):
                         body = "^" + body[1:]
-                    parts.append(f"[{body}]")
+                    # A bracket class matches one character within a single
+                    # path segment, so it must never match "/": not via
+                    # negation ([!a]/[^a] would otherwise include it), not
+                    # via an explicit "/" in the class, and not via a range
+                    # that covers it.
+                    parts.append(f"(?!/)[{body}]")
                     index = close + 1
             else:
                 parts.append(re.escape(char))

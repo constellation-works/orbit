@@ -303,6 +303,89 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertNotIn("file_3.rs", lines["docs/design/wild/2_design.md"])
             self.assertNotIn("xab.rs", lines["docs/design/wild/2_design.md"])
 
+    def test_negated_bracket_class_never_matches_slash(self) -> None:
+        # A bracket class stays within one path segment: a negated class
+        # whose only would-be match puts "/" where the class stands is a
+        # dead path, and changing that nested file raises no overlap notice.
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/x/y.rs", "nested\n")
+            write_file(
+                repo,
+                "docs/design/negated/2_design.md",
+                design_doc(["src/x[!a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/caret/2_design.md",
+                design_doc(["src/x[^a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/explicit/2_design.md",
+                design_doc(["src/x[/]y.rs"]),
+            )
+            base = commit_all(repo, "base")
+
+            dead = run_checker(repo, "--base", base)
+            self.assertEqual(dead.returncode, 1, dead.stdout + dead.stderr)
+            self.assertIn(
+                "docs/design/negated/2_design.md: dead path 'src/x[!a]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+            self.assertIn(
+                "docs/design/caret/2_design.md: dead path 'src/x[^a]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+            self.assertIn(
+                "docs/design/explicit/2_design.md: dead path 'src/x[/]y.rs' matches 0 tracked files",
+                dead.stderr,
+            )
+
+            write_file(repo, "src/x/y.rs", "changed nested\n")
+            commit_all(repo, "touch nested")
+            still_dead = run_checker(repo, "--base", base)
+            self.assertEqual(still_dead.returncode, 1, still_dead.stdout + still_dead.stderr)
+            self.assertNotIn("untouched; changed:", still_dead.stdout)
+            self.assertNotIn("src/x/y.rs", still_dead.stdout)
+
+        # Positive case: the same negated class matches an allowed
+        # character inside the segment (but not the excluded one), and a
+        # positive class matches its listed characters in-segment.
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/xby.rs", "b\n")
+            write_file(repo, "src/xay.rs", "a\n")
+            write_file(
+                repo,
+                "docs/design/negated/2_design.md",
+                design_doc(["src/x[!a]y.rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/positive/2_design.md",
+                design_doc(["src/x[ab]y.rs"]),
+            )
+            base = commit_all(repo, "base")
+
+            live = run_checker(repo, "--base", base)
+            self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+
+            write_file(repo, "src/xby.rs", "b changed\n")
+            write_file(repo, "src/xay.rs", "a changed\n")
+            commit_all(repo, "touch both")
+            result = run_checker(repo, "--base", base)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = {
+                line.split()[1]: line
+                for line in result.stdout.splitlines()
+                if "untouched; changed:" in line
+            }
+            self.assertIn("src/xby.rs", lines["docs/design/negated/2_design.md"])
+            self.assertNotIn("src/xay.rs", lines["docs/design/negated/2_design.md"])
+            self.assertIn("src/xby.rs", lines["docs/design/positive/2_design.md"])
+            self.assertIn("src/xay.rs", lines["docs/design/positive/2_design.md"])
+
     def test_frontmatter_edge_cases(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)
