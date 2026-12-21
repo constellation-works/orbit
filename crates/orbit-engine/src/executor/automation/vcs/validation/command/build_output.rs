@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::context::VcsEnvironment;
 
 /// Where host validation targets live, relative to the primary checkout.
-pub(super) const HOST_VALIDATION_TARGETS_DIR: [&str; 3] =
+pub(in crate::executor::automation::vcs) const HOST_VALIDATION_TARGETS_DIR: [&str; 3] =
     [".orbit", "state", "host-validation-targets"];
 
 /// Name of Cargo's incremental-compilation switch. Set on the child only
@@ -20,13 +20,13 @@ const CARGO_INCREMENTAL: &str = "CARGO_INCREMENTAL";
 
 /// The directory name of the host validation target for a canonical source
 /// checkout. Worktree GC re-derives it from run records with this same rule.
-pub(super) fn host_validation_target_key(source: &Path) -> String {
+pub(in crate::executor::automation::vcs) fn host_validation_target_key(source: &Path) -> String {
     sha256_hex(source.as_os_str().as_encoded_bytes())
 }
 
 /// The primary checkout holding `checkout`'s host validation target, and the
 /// canonical source path that keys it.
-pub(super) fn host_validation_source(
+pub(in crate::executor::automation::vcs) fn host_validation_source(
     process_env: &dyn VcsEnvironment,
     checkout: &Path,
 ) -> Result<(PathBuf, PathBuf), OrbitError> {
@@ -95,7 +95,7 @@ fn host_validation_target(primary: PathBuf, source: &Path) -> Result<PathBuf, Or
 /// validation, host evidence, baseline reruns, flaky replays and recovery
 /// all bind through here. The child receives `CARGO_INCREMENTAL=0`, replacing
 /// any inherited value.
-pub(super) fn bind_host_output(
+pub(in crate::executor::automation::vcs) fn bind_host_output(
     process_env: &dyn VcsEnvironment,
     environment: &mut ValidationEnvironment,
     checkout: &Path,

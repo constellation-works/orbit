@@ -1,7 +1,7 @@
 //! The failed-command and candidate-rerun logs of a required validation command.
 //!
-//! The owner's delivery path ([`super::candidate_validate`]) and a claimed leaf
-//! ([`super::claim`]) write the same evidence for a command that did not pass,
+//! The owner's delivery path (`candidate_validate`) and a claimed leaf
+//! (`claim_validate`) write the same evidence for a command that did not pass,
 //! and readers parse both. Each caller supplies its own identity fields and
 //! any fields only it records; the fields and the `failure_kind` cascade they
 //! share are built here, so a new failure kind or log field is added once.
@@ -10,8 +10,8 @@ use orbit_types::workflow::FlakyValidation;
 use serde_json::{Map, Value, json};
 
 use super::baseline::BaselineCheck;
+use super::command::RequiredCommandRun;
 use super::flaky::CandidateRerun;
-use super::required::command::RequiredCommandRun;
 
 /// What a failed command's log records about its judgement.
 pub(super) struct FailureLog<'a> {

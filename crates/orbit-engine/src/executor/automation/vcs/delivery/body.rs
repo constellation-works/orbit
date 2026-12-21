@@ -728,12 +728,12 @@ pub(super) fn render_flaky_section(
     let entries = records.iter().map(|record| {
         let tests = record.failures.iter().map(|test| format!("`{}`", test.strip_prefix("test ").unwrap_or(test)))
             .collect::<Vec<_>>().join(", ");
-        let rerun_output =
-            crate::executor::automation::vcs::required::command::bounded_validation_text(
-                &record.rerun_output,
-                4096,
-            )
-            .replace("```", "` ` `");
+        const RERUN_BYTES: usize = 4096;
+        let rerun_output = if record.rerun_output.len() > RERUN_BYTES {
+            format!("{}…", truncate_utf8(&record.rerun_output, RERUN_BYTES - "…".len()))
+        } else {
+            record.rerun_output.clone()
+        }.replace("```", "` ` `");
         format!(
             "- `{}` initially failed (exit {}) on `{}`: {tests}. Base `{}` passed; one serial isolated replay passed ({} executed tests).\n\n<details><summary>Captured rerun evidence</summary>\n\n```text\n{}\n```\n\n</details>",
             record.command,

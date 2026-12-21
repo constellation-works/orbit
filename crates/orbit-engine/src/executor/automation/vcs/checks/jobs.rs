@@ -12,11 +12,11 @@ use crate::executor::automation::ci::log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, diagnostic_excerpt,
     log_payload,
 };
-use crate::executor::automation::vcs::baseline::network_inconclusive;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::{
     CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion,
 };
+use crate::executor::automation::vcs::validation::network_inconclusive;
 
 /// Largest log excerpt a stop's evidence carries per failed job.
 const MAX_EXCERPT_BYTES: usize = 2 * 1024;

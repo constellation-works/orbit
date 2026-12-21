@@ -18,11 +18,11 @@ use orbit_types::task::{
 };
 use std::path::Path;
 
-use super::baseline::in_detached_worktree;
+use super::git::in_detached_worktree;
+use super::git::scratch_checkout_path;
 use super::git::{git_output_paths, git_run_bytes};
-use super::required::command::run_required_command;
-use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
-use super::worktree::scratch_checkout_path;
+use super::validation::Command;
+use super::validation::{ScratchHostTarget, lease_scratch_host_target};
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 
 /// Ceiling for one review-skip guard run.
@@ -273,7 +273,7 @@ pub fn run_review_skip_guard<H: HostEnvironment + ?Sized>(
                     ScratchHostTarget::HostEvidence,
                 )?)
             };
-            run_required_command(host, checkout, &command, None, GUARD_TIMEOUT_MS)
+            Command::bind(host).run_required_command(checkout, &command, None, GUARD_TIMEOUT_MS)
         },
     )??;
     if run.passed {

@@ -26,9 +26,22 @@ macro_rules! __orbit_test_host_run_settings {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __orbit_test_host_environment {
-    ($($implementation:tt)*) => {
+    (impl $([$($generics:tt)*])? HostEnvironment for $host:ty { $($body:tt)* }) => {
+        impl $($($generics)*)? $crate::validation::CommandPort for $host {
+            fn run(
+                &self,
+                request: $crate::validation::CommandRequest<'_>,
+            ) -> Result<
+                $crate::test_support::host::orbit_exec::SupervisedOutcome,
+                $crate::test_support::host::OrbitError,
+            > {
+                let settings = $crate::RuntimeHostRunSettings::run_settings(self);
+                request.execute(settings.execution.delivery_environment())
+            }
+        }
+
         $crate::__orbit_test_host_impl! {
-            $($implementation)*;
+            impl $([$($generics)*])? HostEnvironment for $host { $($body)* };
             fn admit_owed_criteria(
                 &self,
                 _task_id: &str,
@@ -112,6 +125,10 @@ macro_rules! __orbit_test_host_environment {
                     required_env_vars,
                 );
                 fixture::overlay_crew_env(&fixture::orbit_common::Env::capture(), env, crew_env)
+            }
+
+            fn validation_command(&self) -> &dyn $crate::validation::CommandPort {
+                self
             }
 
             fn validation_subprocess_environment(

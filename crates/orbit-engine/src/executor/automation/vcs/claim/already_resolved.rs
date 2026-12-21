@@ -24,7 +24,7 @@ use std::path::Path;
 use super::input::refused;
 use super::validation::ClaimedResult;
 use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate};
-use crate::executor::automation::vcs::host_evidence::run_host_sandbox_test;
+use crate::executor::automation::vcs::validation::run_host_sandbox_test;
 
 /// The most output a failure message quotes, from the end of the run.
 const MAX_QUOTED_OUTPUT_BYTES: usize = 4 * 1024;

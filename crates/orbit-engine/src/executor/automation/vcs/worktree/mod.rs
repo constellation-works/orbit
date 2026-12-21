@@ -21,7 +21,6 @@ pub(super) use identity::require_run_id;
 pub(in crate::executor::automation::vcs) use integrate::merge_remote_head_into_base;
 pub(super) use merge::{Batch, BatchResult};
 pub(super) use paths::resolve_shared_worktree_path;
-pub(crate) use paths::scratch_checkout_path;
 pub use reclaim::WorktreeReclaimReport;
 pub(super) use registration::{
     is_registered_worktree, path_is_registered, registered_worktree_paths,

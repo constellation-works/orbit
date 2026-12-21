@@ -2,7 +2,7 @@
 //! checkouts build into.
 //!
 //! A host validation target is keyed by its checkout's canonical path
-//! ([`super::build_output::host_validation_target`]). Worktree GC
+//! ([`host_validation_target_key`]). Worktree GC
 //! attributes a run checkout's target by re-deriving the path from the run
 //! record. A scratch checkout is named by no run record and is removed after
 //! use, so its target outlives it. GC reclaims such a target only through a
@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::build_output::{host_validation_source, host_validation_target_key};
+use super::command::{host_validation_source, host_validation_target_key};
 use crate::context::VcsEnvironment;
 
 /// Where leases live, relative to the primary checkout: beside the targets,
@@ -48,7 +48,7 @@ const LEASE_SCHEMA_VERSION: u32 = 1;
 const LEASE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) const LEASE_LABEL: &str = "host validation target lease";
+pub(in crate::executor::automation::vcs) const LEASE_LABEL: &str = "host validation target lease";
 
 /// A detached scratch checkout that builds into a host validation target
 /// under a lease.
@@ -63,7 +63,7 @@ pub enum ScratchHostTarget {
 
 impl ScratchHostTarget {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::executor::automation::vcs) fn label(self) -> &'static str {
         match self {
             Self::HostEvidence => "host-evidence",
             Self::Recovery => "recovery",
@@ -74,19 +74,19 @@ impl ScratchHostTarget {
 /// What built one leased target.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct LeaseRecord {
+pub(in crate::executor::automation::vcs) struct LeaseRecord {
     schema_version: u32,
-    pub(super) kind: ScratchHostTarget,
+    pub(in crate::executor::automation::vcs) kind: ScratchHostTarget,
     /// The canonical checkout path the target's name hashes.
-    pub(super) source: PathBuf,
+    pub(in crate::executor::automation::vcs) source: PathBuf,
 }
 
 /// A leased target's lineage record and lock.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) struct LeasedTarget {
-    pub(super) record: LeaseRecord,
-    pub(super) record_path: PathBuf,
-    pub(super) lock: PathBuf,
+pub(in crate::executor::automation::vcs) struct LeasedTarget {
+    pub(in crate::executor::automation::vcs) record: LeaseRecord,
+    pub(in crate::executor::automation::vcs) record_path: PathBuf,
+    pub(in crate::executor::automation::vcs) lock: PathBuf,
 }
 
 /// Held while a scratch checkout builds into its host validation target; GC
@@ -143,7 +143,10 @@ pub fn lease_scratch_host_target(
 /// The lease that names target `key` under `primary`, when its record is a
 /// regular file whose source derives exactly that key.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) fn leased_target(primary: &Path, key: &str) -> Option<LeasedTarget> {
+pub(in crate::executor::automation::vcs) fn leased_target(
+    primary: &Path,
+    key: &str,
+) -> Option<LeasedTarget> {
     let (record_path, lock) = lease_paths(primary, key);
     // A no-follow stat sees a redirect as neither a directory nor a file.
     if !std::fs::symlink_metadata(record_path.parent()?).is_ok_and(|meta| meta.is_dir())

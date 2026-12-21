@@ -11,7 +11,7 @@ Run a v2 activity or job to completion: template resolution, dispatch to a provi
   - The dependency guard (`scripts/architecture/check-dependency-direction.sh`) keeps `context` from naming `activity_job` (including test-support code), `sandbox_spawn` from naming any `crate::` module except `context`, `executor/automation` from naming `activity_job` or its crate-root re-exports, and `activity_job` children from reading `DECLARED_FAILURE_EVIDENCE_KEY` from the `activity_job` root.
 - Module layout: [architecture page, Module layout](../../docs/architecture/orbit-engine.md#module-layout).
 - `executor/automation/` holds deterministic step actions; give each new operation a file.
-- Among `executor/automation/vcs/` siblings, `pr` may import only `operations` and `worktree` only `git`. Keep `pr < candidate_resume < delivery`. Delivery owns policy, polling, repair and settlement.
+- VCS sibling imports allow only `operations` for `pr` and only `git` for `worktree` and `validation`. Keep `pr < candidate_resume < delivery`. Delivery owns policy, polling, repair and settlement. Keep `evidence < command < baseline`.
 - Give checkout observers `worktree::Checkout`. Bind `git::Integration` before local landing intent. Fixtures must grant it explicitly.
 - Parse PR answers once in `pr/answer/` and `pr/current_gate.rs`. Compare source identity in `pr/identity.rs` and record observations in `delivery/source_identity.rs`.
 - Give observers a `pr::ReadView` over a `pr::Reader`. Use `pr::Publisher` to publish and `pr::Merger` to merge with the reviewed head and audit attribution. Refuse unavailable grants. Only `Binding::Private` selects the legacy mutation transport.

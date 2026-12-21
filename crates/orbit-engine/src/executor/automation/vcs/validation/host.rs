@@ -11,14 +11,13 @@
 //! failure, which the judgement then names as the host's condition.
 //!
 //! What counts as passing evidence is
-//! [`judge_host_test_output`](orbit_types::workflow::judge_host_test_output),
+//! [`judge_host_test_output`],
 //! read over the whole output before the log copy is bounded.
 
 use orbit_common::OrbitError;
 /// The switch macOS sandbox tests read to fail rather than skip.
 use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC as REQUIRE_SANDBOX_EXEC;
 use orbit_common::security::release::sha256_hex;
-use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     HostEvidenceReason, HostEvidenceRefusal, HostSandboxCommand, judge_host_test_output,
@@ -26,12 +25,14 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::path::Path;
 
-use super::baseline::in_detached_worktree;
-use super::build_output::bind_host_output;
-use super::required::command::{VALIDATION_TIMEOUT_MS, capture, environment_record, missing_tool};
+use super::command::{
+    Command, VALIDATION_TIMEOUT_MS, bind_host_output, capture, environment_record, missing_tool,
+};
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
-use super::worktree::scratch_checkout_path;
 use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::git::{
+    in_detached_worktree, revision, scratch_checkout_path,
+};
 
 /// Name prefix of a host-evidence checkout under the managed worktree root.
 const WORKTREE_DIR: &str = "orbit-host-evidence";
@@ -76,7 +77,7 @@ pub fn run_host_sandbox_test<H: HostEnvironment + ?Sized>(
     command: &HostSandboxCommand,
     run_id: &str,
 ) -> Result<HostEvidenceRun, OrbitError> {
-    match super::review_gate::revision(
+    match revision(
         &host.run_settings().execution.delivery,
         workspace_path,
         &candidate.commit,
@@ -110,7 +111,7 @@ pub fn run_host_sandbox_test<H: HostEnvironment + ?Sized>(
         workspace_path,
         &worktree,
         &candidate.commit,
-        |checkout| execute(host, checkout, command, &host_command),
+        |checkout| execute(&Command::bind(host), checkout, command, &host_command),
     );
     Ok(match ran {
         Ok(run) => run,
@@ -121,28 +122,28 @@ pub fn run_host_sandbox_test<H: HostEnvironment + ?Sized>(
     })
 }
 
-fn execute<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn execute(
+    runner: &Command<'_>,
     checkout: &Path,
     command: &HostSandboxCommand,
     host_command: &str,
 ) -> HostEvidenceRun {
-    let process_env = host.run_settings().execution.delivery.clone();
-    let mut environment = host.validation_subprocess_environment();
+    let process_env = runner.process_env();
+    let mut environment = runner.environment();
     // Held until the run ends, so worktree GC cannot reclaim the target
     // underneath it; once the checkout is gone the lease's record is what
     // lets GC reclaim the target at all.
     let _lease = if environment.build_output_env.is_empty() {
         None
     } else {
-        match lease_scratch_host_target(&process_env, checkout, ScratchHostTarget::HostEvidence) {
+        match lease_scratch_host_target(process_env, checkout, ScratchHostTarget::HostEvidence) {
             Ok(lease) => Some(lease),
             Err(error) => {
                 return HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());
             }
         }
     };
-    if let Err(error) = bind_host_output(&process_env, &mut environment, checkout) {
+    if let Err(error) = bind_host_output(process_env, &mut environment, checkout) {
         return HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());
     }
     if cfg!(target_os = "macos") {
@@ -162,21 +163,14 @@ fn execute<H: HostEnvironment + ?Sized>(
     // `MODE=ci ./check`) runs relative to the checkout without a PATH lookup,
     // and an absolute path such as `/usr/bin/make` runs at that path, not
     // relative to the checkout, also without a PATH lookup.
-    let outcome = run_process(
-        process_env.command_inputs(),
-        &ExecRequest {
-            program: "/bin/sh".to_string(),
-            args: vec!["-c".to_string(), host_command.to_string()],
-            current_dir: Some(checkout.to_string_lossy().into_owned()),
-            timeout_ms: Some(VALIDATION_TIMEOUT_MS),
-            stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(environment.env.clone()),
-            debug: false,
-        },
-        &NoSandbox,
+    let outcome = runner.run(
+        checkout,
+        host_command,
+        environment.env.clone(),
+        VALIDATION_TIMEOUT_MS,
     );
     let outcome = match outcome {
-        Ok(outcome) => outcome,
+        Ok(outcome) => outcome.result,
         Err(error) => {
             let mut run =
                 HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());

@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::worktree_directory;
 
 const SHARED_WORKTREE_NAME_PREFIX: &str = "parallel-batch";
 
@@ -72,87 +73,6 @@ pub fn resolve_shared_worktree_path(
     run_id: &str,
 ) -> Result<PathBuf, OrbitError> {
     worktree_directory(process_env, repo_root, &shared_worktree_dir_name(run_id)?)
-}
-
-/// Where a short-lived detached checkout (a base rerun, host evidence) goes:
-/// the managed worktree root of the primary checkout that owns `repo`'s Git
-/// common directory, never the common directory itself. The Linux Git
-/// protection scan refuses any symlink under the common directory, and a
-/// checkout of a repository with symlinked files is not Git metadata.
-pub(crate) fn scratch_checkout_path(
-    process_env: &dyn VcsEnvironment,
-    repo: &Path,
-    dir_name: &str,
-) -> Result<PathBuf, OrbitError> {
-    let common = process_env.git_common_dir(repo)?;
-    let primary = common
-        .parent()
-        .filter(|_| common.file_name().is_some_and(|name| name == ".git"))
-        .ok_or_else(|| {
-            OrbitError::Execution(format!(
-                "Git common directory '{}' is not a primary checkout's `.git`",
-                common.display()
-            ))
-        })?;
-    worktree_directory(process_env, primary, dir_name)
-}
-
-/// Join `dir_name` as one child of the worktree root. A name that is not a
-/// single normal component, or a join that does not stay under that root,
-/// is rejected.
-fn worktree_directory(
-    process_env: &dyn VcsEnvironment,
-    repo_root: &Path,
-    dir_name: &str,
-) -> Result<PathBuf, OrbitError> {
-    let parent = match worktree_root(process_env) {
-        Some(root) => root.join(repo_name(repo_root)?),
-        None => repo_root.join(".orbit").join("state").join("worktrees"),
-    };
-    if !is_single_worktree_component(dir_name) {
-        return Err(OrbitError::InvalidInput(format!(
-            "worktree directory '{dir_name}' must be a single component under '{}'",
-            parent.display()
-        )));
-    }
-    let path = parent.join(dir_name);
-    if path.parent() != Some(parent.as_path()) {
-        return Err(OrbitError::InvalidInput(format!(
-            "worktree path '{}' escapes '{}'",
-            path.display(),
-            parent.display()
-        )));
-    }
-    Ok(path)
-}
-
-fn is_single_worktree_component(dir_name: &str) -> bool {
-    orbit_common::fs::path::is_single_path_component(dir_name)
-        && !dir_name.starts_with('-')
-        && !dir_name.starts_with('.')
-}
-
-fn worktree_root(process_env: &dyn VcsEnvironment) -> Option<PathBuf> {
-    process_env
-        .command_inputs()
-        .orbit_worktree_root()
-        .and_then(std::ffi::OsStr::to_str)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn repo_name(repo_root: &Path) -> Result<&str, OrbitError> {
-    repo_root
-        .file_name()
-        .and_then(|value| value.to_str())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            OrbitError::Execution(format!(
-                "cannot derive repository name from '{}'",
-                repo_root.display()
-            ))
-        })
 }
 
 fn shared_worktree_dir_name(run_id: &str) -> Result<String, OrbitError> {

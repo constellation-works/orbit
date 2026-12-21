@@ -14,12 +14,13 @@ use super::observe::{claimed_base_sync, observe, observe_with, require_clean_can
 use super::{already_resolved, no_diff};
 use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::baseline::run_validation_command;
 use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
 use crate::executor::automation::vcs::git::{BaseSyncMode, normalize_base_branch};
 use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
-use crate::executor::automation::vcs::required::command::RequiredCommandRun;
-use crate::executor::automation::vcs::required::judgment::{Evaluation, Lane, validation_decision};
+use crate::executor::automation::vcs::validation::{
+    Command, Evaluation, HostEvidence, Lane, RequiredCommandRun, Retention, Validation,
+    validation_decision,
+};
 
 /// The decision a validation step records when the workspace requires no
 /// command, on the owner's delivery path and a claimed leaf alike.
@@ -89,13 +90,13 @@ struct CommandOutcome<'a> {
 /// that is not the commit and base the commands passed on, and attaches the
 /// logs. A candidate whose validation failed is therefore never published.
 ///
-/// A failing command is compared with the base (see [`super::super::baseline`]):
+/// A failing command is compared with the base (see [`super::super::validation`]):
 /// its log and the base's are attached to the owner's task, and a failure
 /// the base shares fails as a typed `baseline_red`, which the leaf's
 /// settlement turns into a held release rather than a failed claim.
 ///
 /// [ORB-15427] Unless every test the candidate fails also fails on the base
-/// ([`BaselineCheck::known_red`](super::super::baseline::BaselineCheck::known_red)),
+/// (`BaselineCheck::known_red`),
 /// as on the owner's own delivery path: the command's log then carries its
 /// exit status and a known-red report ([`HandoffKnownRed`]), the decision is
 /// `passed_with_known_red`, `known_red` names the tests for the pull request,
@@ -297,9 +298,16 @@ pub(super) fn run_claimed_commands<H: ReviewGate + HostEnvironment + ?Sized>(
     replays: &[String],
 ) -> Result<(Vec<ClaimedResult>, Value), OrbitError> {
     let mut results = Vec::new();
+    let evidence = HostEvidence::new(host);
+    let validation = Validation::new(
+        Command::bind(host),
+        &evidence,
+        workspace_path,
+        &candidate.candidate.commit,
+    );
     let mut validation_env = Value::Null;
     for (index, command) in commands.iter().enumerate() {
-        let run = run_validation_command(host, workspace_path, command, None)?;
+        let run = validation.execute(command)?;
         validation_env = run.environment_record();
         let commit = &candidate.candidate.commit;
         let replay = replays.contains(&run.command);
@@ -309,7 +317,7 @@ pub(super) fn run_claimed_commands<H: ReviewGate + HostEnvironment + ?Sized>(
             claim_failure(
                 host,
                 context,
-                workspace_path,
+                &validation,
                 input,
                 candidate,
                 CommandOutcome {
@@ -474,6 +482,8 @@ pub(super) fn attach_handoff_logs<H: ReviewGate + ?Sized>(
     candidate: &HandoffCandidate,
     results: &[ClaimedResult],
 ) -> Result<Vec<HandoffArtifactRef>, OrbitError> {
+    let evidence = HostEvidence::new(host);
+    let retention = Retention::claim(&evidence, &context.task_id, &context.run_id);
     let mut references = Vec::new();
     for (index, result) in results.iter().enumerate() {
         let log = HandoffValidationLog {
@@ -494,7 +504,7 @@ pub(super) fn attach_handoff_logs<H: ReviewGate + ?Sized>(
         let content = serde_json::to_vec(&log)
             .map_err(|error| OrbitError::Execution(format!("encode validation log: {error}")))?;
         let path = format!("validation/{}/{index}.json", context.claim_id);
-        host.attach_claim_validation_log(&path, content.clone())?;
+        retention.attach_handoff(&path, content.clone())?;
         references.push(HandoffArtifactRef {
             path,
             sha256: sha256_hex(&content),
@@ -582,22 +592,21 @@ fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'st
 /// not reach the network after its retries is typed `transient`
 /// ([`Evaluation`]). Unlike the owner's lane, an attachment failure is logged
 /// and never hides the typed failure.
-fn claim_failure<H: ReviewGate + HostEnvironment + ?Sized>(
+fn claim_failure<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
-    workspace_path: &Path,
+    validation: &Validation<'_>,
     input: &Value,
     candidate: &HandoffCandidate,
     command: CommandOutcome<'_>,
 ) -> Result<(Option<HandoffKnownRed>, Option<FlakyValidation>), OrbitError> {
     let CommandOutcome { index, run, replay } = command;
-    let commit = &candidate.candidate.commit;
+    let retention = validation.claim(&context.task_id, &context.run_id);
     let log_path = format!("validation/{}/{index}.failed.json", context.claim_id);
     let base_path = format!("validation/{}/{index}.baseline.json", context.claim_id);
     let rerun_path = format!("validation/{}/{index}.rerun.json", context.claim_id);
     let lane = Lane {
-        workspace_path,
-        tested_head: commit,
+        validation,
         base_sha: Some(&candidate.base.commit),
         run_id: &context.run_id,
         replay,
@@ -605,7 +614,7 @@ fn claim_failure<H: ReviewGate + HostEnvironment + ?Sized>(
         baseline_log: &base_path,
         rerun_log: &rerun_path,
     };
-    let judged = Evaluation::judge(host, &lane, run)?;
+    let judged = Evaluation::judge(&lane, run)?;
     let log = judged.failure_log(
         &lane,
         run,
@@ -629,17 +638,7 @@ fn claim_failure<H: ReviewGate + HostEnvironment + ?Sized>(
     for (path, content) in logs {
         if let Err(error) = serde_json::to_vec(&content)
             .map_err(|error| OrbitError::Execution(error.to_string()))
-            .and_then(|bytes| {
-                crate::executor::automation::vcs::required::evidence::retain(
-                    host,
-                    std::slice::from_ref(&context.task_id),
-                    &context.run_id,
-                    path,
-                    &bytes,
-                    true,
-                )
-            })
-            .and_then(|bytes| host.attach_claim_validation_log(path, bytes))
+            .and_then(|bytes| retention.attach_log(path, &bytes))
         {
             tracing::warn!(
                 path,
@@ -663,7 +662,7 @@ fn claim_failure<H: ReviewGate + HostEnvironment + ?Sized>(
     }
     require_clean_candidate(
         &host.run_settings().execution.delivery,
-        workspace_path,
+        validation.path(),
         candidate,
     )?;
     Ok((None, record))

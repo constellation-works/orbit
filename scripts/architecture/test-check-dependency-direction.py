@@ -1912,12 +1912,39 @@ class RelativeImportTests(unittest.TestCase):
         )
         self.check_rows(
             [("pr/probe.rs", source + "\n") for source in above]
-            + [("worktree/probe.rs", source + "\n") for source in outside_worktree]
+            + [(f"{subject}/probe.rs", source + "\n")
+               for subject in ("worktree", "validation")
+               for source in outside_worktree]
+            + [
+                ("validation/command/probe.rs", "use super::super::baseline::KnownRed;\n"),
+                ("validation/evidence/probe.rs", "use super::super::command as run;\n"),
+                ("validation/evidence/probe.rs",
+                 "use crate::executor::automation::vcs::validation::{baseline as base};\n"),
+                ("validation/probe.rs", "use super::super::worktree::Checkout;\n"),
+                ("validation/probe.rs", "use crate::{pr::Reader, git::Reader as Git};\n"),
+                ("validation/probe.rs", "use crate::review_gate as gate;\n"),
+                ("worktree/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("pr/probe.rs", "use crate::git::Reader;\n"),
+                ("validation/evidence/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("validation/evidence/probe.rs", "use super::super::CommandPort as Port;\n"),
+                ("validation/evidence/probe.rs", "use super::super::*;\n"),
+                ("validation/command/probe.rs", "use crate::{validation::verify_base_failure};\n"),
+                ("validation/command/probe.rs", "use super::super::run_host_sandbox_test;\n"),
+            ]
+            + [(f"validation/{layer}/probe.rs", f"use super::super::{peer}::Probe;\n")
+               for layer in ("evidence", "command", "baseline")
+               for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
                for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
                for source in named_delivery]
             + [("claim/probe.rs", "use super::super::delivery::Probe;\n")],
             rejected=True, base=vcs, shared={
+                "validation/mod.rs": (
+                    "mod adapter; mod flaky; mod host; mod judgment; mod log; mod scope; "
+                    "mod scratch_target;\n"
+                    "pub use command::{CommandPort, CommandRequest};\n"
+                    "pub use host::run_host_sandbox_test;\n"
+                ),
                 "new_leaf.rs": "pub struct Probe;\n",
                 "new_subject/mod.rs": "pub fn read() {}\n",
             })
@@ -1940,6 +1967,12 @@ class RelativeImportTests(unittest.TestCase):
              'const NOTE: &str = "delivery::checks landing base push claim";\n'
              "// crate::executor::automation::vcs::git::read\n"
              "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
+            ("validation/baseline/probe.rs", "use super::super::command::Command;\n"),
+            ("validation/baseline/probe.rs",
+             "use crate::executor::automation::vcs::validation::command::Command;\n"
+             "pub(in crate::executor::automation::vcs::validation) fn choose() {}\n"),
+            ("validation/command/probe.rs", "use super::super::evidence::CommandEvidence;\n"),
+            ("validation/probe.rs", "use super::super::git::Reader;\nuse crate::git::Reader as Git;\n"),
             ("worktree/probe.rs",
              "use super::cleanup::remove;\n"
              "use super::super::git as local;\n"

@@ -4,7 +4,7 @@
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
 use std::ops::Range;
 
-use crate::executor::automation::vcs::base::claim::normalize_output;
+use super::failure::normalize_output;
 
 /// Source bytes per command, shared by stdout and stderr. Ordinary head/tail
 /// notices sit outside the count; causal-region notices fit within it.

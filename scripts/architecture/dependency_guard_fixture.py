@@ -113,6 +113,9 @@ SCAN_DIRECTORIES = (
     f"{VCS}/operations",
     f"{VCS}/git",
     f"{VCS}/worktree",
+    f"{VCS}/validation/baseline",
+    f"{VCS}/validation/command",
+    f"{VCS}/validation/evidence",
     # candidate_resume must not path-name delivery [ORB-25493].
     f"{VCS}/candidate_resume",
     # The engine dispatch-contract leaf directory [ORB-25491].
@@ -143,6 +146,7 @@ SCAN_FILES = (
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
+    f"{VCS}/validation/mod.rs",
     f"{VCS}/conventions.rs",
     f"{VCS}/handoff.rs",
     f"{VCS}/delivery_marker.rs",

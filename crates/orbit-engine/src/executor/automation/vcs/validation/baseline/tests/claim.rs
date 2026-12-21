@@ -20,15 +20,17 @@ use std::rc::Rc;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use crate::executor::automation::vcs::base::claim::failure_identities;
 #[cfg(unix)]
-use crate::executor::automation::vcs::baseline::{cached_base_check, known_red};
+use crate::executor::automation::vcs::validation::baseline::cache::cached_base_check;
 #[cfg(unix)]
-use crate::executor::automation::vcs::required::command::{
-    VALIDATION_TIMEOUT_MS, run_required_command,
+use crate::executor::automation::vcs::validation::baseline::compare::known_red;
+use crate::executor::automation::vcs::validation::command::failure_identities;
+#[cfg(unix)]
+use crate::executor::automation::vcs::validation::command::{
+    Command as ValidationCommand, VALIDATION_TIMEOUT_MS,
 };
 #[cfg(unix)]
-use crate::review_gate::{
+use crate::executor::automation::vcs::validation::{
     BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
 };
 #[cfg(unix)]
@@ -53,12 +55,12 @@ const INDEX_DIAGNOSTIC: &str =
     "error: docs/design/FEATURES.md is stale; run scripts/docs/generate-doc-indexes.sh";
 
 #[cfg(unix)]
-#[cfg(unix)]
 struct Host;
 
 #[cfg(unix)]
 impl_test_host! { impl HostEnvironment for Host {} }
 
+#[cfg(unix)]
 impl_test_host! { impl RuntimeHostRunSettings for Host {} }
 
 #[cfg(unix)]
@@ -179,7 +181,9 @@ fn supervisor_stops_never_classify_partial_failures_as_known_red() {
         )]);
         let command = "exec sh check.sh";
         let failures = ["test suite::broken".to_string()].into_iter().collect();
-        let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+        let run = ValidationCommand::bind(&Host)
+            .run_required_command(&repo, command, None, VALIDATION_TIMEOUT_MS)
+            .unwrap();
         assert!(!run.timed_out && !run.passed, "{case}: a failed, uncut run");
         assert_eq!(run.failures, failures, "{case}: printed failures survive");
         assert_eq!(
@@ -209,7 +213,10 @@ fn supervisor_stops_never_classify_partial_failures_as_known_red() {
                     "{case}: the supervisor supplied the stop cause"
                 );
                 assert!(
-                    matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason) if reason.contains(cause)),
+                    matches!(
+                        &check.verdict,
+                        BaseFailureVerdict::Inconclusive(reason) if reason.contains(cause)
+                    ),
                     "[ORB-15590] {case}: partial failures stay inconclusive: {:?}",
                     check.verdict
                 );
@@ -232,7 +239,7 @@ fn supervisor_stops_never_classify_partial_failures_as_known_red() {
                 );
                 assert_eq!(check.base_replay, Some(BaseReplay::FailingTests));
                 let mut baseline = cached_base_check(
-                    &Host,
+                    &ValidationCommand::bind(&Host),
                     &repo,
                     base.trim(),
                     command,
@@ -485,7 +492,14 @@ fn a_base_replay_cut_by_a_shortened_deadline_is_inconclusive_and_not_cached() {
         check.base_log
     );
     assert!(
-        cached_base_check(&Host, &repo, base.trim(), "./check.sh", None).is_none(),
+        cached_base_check(
+            &ValidationCommand::bind(&Host),
+            &repo,
+            base.trim(),
+            "./check.sh",
+            None
+        )
+        .is_none(),
         "no conclusive base result was cached"
     );
 
@@ -874,7 +888,9 @@ fn lint_base_replays_confirm_only_the_same_selection_and_diagnostics() {
         git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
         let command = "exec sh lint.sh";
 
-        let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+        let run = ValidationCommand::bind(&Host)
+            .run_required_command(&repo, command, None, VALIDATION_TIMEOUT_MS)
+            .unwrap();
         let diagnostic = "crates/orbit-core/tests/runtime/pilot_note.rs:448:10: \
             error[E0599]: no method named `note` found";
         assert_eq!(
@@ -916,8 +932,14 @@ fn lint_base_replays_confirm_only_the_same_selection_and_diagnostics() {
                     json!(["orbit-core"])
                 );
                 // Delivery validation reads the same cached base run.
-                let baseline =
-                    cached_base_check(&Host, &repo, base.trim(), command, run.selection()).unwrap();
+                let baseline = cached_base_check(
+                    &ValidationCommand::bind(&Host),
+                    &repo,
+                    base.trim(),
+                    command,
+                    run.selection(),
+                )
+                .unwrap();
                 assert!(
                     baseline.reproduces(&run),
                     "{case}: delivery confirms it too"
@@ -954,7 +976,13 @@ fn lint_base_replays_confirm_only_the_same_selection_and_diagnostics() {
         }
         if verdict != "reproduced" {
             // No other outcome confirms the candidate's failure as the base's.
-            let delivery = cached_base_check(&Host, &repo, base.trim(), command, run.selection());
+            let delivery = cached_base_check(
+                &ValidationCommand::bind(&Host),
+                &repo,
+                base.trim(),
+                command,
+                run.selection(),
+            );
             assert!(
                 delivery.is_none_or(|baseline| !baseline.reproduces(&run)),
                 "{case}: delivery never reads it as a red base"
@@ -1074,7 +1102,9 @@ fn lint_base_replays_confirm_only_the_same_warning() {
         git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
         let command = "exec sh lint.sh";
 
-        let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+        let run = ValidationCommand::bind(&Host)
+            .run_required_command(&repo, command, None, VALIDATION_TIMEOUT_MS)
+            .unwrap();
         assert!(
             run.failures.is_empty(),
             "{case}: a warning has no located identity: {:?}",
@@ -1090,7 +1120,13 @@ fn lint_base_replays_confirm_only_the_same_warning() {
             ReplayBudget::new(COMPARISON_WINDOW),
         )
         .unwrap();
-        let baseline = cached_base_check(&Host, &repo, base.trim(), command, run.selection());
+        let baseline = cached_base_check(
+            &ValidationCommand::bind(&Host),
+            &repo,
+            base.trim(),
+            command,
+            run.selection(),
+        );
         if reproduced {
             assert!(
                 matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
@@ -1375,15 +1411,25 @@ fn assert_named_guard_cache_ignores_stale_evidence() {
         check.verdict,
         BaseFailureVerdict::Reproduced { .. }
     ));
-    let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+    let run = ValidationCommand::bind(&Host)
+        .run_required_command(&repo, command, None, VALIDATION_TIMEOUT_MS)
+        .unwrap();
     assert!(
         run.diagnostic_fingerprint.is_some(),
         "a named guard failure has a fingerprint"
     );
-    let cached = cached_base_check(&Host, &repo, &base, command, None).unwrap();
+    let cached =
+        cached_base_check(&ValidationCommand::bind(&Host), &repo, &base, command, None).unwrap();
     assert!(cached.reproduces(&run), "current evidence is reused");
     assert!(
-        cached_base_check(&Host, &repo, &candidate, command, None).is_none(),
+        cached_base_check(
+            &ValidationCommand::bind(&Host),
+            &repo,
+            &candidate,
+            command,
+            None
+        )
+        .is_none(),
         "another base commit has no cached result"
     );
     let dir = repo.join(".git/orbit-baseline");
@@ -1402,7 +1448,7 @@ fn assert_named_guard_cache_ignores_stale_evidence() {
     recorded["schema_version"] = json!(version - 1);
     fs::write(&result, serde_json::to_vec(&recorded).unwrap()).unwrap();
     assert!(
-        cached_base_check(&Host, &repo, &base, command, None).is_none(),
+        cached_base_check(&ValidationCommand::bind(&Host), &repo, &base, command, None).is_none(),
         "an older cache version is not reused"
     );
 }
@@ -1442,8 +1488,9 @@ fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
     )
     .unwrap();
     fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
-    let run =
-        run_required_command(&Host, &repo, "make ci-guards", None, VALIDATION_TIMEOUT_MS).unwrap();
+    let run = ValidationCommand::bind(&Host)
+        .run_required_command(&repo, "make ci-guards", None, VALIDATION_TIMEOUT_MS)
+        .unwrap();
     assert!(!run.passed);
     let message = run
         .failure("candidate-sha", "base verdict", "logs")

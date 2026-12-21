@@ -5,7 +5,7 @@
 //! after the candidate is synchronized onto its base and before it is
 //! published or landed: an agent's report that it ran the commands is not
 //! evidence; this step is. It runs each command the way `claim_validate` does
-//! (see [`super::required::command`]), so a command that fails for lack of a
+//! (see [`super::validation`]), so a command that fails for lack of a
 //! tool is the validation environment's failure rather than the candidate's
 //! [ORB-13987].
 //!
@@ -14,7 +14,7 @@
 //! logs are routed through its trusted owner binding.
 //!
 //! A failure that survives the network reruns is compared with the
-//! synchronized base [ORB-14258] (see [`super::baseline`]). One the base shares
+//! synchronized base [ORB-14258] (see [`super::validation`]). One the base shares
 //! fails as a typed `baseline_red`: no recovery repairs it, and the failure
 //! handoff (or run finalization) holds the task. One the base does not share
 //! first receives one bounded isolated failing-test replay when it reports
@@ -24,7 +24,7 @@
 //! formatting fix) before the one post-recovery attempt reruns every command.
 //!
 //! [ORB-15375] A shared failure whose failing tests all fail on the base too
-//! ([`BaselineCheck::known_red`]) is not held: the candidate introduced none
+//! (`BaselineCheck::known_red`) is not held: the candidate introduced none
 //! of them. The step records the known-red tests in its output, its log and
 //! each delivered task's history ([`KNOWN_RED_VALIDATION_EVENT`]), where
 //! `pr_open` reads them for the pull request, and goes on to the next
@@ -42,7 +42,7 @@
 //! [ORB-16784] A candidate whose tree differs from the last tree this run
 //! passed the full list on only in `workflow.unlocked_context_paths` runs
 //! `workflow.unlocked_path_validation_commands` instead, when that is set
-//! (see [`super::validation_scope`]); every output and log names the scope.
+//! (see [`validation_scope`]); every output and log names the scope.
 //!
 //! [ORB-34199] When the input's `base_synchronized` is true (the `sync_base`
 //! rebase brought in base commits), `workflow.post_sync_check_commands` run
@@ -64,14 +64,12 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{ContextWideningStep, SKIP_VALIDATION_TAG, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::handoff::HandoffArtifactRef;
 use orbit_types::workflow::{BaselineRedFailures, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::baseline::run_validation_command;
 use super::claim::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
     require_clean_checkout,
@@ -81,8 +79,9 @@ use super::deferred_sandbox::{deferred_replays, with_replays};
 use super::git::{git_output, git_output_paths};
 use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
-use super::required::judgment::{Evaluation, Lane, validation_decision};
-use super::validation_scope::validation_scope;
+use super::validation::{
+    Command, Evaluation, HostEvidence, Lane, Validation, validation_decision, validation_scope,
+};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, TaskAutomationUpdate, ValidatedTree,
@@ -258,17 +257,18 @@ where
     let mut passed = Vec::new();
     let mut known_red = Vec::new();
     let mut flaky = Vec::new();
+    let evidence = HostEvidence::new(host);
+    let validation = Validation::new(Command::bind(host), &evidence, &workspace_path, &candidate);
     let mut validation_env = Value::Null;
     for (index, command) in commands.iter().enumerate() {
-        let run = run_validation_command(host, &workspace_path, command, None)?;
+        let run = validation.execute(command)?;
         validation_env = run.environment_record();
         let log_path = format!("validation/{run_id}/{index}.json");
         let baseline_path = format!("validation/{run_id}/{index}.baseline.json");
         let rerun_path = format!("validation/{run_id}/{index}.rerun.json");
         let replay = replays.contains(&run.command);
         let lane = Lane {
-            workspace_path: &workspace_path,
-            tested_head: &candidate,
+            validation: &validation,
             base_sha: base_sha.as_deref(),
             run_id: &run_id,
             replay,
@@ -276,7 +276,7 @@ where
             baseline_log: &baseline_path,
             rerun_log: &rerun_path,
         };
-        let judged = Evaluation::judge(host, &lane, &run)?;
+        let judged = Evaluation::judge(&lane, &run)?;
         let known = judged.known_red.as_ref().map(|known| KnownRedValidation {
             command: run.command.clone(),
             base_sha: known.base_sha.clone(),
@@ -284,14 +284,17 @@ where
             run_id: run_id.clone(),
             failures: BaselineRedFailures::new(known.failures.iter().cloned(), ""),
         });
-        if let Some(rerun) = judged.rerun_record(&lane) {
+        let candidate_rerun = if let Some(rerun) = judged.rerun_record(&lane) {
             logs.push((
                 rerun_path.clone(),
                 serde_json::to_vec(&rerun).map_err(|error| {
                     OrbitError::Execution(format!("encode candidate rerun: {error}"))
                 })?,
             ));
-        }
+            Some(&rerun_path)
+        } else {
+            None
+        };
         let content = serde_json::to_vec(&judged.failure_log(
             &lane,
             &run,
@@ -299,7 +302,7 @@ where
                 "task_ids": task_ids,
                 "branch": branch,
                 "known_red": known.as_ref().map(|known| &known.failures),
-                "candidate_rerun": judged.rerun.as_ref().map(|_| &rerun_path),
+                "candidate_rerun": candidate_rerun,
                 "deferred_notice": run.deferred_notice,
                 "deferred_sandbox_replay": replay,
                 "missing_tool": run.missing_tool_name(),
@@ -319,7 +322,7 @@ where
         // The failing log is the evidence a recovery agent or reader
         // repairs from, so it is attached before the step fails.
         if judged.failed(&run) {
-            attach_logs(host, &task_ids, &run_id, &logs)?;
+            attach_logs(&validation, host, &task_ids, &run_id, &logs)?;
             return Err(judged.into_failure(&lane, &run, || {
                 Ok(input_string_field(input, "base_ref").unwrap_or_default())
             }));
@@ -332,7 +335,7 @@ where
                 &candidate,
                 "the candidate",
             )?;
-            attach_logs(host, &task_ids, &run_id, &logs)?;
+            attach_logs(&validation, host, &task_ids, &run_id, &logs)?;
             for task_id in &task_ids {
                 host.record_flaky_validation(task_id, recovered)?;
             }
@@ -370,7 +373,7 @@ where
             .as_ref()
             == Some(before)
     });
-    let references = attach_logs(host, &task_ids, &run_id, &logs)?;
+    let references = attach_logs(&validation, host, &task_ids, &run_id, &logs)?;
     if scope.full && !required_commands.is_empty() {
         // Optional evidence: a host that cannot keep it validates later
         // candidates of this run in full.
@@ -580,7 +583,8 @@ fn record_known_red<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
+fn attach_logs<H: RunLifecycle + ?Sized>(
+    validation: &Validation<'_>,
     host: &H,
     task_ids: &[String],
     run_id: &str,
@@ -589,47 +593,18 @@ fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
     // Absorbed PR synchronization also uses this runner on a claimed leaf:
     // there is no PR candidate to pin through claim_validate. Route its
     // diagnostic evidence through the trusted claim, never the local store.
-    let claimed = host.worker_claim().is_some();
-    if claimed {
-        let claim = host.claim_execution_context()?;
-        if task_ids != std::slice::from_ref(&claim.task_id) || run_id != claim.run_id {
+    let retention = if host.worker_claim().is_some() {
+        let [task_id] = task_ids else {
             return Err(OrbitError::PolicyDenied(
                 "validation evidence does not belong to the bound claim".to_string(),
             ));
-        }
-    }
-    let mut references = Vec::new();
-    for (path, content) in logs {
-        // Preserve the previous canonical bytes before replacing them. A first
-        // observation needs only its canonical record; recovery must not erase
-        // an earlier attempt's cost or failure. Archives are diagnostic only.
-        let content =
-            super::required::evidence::retain(host, task_ids, run_id, path, content, claimed)?;
-        let digest = sha256_hex(&content);
-        for task_id in task_ids {
-            if let Some(previous) = host.get_task_artifact(task_id, path)?
-                && previous.content != content
-            {
-                let archive = format!(
-                    "validation/{run_id}/attempts/{}.json",
-                    sha256_hex(&previous.content)
-                );
-                if claimed {
-                    host.attach_claim_validation_log(&archive, previous.content)?;
-                } else {
-                    host.attach_task_validation_log(task_id, run_id, &archive, previous.content)?;
-                }
-            }
-            if claimed {
-                host.attach_claim_validation_log(path, content.clone())?;
-            } else {
-                host.attach_task_validation_log(task_id, run_id, path, content.clone())?;
-            }
-        }
-        references.push(HandoffArtifactRef {
-            path: path.clone(),
-            sha256: digest,
-        });
-    }
-    Ok(references)
+        };
+        validation.claim(task_id, run_id)
+    } else {
+        validation.owner(task_ids, run_id)
+    };
+    retention.attach_logs(logs, |task_id, path| {
+        host.get_task_artifact(task_id, path)
+            .map(|artifact| artifact.map(|stored| stored.content))
+    })
 }

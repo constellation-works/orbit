@@ -1,5 +1,6 @@
 //! Adapters for version control operations.
 
+mod command;
 mod forge;
 mod git;
 
