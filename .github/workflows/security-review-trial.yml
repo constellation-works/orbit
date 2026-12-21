@@ -1,0 +1,55 @@
+name: Security review trial
+
+# Records what a "Security review" gate would decide for each pull request.
+# It blocks nothing: the status it posts is always a success, and the decision
+# is in its text. docs/development/hosted-ci.md explains the trial.
+#
+# `pull_request_target` gives this workflow a write token on pull requests from
+# anyone. It runs the default branch's copy, checks out only that branch, and
+# reads the pull request through the API. Never check out or run its code here.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled, edited]
+    branches: [agent-main, main]
+
+permissions: {}
+
+jobs:
+  # The job must not share a name with "Security review" or with the posted
+  # status, because GitHub would report its success under that name.
+  record:
+    name: Record trial decision
+    # `edited` also fires for titles and bodies; only a new base matters.
+    if: ${{ github.event.action != 'edited' || github.event.changes.base }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A cancelled or failed check can stop a delivery that waits on other
+    # checks. So runs queue without replacing each other, and no step can fail
+    # the job.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Check out the default branch's script
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci/security-review-trial.py
+          sparse-checkout-cone-mode: false
+
+      - name: Record the decision
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I scripts/ci/security-review-trial.py record --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --run-url "$RUN_URL"

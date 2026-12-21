@@ -84,6 +84,8 @@ SELF_TEST_INPUTS = {
         *SCRIPTS, *TOOLCHAIN, "Makefile", ".github/workflows/*",
         "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
     ),
+    "ci/test-security-review-trial.py": (
+        *SCRIPTS, ".github/workflows/security-review-trial.yml"),
     "ci/test-website-workflow.py": (*SCRIPTS, ".github/workflows/website-check.yml"),
     "codeql/test-codeql-extension-schema.py": (*SCRIPTS, ".github/codeql/*"),
     # Runs ci-guardrails.sh --fast over copies of the docs, standards and
