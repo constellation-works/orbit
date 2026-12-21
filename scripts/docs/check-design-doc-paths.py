@@ -265,7 +265,11 @@ def check_repo(repo: Path, base_arg: str | None = None) -> tuple[list[str], list
         matchers: list[tuple[str, object]] = []
         for entry in entries:
             entry_count += 1
-            matcher = compile_matcher(entry)
+            try:
+                matcher = compile_matcher(entry)
+            except re.error as exc:
+                errors.append(f"{rel_path}: invalid path pattern '{entry}': {exc}")
+                continue
             matchers.append((entry, matcher))
             if not any(ch in entry for ch in GLOB_CHARS) and not entry.endswith("/"):
                 exists = entry in tracked_set
@@ -319,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = args.repo.resolve()
     try:
         errors, notices, doc_count, entry_count = check_repo(repo, args.base)
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, re.error) as exc:
         print(f"design-doc-paths: {exc}", file=sys.stderr)
         return 1
 

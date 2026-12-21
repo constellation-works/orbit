@@ -410,6 +410,31 @@ class CheckDesignDocPathsTests(unittest.TestCase):
             self.assertIn("docs/design/blankentry/2_design.md", bad.stderr)
             self.assertIn("docs/design/unterminated/2_design.md", bad.stderr)
 
+    def test_invalid_bracket_range_names_doc_and_pattern_and_still_reports_dead_path(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            write_file(repo, "src/file_a.rs", "pub fn a() {}\n")
+            write_file(
+                repo,
+                "docs/design/invalidrange/2_design.md",
+                design_doc(["src/file_[z-a].rs"]),
+            )
+            write_file(
+                repo,
+                "docs/design/other/2_design.md",
+                design_doc(["src/other-missing.rs"]),
+            )
+            commit_all(repo, "base")
+
+            result = run_checker(repo)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("docs/design/invalidrange/2_design.md", result.stderr)
+            self.assertIn("src/file_[z-a].rs", result.stderr)
+            self.assertIn("docs/design/other/2_design.md", result.stderr)
+            self.assertIn("dead path 'src/other-missing.rs'", result.stderr)
+            self.assertNotIn("Traceback", result.stdout + result.stderr)
+            self.assertNotIn("PatternError", result.stdout + result.stderr)
+
     def test_merge_base_ignores_base_branch_advances_and_caps_match_list(self) -> None:
         with self._temp_repo() as directory:
             repo = init_repo(directory)
