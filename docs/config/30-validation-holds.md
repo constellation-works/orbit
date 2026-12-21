@@ -270,9 +270,9 @@ For `make ci-guards`, every failed guard (`ci-guardrails: FAILED <guard> (exit N
 
 The fingerprint hashes the set of failed guards with those normalized lines and ignores successful guards' output, summaries and timings, so a candidate and base that fail only the same guard with the same diagnostic match even when the rest of the output differs.
 
-The step error uses this named-guard summary only when no failure identities were parsed separately. It describes up to the first eight failed guards in report order, each with its exit status and first non-advisory diagnostic line, and gives a count of any remaining failed guards (`and N more`) instead of naming them, before the step error's text bound is applied.
+The step error uses this named-guard summary only when no failure identities were parsed separately. It describes up to the first eight failed guards in report order, each with its exit status and one diagnostic line selected by the rule below, and gives a count of any remaining failed guards (`and N more`) instead of naming them, before the step error's text bound is applied.
 
-Leading `warning:` and `canon check: notice:` lines are skipped (case-insensitive, after leading whitespace). That first non-advisory line is selected even when it is the first line, including when the next line is advisory. The fallback to the first line applies only when all available lines are advisory.
+The selected line is the first `canon check: FAIL:` line of that guard (case-insensitive, after leading whitespace) when it has one. `docs/standards/check.sh` prints every finding, including those `canon.baseline` allows, before it compares them, and prints `canon check: FAIL:` only for a rule and path with no baseline entry or over its allowance, so an allowed finding printed earlier is not shown. A guard with no FAIL line shows its first non-advisory line instead: leading `warning:` and `canon check: notice:` lines are skipped (case-insensitive, after leading whitespace), and that first non-advisory line is selected even when it is the first line, including when the next line is advisory. The fallback to the first line applies only when all available lines are advisory.
 
 The comparison stays conservative: a candidate that fails an additional or a different guard, or the same guard with a different diagnostic line, does not match.
 
