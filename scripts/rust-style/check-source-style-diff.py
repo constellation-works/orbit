@@ -79,7 +79,13 @@ BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 WHOLE_TREE_RULES = frozenset({"R12", "R16", "R21", "R26", "R27"})
 # rust-cli-template at 7539c089; the checker adds STD-12@11 R12, R21's cfg variants and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "68604f24a524d6feb9208667f0859c93d7a442087dbe84407c9657c2a51cf3c8",
+    "scripts/rust-style/check-source-style.py": "0947ac6b9241b4565328cf01426f1f734436b7611f246c2da72e7ef5c2193eb0",
+    "scripts/rust-style/source_style/__init__.py": "2bc624b8d3262a97126125910b36e42b3b7abb420dceac5fb63c52583010de83",
+    "scripts/rust-style/source_style/fix.py": "849917d8bf560e55c6d411f15c012d28cffd43eeedd28b1f0b9f29d881debbb2",
+    "scripts/rust-style/source_style/lex.py": "bb1c4b5e0b7d6b4571793384fe3bff69431374c64f8f47daa336832a3fd58a73",
+    "scripts/rust-style/source_style/order.py": "2af2970f3bb5fd5c09ebaba10159bf4c77bffda5706d4a0a772cb4cea8c52e14",
+    "scripts/rust-style/source_style/units.py": "50a683c3fd99899e6723c9716318fccea4bbfda83c049e94f4afa94e480de182",
+    "scripts/rust-style/source_style/use_order.py": "2cae053929acb51b8874f3769f93b593bd87774e1aff0a498863b623edf7897c",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
