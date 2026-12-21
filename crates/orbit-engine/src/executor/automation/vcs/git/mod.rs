@@ -9,8 +9,8 @@ mod timeout;
 
 pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;
 pub use crate::context::git::{
-    IndexWrite, IndexWriter, IntegrationRequest, Integrator, Lease, Push, PushResult, Reader,
-    RewriteRequest, Rewriter, Writer,
+    IndexWrite, IndexWriter, IntegrationRequest, IntegrationStep, Integrator, Lease, Push,
+    PushResult, Reader, RewriteRequest, Rewriter, Writer,
 };
 pub use command::BaseSyncMode;
 pub(in crate::executor::automation) use command::base_sync_mode_from_input;
