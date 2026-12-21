@@ -2,14 +2,20 @@
 
 ## The `completion` input
 
-Every [shipped pipeline](workflows-shipped-pipelines.md) that ships a task takes
-a `completion` input, default `review`. `orbit run ship --complete` /
-`orbit run auto --complete` set it to `done`, and it propagates unchanged
-through `workspace_auto_pipeline` → `task_auto_pipeline` → `task_gate_pipeline`
-→ the leaf pipelines. The drain reads it from its own input each iteration, so
-work discovered mid-window inherits the same authorization.
+The owner's delivery pipelines take a `completion` input, default `review`:
+the leaves `task_pr_pipeline` and `task_local_pipeline`, and the
+[shipped pipelines](workflows-shipped-pipelines.md) that dispatch them,
+`task_gate_pipeline`, `task_auto_pipeline` and `workspace_auto_pipeline`. The
+claimed leaves take none; see
+[Claimed leaves take no `completion`](#claimed-leaves-take-no-completion).
 
-Under `completion: done`, the leaf pipelines gain a terminal step
+`orbit run ship --complete` / `orbit run auto --complete` set it to `done`, and
+it propagates unchanged through `workspace_auto_pipeline` →
+`task_auto_pipeline` → `task_gate_pipeline` → the delivery leaves. The drain
+reads it from its own input each iteration, so work discovered mid-window
+inherits the same authorization.
+
+Under `completion: done`, the delivery leaves gain a terminal step
 (`task_complete`, or `pr_complete` in PR mode) that performs the guarded
 `review -> done` transition: in local mode only after the merge and push steps
 succeeded, in PR mode only after the PR is verified merged. A run submitted
@@ -17,6 +23,28 @@ without the flag carries no `completion` key, so its persisted input matches a
 pre-`--complete` submission.
 
 Authorization semantics: [orchestration-completion.md](orchestration-completion.md).
+
+### Claimed leaves take no `completion`
+
+`task_claimed_pr_pipeline` and `task_claimed_local_pipeline` run a
+distributed-drain claim. They take no `completion` input and never merge or
+complete their task: each ends at a handoff to the owner. The owner's
+`workflow.distributed_completion` setting decides how far an accepted handoff
+goes:
+
+- `review` (default): each handoff waits for operator approval before anything
+  lands.
+- `done`: accepting the handoff authorizes the owner's `task_landing_pipeline`
+  to land it and complete the task, as `--complete` does for owner tasks.
+
+`task_landing_pipeline` takes no `completion` input either; its completion
+authority is that same owner setting.
+
+`orbit run auto --pull` refuses `--complete` and `--auto-fix` before it contacts
+the owner. `workspace_pull_pipeline` takes no `completion` input, so a pulled
+task's completion follows only the owner's `workflow.distributed_completion`
+setting. The distributed-drain setup is in
+[distributed-drain-setup.md](../../orbit/references/setup/distributed-drain-setup.md).
 
 ### The `auto_fix` input
 
