@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -354,7 +354,6 @@ fn cli_ctrl_c_during_proc_spawn_reports_interrupt() {
     let status = wait_with_deadline(&mut child, SHUTDOWN_DEADLINE).unwrap_or_else(|| {
         panic!("orbit tool run proc.spawn did not exit within {SHUTDOWN_DEADLINE:?} of SIGINT")
     });
-    assert_signaled_or_nonzero(&status, libc::SIGINT);
 
     let mut stderr = String::new();
     if let Some(ref mut pipe) = stderr_pipe {
@@ -364,6 +363,10 @@ fn cli_ctrl_c_during_proc_spawn_reports_interrupt() {
     if let Some(ref mut pipe) = stdout_pipe {
         let _ = pipe.read_to_string(&mut stdout);
     }
+    assert!(
+        status.signal() == Some(libc::SIGINT) || !status.success(),
+        "expected SIGINT or a non-zero exit, got {status:?} stdout={stdout:?} stderr={stderr:?}"
+    );
     let combined = format!("{stdout}{stderr}");
     assert!(
         combined.contains("process interrupted by signal SIGINT"),
@@ -410,8 +413,21 @@ fn proc_spawn_input(marker: &Path) -> Value {
 
 fn spawn_cli_proc_spawn(fixture: &Fixture, marker: &Path) -> ChildGuard {
     let input = proc_spawn_input(marker);
+    let mut command = orbit_command(&fixture.work, &fixture.home);
+    // Background shells can pass SIG_IGN through exec. This case models an
+    // interactive CLI, which must restore and re-raise the default SIGINT.
+    // SAFETY: only the forked child changes its disposition before exec.
+    // signal is async-signal-safe and the error path only reads errno.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::signal(libc::SIGINT, libc::SIG_DFL) == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = ChildGuard(
-        orbit_command(&fixture.work, &fixture.home)
+        command
             .args(["tool", "run", "proc.spawn", "--input", &input.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -529,14 +545,4 @@ fn wait_with_deadline(child: &mut Child, deadline: Duration) -> Option<std::proc
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn assert_signaled_or_nonzero(status: &std::process::ExitStatus, signal: i32) {
-    if status.signal() == Some(signal) {
-        return;
-    }
-    assert!(
-        !status.success(),
-        "expected SIG{signal} or a non-zero exit, got {status:?}"
-    );
 }
