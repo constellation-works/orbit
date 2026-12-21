@@ -2586,8 +2586,12 @@ class RelativeImportTests(unittest.TestCase):
     def test_forecast_codebase_edge_is_exactly_the_authorized_call(self):
         core_src = self.root / "crates/orbit-core/src"
         codebase = "pub(crate) fn task_riskiness_model(rt: &OrbitRuntime) {}\n"
-        allowed = ("fn assemble(runtime: &OrbitRuntime) {\n"
-                   "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n")
+        allowed = (
+            "use crate::app::codebase::task_riskiness_model;\n"
+            "// task_riskiness_model mentioned in a comment stays ignored.\n"
+            "fn assemble(runtime: &OrbitRuntime) {\n"
+            "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+        )
         self.check_files({
             "app/codebase/risk.rs": codebase,
             "unit/backlog_forecast/assembly.rs": allowed,
@@ -2595,9 +2599,61 @@ class RelativeImportTests(unittest.TestCase):
         for relative, source in (
             ("unit/backlog_forecast/assembly.rs",
              "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "fn assemble(runtime: &OrbitRuntime) {\n"
              "    crate::app::codebase::other_codebase_function(runtime);\n}\n"),
             ("unit/backlog_forecast/projection.rs", allowed),
             ("unit/backlog_forecast/assembly.rs", "use crate::app::codebase::Probe;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model as risk_fn;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = risk_fn(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::{task_riskiness_model};\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "pub use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "mod inner {\n"
+             "    use crate::app::codebase::task_riskiness_model;\n"
+             "    fn assemble(runtime: &OrbitRuntime) {\n"
+             "        let risk_model = task_riskiness_model(runtime)?;\n"
+             "    }\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model; // extra\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n"
+             "    let extra = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"
+             "fn second(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(other: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(other)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let f = task_riskiness_model;\n"
+             "    let risk_model = f(runtime)?;\n}\n"),
+            ("unit/backlog_forecast/assembly.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "pub use self::task_riskiness_model;\n"
+             "fn assemble(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
             ("unit/backlog_forecast/assembly.rs",
              "use crate::app::{codebase as risk};\n"),
             ("unit/backlog_forecast/assembly.rs",
@@ -2609,6 +2665,13 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(relative=relative, source=source):
                 self.check_files({"app/codebase/risk.rs": codebase, relative: source},
                                  rejected=True, base=core_src)
+        # Another forecast file referencing the imported symbol is also rejected.
+        self.check_files({
+            "app/codebase/risk.rs": codebase,
+            "unit/backlog_forecast/assembly.rs": allowed,
+            "unit/backlog_forecast/projection.rs":
+                "use super::assembly::task_riskiness_model;\n",
+        }, rejected=True, base=core_src)
 
     def test_codebase_parent_module_aliases_are_rejected(self):
         core = self.root / "crates/orbit-core/src"
@@ -2705,7 +2768,13 @@ class RelativeImportTests(unittest.TestCase):
         ):
             with self.subTest(rows=rows):
                 self.check_rows(rows, rejected=True)
-        # The forecast's exact-line allowance never applies to review.
+        # The forecast's exact-import allowance never applies to review.
+        self.check_rows([
+            ("../app/review/admission.rs",
+             "use crate::app::codebase::task_riskiness_model;\n"
+             "fn probe(runtime: &OrbitRuntime) {\n"
+             "    let risk_model = task_riskiness_model(runtime)?;\n}\n"),
+        ], rejected=True)
         self.check_rows([
             ("../app/review/admission.rs",
              "fn probe(runtime: &OrbitRuntime) {\n"
