@@ -144,8 +144,10 @@ impl InstallChannel {
                 )
             }),
             Self::Cargo => format!(
-                "cargo owns this installation; run `cargo install --git https://github.com/constellation-works/orbit --tag v{target_version} --locked orbit-cli`, \
-                 or reinstall through the managed installer with `curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh`"
+                "cargo owns this installation; reinstall through a verified route with \
+                 `npm install -g @orbit-tools/cli@{target_version}` \
+                 (or `npx -y @orbit-tools/cli@{target_version}`), or on macOS with \
+                 `brew install {CANONICAL_HOMEBREW_FORMULA}`"
             ),
             Self::LocalBuild => {
                 "this is a local build inside a checkout; update the checkout and rebuild \
@@ -154,8 +156,10 @@ impl InstallChannel {
             }
             Self::Unknown => format!(
                 "Orbit does not recognize the installer that owns this path; \
-                 install through the managed installer with \
-                 `curl -sSf https://raw.githubusercontent.com/constellation-works/orbit/main/install.sh | sh`, \
+                 install through a verified route with \
+                 `npm install -g @orbit-tools/cli@{target_version}` \
+                 (or `npx -y @orbit-tools/cli@{target_version}`), on macOS with \
+                 `brew install {CANONICAL_HOMEBREW_FORMULA}`, \
                  or set {INSTALL_DIR_ENV} to the directory it owns"
             ),
         };
