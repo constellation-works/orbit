@@ -159,7 +159,7 @@ OVERBROAD_ACCESS_PATH = """extensions:
 
 RELEASE_CALLABLE = "orbit_cmd::update::source::validated_release_url"
 RELEASE_OUTPUT = "ReturnValue"
-GIT_ARGV_CALLABLE = "orbit_common::fs::git::admitted_git_args"
+GIT_ARGV_CALLABLE = "orbit_common::fs::git::command::admitted_git_args"
 
 
 def model_yaml(predicate, row):

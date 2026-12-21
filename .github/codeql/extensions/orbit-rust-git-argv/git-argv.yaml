@@ -11,7 +11,7 @@ extensions:
       extensible: barrierModel
     data:
       - [
-          "orbit_common::fs::git::admitted_git_args",
+          "orbit_common::fs::git::command::admitted_git_args",
           "ReturnValue",
           "command-injection",
           "manual",

@@ -54,7 +54,7 @@ APPROVED_MODELS = {
     COMMAND_INJECTION_KIND: {
         (
             "barrierModel",
-            "orbit_common::fs::git::admitted_git_args",
+            "orbit_common::fs::git::command::admitted_git_args",
             "ReturnValue",
         ),
     },

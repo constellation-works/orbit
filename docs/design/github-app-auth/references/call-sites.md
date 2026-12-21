@@ -32,7 +32,7 @@ The G1 call sites recorded below under `vcs/pr/` now live in [`vcs/delivery/`](.
 | L5 auto-task sources | `Command::new`, `crates/orbit-core/src/app/automation/source/command.rs:282` | inherits, no `env_clear` | moves to `gh_exec_request`; `GH_TOKEN` from the provider |
 | Quota probes | `crates/orbit-tools/src/github_quota/request.rs:178-265` | the guarded request's environment; pins `gh auth token` | keyed by installation id in `app` mode; no `gh auth token` |
 | G1 engine `git` | `git_request`, `crates/orbit-engine/src/executor/automation/vcs/git/command.rs:327` | baseline plus `SSH_AUTH_SOCK`; no GitHub variable | git credential configuration from the provider |
-| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git.rs:486` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
+| G2 `orbit-common` `git` | `git_command`, `crates/orbit-common/src/fs/git/command.rs:297` | inherits minus `GIT_DIR` and `GIT_CONFIG*`; no `push` | git credential configuration from the provider |
 | G3 forge refresh `git` | `crates/orbit-runtime/src/host/forge/refresh.rs:296` | inherits | git credential configuration from the provider |
 | G4 task publication `git` | `GitRunner`, `crates/orbit-store/src/migrate/task/git.rs:95` | inherits; global and system config nulled; `GIT_ASKPASS` or SSH only | git credential configuration from the provider, passed in by the caller |
 | G5 auto-task source `git` | `crates/orbit-core/src/app/automation/source/revision.rs:189` | inherits | git credential configuration from the provider |
