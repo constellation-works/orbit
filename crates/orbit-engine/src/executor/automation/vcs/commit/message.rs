@@ -5,8 +5,8 @@
 
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskRelationType};
 use orbit_types::workflow::{
-    CommitMessage, CommitType, Trailer, TrailerKey, collect_trailers, compose_subject,
-    orbit_identity, orbit_role_for_email, validate_subject,
+    CommitEmails, CommitMessage, CommitType, Trailer, TrailerKey, collect_trailers,
+    compose_subject, orbit_identity_with_emails, orbit_role_for_email, validate_subject,
 };
 use std::collections::BTreeMap;
 
@@ -92,12 +92,13 @@ pub(super) fn squash_merge_message(
             &RegressionLandedCommits::new(),
         ));
     }
+    let commit_emails = &pr_config.conventions.commit_emails;
     for commit in inner {
         for trailer in collect_trailers(&commit.message) {
             let trailer = if trailer.key == TrailerKey::CoAuthoredBy {
                 Trailer::new(
                     TrailerKey::CoAuthoredBy,
-                    current_identity_spec(&trailer.value),
+                    current_identity_spec(&trailer.value, commit_emails),
                 )
             } else {
                 trailer
@@ -106,7 +107,7 @@ pub(super) fn squash_merge_message(
         }
         message.trailers.push(Trailer::new(
             TrailerKey::CoAuthoredBy,
-            current_identity(&commit.author_name, &commit.author_email),
+            current_identity(&commit.author_name, &commit.author_email, commit_emails),
         ));
     }
     message
@@ -482,15 +483,17 @@ fn regression_trailers(
 
 /// `name <email>` in the current scheme when `email` is a role address Orbit
 /// writes at `orbit.invalid` or a historical `orbit.local` address (see
-/// [`orbit_role_for_email`]); anyone else's identity is kept as written.
-fn current_identity(name: &str, email: &str) -> String {
+/// [`orbit_role_for_email`]), applying workspace-configured [`CommitEmails`]
+/// for that role when set; anyone else's identity (including configured
+/// addresses and arbitrary matching human addresses) is kept as written.
+fn current_identity(name: &str, email: &str, commit_emails: &CommitEmails) -> String {
     match orbit_role_for_email(email) {
         Some(role) => {
             let model = name
                 .trim()
                 .strip_prefix("orbit[")
                 .and_then(|rest| rest.strip_suffix(']'));
-            let (name, email) = orbit_identity(role, model);
+            let (name, email) = orbit_identity_with_emails(role, model, commit_emails);
             format!("{name} <{email}>")
         }
         None => format!("{} <{}>", name.trim(), email.trim()),
@@ -498,9 +501,9 @@ fn current_identity(name: &str, email: &str) -> String {
 }
 
 /// [`current_identity`] for a `name <email>` trailer value.
-fn current_identity_spec(spec: &str) -> String {
+fn current_identity_spec(spec: &str, commit_emails: &CommitEmails) -> String {
     match spec.trim().rsplit_once('<') {
-        Some((name, email)) => current_identity(name, email.trim_end_matches('>')),
+        Some((name, email)) => current_identity(name, email.trim_end_matches('>'), commit_emails),
         None => spec.trim().to_string(),
     }
 }

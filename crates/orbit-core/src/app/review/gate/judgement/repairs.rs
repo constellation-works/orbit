@@ -58,6 +58,7 @@ impl Judgement {
             &context.workspace_path,
             &repair_author_label(reviewer),
             &message,
+            &runtime.base().pr_config().conventions.commit_emails,
         )?;
         Ok(commit)
     }

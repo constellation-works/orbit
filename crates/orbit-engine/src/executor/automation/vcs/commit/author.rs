@@ -1,9 +1,13 @@
 //! The Git identities Orbit commits under: one scheme,
-//! `orbit[<model>] <<role>@orbit.invalid>` (`orbit <<role>@orbit.invalid>`
-//! without a model), from [`orbit_types::workflow::orbit_identity`].
+//! `orbit[<model>] <<email>>` (`orbit <<email>>` without a model), using the
+//! workspace-configured role address from [`CommitEmails`] or
+//! `<role>@orbit.invalid` when unset, from
+//! [`orbit_types::workflow::orbit_identity_with_emails`].
 
 use orbit_types::task::Task;
-use orbit_types::workflow::{CommitRole, Trailer, TrailerKey, orbit_identity};
+use orbit_types::workflow::{
+    CommitEmails, CommitRole, Trailer, TrailerKey, orbit_identity_with_emails,
+};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -20,14 +24,14 @@ impl GitAuthor {
         }
     }
 
-    /// Orbit itself: every workflow commit's committer.
-    pub(super) fn orbit() -> Self {
-        role_author(CommitRole::Orbit, None)
+    /// Orbit itself: every workflow commit's committer, and author fallback.
+    pub(super) fn orbit(emails: &CommitEmails) -> Self {
+        role_author(CommitRole::Orbit, None, emails)
     }
 
     /// The implementer whose resolved crew model made the change.
-    pub(super) fn resolved_model(model: &str) -> Self {
-        role_author(CommitRole::Implementer, Some(model))
+    pub(super) fn resolved_model(model: &str, emails: &CommitEmails) -> Self {
+        role_author(CommitRole::Implementer, Some(model), emails)
     }
 
     pub(super) fn name(&self) -> &str {
@@ -48,8 +52,12 @@ impl GitAuthor {
 }
 
 /// The identity a role commits under, as `GitAuthor`.
-pub(super) fn role_author(role: CommitRole, model: Option<&str>) -> GitAuthor {
-    let (name, email) = orbit_identity(role, model);
+pub(super) fn role_author(
+    role: CommitRole,
+    model: Option<&str>,
+    emails: &CommitEmails,
+) -> GitAuthor {
+    let (name, email) = orbit_identity_with_emails(role, model, emails);
     GitAuthor::new(name, email)
 }
 
@@ -57,48 +65,66 @@ pub(super) fn role_author(role: CommitRole, model: Option<&str>) -> GitAuthor {
 /// amended into implementer commits; this author is what keeps the two
 /// distinguishable through squash and rebase evidence. The name carries the
 /// reviewer's resolved model [ORB-16768].
-pub(super) fn reviewer_author(reviewer_model: &str) -> GitAuthor {
-    role_author(CommitRole::Reviewer, Some(reviewer_model))
+pub(super) fn reviewer_author(reviewer_model: &str, emails: &CommitEmails) -> GitAuthor {
+    role_author(CommitRole::Reviewer, Some(reviewer_model), emails)
 }
 
 /// The identities a reviewer repair commit of `reviewer_model` may carry:
-/// the current one first, then the one written before the single scheme,
-/// so a repair committed by an older binary on an in-flight branch is still
-/// recognised as the reviewer's own.
-pub(super) fn reviewer_authors_accepted(reviewer_model: &str) -> Vec<GitAuthor> {
-    vec![
-        reviewer_author(reviewer_model),
-        legacy_reviewer_author(reviewer_model),
-    ]
+/// the configured reviewer identity first, then the default `orbit.invalid`
+/// reviewer identity, then the legacy `orbit.local` identity written before
+/// the single scheme, so an in-flight or historical repair is still recognised
+/// as the reviewer's own while keeping the exact `orbit[<model>]` name.
+pub(super) fn reviewer_authors_accepted(
+    reviewer_model: &str,
+    emails: &CommitEmails,
+) -> Vec<GitAuthor> {
+    let mut authors = vec![reviewer_author(reviewer_model, emails)];
+    let default_author = role_author(
+        CommitRole::Reviewer,
+        Some(reviewer_model),
+        &CommitEmails::default(),
+    );
+    if !authors.contains(&default_author) {
+        authors.push(default_author);
+    }
+    authors.push(legacy_reviewer_author(reviewer_model));
+    authors
 }
 
 /// The committer identities accepted beside [`reviewer_authors_accepted`].
-pub(super) fn orbit_committers_accepted() -> Vec<GitAuthor> {
-    vec![
-        GitAuthor::orbit(),
-        GitAuthor::new("orbit", "orbit@orbit.local"),
-    ]
+pub(super) fn orbit_committers_accepted(emails: &CommitEmails) -> Vec<GitAuthor> {
+    let mut committers = vec![GitAuthor::orbit(emails)];
+    let default_committer = GitAuthor::orbit(&CommitEmails::default());
+    if !committers.contains(&default_committer) {
+        committers.push(default_committer);
+    }
+    committers.push(GitAuthor::new("orbit", "orbit@orbit.local"));
+    committers
 }
 
 /// The author of a step recovery's working-tree repair, which Orbit commits
 /// for the agent: the recovery sandbox keeps Git metadata read-only. The
 /// name carries the recovery activity's resolved crew model [ORB-16768].
-pub(super) fn recovery_author(recovery_model: Option<&str>) -> GitAuthor {
-    role_author(CommitRole::Recovery, recovery_model)
+pub(super) fn recovery_author(recovery_model: Option<&str>, emails: &CommitEmails) -> GitAuthor {
+    role_author(CommitRole::Recovery, recovery_model, emails)
 }
 
 /// The implementer identity of a task, from `implemented_by`.
-pub(super) fn git_author_for_task(task: &Task) -> Option<GitAuthor> {
+pub(super) fn git_author_for_task(task: &Task, emails: &CommitEmails) -> Option<GitAuthor> {
     let implemented_by = task.implemented_by.as_deref()?.trim();
-    (!implemented_by.is_empty()).then(|| role_author(CommitRole::Implementer, Some(implemented_by)))
+    (!implemented_by.is_empty())
+        .then(|| role_author(CommitRole::Implementer, Some(implemented_by), emails))
 }
 
 /// The author and co-authors of a commit delivering `tasks`: their one
 /// implementer, or Orbit with every distinct implementer as a co-author.
-pub(super) fn commit_author_for_tasks(tasks: &[Task]) -> (Option<GitAuthor>, Vec<GitAuthor>) {
+pub(super) fn commit_author_for_tasks(
+    tasks: &[Task],
+    emails: &CommitEmails,
+) -> (Option<GitAuthor>, Vec<GitAuthor>) {
     let authors = tasks
         .iter()
-        .filter_map(git_author_for_task)
+        .filter_map(|task| git_author_for_task(task, emails))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -106,7 +132,7 @@ pub(super) fn commit_author_for_tasks(tasks: &[Task]) -> (Option<GitAuthor>, Vec
     match authors.as_slice() {
         [] => (None, Vec::new()),
         [author] => (Some(author.clone()), Vec::new()),
-        _ => (Some(GitAuthor::orbit()), authors),
+        _ => (Some(GitAuthor::orbit(emails)), authors),
     }
 }
 

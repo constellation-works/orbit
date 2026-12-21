@@ -174,6 +174,48 @@ fn a_validate_repair_is_committed_by_the_host_and_retried_on_that_head() {
     assert_eq!(heads.len(), 2);
     assert_eq!(heads[0], heads[1], "nothing to commit");
 
+    // Workspace-configured [commit] recovery_email and committer_email flow
+    // through runtime composition into the real recovery commit metadata.
+    let configured = fixture_with_workspace_config(
+        "[commit]\n\
+         recovery_email = \"recovery@example.org\"\n\
+         committer_email = \"committer@example.org\"\n",
+    );
+    for (name, recovery_model, expected_author) in [
+        (
+            "configured_recovery_model",
+            Some(RECOVERY_MODEL),
+            format!("orbit[{RECOVERY_MODEL}] <recovery@example.org>"),
+        ),
+        (
+            "configured_recovery_no_model",
+            None,
+            "orbit <recovery@example.org>".to_string(),
+        ),
+    ] {
+        let observed = run(
+            &configured,
+            &Case {
+                name,
+                producer: REPAIR,
+                recovery_model,
+                prepare: commit_candidate,
+                before: vec![committed()],
+                ..Case::default()
+            },
+        );
+        assert_eq!(observed.result, Ok((true, None)), "{name}");
+        let retried = &observed.attempts_saw[1].0;
+        assert_eq!(
+            git_stdout(
+                &observed.worktree,
+                &["show", "-s", "--format=%an <%ae>|%cn <%ce>", retried]
+            ),
+            format!("{expected_author}|orbit <committer@example.org>"),
+            "{name}"
+        );
+    }
+
     // Before the candidate is committed, the `commit` step owns the repair.
     let uncommitted = run(
         &fixture,

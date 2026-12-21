@@ -280,6 +280,7 @@ fn settle(
             &attempt.candidate.commit,
             attempt_id,
             &repair_author_label(&reviewer),
+            &runtime.base().pr_config().conventions.commit_emails,
         )?
         .ok_or_else(|| {
             OrbitError::Execution(format!(

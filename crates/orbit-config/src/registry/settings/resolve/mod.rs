@@ -21,12 +21,12 @@ pub(crate) use runtime::DEFAULT_FINAL_RECOVERY_CREWS;
 pub(in crate::registry::settings) use runtime::{
     DEFAULT_RETENTION_DAYS, DEFAULT_WORKER_MEMORY_HIGH, DEFAULT_WORKER_MEMORY_MAX,
     default_pass_list, normalize_login_auth, normalize_pass_list, resolve_branch_template,
-    resolve_build_output_env, resolve_commit_subject_template, resolve_default_crew,
-    resolve_machine_id, resolve_machine_labels, resolve_machine_name, resolve_mcp_role,
-    resolve_mcp_toolsets, resolve_memory_limit, resolve_mid_run_steering_max_rounds,
-    resolve_pr_body_template, resolve_retention_days, resolve_task_prefix, resolve_text_template,
-    resolve_web_public_url, resolve_web_trusted_hosts, resolve_web_trusted_logins,
-    resolve_worker_tasks_max,
+    resolve_build_output_env, resolve_commit_email, resolve_commit_subject_template,
+    resolve_default_crew, resolve_machine_id, resolve_machine_labels, resolve_machine_name,
+    resolve_mcp_role, resolve_mcp_toolsets, resolve_memory_limit,
+    resolve_mid_run_steering_max_rounds, resolve_pr_body_template, resolve_retention_days,
+    resolve_task_prefix, resolve_text_template, resolve_web_public_url, resolve_web_trusted_hosts,
+    resolve_web_trusted_logins, resolve_worker_tasks_max,
 };
 pub use workflow::parse_resident_shift_start;
 pub(in crate::registry::settings) use workflow::{

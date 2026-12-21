@@ -65,6 +65,10 @@ Empty means the login `gh` is authenticated as on this machine. Add a follower's
 |---|---|---|
 | `commit.subject_template` | unset | Template for a single-task commit subject. It must contain `[{{task_id}}]`. Unset: Orbit's subjects |
 | `commit.body_template` | unset | Template for a single-task commit body, placed before the trailers. Unset: Orbit's bodies |
+| `commit.implementer_email` | unset | Bare Git email address for implementer commits and co-author trailers. Unset: `implementer@orbit.invalid` |
+| `commit.reviewer_email` | unset | Bare Git email address for reviewer repair commits. Unset: `reviewer@orbit.invalid` |
+| `commit.recovery_email` | unset | Bare Git email address for step-recovery commits. Unset: `recovery@orbit.invalid` |
+| `commit.committer_email` | unset | Bare Git email address for Orbit's committer role and Orbit-authored fallback commits. Unset: `orbit@orbit.invalid` |
 | `branch.name_template` | `{{prefix}}/{{task_id}}-{{hash}}` | Name of a single-task delivery branch. It must contain `{{task_id}}` and `{{hash}}` |
 
 The [commit-message standard](#read-the-commit-message-standard) holds the rules that always apply, whatever these templates say.
@@ -411,11 +415,24 @@ A squash message does not recompute this line. It carries the registered trailer
 
 ### Identities
 
-Orbit authors and commits as `orbit[<model>] <<role>@orbit.invalid>`, or as `orbit <<role>@orbit.invalid>` without a model. The role is `implementer`, `reviewer`, `recovery` or `orbit`. The model is the resolved crew model: the part after ` / ` of a `provider / model` label.
+Orbit authors and commits as `orbit[<model>] <<email>>`, or as `orbit <<email>>` without a model. The model is the resolved crew model: the part after ` / ` of a `provider / model` label. By default, `<email>` is `<role>@orbit.invalid`, where the role is `implementer`, `reviewer`, `recovery` or `orbit`.
 
-Orbit itself, `orbit <orbit@orbit.invalid>`, commits every workflow commit. It also authors a commit of several implementers, with each as a `Co-authored-by`.
+An operator may override each role's email address in the workspace's `config.toml` under `[commit]` while keeping the dynamic `orbit[<model>]` name:
 
-No `@orbit.local` address is written. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own.
+```toml
+[commit]
+implementer_email = "270255973+orbit-agent-01@users.noreply.github.com"
+reviewer_email = "reviewer@example.org"
+recovery_email = "recovery@example.org"
+committer_email = "committer@example.org"
+```
+
+- Every configured value must be a single bare ASCII email address (plus-addressed addresses such as GitHub noreply addresses are supported). Blank values, display names, angle brackets, whitespace, multiple addresses, malformed local or domain parts, and control characters are rejected before any Git write.
+- Unset keys keep `<role>@orbit.invalid` and the dynamic `orbit[<model>]` label.
+- `commit.committer_email` maps to Orbit's own role (`orbit`): it is every workflow commit's committer, and it is also the author for multi-implementer bundle commits (with each distinct implementer as a `Co-authored-by` trailer), commits without a resolved model, and Orbit-authored detached snapshots.
+- Roles may share the same email address. Reviewer repair ownership still requires exact parent lineage, the attempt's `Orbit-Review-Attempt` trailer, the admitted reviewer's `orbit[<model>]` author name, and Orbit's committer identity; an email match alone never grants ownership.
+- No `@orbit.local` address is written. A reviewer repair committed under `reviewer@orbit.invalid` or the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own alongside the configured `commit.reviewer_email`.
+- Squash messages normalize built-in `@orbit.invalid` and legacy `@orbit.local` role addresses to the workspace's configured role emails while preserving distinct models and human co-authors (including any human whose address happens to match a configured role address) without duplicate trailers.
 
 ### Squash messages
 

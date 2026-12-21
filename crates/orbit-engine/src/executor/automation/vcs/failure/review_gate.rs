@@ -56,9 +56,10 @@ pub(super) fn preserve_review_gate_candidate<
     let attempt_id = admitted
         .map(|admitted| admitted.attempt_id.trim())
         .filter(|attempt_id| !attempt_id.is_empty());
+    let settings = host.run_settings();
     let partial_repair = match &reviewer_model {
         Some(model) => crate::executor::automation::vcs::review_gate::commit_reviewer_repairs(
-            &host.run_settings().execution.delivery,
+            &settings.execution.delivery,
             workspace_path,
             model,
             &partial_repair_message(
@@ -68,6 +69,7 @@ pub(super) fn preserve_review_gate_candidate<
                 failed_step_id,
                 attempt_id,
             ),
+            &settings.pr_config.conventions.commit_emails,
         )?,
         None => None,
     };

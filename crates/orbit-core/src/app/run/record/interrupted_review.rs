@@ -95,6 +95,7 @@ fn try_keep_interrupted_review(rt: &Run, run: &JobRun, carry: bool) -> Result<()
         commit_type,
         &run.run_id,
         &review,
+        &rt.base().pr_config().conventions.commit_emails,
     ) {
         Ok(kept) => {
             if let Some(commit) = &kept.commit {

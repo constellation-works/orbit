@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::author::commit_author_for_tasks;
+use super::author::{GitAuthor, commit_author_for_tasks};
 use super::checkpoint::{
     PinnedHead, head_descends_from_pin, head_matches_final_recovery, head_matches_settled_review,
     validate_pinned_head, verify_clean_tree,
@@ -139,7 +139,12 @@ pub(super) fn commit_task_artifact_changes<H: RunLifecycle + HostEnvironment + ?
             continue;
         }
 
-        let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
+        let index = Index::new(
+            writer,
+            &settings.execution.delivery,
+            &workspace_path,
+            &pr_config.conventions.commit_emails,
+        );
         index.stage_paths(&changed_files)?;
         let message = delivery_commit_message(std::slice::from_ref(&task), pr_config, &landed, &[]);
         index.commit(&message, resolved_model.as_deref(), Some(&changed_files))?;
@@ -206,15 +211,26 @@ pub(super) fn commit_finalize_artifact_changes<H: RunLifecycle + HostEnvironment
 
     let files_to_commit: Vec<String> = files_to_commit.into_iter().collect();
     let settings = host.run_settings();
-    let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
-    index.stage_paths(&files_to_commit)?;
     let pr_config = &settings.pr_config;
+    let commit_emails = &pr_config.conventions.commit_emails;
+    let index = Index::new(
+        writer,
+        &settings.execution.delivery,
+        &workspace_path,
+        commit_emails,
+    );
+    index.stage_paths(&files_to_commit)?;
     let landed =
         resolve_regression_landed_commits(host, &workspace_path, &affected_tasks, pr_config);
-    let (_, coauthors) = commit_author_for_tasks(&affected_tasks);
+    let (batch_author, coauthors) = commit_author_for_tasks(&affected_tasks, commit_emails);
     let message = delivery_commit_message(&affected_tasks, pr_config, &landed, &coauthors);
-    let resolved_model = host.resolved_crew_model(batch_id)?;
-    index.commit(&message, resolved_model.as_deref(), Some(&files_to_commit))?;
+    if !coauthors.is_empty() {
+        let author = batch_author.unwrap_or_else(|| GitAuthor::orbit(commit_emails));
+        index.commit_as(&message, &author, Some(&files_to_commit))?;
+    } else {
+        let resolved_model = host.resolved_crew_model(batch_id)?;
+        index.commit(&message, resolved_model.as_deref(), Some(&files_to_commit))?;
+    }
 
     Ok(json!({
         "workspace_path": workspace_path.to_string_lossy().to_string(),
@@ -400,9 +416,10 @@ where
         // Metadata-only replay preserves the host candidate without staging
         // or creating a commit. File edits use the existing host repair guard;
         // the replay reruns all candidate validation and review afterward.
+        let settings = host.run_settings();
         let repaired = commit_recovery_repair_with_writer(
             writer,
-            &host.run_settings().execution.delivery,
+            &settings.execution.delivery,
             &RecoveryCommitRequest {
                 workspace_path: &workspace_path,
                 run_id: batch_id,
@@ -412,6 +429,7 @@ where
                 task_ids: std::slice::from_ref(&task.id),
                 commit_type: CommitType::for_task_type(task.task_type),
                 recovery_model: host.resolved_crew_model(batch_id)?,
+                commit_emails: &settings.pr_config.conventions.commit_emails,
                 no_diff_route: no_diff_expected,
                 reviewed_heads: &[],
             },
@@ -455,7 +473,12 @@ where
         }));
     }
     let settings = host.run_settings();
-    let index = Index::new(writer, &settings.execution.delivery, &workspace_path);
+    let index = Index::new(
+        writer,
+        &settings.execution.delivery,
+        &workspace_path,
+        &settings.pr_config.conventions.commit_emails,
+    );
     index.stage_paths(&candidate_paths)?;
 
     let changed_files = staged_changed_files(&settings.execution.delivery, &workspace_path)?;
@@ -607,6 +630,7 @@ pub(in crate::executor::automation::vcs) fn commit_failure_candidate<
         host.git_index_writer(Some(run_id))?,
         &settings.execution.delivery,
         workspace_path,
+        &settings.pr_config.conventions.commit_emails,
     );
     index.stage_paths(&candidate_paths.into_iter().collect::<Vec<_>>())?;
     let changed_files = staged_changed_files(&settings.execution.delivery, workspace_path)?;

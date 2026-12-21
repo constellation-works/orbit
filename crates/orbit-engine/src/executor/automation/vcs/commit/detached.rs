@@ -2,6 +2,7 @@
 //! leaves the index and worktree as they are [ORB-15314].
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::CommitEmails;
 use std::path::Path;
 
 use super::author::{GitAuthor, reviewer_author};
@@ -26,11 +27,19 @@ pub(in crate::executor::automation::vcs) fn commit_worktree_detached(
     workspace_path: &Path,
     reviewer_model: Option<&str>,
     message: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<String>, OrbitError> {
     let author = reviewer_model
-        .map(reviewer_author)
-        .unwrap_or_else(GitAuthor::orbit);
-    commit_detached(process_env, workspace_path, &author, message, None)
+        .map(|model| reviewer_author(model, commit_emails))
+        .unwrap_or_else(|| GitAuthor::orbit(commit_emails));
+    commit_detached(
+        process_env,
+        workspace_path,
+        &author,
+        message,
+        None,
+        commit_emails,
+    )
 }
 
 /// Preserve an unfinished claimed implementation without moving its branch,
@@ -40,6 +49,7 @@ pub(in crate::executor::automation::vcs) fn commit_claimed_partial(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     message: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<String>, OrbitError> {
     super::git_ops::ensure_no_unmerged_changes(process_env, workspace_path)?;
     let mut paths = task_candidate_paths(process_env, workspace_path, NewPathPolicy::Claimed)?;
@@ -82,9 +92,10 @@ pub(in crate::executor::automation::vcs) fn commit_claimed_partial(
     commit_detached(
         process_env,
         workspace_path,
-        &GitAuthor::orbit(),
+        &GitAuthor::orbit(commit_emails),
         message,
         Some(&paths),
+        commit_emails,
     )
 }
 
@@ -94,6 +105,7 @@ fn commit_detached(
     author: &GitAuthor,
     message: &str,
     paths: Option<&[String]>,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<String>, OrbitError> {
     let tree = working_tree_snapshot(process_env, workspace_path, paths)?;
     commit_tree_detached(
@@ -103,6 +115,7 @@ fn commit_detached(
         message,
         &tree,
         paths.is_some(),
+        commit_emails,
     )
 }
 
@@ -116,11 +129,20 @@ pub(in crate::executor::automation::vcs) fn commit_snapshot_detached(
     reviewer_model: Option<&str>,
     message: &str,
     tree: &str,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<String>, OrbitError> {
     let author = reviewer_model
-        .map(reviewer_author)
-        .unwrap_or_else(GitAuthor::orbit);
-    commit_tree_detached(process_env, workspace_path, &author, message, tree, false)
+        .map(|model| reviewer_author(model, commit_emails))
+        .unwrap_or_else(|| GitAuthor::orbit(commit_emails));
+    commit_tree_detached(
+        process_env,
+        workspace_path,
+        &author,
+        message,
+        tree,
+        false,
+        commit_emails,
+    )
 }
 
 /// Commit `tree` over `HEAD` as a detached commit; `None` when it is
@@ -132,7 +154,11 @@ fn commit_tree_detached(
     message: &str,
     tree: &str,
     claimed: bool,
+    commit_emails: &CommitEmails,
 ) -> Result<Option<String>, OrbitError> {
+    commit_emails
+        .validate()
+        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
     let head = git_output(
         process_env,
         workspace_path,
@@ -151,7 +177,7 @@ fn commit_tree_detached(
         // during staging must never publish a symlink or gitlink.
         validate_claim_new_paths(process_env, workspace_path, &[], &head, tree)?;
     }
-    let committer = GitAuthor::orbit();
+    let committer = GitAuthor::orbit(commit_emails);
     let commit = git_output_with_env(
         process_env,
         workspace_path,

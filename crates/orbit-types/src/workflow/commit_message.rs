@@ -25,6 +25,7 @@
 use std::fmt;
 
 use super::COMMIT_SUBJECT_BUDGET;
+use super::error::ConventionTemplateError;
 use crate::task::TaskType;
 
 /// The fewest summary characters a subject keeps before ids leave it: a
@@ -405,20 +406,174 @@ impl fmt::Display for CommitMessageViolation {
 
 impl std::error::Error for CommitMessageViolation {}
 
-/// The one Orbit identity scheme: `orbit[<model>] <<role>@orbit.invalid>`,
-/// or `orbit <<role>@orbit.invalid>` when no model is known. Returns
-/// `(name, email)`.
-pub fn orbit_identity(role: CommitRole, model: Option<&str>) -> (String, String) {
-    let email = format!("{}@orbit.invalid", role.as_str());
+/// Optional per-role Git email addresses configured under `[commit]`.
+///
+/// Unset roles retain the built-in `<role>@orbit.invalid` defaults, and every
+/// role keeps Orbit's dynamic `orbit[<model>]` (or `orbit`) author name.
+/// [`CommitRole::Orbit`] maps to `commit.committer_email`, including when Orbit
+/// authors a commit itself (multi-implementer bundles, detached partial
+/// snapshots, or an absent implementer model).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitEmails {
+    /// `commit.implementer_email` -> [`CommitRole::Implementer`].
+    pub implementer: Option<String>,
+    /// `commit.reviewer_email` -> [`CommitRole::Reviewer`].
+    pub reviewer: Option<String>,
+    /// `commit.recovery_email` -> [`CommitRole::Recovery`].
+    pub recovery: Option<String>,
+    /// `commit.committer_email` -> [`CommitRole::Orbit`].
+    pub committer: Option<String>,
+}
+
+impl CommitEmails {
+    /// Validate one configured email address for `key`.
+    ///
+    /// Accepts a single bare ASCII email address (including plus-addressed
+    /// GitHub noreply addresses such as
+    /// `270255973+orbit-agent-01@users.noreply.github.com`). Rejects blank
+    /// values, display names, angle brackets, multiple addresses, control
+    /// characters, and malformed local or domain parts.
+    pub fn parse_email(key: &str, raw: &str) -> Result<String, ConventionTemplateError> {
+        let invalid = |reason: &str| ConventionTemplateError::Invalid {
+            key: key.to_string(),
+            reason: reason.to_string(),
+        };
+        if raw.chars().any(char::is_control) {
+            return Err(invalid("must not contain control characters"));
+        }
+        let email = raw.trim_matches(' ');
+        if email.is_empty() {
+            return Err(invalid("must not be empty"));
+        }
+        if email.chars().any(char::is_whitespace)
+            || email.contains(['<', '>', ',', ';', '"', '\'', '\\', '(', ')', ':', '[', ']'])
+        {
+            return Err(invalid(
+                "must be a single bare email address without a display name, whitespace, or angle brackets",
+            ));
+        }
+        if email.len() > 254 {
+            return Err(invalid("must be at most 254 characters"));
+        }
+        let Some((local, domain)) = email.split_once('@') else {
+            return Err(invalid(
+                "must be a valid email address in `local@domain` form",
+            ));
+        };
+        if domain.contains('@') {
+            return Err(invalid("must contain exactly one `@`"));
+        }
+        if local.is_empty()
+            || local.len() > 64
+            || local.starts_with('.')
+            || local.ends_with('.')
+            || local.contains("..")
+            || !local.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'+')
+            })
+        {
+            return Err(invalid("has an invalid local part before `@`"));
+        }
+        if !is_valid_email_domain(domain) {
+            return Err(invalid("has an invalid domain after `@`"));
+        }
+        Ok(email.to_string())
+    }
+
+    /// Validate every configured address in this set before a Git write.
+    pub fn validate(&self) -> Result<(), ConventionTemplateError> {
+        for (key, value) in [
+            ("commit.implementer_email", self.implementer.as_deref()),
+            ("commit.reviewer_email", self.reviewer.as_deref()),
+            ("commit.recovery_email", self.recovery.as_deref()),
+            ("commit.committer_email", self.committer.as_deref()),
+        ] {
+            if let Some(value) = value {
+                Self::parse_email(key, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Configured email for `role`, or `None` when unset.
+    pub fn configured_for(&self, role: CommitRole) -> Option<&str> {
+        match role {
+            CommitRole::Implementer => self.implementer.as_deref(),
+            CommitRole::Reviewer => self.reviewer.as_deref(),
+            CommitRole::Recovery => self.recovery.as_deref(),
+            CommitRole::Orbit => self.committer.as_deref(),
+        }
+        .map(|email| email.trim_matches(' '))
+    }
+
+    /// Effective email address for `role`: the configured override, else
+    /// `<role>@orbit.invalid`.
+    pub fn email_for(&self, role: CommitRole) -> String {
+        self.configured_for(role)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("{}@orbit.invalid", role.as_str()))
+    }
+
+    /// `(name, email)` for `role` and optional resolved `model`, keeping
+    /// `orbit[<model>]` (or `orbit` when no model is known).
+    pub fn identity(&self, role: CommitRole, model: Option<&str>) -> (String, String) {
+        (orbit_author_name(model), self.email_for(role))
+    }
+}
+
+fn is_valid_email_domain(domain: &str) -> bool {
+    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
+        return false;
+    }
+    let mut last_label = "";
+    for label in domain.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    last_label.len() >= 2
+        && (last_label.bytes().all(|byte| byte.is_ascii_alphabetic())
+            || (last_label.len() > 4
+                && last_label[..4].eq_ignore_ascii_case("xn--")
+                && last_label[4..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')))
+}
+
+fn orbit_author_name(model: Option<&str>) -> String {
     let model = model
         .map(|model| model.rsplit(" / ").next().unwrap_or(model))
         .map(single_line)
         .filter(|model| !model.is_empty());
-    let name = match model {
+    match model {
         Some(model) => format!("orbit[{}]", model.replace(['<', '>'], "")),
         None => "orbit".to_string(),
-    };
-    (name, email)
+    }
+}
+
+/// The one Orbit identity scheme: `orbit[<model>] <<role>@orbit.invalid>`,
+/// or `orbit <<role>@orbit.invalid>` when no model is known. Returns
+/// `(name, email)`.
+pub fn orbit_identity(role: CommitRole, model: Option<&str>) -> (String, String) {
+    CommitEmails::default().identity(role, model)
+}
+
+/// Orbit identity for `role` and optional `model` using workspace-configured
+/// [`CommitEmails`] overrides when set, falling back to `<role>@orbit.invalid`.
+pub fn orbit_identity_with_emails(
+    role: CommitRole,
+    model: Option<&str>,
+    emails: &CommitEmails,
+) -> (String, String) {
+    emails.identity(role, model)
 }
 
 /// Recognize the four current role addresses at `orbit.invalid` and the

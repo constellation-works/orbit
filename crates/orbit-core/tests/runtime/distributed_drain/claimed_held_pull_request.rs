@@ -356,6 +356,7 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
                 "review: fix the stub\n\nOrbit-Review-Attempt: {}",
                 admitted["attempt_id"].as_str().unwrap()
             ),
+            &orbit_types::workflow::CommitEmails::default(),
         )
         .unwrap()
         .expect("the reviewer committed a fix")
