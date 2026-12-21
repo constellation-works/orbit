@@ -5,22 +5,23 @@
 //! landed commits, and a publication that cannot succeed leaves the task in
 //! `review` with the reason [ORB-25144].
 
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
-use orbit_engine::git::Integrator;
+use orbit_engine::git::{IntegrationRequest, IntegrationStep, Integrator};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, JobOutcome, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
 };
+use orbit_exec::git::Outcome;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::activity_job::{ActivityV2, ActivityV2Spec, DeterministicSpec};
 use serde_json::{Value, json};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::git_fixture::{self, run as git};
 use super::v2_runtime::{RECOVERY, build_writer_and_sinks, job_asset, workspace_root};
-use crate::git_fixture::LocalIntegration;
 
 const RUN: &str = "local-push-run";
 
@@ -37,7 +38,17 @@ impl Fixture {
     /// A base checkout on `main` published to a bare remote, plus a task
     /// worktree whose one commit writes `file`.
     fn new(file: &str, contents: &str) -> Self {
-        let root = tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).unwrap();
+        // The state-inspection tests hide the fixture checkout's `.git`
+        // entry and expect Git discovery to fail. That only holds outside
+        // an enclosing checkout: hosted shards set `TMPDIR` inside the
+        // checked-out workspace, where hiding `.git` would instead
+        // discover the enclosing repository and inspect its state.
+        // `unenclosed_temp_dir` picks a parent with no enclosing `.git`
+        // or `.orbit`; canonicalizing it keeps the spelled paths the
+        // assertions compare.
+        let parent = orbit_common::test_env::unenclosed_temp_dir();
+        let parent = std::fs::canonicalize(&parent).unwrap_or(parent);
+        let root = tempfile::tempdir_in(parent).unwrap();
         let (repo, remote_path, other, worktree) = (
             root.path().join("repo"),
             root.path().join("remote.git"),
@@ -121,6 +132,15 @@ impl Fixture {
         git(&self.other, &["rev-parse", "HEAD"])
     }
 
+    /// Advance the local base on `main` so the task worktree has diverged
+    /// and landing must rebase it onto the new base tip.
+    fn advance_main(&self, file: &str, contents: &str) -> String {
+        std::fs::write(self.repo.join(file), contents).unwrap();
+        git(&self.repo, &["add", file]);
+        git(&self.repo, &["commit", "-m", "base moved"]);
+        self.local("main")
+    }
+
     fn local(&self, branch: &str) -> String {
         git(&self.repo, &["rev-parse", branch])
     }
@@ -155,6 +175,109 @@ impl Fixture {
     }
 }
 
+/// Scriptable Git steps for the real local integrator: each slot defaults
+/// to running the real command, and a test may instead fail it, time it
+/// out, refuse it, or hide the checkout's `.git` entry so the following
+/// state inspection fails (restored when the host drops).
+enum StepAction {
+    Run,
+    Fail(Outcome<String>),
+    RunThenTimeout { timeout_ms: u64, stderr: String },
+    HideGitAndFail(Outcome<String>),
+    Err(String),
+}
+
+struct RestoreEntry {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl Drop for RestoreEntry {
+    fn drop(&mut self) {
+        if self.from.exists() && !self.to.exists() {
+            let _ = fs::rename(&self.from, &self.to);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScriptedIntegrator {
+    on_merge: Mutex<Option<StepAction>>,
+    on_abort_merge: Mutex<Option<StepAction>>,
+    on_rebase: Mutex<Option<StepAction>>,
+    on_abort_rebase: Mutex<Option<StepAction>>,
+    calls: Mutex<Vec<String>>,
+    restores: Mutex<Vec<RestoreEntry>>,
+}
+
+impl ScriptedIntegrator {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn run_slot(
+        &self,
+        slot: &Mutex<Option<StepAction>>,
+        request: IntegrationRequest<'_>,
+    ) -> Result<Outcome<String>, OrbitError> {
+        let action = slot.lock().unwrap().take().unwrap_or(StepAction::Run);
+        let execute = |request: IntegrationRequest<'_>| {
+            let settings = orbit_engine::ExecutionSettings::resolve(&Env::capture());
+            request.execute(settings.delivery_environment())
+        };
+        match action {
+            StepAction::Run => execute(request),
+            StepAction::Fail(outcome) => Ok(outcome),
+            StepAction::RunThenTimeout { timeout_ms, stderr } => {
+                let _ = execute(request)?;
+                Ok(Outcome {
+                    stdout: String::new(),
+                    stderr,
+                    success: false,
+                    timed_out: true,
+                    timeout_ms,
+                    exit_code: None,
+                })
+            }
+            StepAction::HideGitAndFail(outcome) => {
+                let git_entry = request.workspace().join(".git");
+                let hidden = request.workspace().join(".git-hidden-for-test");
+                fs::rename(&git_entry, &hidden).unwrap();
+                self.restores.lock().unwrap().push(RestoreEntry {
+                    from: hidden,
+                    to: git_entry,
+                });
+                Ok(outcome)
+            }
+            StepAction::Err(message) => Err(OrbitError::PolicyDenied(message)),
+        }
+    }
+}
+
+impl Integrator for ScriptedIntegrator {
+    fn integrate(&self, request: IntegrationRequest<'_>) -> Result<Outcome<String>, OrbitError> {
+        let label = match request.step() {
+            IntegrationStep::Checkout { .. } => "checkout",
+            IntegrationStep::FastForward(_) => "fast_forward",
+            IntegrationStep::MergeRemote { .. } => "merge_remote",
+            IntegrationStep::Rebase(_) => "rebase",
+            IntegrationStep::AbortMerge => "abort_merge",
+            IntegrationStep::AbortRebase => "abort_rebase",
+        };
+        self.calls.lock().unwrap().push(label.to_string());
+        match label {
+            "merge_remote" => self.run_slot(&self.on_merge, request),
+            "abort_merge" => self.run_slot(&self.on_abort_merge, request),
+            "rebase" => self.run_slot(&self.on_rebase, request),
+            "abort_rebase" => self.run_slot(&self.on_abort_rebase, request),
+            _ => {
+                let settings = orbit_engine::ExecutionSettings::resolve(&Env::capture());
+                request.execute(settings.delivery_environment())
+            }
+        }
+    }
+}
+
 /// One `in-progress` task, the real `git_merge`, `update_task` and
 /// `git_push` actions and the real private VCS provider.
 struct Host {
@@ -162,6 +285,7 @@ struct Host {
     history: Mutex<Vec<orbit_types::task::TaskHistoryEntry>>,
     hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
     completed: Mutex<bool>,
+    integrator: ScriptedIntegrator,
     repo: PathBuf,
     worktree: PathBuf,
 }
@@ -188,6 +312,7 @@ impl Host {
             history: Mutex::default(),
             hold_rules: Mutex::default(),
             completed: Mutex::new(false),
+            integrator: ScriptedIntegrator::default(),
             repo: repo.to_path_buf(),
             worktree: worktree.to_path_buf(),
         }
@@ -211,6 +336,26 @@ impl Host {
 
     fn completed(&self) -> bool {
         *self.completed.lock().expect("completed")
+    }
+
+    fn script_merge(&self, action: StepAction) {
+        *self.integrator.on_merge.lock().unwrap() = Some(action);
+    }
+
+    fn script_abort_merge(&self, action: StepAction) {
+        *self.integrator.on_abort_merge.lock().unwrap() = Some(action);
+    }
+
+    fn script_rebase(&self, action: StepAction) {
+        *self.integrator.on_rebase.lock().unwrap() = Some(action);
+    }
+
+    fn script_abort_rebase(&self, action: StepAction) {
+        *self.integrator.on_abort_rebase.lock().unwrap() = Some(action);
+    }
+
+    fn integrator_calls(&self) -> Vec<String> {
+        self.integrator.calls()
     }
 }
 
@@ -265,7 +410,7 @@ impl_test_host! {
             _action: orbit_types::workflow::EngineDeterministicAction,
             _run_id: Option<&str>,
         ) -> Result<Option<&dyn Integrator>, OrbitError> {
-            Ok(Some(&LocalIntegration))
+            Ok(Some(&self.integrator))
         }
 
         fn run_private_vcs_operation(
@@ -409,8 +554,328 @@ fn completion_stays_in_review_when_the_moved_remote_cannot_be_merged() {
                 git(&fx.repo, &["status", "--porcelain"]).is_empty(),
                 "the aborted merge leaves the base checkout clean"
             );
+            assert!(
+                fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_merge"),
+                "the in-progress merge is aborted: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(
+                !message.contains("Failed to abort the merge"),
+                "a successful abort adds no failure suffix: {message}"
+            );
             assert_eq!(fx.host.status(), TaskStatus::Review);
             assert!(!fx.host.completed(), "completion is never reached");
+        },
+    );
+}
+
+/// A remote merge that fails or times out before Git writes `MERGE_HEAD`
+/// must not be followed by a blind `git merge --abort` [ORB-40012].
+#[test]
+fn remote_merge_without_merge_state_skips_abort() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_merge_without_merge_state_skips_abort",
+        || {
+            for (case, action) in [
+                (
+                    "failure",
+                    StepAction::Fail(failed_outcome(
+                        "fatal: refusing to merge unrelated histories",
+                    )),
+                ),
+                (
+                    "timeout",
+                    StepAction::Fail(timeout_outcome(1234, "merge timed out before MERGE_HEAD")),
+                ),
+            ] {
+                let fx = Fixture::new("README.md", "task\n");
+                let moved = fx.push_from_another_host("README.md", "other\n");
+                fx.host.script_merge(action);
+                let failed = fx.try_run("done", false);
+                let message = format!("{failed:?}");
+                assert!(
+                    !fx.host
+                        .integrator_calls()
+                        .iter()
+                        .any(|c| c == "abort_merge"),
+                    "{case}: no merge is in progress, so no abort runs: {:?}",
+                    fx.host.integrator_calls()
+                );
+                assert!(
+                    !message.contains("Failed to abort the merge"),
+                    "{case}: {message}"
+                );
+                if case == "failure" {
+                    assert!(
+                        message.contains("push_integration_failed"),
+                        "{case}: {message}"
+                    );
+                    assert!(
+                        message.contains("fatal: refusing to merge unrelated histories"),
+                        "{case}: {message}"
+                    );
+                } else {
+                    assert!(
+                        message.contains("merge timed out before MERGE_HEAD"),
+                        "{case}: {message}"
+                    );
+                }
+                assert_eq!(fx.remote("main"), moved, "{case}: nothing was published");
+                assert_eq!(
+                    fx.local("main"),
+                    fx.task_commit,
+                    "{case}: the local base is unchanged"
+                );
+            }
+        },
+    );
+}
+
+/// When a merge IS in progress and the abort is refused, both the original
+/// failure and the abort failure naming the checkout are reported [ORB-40012].
+#[test]
+fn remote_merge_in_progress_abort_refusal_reports_both_errors() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_merge_in_progress_abort_refusal_reports_both_errors",
+        || {
+            let fx = Fixture::new("README.md", "task\n");
+            let moved = fx.push_from_another_host("README.md", "other\n");
+            fx.host
+                .script_abort_merge(StepAction::Err("abort refused by policy".to_string()));
+            let failed = fx.try_run("done", false);
+            let message = format!("{failed:?}");
+            assert!(
+                fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_merge"),
+                "the in-progress merge abort is attempted: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(message.contains("push_integration_failed"), "{message}");
+            assert!(message.contains("Failed to abort the merge"), "{message}");
+            assert!(message.contains("abort refused by policy"), "{message}");
+            assert!(
+                message.contains(&fx.repo.display().to_string()),
+                "{message}"
+            );
+            assert_eq!(fx.remote("main"), moved, "nothing was published");
+            assert_eq!(
+                fx.local("main"),
+                fx.task_commit,
+                "the local base is unchanged"
+            );
+        },
+    );
+}
+
+/// When merge state cannot be inspected, the original failure is reported
+/// with the inspection failure and no blind abort is attempted [ORB-40012].
+#[test]
+fn remote_merge_state_inspection_failure_skips_abort() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_merge_state_inspection_failure_skips_abort",
+        || {
+            let fx = Fixture::new("README.md", "task\n");
+            fx.push_from_another_host("README.md", "other\n");
+            fx.host
+                .script_merge(StepAction::HideGitAndFail(failed_outcome(
+                    "merge failed before state check",
+                )));
+            let failed = fx.try_run("done", false);
+            let message = format!("{failed:?}");
+            assert!(
+                !fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_merge"),
+                "no blind abort after an inspection failure: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(message.contains("push_integration_failed"), "{message}");
+            assert!(
+                message.contains("merge failed before state check"),
+                "{message}"
+            );
+            assert!(
+                message.contains("Failed to inspect merge state before aborting"),
+                "{message}"
+            );
+            assert!(
+                message.contains(&fx.repo.display().to_string()),
+                "{message}"
+            );
+        },
+    );
+}
+
+/// A landing rebase that fails or times out before Git writes rebase state
+/// must not be followed by a blind `git rebase --abort` [ORB-40012].
+#[test]
+fn landing_rebase_without_rebase_state_skips_abort() {
+    git_fixture::isolated(
+        module_path!(),
+        "landing_rebase_without_rebase_state_skips_abort",
+        || {
+            for (case, action) in [
+                (
+                    "failure",
+                    StepAction::Fail(failed_outcome("fatal: invalid upstream")),
+                ),
+                (
+                    "timeout",
+                    StepAction::Fail(timeout_outcome(2345, "rebase timed out before state")),
+                ),
+            ] {
+                let fx = Fixture::new("README.md", "task\n");
+                fx.advance_main("README.md", "base moved\n");
+                fx.host.script_rebase(action);
+                let failed = fx.try_run("done", false);
+                let message = format!("{failed:?}");
+                assert!(
+                    !fx.host
+                        .integrator_calls()
+                        .iter()
+                        .any(|c| c == "abort_rebase"),
+                    "{case}: no rebase is in progress, so no abort runs: {:?}",
+                    fx.host.integrator_calls()
+                );
+                assert!(
+                    !message.contains("Failed to abort the rebase"),
+                    "{case}: {message}"
+                );
+                if case == "failure" {
+                    assert!(
+                        message.contains("fatal: invalid upstream"),
+                        "{case}: {message}"
+                    );
+                } else {
+                    assert!(
+                        message.contains("rebase timed out before state"),
+                        "{case}: {message}"
+                    );
+                    assert!(
+                        !message.contains("was aborted during timeout recovery"),
+                        "{case}: {message}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+/// When a rebase IS in progress and the abort is refused, both the original
+/// failure and the abort failure naming the worktree are reported [ORB-40012].
+#[test]
+fn landing_rebase_in_progress_abort_refusal_reports_both_errors() {
+    git_fixture::isolated(
+        module_path!(),
+        "landing_rebase_in_progress_abort_refusal_reports_both_errors",
+        || {
+            let fx = Fixture::new("README.md", "task\n");
+            fx.advance_main("README.md", "base moved\n");
+            fx.host
+                .script_abort_rebase(StepAction::Err("abort refused by policy".to_string()));
+            let failed = fx.try_run("done", false);
+            let message = format!("{failed:?}");
+            assert!(
+                fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_rebase"),
+                "the in-progress rebase abort is attempted: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(message.contains("Failed to abort the rebase"), "{message}");
+            assert!(message.contains("abort refused by policy"), "{message}");
+            assert!(
+                message.contains(&fx.host.worktree.display().to_string()),
+                "{message}"
+            );
+        },
+    );
+}
+
+/// A timed-out landing rebase that left a rebase in progress is aborted
+/// during timeout recovery and says so [ORB-40012].
+#[test]
+fn landing_rebase_in_progress_timeout_aborts_and_reports_recovery() {
+    git_fixture::isolated(
+        module_path!(),
+        "landing_rebase_in_progress_timeout_aborts_and_reports_recovery",
+        || {
+            let fx = Fixture::new("README.md", "task\n");
+            fx.advance_main("README.md", "base moved\n");
+            fx.host.script_rebase(StepAction::RunThenTimeout {
+                timeout_ms: 3456,
+                stderr: "rebase stalled mid-conflict".to_string(),
+            });
+            let failed = fx.try_run("done", false);
+            let message = format!("{failed:?}");
+            assert!(
+                fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_rebase"),
+                "the in-progress rebase abort is attempted: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(
+                message.contains(
+                    "The rebase started by this attempt was aborted during timeout recovery."
+                ),
+                "{message}"
+            );
+            assert!(
+                git(&fx.host.worktree, &["status", "--porcelain"]).is_empty(),
+                "the aborted rebase leaves the worktree clean"
+            );
+        },
+    );
+}
+
+/// When rebase state cannot be inspected, the original failure is reported
+/// with the inspection failure and no blind abort is attempted [ORB-40012].
+#[test]
+fn landing_rebase_state_inspection_failure_skips_abort() {
+    git_fixture::isolated(
+        module_path!(),
+        "landing_rebase_state_inspection_failure_skips_abort",
+        || {
+            let fx = Fixture::new("README.md", "task\n");
+            fx.advance_main("README.md", "base moved\n");
+            fx.host
+                .script_rebase(StepAction::HideGitAndFail(failed_outcome(
+                    "rebase failed before state check",
+                )));
+            let failed = fx.try_run("done", false);
+            let message = format!("{failed:?}");
+            assert!(
+                !fx.host
+                    .integrator_calls()
+                    .iter()
+                    .any(|c| c == "abort_rebase"),
+                "no blind abort after an inspection failure: {:?}",
+                fx.host.integrator_calls()
+            );
+            assert!(
+                message.contains("rebase failed before state check"),
+                "{message}"
+            );
+            assert!(
+                message.contains("Failed to inspect rebase state before aborting"),
+                "{message}"
+            );
+            assert!(
+                message.contains(&fx.host.worktree.display().to_string()),
+                "{message}"
+            );
         },
     );
 }
@@ -656,6 +1121,28 @@ fn configure_identity(repo: &Path) {
 /// The shipped local pipeline's `merge`, `mark_review`, `push` and
 /// `complete_tasks` steps; `worktree`, `commit` and the task completion write
 /// are stubs so the run needs no task store.
+fn failed_outcome(stderr: &str) -> Outcome<String> {
+    Outcome {
+        stdout: String::new(),
+        stderr: stderr.to_string(),
+        success: false,
+        timed_out: false,
+        timeout_ms: 5_000,
+        exit_code: Some(128),
+    }
+}
+
+fn timeout_outcome(timeout_ms: u64, stderr: &str) -> Outcome<String> {
+    Outcome {
+        stdout: String::new(),
+        stderr: stderr.to_string(),
+        success: false,
+        timed_out: true,
+        timeout_ms,
+        exit_code: None,
+    }
+}
+
 fn shipped_tail_job() -> orbit_types::workflow::JobV2 {
     let shipped = std::fs::read_to_string(
         workspace_root().join("crates/orbit-core/assets/jobs/task_local_pipeline.yaml"),

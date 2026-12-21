@@ -94,19 +94,33 @@ pub trait Rewriter: Send + Sync {
 }
 
 /// Local integration has no general command, index or publication operation.
+///
+/// An `Integrator` (including a test fixture driving the public engine
+/// actions) reads the step through [`IntegrationRequest::step`] to decide
+/// how to run it; `execute` remains the only way to run it for real.
 #[derive(Clone, Copy)]
-pub(crate) enum IntegrationStep<'a> {
+pub enum IntegrationStep<'a> {
+    /// Check out `base`, optionally recreated at `start`.
     Checkout {
+        /// Branch to check out.
         base: &'a str,
+        /// Commit to recreate the branch at, when given.
         start: Option<&'a str>,
     },
+    /// Fast-forward the checkout to the named commit.
     FastForward(&'a str),
+    /// Merge `target` with `message` into the checkout.
     MergeRemote {
+        /// Merge commit message.
         message: &'a str,
+        /// Commit to merge.
         target: &'a str,
     },
+    /// Rebase the checkout onto the named commit.
     Rebase(&'a str),
+    /// Abort a merge in progress in the checkout.
     AbortMerge,
+    /// Abort a rebase in progress in the checkout.
     AbortRebase,
 }
 
@@ -142,10 +156,20 @@ pub struct IntegrationRequest<'a> {
     pub(crate) timeout_ms: u64,
 }
 
-impl IntegrationRequest<'_> {
+impl<'a> IntegrationRequest<'a> {
     /// The calling action identifies the operation in authorization failures.
     pub fn action(&self) -> EngineDeterministicAction {
         self.action
+    }
+
+    /// The checkout the step runs in.
+    pub fn workspace(&self) -> &'a Path {
+        self.workspace
+    }
+
+    /// The Git step to run.
+    pub fn step(&self) -> &IntegrationStep<'a> {
+        &self.step
     }
 
     pub fn execute(
