@@ -1,6 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 //! [ORB-13907] The runtime's side of the engine's final recovery hook,
 //! through the `RuntimeHost` methods the engine calls: admission is recorded
 //! in the run's state once, an empty crew pool skips it, a `resume` drops the

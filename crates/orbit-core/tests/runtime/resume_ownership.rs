@@ -3,8 +3,6 @@
 //! the retry lineage keeps the checkpoint batch id. The attach guard still
 //! rejects evidence from a run that does not own the task.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunCancelOutcome;
