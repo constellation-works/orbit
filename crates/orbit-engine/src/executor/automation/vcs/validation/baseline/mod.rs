@@ -5,9 +5,9 @@
 //! red on the very base every candidate starts from, and a check that calls
 //! out to the network can fail for a reason no commit controls. Neither says
 //! anything about the candidate. Both validation steps therefore run each
-//! required command through [`run_validation_command`], which reruns a
+//! required command through `Command::run_validation_command`, which reruns a
 //! network-inconclusive failure (curl status `000`, DNS, a TLS timeout) up to
-//! [`command::NETWORK_RETRIES`] times with backoff, and judge a failure that survives
+//! two times with backoff, and judge a failure that survives
 //! through [`compare_candidate_with_base`]:
 //!
 //! - the command is rerun on the candidate's synchronized base in a clean,
@@ -28,7 +28,7 @@
 //!   task is held until the base moves to a commit where the command passes
 //!   ([`baseline_hold_status`]);
 //! - unless every failure the candidate names is a test that also fails on
-//!   the base ([`known_red`]) [ORB-15375]: the candidate introduced none of
+//!   the base ([`compare::known_red`]) [ORB-15375]: the candidate introduced none of
 //!   them, so it is not held, and the step records the known-red tests and
 //!   proceeds. Review settlement applies the same rule to a reviewer's
 //!   red-base claim [ORB-15546];
@@ -50,7 +50,7 @@
 //! A command that selects what to test from the candidate's diff
 //! (`make ci-test-affected`) selects nothing on the base itself, where that
 //! diff is empty [ORB-15131]. When the candidate run reported its selection
-//! (see [`super::required::command`]), the base run is handed that selection,
+//! (see [`super::command`]), the base run is handed that selection,
 //! which also enters the cache key. A base result that ran another selection,
 //! reported none, or passed without executing a counted test is *not
 //! comparable* ([`compare::not_comparable`]): it neither makes the failure
@@ -58,27 +58,26 @@
 //! recorded the selection.
 //!
 //! A reviewer's red-base claim is checked through the same machinery in
-//! [`super::base::claim`], which may hand a base run only the candidate's
-//! failing tests ([`FAILING_TESTS_KEY`]) [ORB-15328].
+//! [`claim`], which may hand a base run only the candidate's
+//! failing tests ([`selection::FAILING_TESTS_KEY`]) [ORB-15328].
 
 mod cache;
-mod command;
+mod claim;
 mod compare;
-pub(super) mod diagnostic;
-pub(super) mod guard;
 mod hold;
+mod selection;
 
-// Preserve the existing module surface even for helpers used only by this split.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) use cache::recorded_base_runs;
-pub(super) use cache::{cached_base_check, in_detached_worktree};
-pub(super) use command::{
-    network_inconclusive, run_validation_command, run_validation_command_until,
+pub(in crate::executor::automation::vcs) use cache::recorded_base_runs;
+pub use claim::{
+    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ClaimedKnownRed, KnownRedUnconfirmed,
+    ReplayBudget, verify_base_failure, verify_claimed_known_red, verify_claimed_known_red_base,
 };
-pub use compare::BaseCommandResult;
-pub(crate) use compare::FAILING_TESTS_KEY;
 pub(super) use compare::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
-    compare_claimed_with_base_until, compare_with_base_until, hold_failures, known_red,
 };
 pub use hold::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
+pub(super) use selection::failing_tests_selection;
+
+#[cfg(test)]
+mod tests;

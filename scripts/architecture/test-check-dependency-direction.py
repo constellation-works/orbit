@@ -1912,7 +1912,16 @@ class RelativeImportTests(unittest.TestCase):
         )
         self.check_rows(
             [("pr/probe.rs", source + "\n") for source in above]
-            + [("worktree/probe.rs", source + "\n") for source in outside_worktree]
+            + [(f"{subject}/probe.rs", source + "\n")
+               for subject in ("worktree", "validation")
+               for source in outside_worktree]
+            + [
+                ("validation/command/probe.rs", "use super::super::baseline::KnownRed;\n"),
+                ("validation/evidence/probe.rs", "use super::super::command as run;\n"),
+                ("validation/evidence/probe.rs",
+                 "use crate::executor::automation::vcs::validation::{baseline as base};\n"),
+                ("validation/probe.rs", "use super::super::worktree::Checkout;\n"),
+            ]
             + [(consumer, source + "\n")
                for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
                for source in named_delivery]
@@ -1940,6 +1949,9 @@ class RelativeImportTests(unittest.TestCase):
              'const NOTE: &str = "delivery::checks landing base push claim";\n'
              "// crate::executor::automation::vcs::git::read\n"
              "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
+            ("validation/baseline/probe.rs", "use super::super::command::Command;\n"),
+            ("validation/command/probe.rs", "use super::super::evidence::CommandEvidence;\n"),
+            ("validation/probe.rs", "use super::super::git::Reader;\n"),
             ("worktree/probe.rs",
              "use super::cleanup::remove;\n"
              "use super::super::git as local;\n"

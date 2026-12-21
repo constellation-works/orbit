@@ -19,6 +19,7 @@ mod outcome;
 pub(crate) mod pr_observation;
 pub(crate) mod retry_wait;
 mod run_config;
+pub(crate) mod validation_command;
 
 pub(crate) use env::{ProvenanceEnv, default_python_cache_prefix, provenance_env};
 pub(crate) use execution_environment::LauncherSettings;

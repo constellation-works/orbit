@@ -1,7 +1,7 @@
 //! How one required command is judged, whichever lane ran it.
 //!
-//! The owner's delivery path ([`super::super::candidate_validate`]) and a claimed
-//! leaf ([`super::super::claim`]) judge a command the same way: compare a failure
+//! The owner's delivery path (`candidate_validate`) and a claimed
+//! leaf (`claim_validate`) judge a command the same way: compare a failure
 //! with the base, check host coverage, recognize known-red failures, replay the
 //! failing tests once when that is meaningful, assemble the failure log and
 //! classify what is left as a typed failure. This module owns that sequence so
@@ -13,22 +13,20 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{BaselineRedHold, FlakyValidation, TRANSIENT_FAILURE_MARKER};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::Instant;
 
-use super::command::RequiredCommandRun;
-use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::baseline::{
+use super::Validation;
+use super::baseline::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
 };
-use crate::executor::automation::vcs::flaky::{CandidateRerun, rerun_failed_tests};
-use crate::executor::automation::vcs::validation_log::{FailureLog, rerun_log};
+use super::command::RequiredCommandRun;
+use super::flaky::{CandidateRerun, rerun_failed_tests};
+use super::log::{FailureLog, rerun_log};
 
 /// What a lane fixes about one command's judgement: the checkout, the
 /// commit and base under test, and the artifact paths its logs are named by.
 pub(in crate::executor::automation::vcs) struct Lane<'a> {
-    pub(in crate::executor::automation::vcs) workspace_path: &'a Path,
-    pub(in crate::executor::automation::vcs) tested_head: &'a str,
+    pub(in crate::executor::automation::vcs) validation: &'a Validation<'a>,
     /// The synchronized base a failure is compared with; `None` compares nothing.
     pub(in crate::executor::automation::vcs) base_sha: Option<&'a str>,
     pub(in crate::executor::automation::vcs) run_id: &'a str,
@@ -50,10 +48,10 @@ pub(in crate::executor::automation::vcs) struct KnownRed {
 /// it renders, then ask [`Evaluation::failed`] and, when true,
 /// [`Evaluation::into_failure`].
 pub(in crate::executor::automation::vcs) struct Evaluation {
-    pub(in crate::executor::automation::vcs) baseline: Option<BaselineCheck>,
+    baseline: Option<BaselineCheck>,
     pub(in crate::executor::automation::vcs) baseline_comparison_ms: Option<u128>,
     pub(in crate::executor::automation::vcs) known_red: Option<KnownRed>,
-    pub(in crate::executor::automation::vcs) rerun: Option<CandidateRerun>,
+    rerun: Option<CandidateRerun>,
     pub(in crate::executor::automation::vcs) candidate_rerun_ms: Option<u128>,
     coverage_failure: Option<OrbitError>,
     evidence: String,
@@ -67,8 +65,7 @@ impl Evaluation {
     /// before known red and the replay: shared failing tests cannot waive an
     /// unexecuted path [ORB-15548]. A failure already known red on the base
     /// skips the bounded failing-test replay, which could prove nothing new.
-    pub(in crate::executor::automation::vcs) fn judge<H: HostEnvironment + ?Sized>(
-        host: &H,
+    pub(in crate::executor::automation::vcs) fn judge(
         lane: &Lane<'_>,
         run: &RequiredCommandRun,
     ) -> Result<Self, OrbitError> {
@@ -78,7 +75,14 @@ impl Evaluation {
             .filter(|_| {
                 !run.passed && run.missing_tool.is_none() && run.infrastructure_failure.is_none()
             })
-            .map(|base| compare_candidate_with_base(host, lane.workspace_path, base, run));
+            .map(|base| {
+                compare_candidate_with_base(
+                    &lane.validation.command,
+                    lane.validation.workspace_path,
+                    base,
+                    run,
+                )
+            });
         let baseline_comparison_ms = baseline
             .as_ref()
             .map(|_| baseline_started.elapsed().as_millis());
@@ -91,7 +95,7 @@ impl Evaluation {
             )
         );
         let coverage_failure = run.coverage_failure_with_evidence(
-            lane.tested_head,
+            lane.validation.tested_head,
             lane.replay,
             baseline_verdict(baseline.as_ref()),
             &evidence,
@@ -108,9 +112,9 @@ impl Evaluation {
         let rerun_started = Instant::now();
         let rerun = if coverage_failure.is_none() && known_red.is_none() {
             rerun_failed_tests(
-                host,
-                lane.workspace_path,
-                lane.tested_head,
+                &lane.validation.command,
+                lane.validation.workspace_path,
+                lane.validation.tested_head,
                 lane.run_id,
                 run,
                 baseline.as_ref(),
@@ -158,7 +162,7 @@ impl Evaluation {
         FailureLog {
             run,
             run_id: lane.run_id,
-            tested_head: lane.tested_head,
+            tested_head: lane.validation.tested_head,
             base_sha: lane.base_sha,
             baseline: self.baseline.as_ref(),
             baseline_path: self.baseline.as_ref().map(|_| lane.baseline_log),
@@ -176,7 +180,7 @@ impl Evaluation {
     ) -> Option<Value> {
         self.rerun
             .as_ref()
-            .map(|rerun| rerun_log(rerun, lane.run_id, lane.tested_head))
+            .map(|rerun| rerun_log(rerun, lane.run_id, lane.validation.tested_head))
     }
 
     /// The base's own log, when the base ran.
@@ -203,7 +207,7 @@ impl Evaluation {
         if let Some(failure) = self.coverage_failure {
             return failure;
         }
-        let commit = lane.tested_head;
+        let commit = lane.validation.tested_head;
         let verdict = baseline_verdict(self.baseline.as_ref());
         if run.missing_tool.is_some() || run.infrastructure_failure.is_some() {
             return run.failure(commit, verdict, &self.evidence);

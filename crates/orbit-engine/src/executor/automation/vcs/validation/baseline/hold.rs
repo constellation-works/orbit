@@ -10,12 +10,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::cache::{cache_paths, cached_base_check, read_cached};
-use super::compare::{
-    BaseCommandResult, BaselineCheck, compare_with_base, hold_failures, not_comparable,
-};
+use super::compare::{BaseCommandResult, BaselineCheck, compare_with_base, not_comparable};
+use super::selection::failing_tests_selection;
 use crate::context::{HostEnvironment, VcsEnvironment};
-use crate::executor::automation::vcs::base::claim::failing_tests_selection;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
+use crate::executor::automation::vcs::validation::command::{Command, hold_failures};
 
 /// How often one process may refresh a held base from `origin`.
 const HOLD_FETCH_INTERVAL: Duration = Duration::from_secs(120);
@@ -50,9 +49,8 @@ struct InconclusiveHoldAttempt {
 /// has a runnable test list and selection. A comparable failure keeps the hold
 /// without a full run. Otherwise run the full recorded selection, and lift the
 /// hold only after that comparable run passes. Both runs use the shared cache.
-/// A failed, inconclusive or not-comparable check keeps the task held. An inconclusive attempt is recorded
-/// separately and suppresses further hold checks for 15 minutes on that tip
-/// and command; a conclusive cached result always takes precedence.
+/// All other results keep the task held. An inconclusive attempt suppresses further
+/// checks for 15 minutes on that tip and command. A conclusive cached result takes precedence.
 /// A remote-tracking ref is refreshed
 /// from `origin` at most every `HOLD_FETCH_INTERVAL` per repository and
 /// branch, so a held backlog does not wait on some other delivery to fetch.
@@ -66,13 +64,14 @@ pub fn baseline_hold_status<H: HostEnvironment + ?Sized>(
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> BaselineHoldStatus {
-    match moved_base_tip(&host.run_settings().execution.delivery, repo, hold) {
+    let runner = &Command::bind(host);
+    match moved_base_tip(runner.process_env(), repo, hold) {
         Ok(tip) => {
-            if let Some(status) = recorded_moved_base_status(host, repo, hold, &tip) {
+            if let Some(status) = recorded_moved_base_status(runner, repo, hold, &tip) {
                 return status;
             }
             if let Some(selection) = hold_failing_tests_selection(hold) {
-                let check = compare_with_base(host, repo, &tip, &hold.command, Some(&selection));
+                let check = compare_with_base(runner, repo, &tip, &hold.command, Some(&selection));
                 if let Some(status) = failed_replay_status(hold, &tip, &selection, check) {
                     return status;
                 }
@@ -80,9 +79,10 @@ pub fn baseline_hold_status<H: HostEnvironment + ?Sized>(
                 // or non-comparable one says nothing about them. In each case the
                 // full selection must run before this tip can lift the hold.
             }
-            let check = compare_with_base(host, repo, &tip, &hold.command, hold.selection.as_ref());
+            let check =
+                compare_with_base(runner, repo, &tip, &hold.command, hold.selection.as_ref());
             if let Err(reason) = &check.result {
-                record_inconclusive_hold(host, repo, &tip, hold, reason);
+                record_inconclusive_hold(runner, repo, &tip, hold, reason);
             }
             judge_moved_base(hold, &tip, hold.selection.as_ref(), check.result)
         }
@@ -103,15 +103,16 @@ pub fn recorded_baseline_hold_status<H: HostEnvironment + ?Sized>(
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> Option<BaselineHoldStatus> {
-    let tip = match moved_base_tip(&host.run_settings().execution.delivery, repo, hold) {
+    let runner = &Command::bind(host);
+    let tip = match moved_base_tip(runner.process_env(), repo, hold) {
         Ok(tip) => tip,
         Err(status) => return Some(status),
     };
-    recorded_moved_base_status(host, repo, hold, &tip)
+    recorded_moved_base_status(runner, repo, hold, &tip)
 }
 
-fn record_inconclusive_hold<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn record_inconclusive_hold(
+    runner: &Command<'_>,
     repo: &Path,
     tip: &str,
     hold: &BaselineRedHold,
@@ -120,12 +121,12 @@ fn record_inconclusive_hold<H: HostEnvironment + ?Sized>(
     let command = hold.command.as_str();
     let record = || -> Result<(), OrbitError> {
         let cache = cache_paths(
-            &host.run_settings().execution.delivery,
+            runner.process_env(),
             repo,
             tip,
             command,
             hold.selection.as_ref(),
-            &host.run_settings().validation_build_output_env,
+            runner.build_output_env(),
         )?;
         let bytes = serde_json::to_vec(&InconclusiveHoldAttempt {
             recorded_at: Utc::now(),
@@ -144,26 +145,26 @@ fn record_inconclusive_hold<H: HostEnvironment + ?Sized>(
     }
 }
 
-fn recorded_moved_base_status<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn recorded_moved_base_status(
+    runner: &Command<'_>,
     repo: &Path,
     hold: &BaselineRedHold,
     tip: &str,
 ) -> Option<BaselineHoldStatus> {
     let result = match cache_paths(
-        &host.run_settings().execution.delivery,
+        runner.process_env(),
         repo,
         tip,
         &hold.command,
         hold.selection.as_ref(),
-        &host.run_settings().validation_build_output_env,
+        runner.build_output_env(),
     ) {
         Ok(cache) => match read_cached(&cache.result, hold.selection.as_ref()) {
             Some(result) => Ok(result),
             None => {
                 if let Some(selection) = hold_failing_tests_selection(hold)
                     && let Some(check) =
-                        cached_base_check(host, repo, tip, &hold.command, Some(&selection))
+                        cached_base_check(runner, repo, tip, &hold.command, Some(&selection))
                     && let Some(status) = failed_replay_status(hold, tip, &selection, check)
                 {
                     return Some(status);

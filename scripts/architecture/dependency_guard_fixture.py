@@ -113,6 +113,9 @@ SCAN_DIRECTORIES = (
     f"{VCS}/operations",
     f"{VCS}/git",
     f"{VCS}/worktree",
+    f"{VCS}/validation/baseline",
+    f"{VCS}/validation/command",
+    f"{VCS}/validation/evidence",
     # candidate_resume must not path-name delivery [ORB-25493].
     f"{VCS}/candidate_resume",
     # The engine dispatch-contract leaf directory [ORB-25491].

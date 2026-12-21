@@ -9,8 +9,8 @@ use orbit_types::workflow::RequiredValidationFailureKind;
 use std::path::Path;
 use tempfile::TempDir;
 
-use crate::executor::automation::vcs::required::command::{
-    RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool, run_required_command,
+use crate::executor::automation::vcs::validation::command::{
+    Command, RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool,
 };
 use crate::test_support::impl_test_host;
 
@@ -291,7 +291,9 @@ fn captured_body(output: &str) -> &str {
 }
 
 fn run_in(dir: &Path, command: &str) -> RequiredCommandRun {
-    run_required_command(&CaptureHost, dir, command, None, VALIDATION_TIMEOUT_MS).expect(command)
+    Command::bind(&CaptureHost)
+        .run_required_command(dir, command, None, VALIDATION_TIMEOUT_MS)
+        .expect(command)
 }
 
 fn write_streams(dir: &TempDir, stdout: &str, stderr: &str) {

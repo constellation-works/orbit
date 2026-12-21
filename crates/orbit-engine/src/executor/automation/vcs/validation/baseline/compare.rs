@@ -12,22 +12,15 @@ use std::time::{Duration, Instant};
 use super::cache::{
     CACHE_SCHEMA_VERSION, cache_paths, cached_base_check, read_cached, run_on_base,
 };
-use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::base::claim::{failing_tests_selection, replay_coverage};
-use crate::executor::automation::vcs::required::command::{
-    MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
-    ValidationSummary, bounded_validation_text,
+use super::selection::{FAILING_TESTS_KEY, failing_tests_selection, replay_coverage};
+use crate::executor::automation::vcs::validation::command::{
+    Command, MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_TIMEOUT_MS,
+    ValidationSummary, bounded_validation_text, hold_failures,
 };
 
 /// Longest a candidate waits for another candidate's run of the same base
 /// command: one validation timeout, plus slack for worktree setup.
 const BASE_LOCK_TIMEOUT: Duration = Duration::from_secs(50 * 60);
-
-/// The key Orbit adds to a candidate run's reported selection to hand a base
-/// run only the tests the candidate failed [ORB-15328]. A command that honours
-/// it runs just those tests within the selection and reports the selection it
-/// was handed, key included.
-pub(crate) const FAILING_TESTS_KEY: &str = "failing_tests";
 
 /// The prefix `failure_identities` gives a failed test.
 const TEST_FAILURE_PREFIX: &str = "test ";
@@ -90,9 +83,8 @@ impl BaselineCheck {
     /// candidate names. Full replays require the same exit status; exact test
     /// replays can differ because they run only part of the selection. Runs
     /// without identities require equal nonempty diagnostic fingerprints and
-    /// exit status. Timeouts and coverage refusals cannot establish reproduction. A base result that
-    /// is itself a missing tool or a network failure was never cached and
-    /// never gets here.
+    /// exit status. Timeouts and coverage refusals cannot establish reproduction.
+    /// Missing tools and network failures never enter the cache.
     pub(in crate::executor::automation::vcs) fn reproduces(
         &self,
         run: &RequiredCommandRun,
@@ -179,13 +171,14 @@ impl BaselineCheck {
     /// The summary recorded beside the candidate's own result; `log` names
     /// the attached base log.
     pub(in crate::executor::automation::vcs) fn record(&self, log: Option<&str>) -> Value {
+        let result = self.result.as_ref().ok();
         json!({
             "base_sha": self.base_sha,
             "decision": self.decision(),
-            "exit_code": self.result.as_ref().ok().map(|base| base.exit_code),
-            "timed_out": self.result.as_ref().ok().map(|base| base.timed_out),
-            "failures": self.result.as_ref().ok().map(|base| &base.failures),
-            "diagnostic_fingerprint": self.result.as_ref().ok().and_then(|base| base.diagnostic_fingerprint.as_ref()),
+            "exit_code": result.map(|base| base.exit_code),
+            "timed_out": result.map(|base| base.timed_out),
+            "failures": result.map(|base| &base.failures),
+            "diagnostic_fingerprint": result.and_then(|base| base.diagnostic_fingerprint.as_ref()),
             "cached": self.cached,
             "reason": self.result.as_ref().err().or(self.not_comparable.as_ref()),
             "log": log,
@@ -311,16 +304,14 @@ pub(super) fn not_comparable(
 /// Prefer a conclusive comparable full cache, otherwise replay only fully
 /// identified test failures. The original candidate command stays complete;
 /// unknown, compiler, timeout and host-refused outcomes retain full comparison.
-pub(in crate::executor::automation::vcs) fn compare_candidate_with_base<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn compare_candidate_with_base(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     run: &RequiredCommandRun,
 ) -> BaselineCheck {
     if let Some(check) = cached_base_check(
-        host,
+        runner,
         workspace_path,
         base_sha,
         &run.command,
@@ -339,7 +330,7 @@ pub(in crate::executor::automation::vcs) fn compare_candidate_with_base<
     .then(|| failing_tests_selection(run.selection(), &run.failures, &[]))
     .flatten();
     compare_with_base(
-        host,
+        runner,
         workspace_path,
         base_sha,
         &run.command,
@@ -351,7 +342,7 @@ pub(in crate::executor::automation::vcs) fn compare_candidate_with_base<
 /// [ORB-15375] [ORB-15546]: whether a failed candidate `run`'s failures are
 /// all the base's to answer for, given the failures the base's run of the
 /// same check names. The run must name at least one failure, every one a
-/// failed test (`test …`, as [`super::super::base::claim::failure_identities`] reads
+/// failed test (`test …`, as `failure_identities` reads
 /// it) that `base_failures` names too, and must neither have timed out,
 /// or been stopped by the supervisor, which could have cut its failures
 /// short, nor deferred a sandbox-confined
@@ -382,42 +373,26 @@ fn names_only_failed_tests(failures: &BTreeSet<String>) -> bool {
             .all(|failure| failure.starts_with(TEST_FAILURE_PREFIX))
 }
 
-/// What a hold records as failing [ORB-15374]: `identities`, as
-/// `failure_identities` parsed them from `output`, or the tail of `output`
-/// without the `PATH` line Orbit appends to a failed run, which names the
-/// host rather than the failure.
-pub(in crate::executor::automation::vcs) fn hold_failures(
-    identities: impl IntoIterator<Item = String>,
-    output: &str,
-) -> BaselineRedFailures {
-    let output = output
-        .lines()
-        .filter(|line| !line.starts_with(VALIDATION_PATH_LINE))
-        .collect::<Vec<_>>()
-        .join("\n");
-    BaselineRedFailures::new(identities, &output)
-}
-
 /// Rerun `command` on `base_sha`, or read another candidate's run of it.
 /// `selection` is what the candidate run reported testing, which the base
 /// run is handed and must report back.
 ///
 /// Never fails the step: anything that keeps the base from being judged is an
 /// inconclusive check, which leaves the candidate's failure standing.
-pub(in crate::executor::automation::vcs) fn compare_with_base<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn compare_with_base(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     command: &str,
     selection: Option<&Value>,
 ) -> BaselineCheck {
-    compare_with_base_until(host, workspace_path, base_sha, command, selection, None)
+    compare_with_base_until(runner, workspace_path, base_sha, command, selection, None)
 }
 
 /// [`compare_with_base`], ending by `deadline` when one is set: the wait for
 /// another candidate's run and the base run itself both stop there.
-pub(in crate::executor::automation::vcs) fn compare_with_base_until<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn compare_with_base_until(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     command: &str,
@@ -425,7 +400,7 @@ pub(in crate::executor::automation::vcs) fn compare_with_base_until<H: HostEnvir
     deadline: Option<Instant>,
 ) -> BaselineCheck {
     compare_base(
-        host,
+        runner,
         workspace_path,
         base_sha,
         command,
@@ -436,10 +411,8 @@ pub(in crate::executor::automation::vcs) fn compare_with_base_until<H: HostEnvir
 
 /// Owner claim comparisons retain inconclusive runs separately. They cannot
 /// confirm known red, but settlement retries must not restart a cold base run.
-pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     command: &str,
@@ -447,7 +420,7 @@ pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until<
     deadline: Instant,
 ) -> BaselineCheck {
     compare_base(
-        host,
+        runner,
         workspace_path,
         base_sha,
         command,
@@ -456,8 +429,8 @@ pub(in crate::executor::automation::vcs) fn compare_claimed_with_base_until<
     )
 }
 
-fn compare_base<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn compare_base(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     command: &str,
@@ -487,12 +460,12 @@ fn compare_base<H: HostEnvironment + ?Sized>(
         }
     };
     let cache = match cache_paths(
-        &host.run_settings().execution.delivery,
+        runner.process_env(),
         workspace_path,
         base_sha,
         command,
         selection,
-        &host.run_settings().validation_build_output_env,
+        runner.build_output_env(),
     ) {
         Ok(cache) => cache,
         Err(error) => return inconclusive(format!("locate the base result cache: {error}")),
@@ -539,7 +512,7 @@ fn compare_base<H: HostEnvironment + ?Sized>(
         );
     }
     let check = (|| match run_on_base(
-        host,
+        runner,
         workspace_path,
         &cache.worktree,
         base_sha,

@@ -244,8 +244,8 @@ Tests that call a supervisor directly are left out.
 | `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` | `run_process` | Deadline, capture |
 | `orbit-exec/src/git.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
 | `orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs`, `orbit-engine/src/executor/automation/vcs/operations/push_retry.rs` | `run_process` | Branch publication and legacy push attempts |
-| `orbit-engine/src/executor/automation/vcs/host_evidence.rs`, `vcs/commit/git_ops.rs`, `vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture |
-| `orbit-engine/src/executor/automation/vcs/required/command.rs` | `run_process_supervised` | Deadline, typed stop cause for inconclusive runs |
+| `orbit-engine/src/executor/automation/vcs/commit/git_ops.rs`, `vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture |
+| `orbit-engine/src/context/validation_command.rs` | `run_process_supervised` | Required checks retain the typed stop cause. Host sandbox tests consume the process result as before. |
 | `orbit-engine/src/executor/automation/shell.rs`, `vcs/deferral_probe.rs` | `spawn_owned_supervised_cancellable` (sandbox-spawned child) | Adopt an owned child, empty stdin, deadline, `timed_out` |
 | `orbit-exec/src/validation_env.rs` | `run_probe_process` | Kill at once on deadline (an interactive shell ignores SIGTERM) |
 | `orbit-exec/src/build_sandbox/mod.rs` (plugin install phases), `build_sandbox/supervise.rs` | `build_sandbox::supervise::run` → `SupervisedChild::adopt` + `supervise` | Null stdin; two sinks sharing a head/tail log; wall-clock timeout; 1 s periodic directory cap and post-exit check; group termination with 5 s grace; 2 s pipe drain with workers joined; sandbox guard retained through cleanup (§1.4) |

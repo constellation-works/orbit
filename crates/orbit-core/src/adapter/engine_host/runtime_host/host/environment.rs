@@ -104,6 +104,10 @@ impl HostEnvironment for EngineHost<'_> {
             .crew_agent_session_environment(crew_env, required_env_vars)
     }
 
+    fn validation_command(&self) -> &dyn orbit_engine::validation::CommandPort {
+        self
+    }
+
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
         self.runtime.base().validation_environment()
     }

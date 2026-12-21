@@ -27,11 +27,11 @@ const FAILED_PREFIX: &str = "ci-guardrails: FAILED ";
 
 /// One guard that exited nonzero and the stderr it printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::executor::automation::vcs) struct FailedGuard {
-    pub(in crate::executor::automation::vcs) name: String,
-    pub(in crate::executor::automation::vcs) exit: u32,
+struct FailedGuard {
+    name: String,
+    exit: u32,
     /// The guard's own nonblank stderr lines, before normalization.
-    pub(in crate::executor::automation::vcs) lines: Vec<String>,
+    lines: Vec<String>,
 }
 
 /// The failed guards of a `make ci-guards` run, in output order.
@@ -41,18 +41,14 @@ pub(in crate::executor::automation::vcs) struct FailedGuard {
 /// attributed to a guard or marks an omission, so a comparison on it would
 /// rest on missing evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::executor::automation::vcs) struct GuardReport {
-    pub(in crate::executor::automation::vcs) failed: Vec<FailedGuard>,
+pub(super) struct GuardReport {
+    failed: Vec<FailedGuard>,
     complete: bool,
 }
 
 impl GuardReport {
     /// Parse the complete streams of one `make ci-guards` run.
-    pub(in crate::executor::automation::vcs) fn parse(
-        command: &str,
-        stdout: &str,
-        stderr: &str,
-    ) -> Option<Self> {
+    pub(super) fn parse(command: &str, stdout: &str, stderr: &str) -> Option<Self> {
         if command.trim() != COMMAND {
             return None;
         }
@@ -111,10 +107,7 @@ impl GuardReport {
 
     /// Whether stderr contains a named failed-guard record, even if the rest
     /// of that guard's output is too incomplete to parse.
-    pub(in crate::executor::automation::vcs) fn has_failed_marker(
-        command: &str,
-        stderr: &str,
-    ) -> bool {
+    pub(super) fn has_failed_marker(command: &str, stderr: &str) -> bool {
         command.trim() == COMMAND
             && stderr
                 .lines()
@@ -125,7 +118,7 @@ impl GuardReport {
     /// Comparable identity, or `None` when the evidence is incomplete: a
     /// repeated guard name, a failed guard with no diagnostic, truncated or
     /// unattributable output.
-    pub(in crate::executor::automation::vcs) fn fingerprint(&self, root: &Path) -> Option<String> {
+    pub(super) fn fingerprint(&self, root: &Path) -> Option<String> {
         if !self.complete {
             return None;
         }
@@ -160,7 +153,7 @@ impl GuardReport {
     /// step error. Advisory `warning:` and `canon check: notice:` lines are
     /// skipped so a fatal finding is reported; when every line is advisory
     /// the first line is kept.
-    pub(in crate::executor::automation::vcs) fn describe(&self) -> String {
+    pub(super) fn describe(&self) -> String {
         const SHOWN: usize = 8;
         let mut parts: Vec<String> = self
             .failed
@@ -212,7 +205,7 @@ fn is_advisory_diagnostic(line: &str) -> bool {
 }
 
 /// A genuine stream truncation marker, with the same shape
-/// `baseline/diagnostic.rs` treats as omitted evidence. Incidental `truncated`
+/// `diagnostic.rs` treats as omitted evidence. Incidental `truncated`
 /// prose in otherwise complete output does not count.
 fn is_stream_truncation_marker(line: &str) -> bool {
     static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();

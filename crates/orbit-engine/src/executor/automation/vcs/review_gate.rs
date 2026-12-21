@@ -20,20 +20,19 @@ use super::git::{
 };
 use crate::context::{HostEnvironment, VcsEnvironment};
 
-pub use super::base::claim::{
-    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
-};
 pub use super::claim::implementer_summary;
 pub use super::commit::reviewer_repair_message;
-pub use super::host_evidence::{HostEvidenceRun, run_host_sandbox_test};
+pub use super::git::revision;
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
     ReviewInFlight, carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,
     preserve_rescue_candidate, rescue_candidate_ref, review_in_flight,
 };
-pub use super::scratch_target::{
-    ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target,
+pub use super::validation::{
+    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
 };
+pub use super::validation::{HostEvidenceRun, run_host_sandbox_test};
+pub use super::validation::{ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target};
 
 /// Commit-message trailer naming the review attempt a repair commit belongs to.
 pub const REVIEW_ATTEMPT_TRAILER: &str = "Orbit-Review-Attempt";
@@ -74,35 +73,6 @@ pub struct RequiredValidationRun {
     pub output: String,
     /// How the validation environment was resolved.
     pub environment: serde_json::Value,
-}
-
-/// Resolve a commit-ish to its commit and tree ids.
-pub fn revision(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    spec: &str,
-) -> Result<SourceRevision, OrbitError> {
-    let commit = git_output(
-        process_env,
-        workspace_path,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{spec}^{{commit}}"),
-        ],
-    )?;
-    let tree = git_output(
-        process_env,
-        workspace_path,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{commit}^{{tree}}"),
-        ],
-    )?;
-    Ok(SourceRevision { commit, tree })
 }
 
 /// The base the checked-out candidate was synchronized onto: the merge base
@@ -652,12 +622,11 @@ pub fn run_required_validation<H: HostEnvironment + ?Sized>(
     workspace_path: &Path,
     command: &str,
 ) -> Result<RequiredValidationRun, OrbitError> {
-    let run = super::required::command::run_required_command(
-        host,
+    let run = super::validation::Command::bind(host).run_required_command(
         workspace_path,
         command,
         None,
-        super::required::command::VALIDATION_TIMEOUT_MS,
+        super::validation::VALIDATION_TIMEOUT_MS,
     )?;
     let failure_kind = run.failure_kind();
     let environment = run.environment_record();

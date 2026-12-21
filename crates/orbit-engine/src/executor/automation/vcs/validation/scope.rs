@@ -22,28 +22,30 @@ use orbit_common::fs::path_glob::RelativePathGlob;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::git::git_output_raw;
 use crate::context::{HostEnvironment, RunLifecycle, ValidatedTree, VcsEnvironment};
+use crate::executor::automation::vcs::git::git_output_raw;
 
 /// The most changed paths a scope record lists; the count is always exact.
 const MAX_RECORDED_PATHS: usize = 50;
 
 /// The commands this validation runs and why.
-pub(super) struct ValidationScope {
+pub(in crate::executor::automation::vcs) struct ValidationScope {
     /// The commands to run: the full list, or the unlocked-path commands.
-    pub(super) commands: Vec<String>,
+    pub(in crate::executor::automation::vcs) commands: Vec<String>,
     /// Whether `commands` is the full list, which a pass then records as
     /// the run's validated tree.
-    pub(super) full: bool,
+    pub(in crate::executor::automation::vcs) full: bool,
     /// The audit record: `kind`, `reason` and the trees compared.
-    pub(super) record: Value,
+    pub(in crate::executor::automation::vcs) record: Value,
 }
 
 /// Decide the scope for `tree`, the candidate's tree, given `full`, the full
 /// command list (deferred-sandbox replays included). A host error reading
 /// the record, or a tree diff Git cannot produce, falls back to the full
 /// list: narrowing is an optimization and never a reason to fail.
-pub(super) fn validation_scope<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn validation_scope<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
     workspace_path: &Path,
     run_id: &str,

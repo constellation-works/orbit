@@ -4,12 +4,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::command::run_validation_command_until;
 use super::compare::{BaseCommandResult, BaselineCheck, not_comparable};
-use crate::context::{HostEnvironment, VcsEnvironment};
-use crate::executor::automation::vcs::git::git_run;
-use crate::executor::automation::vcs::required::command::RequiredCommandRun;
-use crate::executor::automation::vcs::worktree::scratch_checkout_path;
+use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::{in_detached_worktree, scratch_checkout_path};
+use crate::executor::automation::vcs::validation::command::{Command, RequiredCommandRun};
 
 /// Directory under the Git common directory holding base results.
 const CACHE_DIR: &str = "orbit-baseline";
@@ -126,20 +124,20 @@ pub(in crate::executor::automation::vcs) fn recorded_base_runs(
 
 /// The result another run already recorded for `command` on `base_sha` with
 /// `selection`, judged against it, without waiting for or starting a run.
-pub(in crate::executor::automation::vcs) fn cached_base_check<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn cached_base_check(
+    runner: &Command<'_>,
     workspace_path: &Path,
     base_sha: &str,
     command: &str,
     selection: Option<&Value>,
 ) -> Option<BaselineCheck> {
     let cache = cache_paths(
-        &host.run_settings().execution.delivery,
+        runner.process_env(),
         workspace_path,
         base_sha,
         command,
         selection,
-        &host.run_settings().validation_build_output_env,
+        runner.build_output_env(),
     )
     .ok()?;
     let result = read_cached(&cache.result, selection)?;
@@ -150,7 +148,7 @@ pub(in crate::executor::automation::vcs) fn cached_base_check<H: HostEnvironment
         cached: true,
         not_comparable,
         exact_replay: selection
-            .is_some_and(|selection| selection.get(super::compare::FAILING_TESTS_KEY).is_some()),
+            .is_some_and(|selection| selection.get(super::selection::FAILING_TESTS_KEY).is_some()),
     })
 }
 
@@ -163,15 +161,15 @@ pub(super) fn read_cached(path: &Path, selection: Option<&Value>) -> Option<Base
         // identity proof (or with incomplete proof) must be rerun under the
         // existing exclusive lock, never accepted from count/selection alone.
         .filter(|result| {
-            !selection
-                .is_some_and(|selection| selection.get(super::compare::FAILING_TESTS_KEY).is_some())
-                || not_comparable(selection, result).is_none()
+            !selection.is_some_and(|selection| {
+                selection.get(super::selection::FAILING_TESTS_KEY).is_some()
+            }) || not_comparable(selection, result).is_none()
         })
 }
 
 /// Run `command` in a fresh detached worktree of `base_sha`, then remove it.
-pub(super) fn run_on_base<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(super) fn run_on_base(
+    runner: &Command<'_>,
     workspace_path: &Path,
     worktree: &Path,
     base_sha: &str,
@@ -180,7 +178,7 @@ pub(super) fn run_on_base<H: HostEnvironment + ?Sized>(
     deadline: Option<Instant>,
 ) -> Result<RequiredCommandRun, OrbitError> {
     in_detached_worktree(
-        &host.run_settings().execution.delivery,
+        runner.process_env(),
         workspace_path,
         worktree,
         base_sha,
@@ -190,69 +188,7 @@ pub(super) fn run_on_base<H: HostEnvironment + ?Sized>(
                     "the base comparison deadline expired during checkout".into(),
                 ));
             }
-            run_validation_command_until(host, checkout, command, selection, deadline)
+            runner.run_validation_command_until(checkout, command, selection, deadline)
         },
     )?
-}
-
-/// Check `commit` out into a fresh detached worktree at `worktree`, run `f`
-/// there, then remove the worktree whatever `f` returned.
-pub(in crate::executor::automation::vcs) fn in_detached_worktree<T>(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    worktree: &Path,
-    commit: &str,
-    f: impl FnOnce(&Path) -> T,
-) -> Result<T, OrbitError> {
-    remove_worktree(process_env, workspace_path, worktree);
-    if let Some(parent) = worktree.parent() {
-        orbit_common::fs::io::create_private_dir_all(parent).map_err(|error| {
-            OrbitError::Execution(format!("create '{}': {error}", parent.display()))
-        })?;
-    }
-    let path = worktree.to_string_lossy();
-    let added = git_run(
-        process_env,
-        workspace_path,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            "--end-of-options",
-            &path,
-            commit,
-        ],
-    )?;
-    if !added.success {
-        remove_worktree(process_env, workspace_path, worktree);
-        return Err(OrbitError::Execution(format!(
-            "git worktree add {commit}: {}",
-            added.stderr.trim()
-        )));
-    }
-    let result = f(worktree);
-    remove_worktree(process_env, workspace_path, worktree);
-    Ok(result)
-}
-
-/// Best-effort removal of a base worktree and its registration.
-fn remove_worktree(process_env: &dyn VcsEnvironment, workspace_path: &Path, worktree: &Path) {
-    if worktree.exists() {
-        let path = worktree.to_string_lossy();
-        let _ = git_run(
-            process_env,
-            workspace_path,
-            &["worktree", "remove", "--force", "--end-of-options", &path],
-        );
-        if worktree.exists()
-            && let Err(error) = std::fs::remove_dir_all(worktree)
-        {
-            tracing::warn!(
-                path = %worktree.display(),
-                "could not remove the required validation base worktree: {error}"
-            );
-        }
-    }
-    let _ = git_run(process_env, workspace_path, &["worktree", "prune"]);
 }

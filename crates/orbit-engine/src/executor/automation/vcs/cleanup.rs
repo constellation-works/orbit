@@ -8,11 +8,11 @@ mod validation {
     use std::path::{Path, PathBuf};
 
     use super::{VcsEnvironment, gc};
-    use crate::executor::automation::vcs::baseline::recorded_base_runs;
-    use crate::executor::automation::vcs::build_output::{
+    use crate::executor::automation::vcs::validation::recorded_base_runs;
+    use crate::executor::automation::vcs::validation::{
         HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
     };
-    use crate::executor::automation::vcs::scratch_target::{LEASE_LABEL, leased_target};
+    use crate::executor::automation::vcs::validation::{LEASE_LABEL, leased_target};
 
     pub(super) struct Output;
 

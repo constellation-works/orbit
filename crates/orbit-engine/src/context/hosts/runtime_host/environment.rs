@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use crate::context::git;
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
 use crate::context::pr_observation;
+use crate::context::validation_command::CommandPort;
 
 /// Host configuration and environment: the held run settings (through
 /// [`super::RuntimeHostRunSettings`]), owed criteria,
@@ -121,6 +122,9 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// login shell under `[workflow.validation_env]`, including workspace-selected
     /// build output bindings applied by host validation runners.
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment;
+
+    /// Launch admitted validation commands, independently of artifact storage.
+    fn validation_command(&self) -> &dyn CommandPort;
 
     /// Rebind durable runtime handles after an external CLI provider exits.
     ///

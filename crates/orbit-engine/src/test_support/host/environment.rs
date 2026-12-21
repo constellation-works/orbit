@@ -114,6 +114,10 @@ macro_rules! __orbit_test_host_environment {
                 fixture::overlay_crew_env(&fixture::orbit_common::Env::capture(), env, crew_env)
             }
 
+            fn validation_command(&self) -> &dyn $crate::validation::CommandPort {
+                &$crate::test_support::LocalCommand
+            }
+
             fn validation_subprocess_environment(
                 &self,
             ) -> fixture::orbit_exec::ValidationEnvironment {

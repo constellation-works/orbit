@@ -5,15 +5,15 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crate::executor::automation::vcs::base::claim::normalize_output;
-use crate::executor::automation::vcs::required::command::VALIDATION_PATH_LINE;
+use super::failure::normalize_output;
+
+/// The line a failed run's captured output ends with, naming the `PATH` it
+/// ran under so a missing tool can be diagnosed.
+pub(super) const VALIDATION_PATH_LINE: &str = "Required validation PATH=";
 
 /// Hash complete, normalized diagnostic lines. Keep this separate from parsed
 /// failures: a fingerprint can establish a hold, never test-only known red.
-pub(in crate::executor::automation::vcs) fn diagnostic_fingerprint(
-    output: &str,
-    root: &Path,
-) -> Option<String> {
+pub(super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Option<String> {
     let mut lines = normalized_lines(output, root)?;
     if lines.is_empty() {
         return None;
@@ -34,7 +34,11 @@ pub(super) fn normalized_lines(output: &str, root: &Path) -> Option<Vec<String>>
     let [temporary, elapsed, progress, omission] = PATTERNS
         .get_or_init(|| {
             Some([
-                Regex::new(r#"(?:/private)?/(?:tmp|var/tmp)/[^\s"'`():,;]+|(?:/private)?/var/folders/[^/\s]+/[^/\s]+/T/[^\s"'`():,;]+"#).ok()?,
+                Regex::new(concat!(
+                    r#"(?:/private)?/(?:tmp|var/tmp)/[^\s"'`():,;]+|"#,
+                    r#"(?:/private)?/var/folders/[^/\s]+/[^/\s]+/T/[^\s"'`():,;]+"#,
+                ))
+                .ok()?,
                 Regex::new(r"\b(?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?\s*(?:ns|us|µs|ms|s)\b").ok()?,
                 // Cargo's own build progress, matched on its whole shape so a
                 // diagnostic that merely starts with `Checking` still counts.

@@ -2479,6 +2479,7 @@ check_vcs_siblings() {
 }
 check_vcs_siblings pr operations
 check_vcs_siblings worktree git
+check_vcs_siblings validation git
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
@@ -2520,6 +2521,11 @@ check_module_order() {
     done
   done
 }
+
+# Only validation coordinates the three layers. Retention does not call
+# commands and commands never consult a baseline.
+check_module_order "$vcs_src/validation" "$vcs_path::validation" \
+  'baseline' 'command' 'evidence'
 
 checks_path='crate::executor::automation::vcs::checks'
 check_module_order "$vcs_src/checks" "$checks_path" \

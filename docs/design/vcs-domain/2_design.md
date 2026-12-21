@@ -67,7 +67,7 @@ automation/
 
 This tree shows the proposed [engine layout](../run-execution/2_design.md#engine-layout-and-interfaces) (aligned with the run execution proposal in [ORB-39570]). The current source lives under `executor/automation/vcs`. The [Core forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects a quota class for each operation, sends GitHub requests and decodes JSON (separated in [ORB-39849]). The [PR domain](../../../crates/orbit-engine/src/executor/automation/vcs/pr/mod.rs) interprets those values, checks identity and selects a permitted merge strategy. [Delivery](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/mod.rs) owns polling, gates, repair and settlement.
 
-Further migration will move the `required` command logic under validation and separate `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review.
+Further migration will separate `review_gate` repository reads from review policy. Let the candidate expose facts about its revision to review.
 
 The [identifier](../../../crates/orbit-engine/src/executor/automation/vcs/operations/identifier.rs) and [attribution](../../../crates/orbit-engine/src/executor/automation/vcs/operations/attribution.rs) values now stand alone ([ORB-39847]). The private [dispatch adapter](../../../crates/orbit-engine/src/executor/automation/vcs/operations/dispatch.rs) parses the wire label once per dispatch and routes a recognized operation inside the existing quota scope. A final-pass read can spend the delivery reserve while remaining a read.
 
@@ -289,11 +289,11 @@ Under STD-02 §R42, Git owns its read and write ports and PR owns its forge port
 
 ### Command evidence
 
-Today [command execution](../../../crates/orbit-engine/src/executor/automation/vcs/required/command.rs) calls [capture](../../../crates/orbit-engine/src/executor/automation/vcs/required/evidence.rs) before temporary storage expires. Both [candidate validation](../../../crates/orbit-engine/src/executor/automation/vcs/candidate_validate.rs) and [claim validation](../../../crates/orbit-engine/src/executor/automation/vcs/claim/validation.rs) reach into that same file to call `retain`.
+[Candidate validation](../../../crates/orbit-engine/src/executor/automation/vcs/candidate_validate.rs) and [claim validation](../../../crates/orbit-engine/src/executor/automation/vcs/claim/validation.rs) now construct [`Validation`](../../../crates/orbit-engine/src/executor/automation/vcs/validation/mod.rs) with a path, revision, bound command and independent evidence port ([ORB-39851]). The [command](../../../crates/orbit-engine/src/executor/automation/vcs/validation/command/mod.rs) calls [capture](../../../crates/orbit-engine/src/executor/automation/vcs/validation/evidence/capture.rs) before its temporary directory expires. [Baseline](../../../crates/orbit-engine/src/executor/automation/vcs/validation/baseline/mod.rs) uses the same runner and obtains detached checkouts through [Git](../../../crates/orbit-engine/src/executor/automation/vcs/git/checkout.rs).
 
 1. Both callers request validation through the validation interface. The bound destination distinguishes claim and task evidence without a boolean mode parameter.
 2. Command execution calls `CommandEvidence::capture`. It checks the invocation, confined paths, limits and digests, redacts complete text and withholds partial payloads. Preserve the distinction between absent, refused and captured evidence.
-3. Validation gives the log to `Retention.retain`. It verifies cached bytes and attaches chunks before each task manifest. An uncertain write remains incomplete and is never blindly retried. No private payload reaches the published log.
+3. Validation gives the log to [retention](../../../crates/orbit-engine/src/executor/automation/vcs/validation/evidence/retention.rs). It verifies cached bytes and attaches chunks before each task manifest. An uncertain write remains incomplete and is never blindly retried. No private payload reaches the published log.
 4. Return the judgment and log references. Diagnostic completeness cannot turn a command failure into a pass or decide baseline equivalence. The caller owns any recovery or handoff.
 
 ### Merge and completion

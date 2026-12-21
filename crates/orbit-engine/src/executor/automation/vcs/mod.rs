@@ -2,8 +2,6 @@ pub(crate) mod absorbed;
 mod admission;
 mod attribution;
 mod base;
-mod baseline;
-mod build_output;
 mod candidate_resume;
 mod candidate_validate;
 mod checks;
@@ -18,12 +16,10 @@ mod deferred_sandbox;
 mod delivery;
 mod delivery_marker;
 mod failure;
-mod flaky;
 mod forge_text;
 mod freshness;
 pub mod git;
 mod handoff;
-mod host_evidence;
 mod interrupted_review;
 mod landing;
 mod light_delivery;
@@ -32,24 +28,17 @@ mod owed_criteria;
 pub mod pr;
 mod push;
 mod remote_probe;
-mod required;
 mod resume;
 mod retry_lineage;
 pub mod review_gate;
-mod scratch_target;
 pub(crate) mod unmet_criteria;
-mod validation_log;
-mod validation_scope;
+pub mod validation;
 pub(crate) mod worktree;
 
 pub(super) use admission::setup_worktree;
 pub use admission::{
     DependencyDeliveryEvidence, DependencyDeliveryScan, undelivered_dependency_for_admission,
 };
-pub use base::claim::{
-    ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,
-};
-pub use baseline::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
 pub(super) use candidate_resume::candidate_resume;
 pub(super) use candidate_validate::candidate_validate;
 pub use checks::verify_refreshed_head_from_base;
@@ -99,6 +88,10 @@ pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
+pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
+pub use validation::{
+    ClaimedKnownRed, KnownRedUnconfirmed, verify_claimed_known_red, verify_claimed_known_red_base,
+};
 pub use worktree::{
     WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult,
     WorktreeReclaimReport, run_worktree_paths,

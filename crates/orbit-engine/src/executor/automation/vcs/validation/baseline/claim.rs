@@ -1,10 +1,10 @@
 //! Checking a reviewer's claim that the pinned base fails a required check
 //! the same way [ORB-14434], through the base comparison delivery validation
-//! uses ([`super::super::baseline`]).
+//! uses ([`super`]).
 //!
 //! The claim's check need not replay the whole selection on the base
 //! [ORB-15328]. When the candidate's failures are all named tests, the base
-//! run is handed the candidate's selection with [`FAILING_TESTS_KEY`] added
+//! run is handed the candidate's selection with [`super::selection::FAILING_TESTS_KEY`] added
 //! and runs only those tests; a full-selection result already cached for that
 //! exact base is read instead. The check's host runs share a
 //! [`ReplayBudget`] whose last quarter is reserved for the base: the
@@ -18,21 +18,21 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::BaselineRedFailures;
-use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::context::{HostEnvironment, VcsEnvironment};
-use crate::executor::automation::vcs::baseline::{
-    BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
-    compare_with_base_until, hold_failures, known_red, run_validation_command_until,
+use super::cache::cached_base_check;
+use super::compare::{
+    BaseCommandResult, BaselineCheck, compare_claimed_with_base_until, compare_with_base_until,
+    known_red,
 };
+use super::selection::failing_tests_selection;
+use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::git::{BaseSyncMode, resolve_worktree_start_point};
-use crate::executor::automation::vcs::required::command::{
-    VALIDATION_TIMEOUT_MS, ValidationSummary,
+use crate::executor::automation::vcs::validation::command::{
+    Command, VALIDATION_TIMEOUT_MS, ValidationSummary, hold_failures, normalize_output,
 };
 
 /// The share of a [`ReplayBudget`] reserved for the base replay: one part in
@@ -269,8 +269,8 @@ pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
 ) -> Result<BaseFailureCheck, OrbitError> {
     let started = Instant::now();
     let candidate_limit = budget.candidate_limit();
-    let run = run_validation_command_until(
-        host,
+    let runner = &Command::bind(host);
+    let run = runner.run_validation_command_until(
         workspace_path,
         command,
         None,
@@ -375,9 +375,9 @@ pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
     // Only a comparable, conclusive record stands in for a run.
     let cached = cut
         .is_none()
-        .then(|| cached_base_check(host, workspace_path, base_sha, command, full.as_ref()))
+        .then(|| cached_base_check(runner, workspace_path, base_sha, command, full.as_ref()))
         .flatten()
-        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
+        .filter(BaselineCheck::conclusive);
     // A timed-out run is compared whole for evidence, never confirmed.
     let narrowed = (!run.timed_out || cut.is_some())
         .then(|| failing_tests_selection(full.as_ref(), &on_candidate, claimed_failures))
@@ -386,7 +386,7 @@ pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
         (Some(check), _) => (BaseReplay::CachedFailureSet, check),
         (None, Some(narrowed)) => {
             let check = compare_with_base_until(
-                host,
+                runner,
                 workspace_path,
                 base_sha,
                 command,
@@ -410,7 +410,7 @@ pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
                 ));
             }
             let check = compare_with_base_until(
-                host,
+                runner,
                 workspace_path,
                 base_sha,
                 command,
@@ -566,13 +566,14 @@ pub fn verify_claimed_known_red<H: HostEnvironment + ?Sized>(
         base_sync,
         base_sha,
     )?;
-    let cached = cached_base_check(host, workspace_path, base_sha, command, selection)
-        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
+    let runner = &Command::bind(host);
+    let cached = cached_base_check(runner, workspace_path, base_sha, command, selection)
+        .filter(BaselineCheck::conclusive);
     let (check, whole) = match (cached, failing_tests_selection(selection, failures, &[])) {
         (Some(check), _) => (check, true),
         (None, Some(narrowed)) => (
             compare_claimed_with_base_until(
-                host,
+                runner,
                 workspace_path,
                 base_sha,
                 command,
@@ -583,7 +584,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + ?Sized>(
         ),
         (None, None) => (
             compare_claimed_with_base_until(
-                host,
+                runner,
                 workspace_path,
                 base_sha,
                 command,
@@ -672,110 +673,6 @@ pub fn verify_claimed_known_red_base(
     }
 }
 
-/// `selection` with [`FAILING_TESTS_KEY`] naming the tests to replay on the
-/// base, or `None` when the candidate run reported no selection or a failure
-/// it names is not a test a run can be handed by name.
-pub(in crate::executor::automation::vcs) fn failing_tests_selection(
-    selection: Option<&Value>,
-    failures: &BTreeSet<String>,
-    claimed: &[String],
-) -> Option<Value> {
-    let Some(Value::Object(selection)) = selection else {
-        return None;
-    };
-    let mut tests = failing_tests(failures)?;
-    // A test the reviewer named must be in the base's output, so it is
-    // replayed too.
-    let claimed = claimed
-        .iter()
-        .map(|failure| failure.trim())
-        .map(|failure| failure.strip_prefix("test ").unwrap_or(failure))
-        .filter(|name| test_id(name));
-    tests.extend(claimed.map(str::to_string));
-    let mut narrowed = selection.clone();
-    narrowed.insert(FAILING_TESTS_KEY.to_string(), json!(tests));
-    Some(Value::Object(narrowed))
-}
-
-/// The tests to replay for `failures`, in `failure_identities` form without
-/// the `test ` prefix: nextest's `<binary-id> <test>` or a bare libtest name.
-/// `None` when there are none, or one failure is not such a test.
-fn failing_tests(failures: &BTreeSet<String>) -> Option<BTreeSet<String>> {
-    let names = failures
-        .iter()
-        .map(|failure| failure.strip_prefix("test ").filter(|name| test_id(name)))
-        .collect::<Option<Vec<_>>>()?;
-    // nextest also echoes each failed test's libtest line, whose bare name
-    // the qualified identity already covers.
-    let qualified = names
-        .iter()
-        .filter_map(|name| name.split_once(' ').map(|(_, test)| test))
-        .collect::<BTreeSet<_>>();
-    let tests = names
-        .into_iter()
-        .filter(|name| name.contains(' ') || !qualified.contains(name))
-        .map(str::to_string)
-        .collect::<BTreeSet<_>>();
-    (!tests.is_empty()).then_some(tests)
-}
-
-/// Whether `name` is a test a runner can be handed by name: an optional
-/// nextest binary id (`crate`, `crate::target`, `crate::bin/name`), then a
-/// Rust test path.
-fn test_id(name: &str) -> bool {
-    static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
-    PATTERN
-        .get_or_init(|| {
-            Regex::new(
-                r"^(?:[A-Za-z0-9_-]+(?:::[A-Za-z0-9_./-]+)? )?[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*$",
-            )
-            .ok()
-        })
-        .as_ref()
-        .is_some_and(|pattern| pattern.is_match(name))
-}
-
-/// A narrowed replay must prove every requested identity actually executed.
-/// Qualified requests match the binary as well as the test; bare libtest
-/// requests match that exact test path in any binary. Counts alone cannot
-/// distinguish a missing requested test from an unrelated executed one.
-pub(in crate::executor::automation::vcs) fn replay_coverage(
-    selection: &Value,
-    summary: &ValidationSummary,
-) -> Option<String> {
-    let requested = selection.get(FAILING_TESTS_KEY)?;
-    let Some(tests) = requested.as_array().filter(|tests| !tests.is_empty()) else {
-        return Some("the failing-test selection is malformed or empty".into());
-    };
-    let Some(executed) = &summary.executed_tests else {
-        return Some("the replay reported no executed-test identity proof".into());
-    };
-    if executed.is_empty()
-        || executed.iter().any(|test| !test_id(test))
-        || summary
-            .tests_run
-            .is_none_or(|count| count < executed.len() as u64)
-    {
-        return Some("the replay's executed-test identity proof is empty or malformed".into());
-    }
-    for test in tests {
-        let Some(test) = test.as_str().filter(|test| test_id(test)) else {
-            return Some("the failing-test selection contains a malformed identity".into());
-        };
-        if !executed.contains(test)
-            && (test.contains(' ')
-                || !executed
-                    .iter()
-                    .any(|ran| ran.split_once(' ').is_some_and(|(_, name)| name == test)))
-        {
-            return Some(format!(
-                "the replay did not execute requested test `{test}`"
-            ));
-        }
-    }
-    None
-}
-
 /// Why a passing run shows nothing about the disputed check, when it does
 /// not [ORB-15122]: a run that reports a summary must have executed a counted
 /// test, by the rule a base run's pass is held to ([`not_comparable`]). A
@@ -786,68 +683,4 @@ fn executed_no_tests(summary: Option<&ValidationSummary>) -> Option<String> {
         None => Some("passed without reporting how many tests it executed".to_string()),
         Some(_) => None,
     }
-}
-
-/// Whitespace runs collapsed and color codes dropped, so two captures of one
-/// failure compare equal.
-pub(in crate::executor::automation::vcs) fn normalize_output(text: &str) -> String {
-    static ANSI: OnceLock<Option<Regex>> = OnceLock::new();
-    let text = match ANSI
-        .get_or_init(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").ok())
-        .as_ref()
-    {
-        Some(ansi) => ansi.replace_all(text, ""),
-        None => std::borrow::Cow::Borrowed(text),
-    };
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The failures a check's output names [ORB-14434]: each failed test
-/// (`cargo test`'s `test <name> ... FAILED`, nextest's `FAIL [..] <name>`)
-/// and each compiler or lint error at its location (`<path>:<line>:<col>`
-/// with its header line). Paths under `root`, where the run happened, are
-/// made relative so a base worktree and the candidate compare equal.
-///
-/// Required validation runs read them from the complete streams before
-/// capture bounds the text ([`super::super::required::command`]) [ORB-15375].
-pub(in crate::executor::automation::vcs) fn failure_identities(
-    output: &str,
-    root: &Path,
-) -> std::collections::BTreeSet<String> {
-    static PATTERNS: OnceLock<Option<[Regex; 4]>> = OnceLock::new();
-    let Some([libtest, nextest, header, location]) = PATTERNS
-        .get_or_init(|| {
-            Some([
-                Regex::new(r"^test (\S+) \.\.\. FAILED$").ok()?,
-                Regex::new(
-                    r"^(?:FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|SIGBUS|LEAK-FAIL)\s*\[[^\]]*\]\s*(?:\(\s*\d+/\d+\)\s*)?(.+)$",
-                )
-                .ok()?,
-                Regex::new(r"^(error(?:\[\w+\])?: .+)$").ok()?,
-                Regex::new(r"^--> (\S+:\d+:\d+)$").ok()?,
-            ])
-        })
-        .as_ref()
-    else {
-        return Default::default();
-    };
-    let root = format!("{}/", root.display());
-    let mut identities = std::collections::BTreeSet::new();
-    let mut last_header: Option<String> = None;
-    for line in output.lines() {
-        let line = normalize_output(line);
-        if let Some(found) = libtest.captures(&line) {
-            identities.insert(format!("test {}", &found[1]));
-        } else if let Some(found) = nextest.captures(&line) {
-            identities.insert(format!("test {}", found[1].trim()));
-        } else if let Some(found) = header.captures(&line) {
-            last_header = Some(found[1].to_string());
-        } else if let Some(found) = location.captures(&line)
-            && let Some(header) = last_header.take()
-        {
-            let at = found[1].strip_prefix(root.as_str()).unwrap_or(&found[1]);
-            identities.insert(format!("{at}: {header}"));
-        }
-    }
-    identities
 }
