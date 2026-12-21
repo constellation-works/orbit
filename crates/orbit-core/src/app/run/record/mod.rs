@@ -80,6 +80,7 @@ pub use admissions_stop::{
     DrainAdmissionsStopRequest, DrainAdmissionsStopResult, RemainingDrainChild,
     stop_workspace_auto_admissions,
 };
+pub(in crate::app::run) use audit_record::LiveRunSteps;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use audit_record::watchdog_diagnostic_step;
 pub(crate) use audit_record::{
@@ -88,6 +89,7 @@ pub(crate) use audit_record::{
 };
 pub(crate) use build_budget::build_budget_capacity_warnings;
 pub(crate) use child_timeout::{cancel_timed_out_child, kept_candidate, kept_clause};
+pub(in crate::app::run) use conflict::finalize_job_run_transition;
 pub use conflict::{
     finalize_job_run_with_reservation_cleanup,
     finalize_job_run_with_reservation_cleanup_and_diagnostic,

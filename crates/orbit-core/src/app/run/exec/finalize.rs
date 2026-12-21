@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_engine::JobOutcome;
-use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
+use orbit_store::contract::{JobRunFinalization, JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::{
     HeldFailure, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
@@ -15,13 +15,13 @@ use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::diagnostic_step;
-use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::log_best_effort;
 use crate::app::run::reconcile_resume_task_ownership;
-use crate::app::run::record::{RunStateCreation, update_or_create_run_state};
+use crate::app::run::record::{
+    LiveRunSteps, RunStateCreation, finalize_job_run_transition, update_or_create_run_state,
+};
 use crate::app::run::record_held_deferral;
-use crate::app::run::record_pipeline_diagnostic_step;
 use crate::app::run::stamp_run_starter;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -165,6 +165,9 @@ pub(crate) fn finalize_v2_pipeline_run(
             },
         )
     };
+    let live_steps = LiveRunSteps(rt.stored().stores().jobs());
+    // Listed by Incidents only once this worker's outcome is the run's.
+    let mut deferral = None;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -176,12 +179,12 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record held step",
                 &run.run_id,
-                record_pipeline_diagnostic_step(
-                    rt.stored(),
+                diagnostic_step(
+                    &live_steps,
                     run,
                     started_at,
                     finished_at,
-                    Some(ReviewGateRefusal::AwaitingEvidence.error_code()),
+                    (Some(ReviewGateRefusal::AwaitingEvidence.error_code()), None),
                     "Delivery awaits named external evidence; receipt queues a fresh review.",
                     JobRunState::Held,
                 ),
@@ -199,12 +202,15 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record held step",
                 &run.run_id,
-                record_pipeline_diagnostic_step(
-                    rt.stored(),
+                diagnostic_step(
+                    &live_steps,
                     run,
                     started_at,
                     finished_at,
-                    Some(orbit_types::workflow::FORGE_UNAVAILABLE_ERROR_CODE),
+                    (
+                        Some(orbit_types::workflow::FORGE_UNAVAILABLE_ERROR_CODE),
+                        None,
+                    ),
                     result.message.as_deref().unwrap_or(fallback),
                     JobRunState::Held,
                 ),
@@ -297,22 +303,25 @@ pub(crate) fn finalize_v2_pipeline_run(
             log_best_effort(
                 "record failure step",
                 &run.run_id,
-                record_pipeline_diagnostic_step(
-                    rt.stored(),
+                diagnostic_step(
+                    &live_steps,
                     run,
                     started_at,
                     finished_at,
-                    held.map(HeldFailure::error_code).or_else(|| {
-                        result
-                            .failure_code
-                            .as_ref()
-                            .map(orbit_types::workflow::StepFailureCode::as_str)
-                    }),
+                    (
+                        held.map(HeldFailure::error_code).or_else(|| {
+                            result
+                                .failure_code
+                                .as_ref()
+                                .map(orbit_types::workflow::StepFailureCode::as_str)
+                        }),
+                        None,
+                    ),
                     &message,
                     final_state,
                 ),
             );
-            record_held_deferral(rt.stored(), run, held, &message);
+            deferral = Some((held, message));
             final_state
         }
         Err(error) => {
@@ -342,7 +351,7 @@ pub(crate) fn finalize_v2_pipeline_run(
                 "record failure step",
                 &run.run_id,
                 diagnostic_step(
-                    rt.stored().stores().jobs(),
+                    &live_steps,
                     run,
                     started_at,
                     finished_at,
@@ -351,29 +360,28 @@ pub(crate) fn finalize_v2_pipeline_run(
                     final_state,
                 ),
             );
-            record_held_deferral(rt.stored(), run, held, &message);
+            deferral = Some((held, message));
             final_state
         }
     };
-    finalize_job_run_with_reservation_cleanup(
+    let transition = finalize_job_run_transition(
         rt,
         &run.run_id,
         final_state,
         finished_at,
         duration_ms,
         TaskReservationReleaseReason::RunTerminal,
+        None,
     )?;
-    // The first terminal state stands. When another writer's landed after the
-    // summary above, this outcome was recorded as a conflict: it must not
-    // reclaim the worktree a cancel preserves, nor report its own completion.
-    if rt
-        .stored()
-        .stores()
-        .jobs()
-        .get_job_run_state(&run.run_id)?
-        .is_some_and(|recorded| recorded != final_state)
-    {
+    // Another writer finished the run after the summary above, perhaps with
+    // the same state. What follows belongs to whoever made the transition: a
+    // late worker must not reclaim the worktree a cancel preserves, nor report
+    // a completion of its own. A differing outcome is recorded as a conflict.
+    if matches!(transition, JobRunFinalization::AlreadyTerminal(_)) {
         return Ok(());
+    }
+    if let Some((held, message)) = deferral {
+        record_held_deferral(rt.stored(), run, held, &message);
     }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);
@@ -511,7 +519,7 @@ fn record_synthetic_v2_terminal_step(
     } else {
         0
     };
-    rt.stores().jobs().complete_job_run_step(
+    rt.stores().jobs().complete_live_job_run_step(
         &run.run_id,
         &JobRunStepParams {
             lock_wait_ms: None,
@@ -527,6 +535,7 @@ fn record_synthetic_v2_terminal_step(
             error_code: None,
             error_message: None,
         },
+        None,
     )?;
     Ok(())
 }
@@ -573,7 +582,7 @@ fn persist_detached_worker_steps(
                 .max(0) as u64,
         );
         let state = AuditStepOutcome::job_run_state(step.outcome.as_ref());
-        rt.stores().jobs().complete_job_run_step(
+        rt.stores().jobs().complete_live_job_run_step(
             &run.run_id,
             &JobRunStepParams {
                 lock_wait_ms: step.lock_wait_ms,
@@ -591,6 +600,7 @@ fn persist_detached_worker_steps(
                     .error_message
                     .map(|m| orbit_common::security::redaction::redact_all(&m)),
             },
+            None,
         )?;
     }
     Ok(())

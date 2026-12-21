@@ -798,8 +798,8 @@ fn seeding_keeps_controls_written_while_it_runs() {
 
 /// A control written while a run finishes survives. A run cancelled in that
 /// window stays cancelled: the late worker adds no step, cleans nothing up and
-/// reports no completion. A cancel that lands after the summary is stored is
-/// recorded as a conflict, with the same limits.
+/// reports no completion, wherever the cancel lands. The same holds when
+/// another writer finished the run with the same outcome.
 #[test]
 fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
@@ -807,7 +807,13 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
     )) {
         return;
     }
-    for case in ["not cancelled", "cancelled before", "cancelled after"] {
+    for case in [
+        "not cancelled",
+        "cancelled before",
+        "cancelled after the summary",
+        "cancelled after the step",
+        "succeeded elsewhere",
+    ] {
         // This job owns a worktree, so a successful finish cleans it up.
         let (_root, runtime, run) = interleaving_fixture("task_pr_pipeline");
         started(&runtime, &run);
@@ -817,9 +823,17 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
         )
         .unwrap();
-        if case == "cancelled after" {
-            // The success step is recorded between the summary and the
-            // terminal write.
+        // Another writer ends the run as the worker's own write lands: its
+        // summary, recognized by its pipeline, or its success step.
+        let summary = "AFTER UPDATE ON job_run_states \
+                       WHEN NEW.pipeline_state_json LIKE '%\"inspect\"%'";
+        let ended_elsewhere = match case {
+            "cancelled after the summary" => Some((summary, "cancelled")),
+            "cancelled after the step" => Some(("AFTER INSERT ON job_run_steps", "cancelled")),
+            "succeeded elsewhere" => Some((summary, "success")),
+            _ => None,
+        };
+        if let Some((point, state)) = ended_elsewhere {
             runtime
                 .stored()
                 .sqlite_store()
@@ -827,11 +841,11 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
                 .connection()
                 .lock()
                 .unwrap()
-                .execute_batch(
-                    "CREATE TRIGGER cancel_after_summary AFTER INSERT ON job_run_steps \
-                     BEGIN UPDATE job_runs SET state = 'cancelled' \
-                     WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;",
-                )
+                .execute_batch(&format!(
+                    "CREATE TRIGGER ended_elsewhere {point} \
+                     BEGIN UPDATE job_runs SET state = '{state}' \
+                     WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;"
+                ))
                 .unwrap();
         }
         let finishing = run.clone();
@@ -884,17 +898,38 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
         if case == "not cancelled" {
             assert_eq!(recorded.state, JobRunState::Success, "{case}");
             assert_eq!(stored.pipeline["inspect"], json!({"done": true}), "{case}");
+            assert_eq!(recorded.steps.len(), 1, "{case}: {:?}", recorded.steps);
             assert_eq!(completions, ["success"], "{case}");
             assert!(cleaned, "{case}");
-        } else {
-            assert_eq!(recorded.state, JobRunState::Cancelled, "{case}");
-            assert_eq!(completions, Vec::<String>::new(), "{case}");
-            assert!(!cleaned, "{case}: a cancelled run keeps its worktree");
+            continue;
         }
+        let ended = if case == "succeeded elsewhere" {
+            JobRunState::Success
+        } else {
+            JobRunState::Cancelled
+        };
+        assert_eq!(recorded.state, ended, "{case}");
+        assert_eq!(completions, Vec::<String>::new(), "{case}");
+        assert!(
+            !cleaned,
+            "{case}: only the worker that ended the run cleans up"
+        );
         if case == "cancelled before" {
             assert_eq!(stored.pipeline, json!({"cancelled": true}), "{case}");
-            assert!(recorded.steps.is_empty(), "{case}: {:?}", recorded.steps);
         }
+        // The step this worker recorded while the run was live stays, and so
+        // does the record that a later outcome conflicted.
+        let steps = recorded
+            .steps
+            .iter()
+            .map(|step| step.error_code.as_deref().unwrap_or("success step"))
+            .collect::<Vec<_>>();
+        let expected: &[&str] = match case {
+            "cancelled after the summary" => &["terminal_outcome_conflict"],
+            "cancelled after the step" => &["success step", "terminal_outcome_conflict"],
+            _ => &[],
+        };
+        assert_eq!(steps, expected, "{case}");
     }
 }
 
