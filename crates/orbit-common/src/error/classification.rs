@@ -158,7 +158,8 @@ impl OrbitError {
             | OrbitError::ForgeUnavailable(_)
             | OrbitError::WorkflowEvidenceUnavailable(_)
             | OrbitError::ExecutionTimeout { .. }
-            | OrbitError::GitDeadlineExhausted => "execution_failed",
+            | OrbitError::GitDeadlineExhausted
+            | OrbitError::PrReaderStatusOnly => "execution_failed",
             OrbitError::ProcessTimeout { .. } => "process_timeout",
             OrbitError::TaskBundleCorrupt { .. } => "task_bundle_corrupt",
             OrbitError::Store(_) | OrbitError::StoreWritableOpenOwed(_) => "store_error",

@@ -62,7 +62,7 @@ The [contracts](../../crates/orbit-engine/src/context/pr_observation.rs) live be
 
 A batch checks the PR head against the reviewed commit before judging required checks. It confirms the base and policy again before requesting the merge. If the provider reports a merge already in progress, one fresh observation must prove the pinned head landed. Otherwise the tasks stay in review.
 
-For older hosts, `pr::HostReader` adapts the private read transport and `Binding::Private` selects the private mutation route. `Binding::Unavailable` refuses a mutation without dispatching it.
+For older hosts, `pr::HostReader` adapts the private read transport and `Binding::Private` selects the private mutation route. When `host.pr_reader()` supplies a status-only reader whose default `read` returns `OrbitError::PrReaderStatusOnly`, `read_view` falls back to `HostReader` for read queries only; a reader's own `read` failure stays visible, and `Binding::Unavailable` refuses a mutation without dispatching it.
 
 The [dependency guard](../../scripts/architecture/check-dependency-direction.sh) permits only `operations` among the VCS siblings of `pr`. Checks, base, push, claim and candidate resume can read the PR model directly. They cannot depend on `vcs::delivery`. The local module `claim::delivery` remains part of claim.
 

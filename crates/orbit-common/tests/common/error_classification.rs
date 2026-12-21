@@ -460,6 +460,20 @@ fn store_writable_open_owed_is_typed_and_reads_as_store_error() {
 }
 
 #[test]
+fn pr_reader_status_only_reads_as_execution_error() {
+    let typed = OrbitError::PrReaderStatusOnly;
+    let plain = OrbitError::Execution("PR reader supports status only".into());
+
+    assert_eq!(typed.wire_code(), plain.wire_code());
+    assert_eq!(typed.to_string(), plain.to_string());
+    assert_eq!(
+        serde_json::to_value(&typed).expect("serialize typed"),
+        serde_json::to_value(&plain).expect("serialize plain"),
+        "PrReaderStatusOnly must serialize identically to Execution"
+    );
+}
+
+#[test]
 fn unknown_workspace_selector_is_typed_and_reads_as_invalid_input() {
     let selector = "unknown-example";
     let legacy_msg = format!(

@@ -20,6 +20,10 @@ use crate::governance::authorization::AuthorizationDenial;
 pub const REQUEUE_REASON_REQUIRED_MESSAGE: &str =
     "requeue needs a reason; it is recorded with the decision";
 
+/// Reader-facing message when a custom pull request reader implements only
+/// status observation.
+pub(super) const PR_READER_STATUS_ONLY_MESSAGE: &str = "PR reader supports status only";
+
 const _: () = assert!(
     std::mem::size_of::<OrbitError>() <= 128,
     "OrbitError exceeds its 128-byte size budget; box multi-field variant payloads"
@@ -754,4 +758,10 @@ pub enum OrbitError {
     #[error("invalid input: {}", .0.message)]
     #[serde(untagged, serialize_with = "serialize_resident_checkpoint_refused")]
     ResidentCheckpointRefused(Box<ResidentCheckpointRefused>),
+    /// A custom pull request reader implements only status observation.
+    /// Displays, reports and serializes identically to [`Self::Execution`];
+    /// callers branch on this variant alone, never on message text (STD-02 §R10).
+    #[error("execution failed: {PR_READER_STATUS_ONLY_MESSAGE}")]
+    #[serde(untagged, serialize_with = "serialize_pr_reader_status_only")]
+    PrReaderStatusOnly,
 }

@@ -235,6 +235,7 @@ impl OrbitError {
                 Self::WorkflowEvidenceUnavailable(value)
             }
             value @ Self::GitDeadlineExhausted => value,
+            value @ Self::PrReaderStatusOnly => value,
             Self::PrivateVcs(mut value) => {
                 value.message.push_str(suffix);
                 Self::PrivateVcs(value)

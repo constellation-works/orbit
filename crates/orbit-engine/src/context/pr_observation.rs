@@ -15,6 +15,7 @@ pub struct StatusQuery<'a> {
 }
 
 /// No mutation can be expressed through a read query.
+#[derive(Clone, Debug)]
 pub enum Query<'a> {
     View {
         workspace: &'a Path,
@@ -40,14 +41,16 @@ pub enum Query<'a> {
     RequiredChecks(Value),
 }
 
-/// Existing status-only readers cannot issue other operations.
+/// Existing status-only readers implement only [`Self::observe`]. The
+/// default [`Self::read`] returns [`OrbitError::PrReaderStatusOnly`] so
+/// host-bound read views can keep routing non-status reads through the
+/// host's private read transport without granting mutation authority, while
+/// direct [`ReadView::new`](crate::pr::ReadView::new) callers still fail closed.
 pub trait Reader: Send + Sync {
     fn observe(&self, query: StatusQuery<'_>) -> Result<StatusAnswer, OrbitError>;
 
     fn read(&self, _query: Query<'_>) -> Result<Value, OrbitError> {
-        Err(OrbitError::Execution(
-            "PR reader supports status only".into(),
-        ))
+        Err(OrbitError::PrReaderStatusOnly)
     }
 }
 
