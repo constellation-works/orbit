@@ -369,7 +369,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     let escalation = task::add_task(
         &workspace.runtime,
         TaskAddParams {
-            title: "Check comments in src/repeat_skip.rs range by range".into(),
+            title: "Check comments in src/deleted.rs range by range".into(),
             description: "Dedicated escalation task.".into(),
             acceptance_criteria: vec!["Check ranges.".into()],
             status: Some(TaskStatus::Backlog),
@@ -378,7 +378,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
                 "comment-hygiene".into(),
                 "comment-hygiene-escalation".into(),
             ],
-            context_files: vec!["file:src/repeat_skip.rs".into()],
+            context_files: vec!["file:src/deleted.rs".into()],
             ..Default::default()
         },
     )
@@ -914,10 +914,74 @@ fn comment_hygiene_skips_ledgerless_predecessor_ahead_of_readable_v2_ledger() {
     );
 }
 
+fn comment_hygiene_completed_escalation_releases_only_the_rows_it_was_filed_for() {
+    let workspace = Workspace::new();
+    for path in ["src/answered.rs", "src/newer_rows.rs", "src/unanswered.rs"] {
+        commit_dated(&workspace, path, "fn f() {}\n", "2026-01-01", path);
+    }
+
+    // Escalations are created at test time, so fixed past and future row dates
+    // place them after and before each path's latest attempt.
+    let rows = |latest: &str| {
+        json!([
+            { "attempted_on": latest, "outcome": "partial", "reason": "too large" },
+            { "attempted_on": "2000-01-01", "outcome": "skipped", "reason": "too large" },
+        ])
+    };
+    let pred = add_comment_hygiene_task(&workspace, "comment-hygiene v2", TaskStatus::Backlog);
+    let ledger = json!({
+        "schema_version": 2,
+        "files": [],
+        "state": {
+            "src/answered.rs": rows("2000-01-02"),
+            "src/newer_rows.rs": rows("2999-01-01"),
+            "src/unanswered.rs": rows("2000-01-02"),
+        }
+    });
+    attach_ledger(&workspace, &pred.id, &ledger.to_string());
+    mark_done(&workspace, &pred.id);
+
+    for path in ["src/answered.rs", "src/newer_rows.rs"] {
+        let escalation = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
+                title: format!("Check comments in {path} range by range"),
+                description: "Dedicated escalation task.".into(),
+                acceptance_criteria: vec!["Check ranges.".into()],
+                status: Some(TaskStatus::Backlog),
+                task_type: Some(TaskType::Chore),
+                tags: vec![
+                    "comment-hygiene".into(),
+                    "comment-hygiene-escalation".into(),
+                ],
+                context_files: vec![format!("file:{path}")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        mark_done(&workspace, &escalation.id);
+    }
+
+    let current = add_comment_hygiene_task(&workspace, "current run", TaskStatus::Proposed);
+    let prepared = prepare(&workspace, &current.id);
+    let batch = &prepared["tasks"][0]["comment_hygiene_batch"];
+
+    assert_eq!(batch["status"], "ready", "{batch}");
+    assert_eq!(batch["selectors"][0], "file:src/answered.rs", "{batch}");
+    let held: Vec<&str> = batch["inventory"]["repeat_skip_held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(held, ["src/newer_rows.rs", "src/unanswered.rs"], "{batch}");
+}
+
 crate::scenario_table!(
     comment_hygiene_pilot_batch_preparation_scenarios,
     comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch,
     comment_hygiene_enforces_line_budget_and_oversized_file_solo_rule,
     comment_hygiene_skips_ledgerless_predecessor_ahead_of_readable_v2_ledger,
+    comment_hygiene_completed_escalation_releases_only_the_rows_it_was_filed_for,
     comment_hygiene_missing_ledger_or_footprint_produces_honest_hold_without_provisional_selectors
 );
