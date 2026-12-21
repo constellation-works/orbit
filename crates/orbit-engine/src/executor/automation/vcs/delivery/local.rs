@@ -2,6 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, requires_security_state_review};
+use orbit_types::workflow::EngineDeterministicAction;
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
@@ -24,7 +25,12 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
     let env = &settings.execution.delivery;
     let batch = Batch::open(env, repo_root, run_id, input)?;
     let executing = executing_git_run(host, input)?;
-    let integration = Integration::bind(host, env, executing.as_deref())?;
+    let integration = Integration::bind(
+        host,
+        env,
+        EngineDeterministicAction::GitMerge,
+        executing.as_deref(),
+    )?;
     let request = |before, after| DirectLandingRequest {
         run_id: run_id.into(),
         branch: batch.base.clone(),
@@ -33,14 +39,17 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
         task_ids: vec![],
         handoff_id: None,
     };
-    let contained_only = batch_tasks
+    let BatchResult { before, after } = if batch_tasks
         .iter()
-        .any(|task| requires_security_state_review(&task.tags));
-    let result = batch.integrate(&integration, contained_only, &|before, after| {
-        host.record_direct_landing_intent(&request(before, after))
-    })?;
-    let BatchResult::Landed { before, after } = result else {
-        return Err(tagged_candidate_requires_pr_review());
+        .any(|task| requires_security_state_review(&task.tags))
+    {
+        batch
+            .verify_contained(&integration)?
+            .ok_or_else(tagged_candidate_requires_pr_review)?
+    } else {
+        batch.integrate(&integration, &|before, after| {
+            host.record_direct_landing_intent(&request(before, after))
+        })?
     };
     // A moved branch is a fact even if recording its diff stats fails.
     if before != after

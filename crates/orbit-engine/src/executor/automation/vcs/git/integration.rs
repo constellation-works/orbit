@@ -2,6 +2,7 @@
 //! reconciliation and recovery operations used by worktree integration.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::EngineDeterministicAction;
 use std::path::Path;
 
 use super::{GitOutcome, IntegrationRequest, Integrator, command_timeout, git_timeout_error};
@@ -11,18 +12,23 @@ use crate::context::{HostEnvironment, VcsEnvironment};
 pub(in crate::executor::automation::vcs) struct Integration<'a> {
     env: &'a dyn VcsEnvironment,
     port: &'a dyn Integrator,
+    action: EngineDeterministicAction,
 }
 
 impl<'a> Integration<'a> {
     pub(in crate::executor::automation::vcs) fn bind<H: HostEnvironment + ?Sized>(
         host: &'a H,
         env: &'a dyn VcsEnvironment,
+        action: EngineDeterministicAction,
         run_id: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        let port = host.git_integrator(run_id)?.ok_or_else(|| {
-            OrbitError::JobValidation("local integration requires an owner checkout".into())
+        let port = host.git_integrator(action, run_id)?.ok_or_else(|| {
+            OrbitError::JobValidation(format!(
+                "{} local integration capability unavailable",
+                action.name()
+            ))
         })?;
-        Ok(Self { env, port })
+        Ok(Self { env, port, action })
     }
 
     pub(in crate::executor::automation::vcs) fn environment(&self) -> &dyn VcsEnvironment {
@@ -105,6 +111,7 @@ impl<'a> Integration<'a> {
         let timeout_ms = command_timeout(&step.args())?;
         super::command::record_git_run();
         self.port.integrate(IntegrationRequest {
+            action: self.action,
             workspace: path,
             step,
             timeout_ms,

@@ -97,7 +97,6 @@ pub use executor::automation::vcs::landing_wait_gate_cleared;
 pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
 pub use executor::automation::vcs::run_private_operation as run_private_vcs_operation;
-pub use executor::automation::vcs::worktree;
 pub use executor::automation::vcs::{
     BaselineHoldStatus, CheckState, ClaimedKnownRed, DependencyDeliveryEvidence,
     DependencyDeliveryScan, KnownRedUnconfirmed, PullRequestStatus, WORKTREE_IDENTITY_INPUT_KEYS,

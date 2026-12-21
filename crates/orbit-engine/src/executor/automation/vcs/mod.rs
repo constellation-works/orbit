@@ -40,7 +40,7 @@ mod scratch_target;
 pub(crate) mod unmet_criteria;
 mod validation_log;
 mod validation_scope;
-pub mod worktree;
+pub(crate) mod worktree;
 
 pub(super) use admission::setup_worktree;
 pub use admission::{

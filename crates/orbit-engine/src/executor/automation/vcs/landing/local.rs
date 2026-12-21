@@ -1,6 +1,7 @@
 //! Landing a local candidate, an already-landed candidate and a no-diff handoff.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::EngineDeterministicAction;
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
@@ -85,7 +86,12 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     let before = target.before().to_owned();
     let run_id = input_string_field(input, "run_id");
     let executing = executing_git_run(host, input)?;
-    let integration = Integration::bind(host, env, executing.as_deref())?;
+    let integration = Integration::bind(
+        host,
+        env,
+        EngineDeterministicAction::HandoffLand,
+        executing.as_deref(),
+    )?;
     if target.possible(env)? {
         let run_id = run_id.clone().ok_or_else(|| {
             OrbitError::InvalidInput("handoff_land: run_id is required".to_string())

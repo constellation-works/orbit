@@ -262,6 +262,7 @@ impl_test_host! {
     impl HostEnvironment for Host {
         fn git_integrator(
             &self,
+            _action: orbit_types::workflow::EngineDeterministicAction,
             _run_id: Option<&str>,
         ) -> Result<Option<&dyn Integrator>, OrbitError> {
             Ok(Some(&LocalIntegration))

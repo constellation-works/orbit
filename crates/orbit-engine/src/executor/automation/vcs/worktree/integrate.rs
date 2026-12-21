@@ -11,9 +11,8 @@ use crate::executor::automation::vcs::git::{Integration, git_failure_error, git_
 /// run recorded for its tasks) keep their ids and stay reachable from the new
 /// tip, which is what lets a local delivery publish after the remote moved
 /// without rewriting anything. When the local base is already an ancestor of
-/// the remote commit the merge is a plain fast-forward. A conflicting remote
-/// is not resolved here: the merge is aborted so the base is left as it was,
-/// and the typed error names why the base was not published.
+/// the remote commit the merge is a plain fast-forward. On failure, attempt
+/// to abort the merge and report any recovery error with the original failure.
 pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
     integration: &Integration<'_>,
     repo_root: &Path,
@@ -36,21 +35,23 @@ pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
     );
     let args = ["merge", "--no-edit", "-m", message.as_str(), remote_sha];
     let outcome = integration.merge_remote(&checkout, &message, remote_sha)?;
-    if outcome.success {
+    if outcome.success && !outcome.timed_out {
         return Ok(());
     }
-    let _ = integration.abort_merge(&checkout);
-    if outcome.timed_out {
-        return Err(git_timeout_error(
-            &checkout,
-            &args,
-            outcome.timeout_ms,
-            &outcome.stderr,
-        ));
-    }
-    let failure = git_failure_error(&checkout, &args, outcome.exit_code, &outcome.stderr);
-    Err(OrbitError::Execution(format!(
-        "push_integration_failed: could not merge remote '{base}' ({remote_sha}) into the local \
-         base, so it is not published and the delivery stays in review: {failure}"
-    )))
+    let failure = if outcome.timed_out {
+        git_timeout_error(&checkout, &args, outcome.timeout_ms, &outcome.stderr)
+    } else {
+        let cause = git_failure_error(&checkout, &args, outcome.exit_code, &outcome.stderr);
+        OrbitError::Execution(format!(
+            "push_integration_failed: could not merge remote '{base}' ({remote_sha}) into the local \
+             base, so it is not published and the delivery stays in review: {cause}"
+        ))
+    };
+    Err(match integration.abort_merge(&checkout) {
+        Ok(()) => failure,
+        Err(abort) => failure.with_message_suffix(&format!(
+            ". Failed to abort the merge: {abort}. Inspect '{}' before retrying.",
+            checkout.display()
+        )),
+    })
 }

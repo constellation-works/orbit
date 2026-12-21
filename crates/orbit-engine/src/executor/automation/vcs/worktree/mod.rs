@@ -12,7 +12,7 @@ mod registration;
 mod rescue;
 pub(super) mod setup;
 
-pub use checkout::Checkout;
+pub(super) use checkout::Checkout;
 pub(super) use fast_forward::LocalBase;
 pub use gc::{WorktreeGcOptions, WorktreeGcResult, run_worktree_paths};
 pub use identity::WORKTREE_IDENTITY_INPUT_KEYS;
@@ -20,7 +20,7 @@ pub(in crate::executor::automation) use identity::WorktreeIdentity;
 pub(super) use identity::require_run_id;
 pub(in crate::executor::automation::vcs) use integrate::merge_remote_head_into_base;
 pub(super) use merge::{Batch, BatchResult};
-pub use paths::resolve_shared_worktree_path;
+pub(super) use paths::resolve_shared_worktree_path;
 pub(crate) use paths::scratch_checkout_path;
 pub use reclaim::WorktreeReclaimReport;
 pub(super) use registration::{

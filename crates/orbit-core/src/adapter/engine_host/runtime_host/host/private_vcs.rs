@@ -64,7 +64,7 @@ pub(super) fn run_private_vcs_operation(
     let runtime = host.runtime;
     // [ORB-26389] Every merge the engine requests leaves an audit row.
     if operation == orbit_engine::PRIVATE_VCS_PR_MERGE {
-        if !host.can_merge_pull_requests() {
+        if !host.has_owner_checkout() {
             return Err(OrbitError::JobValidation(
                 "PR merge requires an owner merger".into(),
             ));

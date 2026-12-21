@@ -1,6 +1,7 @@
 //! Capabilities for inspecting a checkout and publishing a validated branch.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::EngineDeterministicAction;
 use serde_json::Value;
 use std::path::Path;
 
@@ -135,12 +136,18 @@ impl<'a> IntegrationStep<'a> {
 /// Only the local integration driver constructs a request. No general command
 /// interface is exposed to the holder of an integration capability.
 pub struct IntegrationRequest<'a> {
+    pub(crate) action: EngineDeterministicAction,
     pub(crate) workspace: &'a Path,
     pub(crate) step: IntegrationStep<'a>,
     pub(crate) timeout_ms: u64,
 }
 
 impl IntegrationRequest<'_> {
+    /// The calling action identifies the operation in authorization failures.
+    pub fn action(&self) -> EngineDeterministicAction {
+        self.action
+    }
+
     pub fn execute(
         self,
         env: &orbit_common::Env,
