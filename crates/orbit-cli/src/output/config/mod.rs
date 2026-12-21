@@ -13,5 +13,6 @@ pub(crate) use payload::{
     ConfigShowDetail, get_payload, keys_payload, path_payload, set_payload, set_requested_payload,
     show_payload,
 };
+// tests/output uses the text types; the binary build leaves them unused.
 #[allow(unused_imports)]
 pub(crate) use text::{ConfigShow, config_show_block};

@@ -1,5 +1,6 @@
 //! Regression checks for installed plugin freshness and symlink refusal.
 
+// Standalone binary: fixture setup uses expect to abort with context.
 #![allow(clippy::expect_used)]
 
 use orbit_runtime::host::plugin::cache::load_installed_plugin;

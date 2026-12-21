@@ -100,7 +100,8 @@ def resolve_base(repo: Path, base_arg: str | None) -> tuple[str | None, str | No
     overlap discovery is skipped silently. Explicit `--base` and
     `CI_TEST_BASE` failures still raise `ValueError` as before.
     """
-    runner = lambda *args: git_text(repo, *args)  # noqa: E731
+    def runner(*args: str) -> subprocess.CompletedProcess[str]:
+        return git_text(repo, *args)
     if base_arg:
         result = runner("rev-parse", "--verify", f"{base_arg}^{{commit}}")
         if result.returncode != 0:
