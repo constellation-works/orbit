@@ -427,10 +427,48 @@ export function autoDrainProviderLimitNote(readings) {
 // A dismissed provider-auth warning stays hidden in this browser for that
 // workspace, host, provider, account and set of failing runs. Any fresh failure
 // (a new run_id or newer timestamp) makes the group reappear. Only the most
-// recent entries are kept, so storage cannot grow without bound.
+// recent entries are kept, so storage cannot grow without bound; groups larger
+// than DISMISSED_PROVIDER_AUTH_RUNS_MAX also store a fixed-size digest of the
+// sorted run keys so an unchanged large group stays dismissed on refresh.
 const DISMISSED_PROVIDER_AUTH_KEY = "orbit.dashboard.dismissedProviderAuth";
 const DISMISSED_PROVIDER_AUTH_MAX = 50;
 const DISMISSED_PROVIDER_AUTH_RUNS_MAX = 200;
+
+function providerAuthRunSetDigest(runKeys) {
+  const canonical = JSON.stringify([...runKeys].sort());
+  // Four 32-bit mixing lanes yield a fixed-width 128-bit digest synchronously
+  // without growing localStorage with the number of failing runs.
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  let h3 = 0x9e3779b9;
+  let h4 = 0x85ebca6b;
+  for (let i = 0; i < canonical.length; i++) {
+    const ch = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+    h3 = Math.imul(h3 ^ (ch + i), 0xc2b2ae35);
+    h4 = Math.imul(h4 ^ (ch ^ (i << 1)), 0x27d4eb2f);
+  }
+  h1 ^= canonical.length;
+  h2 ^= h1;
+  h3 ^= h2;
+  h4 ^= h3;
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 0x85ebca6b);
+  h1 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35);
+  h1 ^= h1 >>> 16;
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 0x85ebca6b);
+  h2 = Math.imul(h2 ^ (h2 >>> 13), 0xc2b2ae35);
+  h2 ^= h2 >>> 16;
+  h3 = Math.imul(h3 ^ (h3 >>> 16), 0x85ebca6b);
+  h3 = Math.imul(h3 ^ (h3 >>> 13), 0xc2b2ae35);
+  h3 ^= h3 >>> 16;
+  h4 = Math.imul(h4 ^ (h4 >>> 16), 0x85ebca6b);
+  h4 = Math.imul(h4 ^ (h4 >>> 13), 0xc2b2ae35);
+  h4 ^= h4 >>> 16;
+  return `v1:${runKeys.length}:${[h1, h2, h3, h4]
+    .map(word => (word >>> 0).toString(16).padStart(8, "0"))
+    .join("")}`;
+}
 
 function providerAuthScopeKey(workspaceId, item) {
   return JSON.stringify([
@@ -460,18 +498,38 @@ function dismissedProviderAuth() {
 }
 
 function isProviderAuthDismissed(dismissedMap, scopeKey, runKeys) {
+  if (!Object.hasOwn(dismissedMap, scopeKey)) return false;
   const saved = dismissedMap[scopeKey];
-  if (!Array.isArray(saved)) return false;
-  const seen = new Set(saved.filter(entry => typeof entry === "string"));
-  if (runKeys.length === 0) return seen.has("");
+  if (Array.isArray(saved)) {
+    const seen = new Set(saved.filter(entry => typeof entry === "string"));
+    if (runKeys.length === 0) return seen.has("");
+    return runKeys.every(key => seen.has(key));
+  }
+  if (!saved || typeof saved !== "object") return false;
+  if (runKeys.length === 0) return false;
+  if (typeof saved.digest === "string" && saved.digest === providerAuthRunSetDigest(runKeys)) {
+    return true;
+  }
+  if (!Array.isArray(saved.runs)) return false;
+  const seen = new Set(saved.runs.filter(entry => typeof entry === "string"));
   return runKeys.every(key => seen.has(key));
 }
 
 function dismissProviderAuth(scopeKey, runKeys) {
   const stored = dismissedProviderAuth();
   delete stored[scopeKey];
-  const entries = runKeys.length ? runKeys.slice(-DISMISSED_PROVIDER_AUTH_RUNS_MAX) : [""];
-  stored[scopeKey] = entries;
+  let entry;
+  if (runKeys.length === 0) {
+    entry = [""];
+  } else if (runKeys.length <= DISMISSED_PROVIDER_AUTH_RUNS_MAX) {
+    entry = runKeys;
+  } else {
+    entry = {
+      digest: providerAuthRunSetDigest(runKeys),
+      runs: runKeys.slice(-DISMISSED_PROVIDER_AUTH_RUNS_MAX),
+    };
+  }
+  stored[scopeKey] = entry;
   const keys = Object.keys(stored);
   const trimmed = {};
   for (const key of keys.slice(-DISMISSED_PROVIDER_AUTH_MAX)) trimmed[key] = stored[key];
