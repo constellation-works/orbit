@@ -116,12 +116,15 @@ mod apply;
 mod lookup;
 mod pending;
 mod retained_patch;
-pub(super) mod source_repair;
+mod source_repair;
 
 use orbit_store::contract::InterruptedReview;
 use serde_json::Value;
 
 pub(in crate::executor::automation) use lookup::candidate_resume;
+pub(in crate::executor::automation::vcs) use source_repair::{
+    exact_open_pr, publication_admission, publication_lease, published_head_in_run,
+};
 
 /// The settlement step whose failure is the review's verdict on the
 /// candidate, not a fault: the repair starts from its findings.

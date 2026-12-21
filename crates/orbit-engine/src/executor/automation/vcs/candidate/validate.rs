@@ -5,7 +5,7 @@
 //! after the candidate is synchronized onto its base and before it is
 //! published or landed: an agent's report that it ran the commands is not
 //! evidence; this step is. It runs each command the way `claim_validate` does
-//! (see [`super::validation`]), so a command that fails for lack of a
+//! (see [`crate::validation`]), so a command that fails for lack of a
 //! tool is the validation environment's failure rather than the candidate's
 //! [ORB-13987].
 //!
@@ -14,7 +14,7 @@
 //! logs are routed through its trusted owner binding.
 //!
 //! A failure that survives the network reruns is compared with the
-//! synchronized base [ORB-14258] (see [`super::validation`]). One the base shares
+//! synchronized base [ORB-14258] (see [`crate::validation`]). One the base shares
 //! fails as a typed `baseline_red`: no recovery repairs it, and the failure
 //! handoff (or run finalization) holds the task. One the base does not share
 //! first receives one bounded isolated failing-test replay when it reports
@@ -34,7 +34,7 @@
 //!
 //! [ORB-15287] An implementer whose affected-test gate passed with only
 //! Bubblewrap deferrals hands the gate off instead of failing, and the task
-//! keeps that record (see [`super::deferred_sandbox`]). The gate then runs
+//! keeps that record (see [`deferred_replays`]). The gate then runs
 //! here after the required commands, outside any agent sandbox: it is judged
 //! like them, a pass that still defers is the validation environment's
 //! failure, and one that reports no executed tests is refused.
@@ -60,7 +60,7 @@
 //! and whose every changed path since `base_sha` matches
 //! `workflow.light_delivery_paths` runs no command: the decision is
 //! `skipped_light_delivery` and each task's history records why (see
-//! [`super::light_delivery`]). Any other changed path ignores the tag.
+//! [`crate::executor::automation::vcs::light_delivery`]). Any other changed path ignores the tag.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -72,25 +72,69 @@ use std::collections::BTreeSet;
 
 use super::claim::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
-    require_clean_checkout,
 };
-use super::commit::{WideningProvenance, attribute_candidate_paths};
-use super::deferred_sandbox::{deferred_replays, with_replays};
-use super::git::{git_output, git_output_paths};
-use super::handoff::completed_task_ids_from_input;
-use super::light_delivery::{light_delivery_decision, record_light_delivery};
-use super::validation::{
-    Command, Evaluation, HostEvidence, Lane, Validation, validation_decision, validation_scope,
-};
+use super::{Identity, require_clean_checkout};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, TaskAutomationUpdate, ValidatedTree,
     VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use crate::executor::automation::vcs::commit::{WideningProvenance, attribute_candidate_paths};
+use crate::executor::automation::vcs::deferred_sandbox::{deferred_replays, with_replays};
+use crate::executor::automation::vcs::git::{git_output, git_output_paths};
+use crate::executor::automation::vcs::handoff::completed_task_ids_from_input;
+use crate::executor::automation::vcs::light_delivery::{
+    light_delivery_decision, record_light_delivery,
+};
+use crate::executor::automation::vcs::validation::{
+    Command, Evaluation, HostEvidence, Lane, Validation, validation_decision, validation_scope,
+};
 
 /// The decision of a candidate with nothing new to validate [ORB-34289].
 const SKIPPED_UNCHANGED_CANDIDATE: &str = "skipped_unchanged_candidate";
+
+/// The checkout and base selected by an already admitted repair.
+/// Only these facts and the run's task bindings enter validation.
+pub(in crate::executor::automation::vcs) struct Repair<'a> {
+    pub(in crate::executor::automation::vcs) workspace: &'a str,
+    pub(in crate::executor::automation::vcs) branch: &'a str,
+    pub(in crate::executor::automation::vcs) revision: &'a str,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) base_ref: &'a str,
+}
+
+impl Repair<'_> {
+    /// A repair is admissible only for the exact revision selected by the caller.
+    /// Even an empty command policy must observe that head before publication.
+    pub(in crate::executor::automation::vcs) fn validate<H>(
+        &self,
+        host: &H,
+        input: &Value,
+    ) -> Result<(), OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
+    {
+        let revision = self.revision;
+        let request = json!({
+            "job_run_id": input["job_run_id"],
+            "completed_task_ids": input["completed_task_ids"],
+            "workspace_path": self.workspace,
+            "base_sha": self.base,
+            "base_ref": self.base_ref,
+        });
+        let output = validate(host, &request, Some(self))?;
+        if output["tested_head"].as_str() != Some(revision)
+            || output["branch"].as_str() != Some(self.branch)
+            || output["base_sha"].as_str() != Some(self.base)
+        {
+            return Err(OrbitError::PolicyDenied(format!(
+                "repair validation does not describe candidate {revision}; rerun validation"
+            )));
+        }
+        Ok(())
+    }
+}
 
 /// Run the workspace's required commands on the owner's committed candidate
 /// and attach one captured log per command to every task the run delivers.
@@ -115,6 +159,13 @@ pub(in crate::executor::automation) fn candidate_validate<H>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
+{
+    validate(host, input, None)
+}
+
+fn validate<H>(host: &H, input: &Value, pinned: Option<&Repair<'_>>) -> Result<Value, OrbitError>
 where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
@@ -185,6 +236,14 @@ where
         &workspace_path,
         &["rev-parse", "HEAD"],
     )?;
+    if let Some(expected) = pinned
+        && (candidate != expected.revision || branch != expected.branch)
+    {
+        return Err(OrbitError::PolicyDenied(format!(
+            "repair candidate moved from {} at {} to {branch} at {candidate}; rerun validation",
+            expected.branch, expected.revision
+        )));
+    }
     let base_sha = input_string_field(input, "base_sha");
     if let Some(base_sha) = base_sha.as_deref()
         && !crate::executor::automation::vcs::git::is_ancestor(
@@ -374,14 +433,17 @@ where
             == Some(before)
     });
     let references = attach_logs(&validation, host, &task_ids, &run_id, &logs)?;
+    let summary = Identity::new(&candidate, base_sha.as_deref(), &run_id, &task_ids).judged(
+        validation_decision(!known_red.is_empty(), !flaky.is_empty()),
+    );
     if scope.full && !required_commands.is_empty() {
         // Optional evidence: a host that cannot keep it validates later
         // candidates of this run in full.
         if let Err(error) = host.record_validated_tree(&ValidatedTree {
-            run_id: run_id.clone(),
-            task_ids: task_ids.clone(),
+            run_id: summary.run_id().to_owned(),
+            task_ids: summary.tasks().to_vec(),
             workspace_path: workspace_path.to_string_lossy().into_owned(),
-            head: candidate.clone(),
+            head: summary.revision().to_owned(),
             tree: tree.clone(),
             base_sha: base_sha.clone(),
             commands: required_commands,
@@ -396,14 +458,14 @@ where
     }
     let mut output = json!({
         "phase": "validate",
-        "base_sha": base_sha,
+        "base_sha": summary.base(),
         "completion_policy": completion_policy,
-        "decision": validation_decision(!known_red.is_empty(), !flaky.is_empty()),
+        "decision": summary.decision(),
         "commands": passed,
         "known_red": known_red,
         "flaky": flaky,
         "branch": branch,
-        "tested_head": candidate,
+        "tested_head": summary.revision(),
         "tested_tree": tree,
         "validation": serde_json::to_value(&references)
             .map_err(|error| OrbitError::Execution(error.to_string()))?,

@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::candidate::claim::implementer_summary;
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::reports_failure;
@@ -53,7 +54,7 @@ pub(in crate::executor::automation::vcs::commit) fn evidence_from_implementation
         Ok(None) => Vec::new(),
         Err(error) => return Err(OrbitError::InvalidInput(error)),
     };
-    let summary = crate::executor::automation::vcs::claim::implementer_summary(input)
+    let summary = implementer_summary(input)
         .filter(|summary| meaningful_execution_summary(summary).is_some())
         .filter(|summary| !reports_failure(summary));
     if selectors.is_empty() {

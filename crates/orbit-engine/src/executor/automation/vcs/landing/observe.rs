@@ -10,6 +10,7 @@ use super::record::stop;
 use super::run::LandingPass;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HandoffLandingContext, ReviewGate, VcsEnvironment};
+use crate::executor::automation::vcs::candidate::claim::observe_accepted_revision;
 use crate::executor::automation::vcs::checks::verify_published_base_update;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success, git_output};
 use crate::executor::automation::vcs::pr::DeliveryPin;
@@ -120,13 +121,7 @@ fn observe_revision(
     accepted: &SourceRevision,
     label: &str,
 ) -> Result<SourceRevision, OrbitError> {
-    crate::executor::automation::vcs::claim::observe_accepted_revision(
-        process_env,
-        workspace,
-        accepted,
-        label,
-        "handoff_land",
-    )
+    observe_accepted_revision(process_env, workspace, accepted, label, "handoff_land")
 }
 
 /// The ref a delivery actually lands on: `origin/<branch>` for published work

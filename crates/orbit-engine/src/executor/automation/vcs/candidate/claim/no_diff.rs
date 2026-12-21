@@ -30,10 +30,10 @@ use crate::executor::automation::vcs::commit::{
     verify_clean_tree_handoff_at_revision,
 };
 use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
+use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, git_output, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::review_gate::revision;
 
 /// The decision `claim_validate` records for a `no-diff-expected` skip.
 pub(super) const SKIPPED_NO_DIFF_EXPECTED: &str = NO_DIFF_EXPECTED_SKIP;

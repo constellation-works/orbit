@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
-use crate::executor::automation::vcs::candidate_resume::source_repair::publication_admission;
+use crate::executor::automation::vcs::candidate::publication_admission;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations;
@@ -92,7 +92,9 @@ struct PushCheckpoint {
 
 /// Only authenticated replacement metadata can settle. Every observation,
 /// including convergence, reapplies authority, identity and merge predicates.
-pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn verify_publication<
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
+>(
     host: &H,
     context: &HandoffContext,
     binding: &SourceRepairBinding,
@@ -116,16 +118,25 @@ pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment 
         let push = successful_push(host, &context.batch_id, binding, published_head)?;
         let mut differences = match &read {
             Ok(pr) => mismatches(binding, pr, published_head),
-            Err(_) => vec![
-                json!({"field":"observation", "expected":"readable pull_request object", "observed":{"presence":"unreadable"}}),
-            ],
+            Err(_) => vec![json!({
+                "field": "observation",
+                "expected": "readable pull_request object",
+                "observed": {"presence": "unreadable"}
+            })],
         };
         for (field, expected, observed) in [
             ("prepared_head_branch", binding.branch.as_str(), head),
             ("prepared_base_branch", binding.base_branch.as_str(), base),
         ] {
             if expected != observed {
-                differences.push(json!({"field":field, "expected":identity::redacted_bounded_text(expected), "observed":{"presence":"present", "value":identity::redacted_bounded_text(observed)}}));
+                differences.push(json!({
+                    "field": field,
+                    "expected": identity::redacted_bounded_text(expected),
+                    "observed": {
+                        "presence": "present",
+                        "value": identity::redacted_bounded_text(observed)
+                    }
+                }));
             }
         }
         // Read immutable admission again after each provider observation. The
@@ -145,14 +156,22 @@ pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment 
         })();
         let authority_refusal = authority.as_ref().err().map(authority_refusal_reason);
         if authority_refusal.is_some() {
-            differences.push(json!({"field":"authority", "expected":"current owner task/scope/admission", "observed":{"presence":"unconfirmed"}}));
+            differences.push(json!({
+                "field": "authority",
+                "expected": "current owner task/scope/admission",
+                "observed": {"presence": "unconfirmed"}
+            }));
         }
         if budget
             .pending_push
             .as_ref()
             .is_some_and(|(head, proof)| head != published_head || proof != &push)
         {
-            differences.push(json!({"field":"successful_push", "expected":"unchanged candidate and successful push proof", "observed":{"presence":"changed"}}));
+            differences.push(json!({
+                "field": "successful_push",
+                "expected": "unchanged candidate and successful push proof",
+                "observed": {"presence": "changed"}
+            }));
         }
         let previous = push
             .as_ref()
@@ -174,14 +193,27 @@ pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment 
             remote = match probe {
                 Ok(probe) => {
                     let sha = exact_remote_ref_sha(&probe.stdout, &reference);
-                    json!({"reference":identity::redacted_bounded_text(&reference), "sha":sha.as_deref().map(identity::redacted_bounded_text), "attempts":probe.attempts, "waited_ms":probe.waited_ms, "elapsed_ms":probe.elapsed_ms})
+                    json!({
+                        "reference": identity::redacted_bounded_text(&reference),
+                        "sha": sha.as_deref().map(identity::redacted_bounded_text),
+                        "attempts": probe.attempts,
+                        "waited_ms": probe.waited_ms,
+                        "elapsed_ms": probe.elapsed_ms
+                    })
                 }
                 Err(_) => {
-                    json!({"reference":identity::redacted_bounded_text(&reference), "outcome":"unreadable"})
+                    json!({
+                        "reference": identity::redacted_bounded_text(&reference),
+                        "outcome": "unreadable"
+                    })
                 }
             };
             if remote["sha"].as_str() != Some(published_head) {
-                differences.push(json!({"field":"remote_branch", "expected":identity::redacted_bounded_text(published_head), "observed":remote}));
+                differences.push(json!({
+                    "field": "remote_branch",
+                    "expected": identity::redacted_bounded_text(published_head),
+                    "observed": remote
+                }));
             }
             let branch = git_output(
                 &host.run_settings().execution.delivery,
@@ -194,10 +226,18 @@ pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment 
                 &["config", "--get", "remote.origin.url"],
             )?;
             if branch.trim() != binding.branch || origin.trim() != binding.remote_url {
-                differences.push(json!({"field":"repository_branch", "expected":"admitted origin and checked-out branch", "observed":{"presence":"changed"}}));
+                differences.push(json!({
+                    "field": "repository_branch",
+                    "expected": "admitted origin and checked-out branch",
+                    "observed": {"presence": "changed"}
+                }));
             }
             if previous.is_none() {
-                differences.push(json!({"field":"successful_push", "expected":"authenticated replacement push", "observed":{"presence":"unconfirmed"}}));
+                differences.push(json!({
+                    "field": "successful_push",
+                    "expected": "authenticated replacement push",
+                    "observed": {"presence": "unconfirmed"}
+                }));
             }
         }
         let can_wait = stale
@@ -232,21 +272,57 @@ pub(super) fn verify_publication<H: RunLifecycle + ReviewGate + HostEnvironment 
             },
         };
         let finished_at = Utc::now();
+        let refusal_reason = if settled || can_wait {
+            None
+        } else if stale && head_only && differences.len() == 1 {
+            Some(
+                if budget
+                    .settled_heads
+                    .iter()
+                    .any(|head| head == published_head)
+                {
+                    "head_regressed"
+                } else {
+                    "budget_exhausted"
+                },
+            )
+        } else {
+            Some("predicate_changed_or_unproven_head")
+        };
+        let failure_kind = read.as_ref().err().map(|error| {
+            if error.is_timeout() {
+                "timeout"
+            } else {
+                "provider_read_failed"
+            }
+        });
         let evidence = json!({
-            "schema_version":1, "run_id":observation.run_id,
-            "admission":admission, "admission_binding_sha256":binding_hash,
-            "published_head":observation.published_head, "successful_push":observation.successful_push,
-            "remote_branch":remote,
-            "read":{"operation":operations::PR_STATUS, "selector":identity::redacted_bounded_text(&binding.pull_request), "started_at":started_at, "finished_at":finished_at,
-                "outcome":if read.is_ok() { "readable" } else { "unreadable" },
-                "failure_kind":read.as_ref().err().map(|error| if error.is_timeout() { "timeout" } else { "provider_read_failed" })},
-            "mismatches":differences, "authority_refusal":authority_refusal,
-            "settling":{"max_rereads":MAX_REREADS, "max_wait_seconds":MAX_REREADS * POLL_SECONDS,
-                "refusal_reason":if settled || can_wait { None } else if stale && head_only && differences.len() == 1 {
-                    Some(if budget.settled_heads.iter().any(|head| head == published_head) { "head_regressed" } else { "budget_exhausted" })
-                } else { Some("predicate_changed_or_unproven_head") },
-                "rereads":budget.rereads, "waited_seconds":budget.waited_seconds, "reserved_delay_seconds":delay,
-                "decision":observation.decision},
+            "schema_version": 1,
+            "run_id": observation.run_id,
+            "admission": admission,
+            "admission_binding_sha256": binding_hash,
+            "published_head": observation.published_head,
+            "successful_push": observation.successful_push,
+            "remote_branch": remote,
+            "read": {
+                "operation": operations::PR_STATUS,
+                "selector": identity::redacted_bounded_text(&binding.pull_request),
+                "started_at": started_at,
+                "finished_at": finished_at,
+                "outcome": if read.is_ok() { "readable" } else { "unreadable" },
+                "failure_kind": failure_kind
+            },
+            "mismatches": differences,
+            "authority_refusal": authority_refusal,
+            "settling": {
+                "max_rereads": MAX_REREADS,
+                "max_wait_seconds": MAX_REREADS * POLL_SECONDS,
+                "refusal_reason": refusal_reason,
+                "rereads": budget.rereads,
+                "waited_seconds": budget.waited_seconds,
+                "reserved_delay_seconds": delay,
+                "decision": observation.decision
+            },
         });
         record_observation(host, binding, finished_at, &evidence, observation)?;
         if settled {

@@ -5,7 +5,7 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 use std::path::PathBuf;
 
-use super::claim::{carries_implementer_output, implementer_summary};
+use super::candidate::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate};
@@ -154,7 +154,7 @@ pub(super) fn reports_failure(summary: &str) -> bool {
 ///
 /// So under the trusted worker binding, for the claim's own task, a step the
 /// pipeline handed this run's implementer output judges that output instead:
-/// the source [`claim_handoff`](super::claim::claim_handoff) composes the
+/// the source [`claim_handoff`](super::candidate::claim::claim_handoff) composes the
 /// owner's summary from and refuses on. A current summary reporting
 /// `Outcome: failed` is still refused here, before the caller touches Git.
 /// A claimed implementer that reported no summary is not refused; its handoff

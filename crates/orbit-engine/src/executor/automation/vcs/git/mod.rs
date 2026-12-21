@@ -1,5 +1,6 @@
 mod checkout;
 mod command;
+mod destination;
 mod fetch;
 mod integration;
 mod local;
@@ -28,6 +29,7 @@ pub(crate) use command::{
     git_output_paths, git_output_raw, git_output_with_env, git_run, git_run_bytes, git_success,
     git_worktrees, is_ancestor, slug, verify_direct_remote_target,
 };
+pub(in crate::executor::automation::vcs) use destination::ensure_origin_publishes_elsewhere;
 pub use fetch::fetch_remote_base;
 #[cfg(test)]
 pub(crate) use fetch::fetch_remote_base_within;

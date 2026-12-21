@@ -17,6 +17,7 @@ use crate::executor::automation::input::{input_string_field, required_input_stri
 use crate::executor::automation::vcs::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
+use crate::executor::automation::vcs::candidate::candidate_validate;
 use crate::executor::automation::vcs::git::{
     self, GitTimeoutBudget, GitTimeoutBudgetGuard, commit_sha, git_command_success,
     git_failure_error, git_output, resolve_worktree_start_point,
@@ -158,11 +159,12 @@ where
                     .iter()
                     .any(|task| task.tags.iter().any(|tag| tag == "no-diff-expected")) =>
         {
-            match crate::executor::automation::vcs::candidate_validate::candidate_validate(
+            match candidate_validate(
                 host,
                 &json!({
                     "job_run_id": recovery_run_id(input, &context),
-                    "completed_task_ids": context.tasks.iter().map(|task| &task.id).collect::<Vec<_>>(),
+                    "completed_task_ids": context.tasks.iter().map(|task| &task.id)
+                        .collect::<Vec<_>>(),
                     "workspace_path": context.workspace_path,
                     "base_sha": candidate.base_sha,
                     "base_ref": candidate.base_ref,

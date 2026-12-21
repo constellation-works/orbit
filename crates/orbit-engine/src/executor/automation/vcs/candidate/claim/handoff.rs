@@ -7,14 +7,12 @@ use orbit_types::workflow::handoff::{
     HandoffReviewEvidence, TaskHandoff,
 };
 use serde_json::{Value, json};
-use std::path::Path;
 
 use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::git::{git_output, git_output_raw};
 use crate::executor::automation::vcs::handoff::reports_failure;
 use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 
@@ -375,7 +373,8 @@ fn handoff_review(
 ///
 /// An implementer summary keeps its own words, gains the implementer's
 /// `comment` and any `context_files_added` it reported (recorded as prose;
-/// typed widening is recomputed from the candidate rather than this output), and ends with a delivery line naming the candidate. One whose
+/// typed widening is recomputed from the candidate), and ends with a delivery
+/// line naming the candidate. One whose
 /// first line reports `Outcome: failed` is refused here, as the owner would
 /// refuse it, so a failed implementation is never handed off as delivered
 /// work.
@@ -492,46 +491,4 @@ fn bounded_summary(text: &str) -> String {
         &text[..cut],
         text.len()
     )
-}
-
-/// The tree a validation result describes is the committed HEAD only while
-/// the named branch still points there and no tracked or untracked input
-/// differs from it. Ignored build output is intentionally outside this check.
-pub(in crate::executor::automation::vcs) fn require_clean_checkout(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    branch: &str,
-    commit: &str,
-    subject: &str,
-) -> Result<(), OrbitError> {
-    let observed = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
-    if observed != branch {
-        return Err(OrbitError::PolicyDenied(format!(
-            "the checked-out source branch moved from '{branch}' to '{observed}'; rerun validation"
-        )));
-    }
-    let head = git_output(process_env, workspace_path, &["rev-parse", "HEAD"])?;
-    if head != commit {
-        return Err(OrbitError::PolicyDenied(format!(
-            "the checked-out HEAD moved from validated candidate {commit} to {head}; rerun \
-             validation"
-        )));
-    }
-    if !git_output_raw(
-        process_env,
-        workspace_path,
-        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
-    )?
-    .is_empty()
-    {
-        return Err(OrbitError::PolicyDenied(format!(
-            "{subject} has staged, tracked, or untracked changes; commit or remove them and \
-             rerun validation on the exact candidate"
-        )));
-    }
-    Ok(())
 }

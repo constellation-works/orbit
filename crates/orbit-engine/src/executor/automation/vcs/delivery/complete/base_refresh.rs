@@ -9,16 +9,16 @@ use std::path::Path;
 use super::mutation::record_completion_mutation;
 use super::poll::state::{DriveScope, WaitBudget};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::candidate_validate::candidate_validate;
+use crate::executor::automation::vcs::candidate::candidate_validate;
+use crate::executor::automation::vcs::candidate::claim::SKIPPED_NO_REQUIRED_COMMANDS;
+use crate::executor::automation::vcs::candidate::push_batch_changes;
+use crate::executor::automation::vcs::candidate::remote_branch_sha;
+use crate::executor::automation::vcs::candidate::require_clean_checkout;
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
-use crate::executor::automation::vcs::claim::{
-    SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
-};
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
     reserve_base_refresh, stopped,
 };
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_output, git_run, git_success, is_ancestor,
@@ -28,7 +28,6 @@ use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before,
 };
-use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// The pinned identities and refs for one base refresh.
 struct RefreshContext<'a> {

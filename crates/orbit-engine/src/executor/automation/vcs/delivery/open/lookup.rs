@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::executor::automation::vcs::freshness::BranchFreshness;
+use crate::executor::automation::vcs::candidate::BranchFreshness;
 
 pub(super) struct PrOutput<'a> {
     pub(super) decision: &'a str,

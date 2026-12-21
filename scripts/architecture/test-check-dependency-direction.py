@@ -1841,7 +1841,7 @@ class RelativeImportTests(unittest.TestCase):
         ])
         self.check_rows([
             (f"{consumer}/probe.rs", source + "\n")
-            for consumer in ("delivery", "base", "claim")
+            for consumer in ("delivery", "base", "candidate/claim")
             for source in (
                 "use super::super::landing::checks::Probe;",
                 "fn probe() { super::super::landing::checks::read(); }",
@@ -1860,7 +1860,7 @@ class RelativeImportTests(unittest.TestCase):
              'const EVIDENCE: &str = "the landing waits";\n'),
             *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("delivery", "base", "claim")],
+              for consumer in ("delivery", "base", "candidate/claim")],
         ], rejected=False, base=vcs)
         self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
                          rejected=False, base=vcs)
@@ -1876,7 +1876,7 @@ class RelativeImportTests(unittest.TestCase):
             "use super::base::Probe;",
             "use super::push::Probe;",
             "use super::claim::Probe;",
-            "use super::candidate_resume::Probe;",
+            "use super::candidate::Probe;",
             "use super::{delivery::Probe};",
             "use super::delivery as renamed;\nfn probe() { renamed::Probe; }",
             "fn probe() { operations::delivery::read(); }",
@@ -1935,9 +1935,12 @@ class RelativeImportTests(unittest.TestCase):
                for layer in ("evidence", "command", "baseline")
                for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
-               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate_resume/probe.rs")
+               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
                for source in named_delivery]
-            + [("claim/probe.rs", "use super::super::delivery::Probe;\n")],
+            + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
+               ("candidate/validate.rs", "use super::super::landing::Probe;\n"),
+               ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
+               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")],
             rejected=True, base=vcs, shared={
                 "validation/mod.rs": (
                     "mod adapter; mod flaky; mod host; mod judgment; mod log; mod scope; "
@@ -1950,7 +1953,7 @@ class RelativeImportTests(unittest.TestCase):
             })
         self.check_rejected_exact_rows(vcs, [
             (relative, source + "\n", 1)
-            for relative in ("push.rs", "claim/published.rs")
+            for relative in ("candidate/publication.rs", "candidate/claim/published.rs")
             for source in named_delivery
         ])
         self.check_rows([
@@ -1986,16 +1989,16 @@ class RelativeImportTests(unittest.TestCase):
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
             ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
-            ("claim/probe.rs", "use super::delivery::repository;\n"),
-            ("candidate_resume/probe.rs",
-             "use super::super::pr::identity::mismatches;\n"
-             "use super::super::pr::PullRequestStatus;\n"
+            ("candidate/claim/probe.rs", "use super::delivery::repository;\n"),
+            ("candidate/resume/probe.rs",
+             "use super::super::super::pr::identity::mismatches;\n"
+             "use super::super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = (pr, mismatches, PullRequestStatus); }\n"
              'const KEY: &str = "pr";\n'),
         ], rejected=False, base=vcs)
         self.check_files({
-            "push.rs": "use super::pr::Reader;\n",
-            "claim/published.rs": "use super::super::pr::PullRequestStatus;\n",
+            "candidate/publication.rs": "use super::super::pr::Reader;\n",
+            "candidate/claim/published.rs": "use super::super::super::pr::PullRequestStatus;\n",
         }, rejected=False, base=vcs)
 
     def test_missing_config_scan_paths_fail_closed(self):
@@ -3754,10 +3757,10 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/sqlite/probe.rs", "use crate::contract::Probe;\n"),
             ("repository/probe.rs", "use crate::driver::sqlite::Probe;\n"),
             ("repository/task_bundle/probe.rs", "use crate::contract::Probe;\n"),
-            ("claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+            ("candidate/claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
         ], rejected=False, base=store)
         self.check_rows([
-            ("claim/probe.rs", "use crate::task::Probe;\n"),
+            ("candidate/claim/probe.rs", "use crate::task::Probe;\n"),
         ], rejected=True, base=store)
 
     def test_store_facade_cannot_import_claim_rules_or_root_exports(self):

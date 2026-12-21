@@ -16,7 +16,7 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::freshness::{
+use crate::executor::automation::vcs::candidate::{
     abort_owned_rebase, branch_freshness_against_ref, discard_rewrite, ensure_clean_for_rewrite,
     original_base_sha, perform_rebase_onto_base, recovery_run_id, unmerged_paths,
 };

@@ -128,7 +128,11 @@ pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?
         Adoption::Adopted => {}
         Adoption::Refused(reason) => return Err(refused(&reason)),
     }
-    let mut repair = json!({"trigger":"continuation","failed_step_id":"operator_source_repair","output":admission.diagnosis});
+    let mut repair = json!({
+        "trigger": "continuation",
+        "failed_step_id": "operator_source_repair",
+        "output": admission.diagnosis
+    });
     if admission.resident_repair_deadline().is_some() {
         repair["failed_step_id"] = json!("resident_source_repair");
     }

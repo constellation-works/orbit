@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::candidate::remote_branch_sha;
 use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
 
 const STUB_GIT: &str = r#"#!/bin/sh

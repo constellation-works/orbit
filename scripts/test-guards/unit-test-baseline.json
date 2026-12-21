@@ -581,7 +581,7 @@
         "executor/automation/ci/tests/pending.rs::red_run_that_reproduced_on_the_previous_completed_run_is_not_held",
         "executor/automation/tests/github_host.rs::background_read_at_the_background_reserve_runs_nothing",
         "executor/automation/tests/github_host.rs::sweep_gh_children_get_only_the_gh_environment",
-        "executor/automation/vcs/claim/tests/validation.rs::claimed_base_ref_preserves_valid_refs_and_propagates_invalid_modes",
+        "executor/automation/vcs/candidate/claim/tests/validation.rs::claimed_base_ref_preserves_valid_refs_and_propagates_invalid_modes",
         "executor/automation/vcs/commit/tests/message.rs::delivery_markers_survive_a_title_truncated_inside_brackets",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_disabled_by_setting",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_on_task_batch_and_finalize_paths",

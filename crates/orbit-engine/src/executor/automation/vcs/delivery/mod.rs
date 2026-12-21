@@ -18,7 +18,6 @@ mod promote;
 mod recovery;
 mod review_retry;
 mod screenshots;
-pub(in crate::executor::automation::vcs) mod source_identity;
 mod workflow_failure;
 
 pub(in crate::executor::automation) use attribution::ship_done_attribution;

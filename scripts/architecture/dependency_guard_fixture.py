@@ -107,7 +107,7 @@ SCAN_DIRECTORIES = (
     f"{VCS}/checks",
     f"{VCS}/pr",
     f"{VCS}/base",
-    f"{VCS}/claim",
+    f"{VCS}/candidate/claim",
     f"{VCS}/delivery",
     f"{VCS}/landing",
     f"{VCS}/operations",
@@ -116,8 +116,8 @@ SCAN_DIRECTORIES = (
     f"{VCS}/validation/baseline",
     f"{VCS}/validation/command",
     f"{VCS}/validation/evidence",
-    # candidate_resume must not path-name delivery [ORB-25493].
-    f"{VCS}/candidate_resume",
+    # candidate/resume must not path-name delivery [ORB-25493].
+    f"{VCS}/candidate/resume",
     # The engine dispatch-contract leaf directory [ORB-25491].
     "crates/orbit-engine/src/context",
     # The engine activity_job children the ORB-26097 DECLARED_FAILURE_EVIDENCE_KEY
@@ -155,8 +155,8 @@ SCAN_FILES = (
     f"{VCS}/commit/actions.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",
-    f"{VCS}/push.rs",
-    f"{VCS}/claim/published.rs",
+    f"{VCS}/candidate/publication.rs",
+    f"{VCS}/candidate/claim/published.rs",
     # The hosted-check module order scans these files and their parent directories.
     *(f"{VCS}/checks/{module}.rs" for module in (
         "annotations", "base_tip", "base_update", "changed_path", "classify",

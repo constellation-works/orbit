@@ -5,11 +5,11 @@ use std::path::Path;
 
 use super::input::refused;
 use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{git_output, git_success, slug};
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
-use crate::executor::automation::vcs::review_gate::revision;
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].

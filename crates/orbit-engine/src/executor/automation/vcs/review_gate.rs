@@ -20,7 +20,7 @@ use super::git::{
 };
 use crate::context::{HostEnvironment, VcsEnvironment};
 
-pub use super::claim::implementer_summary;
+pub use super::candidate::claim::implementer_summary;
 pub use super::commit::reviewer_repair_message;
 pub use super::git::revision;
 pub use super::interrupted_review::{
@@ -479,8 +479,14 @@ pub fn carry_evidence_candidate<H: HostEnvironment + ?Sized>(
         workspace_path,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
     )?;
-    let carried =
-        super::claim::carry_to_durable_ref(host, workspace_path, &branch, commit, task_id, run_id);
+    let carried = super::candidate::claim::carry_to_durable_ref(
+        host,
+        workspace_path,
+        &branch,
+        commit,
+        task_id,
+        run_id,
+    );
     Ok(orbit_types::workflow::ReviewEvidenceCandidateCarry {
         branch,
         published_sha,

@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::fmt;
 use std::path::Path;
 
-use super::freshness::recorded_workspace_matches;
+use super::candidate::recorded_workspace_matches;
 use super::git::{git_command_success, git_output, git_output_paths, git_output_raw};
 use super::handoff::rebase_in_progress;
 use crate::context::RuntimeHostRunSettings;

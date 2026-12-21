@@ -14,6 +14,7 @@ use crate::executor::automation::input::{
 };
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
+use crate::executor::automation::vcs::candidate::ensure_branch_fresh_against_base;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
@@ -21,7 +22,6 @@ use crate::executor::automation::vcs::completion_hold::{
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
-use crate::executor::automation::vcs::freshness::ensure_branch_fresh_against_base;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_command_success, git_output,
 };

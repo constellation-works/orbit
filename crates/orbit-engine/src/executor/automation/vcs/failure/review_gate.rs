@@ -15,10 +15,10 @@ use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
+use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
+use crate::executor::automation::vcs::candidate::remote_branch_sha;
 use crate::executor::automation::vcs::commit::{is_partial_repair_message, partial_repair_message};
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
 use crate::executor::automation::vcs::git::{git_output, git_output_raw};
-use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.

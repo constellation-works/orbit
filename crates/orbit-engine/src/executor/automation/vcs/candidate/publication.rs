@@ -9,23 +9,27 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::claim::carry_to_durable_ref;
-use super::git::{
-    self, GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base,
-    git_output, git_success, normalize_base_branch, verify_direct_remote_target,
-};
-use super::handoff::{
-    FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
-    completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
-    forge_hold_operation_id, load_handoff_context, record_failed_handoff,
-};
-use super::pr::{PrMergeState, classify_pr_state, read_pr_status};
-use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::vcs::commit::final_recovery_publication_lease;
+use crate::executor::automation::vcs::git::{
+    self, GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base,
+    git_output, git_success, normalize_base_branch, verify_direct_remote_target,
+};
+use crate::executor::automation::vcs::handoff::{
+    FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
+    completed_task_ids_from_input, ensure_executing_run_not_terminal, executing_git_run,
+    forge_hold_operation_id, load_handoff_context, record_failed_handoff,
+};
+use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, read_pr_status};
+use crate::executor::automation::vcs::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
+use crate::executor::automation::vcs::worktree::Checkout;
+use crate::executor::automation::vcs::worktree::merge_remote_head_into_base;
+use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
 
 /// Marker a before-landing repair uses once its pull request merged at the
 /// leased head. The failure handoff reads it; it is not a new blocker kind.
@@ -220,7 +224,9 @@ fn record_forge_hold<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn push_batch_changes_inner<
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
     workspace_path: &Path,
@@ -257,7 +263,7 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         ));
     }
 
-    let push_url = ensure_origin_publishes_elsewhere(
+    let push_url = git::ensure_origin_publishes_elsewhere(
         &host.run_settings().execution.delivery,
         workspace_path,
         &branch,
@@ -265,8 +271,7 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
 
     let settings = host.run_settings();
     let fallback = git::LocalReader::for_run(&settings);
-    let repository =
-        super::worktree::Checkout::new(host.git_reader().unwrap_or(&fallback), workspace_path);
+    let repository = Checkout::new(host.git_reader().unwrap_or(&fallback), workspace_path);
     let local_sha = repository.revision(&branch)?;
     let expected_local = input_string_field(input, "expected_local_sha");
     if let Some(expected) = &expected_local
@@ -283,13 +288,10 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         &push_url,
     )?;
     let remote_sha = &probe.sha;
-    let repair_admission =
-        super::candidate_resume::source_repair::publication_admission(host, input)?;
+    let repair_admission = super::resume::publication_admission(host, input)?;
     let repair_lease = repair_admission
         .as_ref()
-        .map(|admission| {
-            super::candidate_resume::source_repair::publication_lease(host, input, admission)
-        })
+        .map(|admission| super::resume::publication_lease(host, input, admission))
         .transpose()?;
     if let Some(admission) = &repair_admission {
         let binding = admission;
@@ -300,14 +302,21 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                 workspace_path,
                 &["config", "--get", "remote.origin.url"],
             )? != binding.remote_url
-            || !matches!(remote_sha.as_deref(), Some(sha) if Some(sha) == repair_lease.as_deref() || sha == local_sha)
-            || !super::candidate_resume::source_repair::exact_open_pr(
+            || !matches!(
+                remote_sha.as_deref(),
+                Some(sha) if Some(sha) == repair_lease.as_deref() || sha == local_sha
+            )
+            || !super::resume::exact_open_pr(
                 binding,
                 &pr,
                 remote_sha.as_deref().unwrap_or_default(),
             )
         {
-            return Err(OrbitError::Execution("push_lease_lost: source repair PR or published branch changed; no replacement publication is authorized".into()));
+            return Err(OrbitError::Execution(
+                "push_lease_lost: source repair PR or published branch changed; no replacement \
+                 publication is authorized"
+                    .into(),
+            ));
         }
         // Pin the actual write as well as the observation: another publisher
         // racing this probe must lose the ordinary push's exact lease below.
@@ -339,19 +348,14 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     // A same-run final replay also republishes an authenticated candidate.
     // A repeated no-op sync must not erase its exact published-head lease.
     // This run's own publication supersedes an earlier candidate_resume lease.
-    let adopted_head = super::commit::final_recovery_publication_lease(
-        host,
-        input,
-        workspace_path,
-        &branch,
-        &local_sha,
-    )?
-    .or_else(|| {
-        input
-            .get("candidate_resume")
-            .and_then(|resumed| input_string_field(resumed, "reused_head_sha"))
-    })
-    .or(repair_lease);
+    let adopted_head =
+        final_recovery_publication_lease(host, input, workspace_path, &branch, &local_sha)?
+            .or_else(|| {
+                input
+                    .get("candidate_resume")
+                    .and_then(|resumed| input_string_field(resumed, "reused_head_sha"))
+            })
+            .or(repair_lease);
     if let Some(adopted) = &adopted_head
         && remote_sha.as_deref() != Some(adopted.as_str())
         && remote_sha.as_deref() != Some(local_sha.as_str())
@@ -390,7 +394,7 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             EngineDeterministicAction::GitPush,
             executing,
         )?;
-        super::worktree::merge_remote_head_into_base(&integration, &repo_root, &branch, observed)?;
+        merge_remote_head_into_base(&integration, &repo_root, &branch, observed)?;
         integrated_remote = true;
         local_sha = repository.revision(&branch)?;
         decision = push_decision(
@@ -471,126 +475,6 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     Ok(output)
 }
 
-/// The effective push URLs of `origin`: every destination
-/// `git push -- origin <branch>` would write, after `pushurl`,
-/// `pushInsteadOf` and `insteadOf` resolution. `get-url --push --all`
-/// performs that resolution; reading `remote.origin.url` or probing
-/// `ls-remote origin` observes only the fetch destination, which can be
-/// a different repository [ORB-17671].
-fn effective_push_urls(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    branch: &str,
-) -> Result<Vec<String>, OrbitError> {
-    let output = git_output(
-        process_env, workspace_path,
-        &["remote", "get-url", "--push", "--all", "origin"],
-    )
-    .map_err(|error| {
-        OrbitError::Execution(format!(
-            "git_push: workspace '{}' has no usable 'origin' remote to publish '{branch}' to: {error}",
-            workspace_path.display()
-        ))
-    })?;
-    let mut urls: Vec<String> = Vec::new();
-    for url in output.lines().map(str::trim).filter(|url| !url.is_empty()) {
-        if !urls.iter().any(|seen| seen == url) {
-            urls.push(url.to_string());
-        }
-    }
-    if urls.is_empty() {
-        return Err(OrbitError::Execution(format!(
-            "git_push: workspace '{}' has no usable 'origin' remote to publish '{branch}' to: \
-             no effective push URL",
-            workspace_path.display()
-        )));
-    }
-    Ok(urls)
-}
-
-/// The single effective publication destination, refusing a split
-/// configuration. With several distinct push URLs a lease or a
-/// `reused_current` observation cannot name the one destination the
-/// candidate must reach, so publication is refused rather than reported
-/// from any single destination's state.
-fn single_effective_push_url(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    branch: &str,
-) -> Result<String, OrbitError> {
-    let urls = effective_push_urls(process_env, workspace_path, branch)?;
-    if urls.len() > 1 {
-        return Err(OrbitError::Execution(format!(
-            "git_push: remote 'origin' has {} distinct effective push URLs, so pushing \
-             '{branch}' would publish to several destinations; refusing to report \
-             publication from any one of them — configure a single effective push URL \
-             for 'origin'",
-            urls.len()
-        )));
-    }
-    match urls.into_iter().next() {
-        Some(url) => Ok(url),
-        None => Err(OrbitError::Execution(format!(
-            "git_push: remote 'origin' has no effective push URL to publish '{branch}' to"
-        ))),
-    }
-}
-
-/// Refuse to push into the repository we are pushing from, and resolve
-/// the single destination publication must reach.
-///
-/// A push step proves publication only when the effective push
-/// destination is some other repository. When it points back at this
-/// checkout — the primary checkout a linked worktree shares its `.git`
-/// with, for instance — `ls-remote` echoes the local branch straight
-/// back, and the step would report `reused_current` for a branch that
-/// reached no publication target at all. Failing here keeps a failed push
-/// distinguishable from a successful one even if something outside the pipeline
-/// wrote that remote into the repository's configuration [ORB-12103].
-/// The check inspects the effective push URLs, not the fetch URL: a
-/// self-pointing `pushurl` or `pushInsteadOf` rewrite is refused even
-/// when the fetch URL names a real remote [ORB-17671].
-pub(super) fn ensure_origin_publishes_elsewhere(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    branch: &str,
-) -> Result<String, OrbitError> {
-    let push_url = single_effective_push_url(process_env, workspace_path, branch)?;
-    let Some(local_remote) = local_remote_path(workspace_path, &push_url) else {
-        return Ok(push_url);
-    };
-    let (Some(remote_repository), Some(local_repository)) = (
-        repository_identity(process_env, &local_remote),
-        repository_identity(process_env, workspace_path),
-    ) else {
-        return Ok(push_url);
-    };
-    if remote_repository != local_repository {
-        return Ok(push_url);
-    }
-    Err(OrbitError::Execution(format!(
-        "git_push: remote 'origin' push URL ('{push_url}') is this same repository ('{}'), so pushing '{branch}' \
-         there publishes nothing; point 'origin' at a real publication remote",
-        local_repository.display()
-    )))
-}
-
-/// The filesystem path `url` names, when it names one. A transport URL or an
-/// `scp`-style address resolves to no existing directory and yields `None`.
-fn local_remote_path(workspace_path: &Path, url: &str) -> Option<PathBuf> {
-    let candidate = url.strip_prefix("file://").unwrap_or(url);
-    let resolved = workspace_path.join(candidate);
-    resolved.is_dir().then_some(resolved)
-}
-
-/// The repository a path belongs to, identified by its common Git directory so
-/// that a linked worktree and its primary checkout compare equal.
-fn repository_identity(process_env: &dyn VcsEnvironment, path: &Path) -> Option<PathBuf> {
-    let common_dir = git_output(process_env, path, &["rev-parse", "--git-common-dir"]).ok()?;
-    let resolved = path.join(common_dir);
-    Some(std::fs::canonicalize(&resolved).unwrap_or(resolved))
-}
-
 fn resolve_workspace_path<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
@@ -600,7 +484,7 @@ fn resolve_workspace_path<H: HostEnvironment + ?Sized>(
         None => {
             let batch_id = required_job_run_id(input, "git_push")?;
             let repo_root = host.run_settings().repo_root()?.to_owned();
-            super::worktree::resolve_shared_worktree_path(
+            resolve_shared_worktree_path(
                 &host.run_settings().execution.delivery,
                 Path::new(&repo_root),
                 batch_id,
