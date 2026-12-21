@@ -146,16 +146,7 @@ pub(crate) fn finalize_v2_pipeline_run(
         .get_job_run_state(&run.run_id)?
         .is_some_and(JobRunState::is_terminal)
     {
-        rt.stored()
-            .best_effort_release_task_reservations_for_owner_run_id(
-                &run.run_id,
-                TaskReservationReleaseReason::RunTerminal,
-            );
-        ReviewAdmissionHook::release_run_review_attempts(
-            &JobReview(rt.stored()),
-            &run.run_id,
-            finished_at,
-        );
+        release_late_worker(rt, &run.run_id, finished_at);
         return Ok(());
     }
     let duration_ms = Some(
@@ -164,15 +155,24 @@ pub(crate) fn finalize_v2_pipeline_run(
             .num_milliseconds()
             .max(0) as u64,
     );
+    // Whether the run ended before its final state was stored. A store fault is
+    // logged and the run finalizes without its summary.
+    let ended_before_persist = |operation, result: &V2JobRunResult, final_state| {
+        persist_v2_run_state(rt.stored(), run, input, result, final_state, options).unwrap_or_else(
+            |error| {
+                log_best_effort(operation, &run.run_id, Err::<(), _>(error));
+                false
+            },
+        )
+    };
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
             // fault must not turn an evidence hold into a worker failure.
-            log_best_effort(
-                "persist held run state",
-                &run.run_id,
-                persist_v2_run_state(rt.stored(), run, input, result, JobRunState::Held, options),
-            );
+            if ended_before_persist("persist held run state", result, JobRunState::Held) {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             log_best_effort(
                 "record held step",
                 &run.run_id,
@@ -191,11 +191,10 @@ pub(crate) fn finalize_v2_pipeline_run(
         Ok(result) if result.forge_hold.is_some() => {
             // [ORB-14617] The forge, not the candidate, refused the push:
             // no failure step, no task block. The clock resumes the run.
-            log_best_effort(
-                "persist held run state",
-                &run.run_id,
-                persist_v2_run_state(rt.stored(), run, input, result, JobRunState::Held, options),
-            );
+            if ended_before_persist("persist held run state", result, JobRunState::Held) {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             let fallback = "the forge refused the delivery push past its retry budget";
             log_best_effort(
                 "record held step",
@@ -215,18 +214,14 @@ pub(crate) fn finalize_v2_pipeline_run(
         Ok(result) if result.child_cancelled => {
             // [ORB-15202] An operator cancelled the child this run waited
             // on. The parent did not fail; it ends with its child.
-            log_best_effort(
+            if ended_before_persist(
                 "persist cancelled run state",
-                &run.run_id,
-                persist_v2_run_state(
-                    rt.stored(),
-                    run,
-                    input,
-                    result,
-                    JobRunState::Cancelled,
-                    options,
-                ),
-            );
+                result,
+                JobRunState::Cancelled,
+            ) {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             let fallback = "a child run this run waited on was cancelled";
             log_best_effort(
                 "record cancelled step",
@@ -248,18 +243,10 @@ pub(crate) fn finalize_v2_pipeline_run(
         Ok(result) if result.success => {
             // Summary persistence follows completed execution. Its failure
             // must not replace success or escape before the terminal write.
-            log_best_effort(
-                "persist successful run state",
-                &run.run_id,
-                persist_v2_run_state(
-                    rt.stored(),
-                    run,
-                    input,
-                    result,
-                    JobRunState::Success,
-                    options,
-                ),
-            );
+            if ended_before_persist("persist successful run state", result, JobRunState::Success) {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             if options.record_synthetic_success_step {
                 log_best_effort(
                     "record success step",
@@ -298,15 +285,15 @@ pub(crate) fn finalize_v2_pipeline_run(
             );
             let final_state = held.map_or(JobRunState::Failed, |_| JobRunState::Held);
             let message = held.map_or_else(|| message.to_string(), |held| held.diagnostic(message));
-            log_best_effort(
-                if held.is_some() {
-                    "persist held run state"
-                } else {
-                    "persist failed run state"
-                },
-                &run.run_id,
-                persist_v2_run_state(rt.stored(), run, input, result, final_state, options),
-            );
+            let operation = if held.is_some() {
+                "persist held run state"
+            } else {
+                "persist failed run state"
+            };
+            if ended_before_persist(operation, result, final_state) {
+                release_late_worker(rt, &run.run_id, finished_at);
+                return Ok(());
+            }
             log_best_effort(
                 "record failure step",
                 &run.run_id,
@@ -376,6 +363,18 @@ pub(crate) fn finalize_v2_pipeline_run(
         duration_ms,
         TaskReservationReleaseReason::RunTerminal,
     )?;
+    // The first terminal state stands. When another writer's landed after the
+    // summary above, this outcome was recorded as a conflict: it must not
+    // reclaim the worktree a cancel preserves, nor report its own completion.
+    if rt
+        .stored()
+        .stores()
+        .jobs()
+        .get_job_run_state(&run.run_id)?
+        .is_some_and(|recorded| recorded != final_state)
+    {
+        return Ok(());
+    }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);
     }
@@ -387,6 +386,16 @@ pub(crate) fn finalize_v2_pipeline_run(
             state: final_state.to_string(),
         },
     )
+}
+
+/// Release what a worker still holds for a run that ended without it.
+fn release_late_worker(rt: &Run, run_id: &str, finished_at: chrono::DateTime<chrono::Utc>) {
+    rt.stored()
+        .best_effort_release_task_reservations_for_owner_run_id(
+            run_id,
+            TaskReservationReleaseReason::RunTerminal,
+        );
+    ReviewAdmissionHook::release_run_review_attempts(&JobReview(rt.stored()), run_id, finished_at);
 }
 
 /// Reap a delivered run only after its terminal state is durable. Cleanup
@@ -436,6 +445,8 @@ pub(in crate::app::run) fn record_delivered_worktree_cleanup(rt: &Run, run_id: &
     }
 }
 
+/// Store the run's final pipeline. `true` when the run had already ended, so
+/// nothing of this outcome was stored.
 fn persist_v2_run_state(
     rt: &Stored,
     run: &JobRun,
@@ -443,7 +454,8 @@ fn persist_v2_run_state(
     result: &V2JobRunResult,
     final_state: JobRunState,
     options: V2RunFinalizationOptions,
-) -> Result<(), OrbitError> {
+) -> Result<bool, OrbitError> {
+    let mut already_ended = false;
     update_or_create_run_state(
         rt,
         &run.run_id,
@@ -453,7 +465,8 @@ fn persist_v2_run_state(
         &mut |run_state, state| {
             // A cancel or reconciliation that finished the run first keeps
             // the state it recorded; the late result does not replace it.
-            if run_state.is_terminal() {
+            already_ended = run_state.is_terminal();
+            if already_ended {
                 return Ok(());
             }
             state.sync_pipeline(result.pipeline.clone());
@@ -471,7 +484,7 @@ fn persist_v2_run_state(
             Ok(())
         },
     )?;
-    Ok(())
+    Ok(already_ended)
 }
 
 /// Record a terminal summary without promoting its output to a run error.

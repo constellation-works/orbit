@@ -365,6 +365,7 @@
         "app/run/tests/exec.rs::detached_worker_persists_unrecognized_audit_step_outcomes_as_failed",
         "app/run/tests/exec.rs::finishing_keeps_controls_and_a_cancel_written_while_it_runs",
         "app/run/tests/exec.rs::held_and_unsuccessful_runs_finalize_despite_summary_store_faults",
+        "app/run/tests/exec.rs::seeding_a_run_without_state_stores_no_empty_document_first",
         "app/run/tests/exec.rs::seeding_keeps_controls_written_while_it_runs",
         "app/run/tests/job_pipeline.rs::configure_pipeline_worker_stdio_binds_missing_suffix_to_validated_authority",
         "app/run/tests/job_pipeline.rs::configure_pipeline_worker_stdio_rejects_final_file_symlink_without_effects",

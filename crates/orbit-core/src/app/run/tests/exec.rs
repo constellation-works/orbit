@@ -5,6 +5,7 @@
 //! under an owner-bound worker binding it refuses to fabricate (criterion 3).
 
 use chrono::Utc;
+use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     JobRun, JobRunState, JobRunTrigger, PipelineState, ReviewEvidenceHold, ReviewEvidenceKind,
@@ -711,6 +712,23 @@ fn started(runtime: &Run, run: &JobRun) {
         .unwrap();
 }
 
+fn completion_events(runtime: &Run, run_id: &str) -> Vec<String> {
+    runtime
+        .base()
+        .event_log()
+        .snapshot()
+        .into_iter()
+        .filter_map(|event| match event {
+            OrbitEvent::JobRunCompleted {
+                run_id: completed,
+                state,
+                ..
+            } if completed == run_id => Some(state),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Controls an operator writes while a queued run is being seeded hold for a
 /// new run and win over the ones a resumed run copies from its source.
 #[test]
@@ -778,8 +796,10 @@ fn seeding_keeps_controls_written_while_it_runs() {
     }
 }
 
-/// A control written while a run finishes survives, and a run cancelled in
-/// that window keeps the state its cancellation recorded.
+/// A control written while a run finishes survives. A run cancelled in that
+/// window stays cancelled: the late worker adds no step, cleans nothing up and
+/// reports no completion. A cancel that lands after the summary is stored is
+/// recorded as a conflict, with the same limits.
 #[test]
 fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
@@ -787,9 +807,9 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
     )) {
         return;
     }
-    for cancelled in [false, true] {
-        let case = format!("cancelled={cancelled}");
-        let (_root, runtime, run) = interleaving_fixture("interleaving_fixture");
+    for case in ["not cancelled", "cancelled before", "cancelled after"] {
+        // This job owns a worktree, so a successful finish cleans it up.
+        let (_root, runtime, run) = interleaving_fixture("task_pr_pipeline");
         started(&runtime, &run);
         write_run_state(
             runtime.stored(),
@@ -797,14 +817,31 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
         )
         .unwrap();
+        if case == "cancelled after" {
+            // The success step is recorded between the summary and the
+            // terminal write.
+            runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER cancel_after_summary AFTER INSERT ON job_run_steps \
+                     BEGIN UPDATE job_runs SET state = 'cancelled' \
+                     WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;",
+                )
+                .unwrap();
+        }
         let finishing = run.clone();
         with_competing_state_write(
             &runtime,
             &run.run_id,
-            cancelled.then_some(JobRunState::Cancelled),
+            (case == "cancelled before").then_some(JobRunState::Cancelled),
             move |state| {
                 write_operator_controls(state);
-                if cancelled {
+                if case == "cancelled before" {
                     state.pipeline = json!({"cancelled": true});
                 }
             },
@@ -838,22 +875,56 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
         let stored = app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
-        assert_operator_controls(&stored, &case);
-        let (state, pipeline) = if cancelled {
-            (JobRunState::Cancelled, json!({"cancelled": true}))
+        assert_operator_controls(&stored, case);
+        let recorded = get_job_run_backend(runtime.stored(), &run.run_id)
+            .unwrap()
+            .unwrap();
+        let completions = completion_events(&runtime, &run.run_id);
+        let cleaned = stored.pipeline.get("worktree_cleanup").is_some();
+        if case == "not cancelled" {
+            assert_eq!(recorded.state, JobRunState::Success, "{case}");
+            assert_eq!(stored.pipeline["inspect"], json!({"done": true}), "{case}");
+            assert_eq!(completions, ["success"], "{case}");
+            assert!(cleaned, "{case}");
         } else {
-            (JobRunState::Success, json!({"inspect": {"done": true}}))
-        };
-        assert_eq!(stored.pipeline, pipeline, "{case}");
-        assert_eq!(
-            get_job_run_backend(runtime.stored(), &run.run_id)
-                .unwrap()
-                .unwrap()
-                .state,
-            state,
-            "{case}"
-        );
+            assert_eq!(recorded.state, JobRunState::Cancelled, "{case}");
+            assert_eq!(completions, Vec::<String>::new(), "{case}");
+            assert!(!cleaned, "{case}: a cancelled run keeps its worktree");
+        }
+        if case == "cancelled before" {
+            assert_eq!(stored.pipeline, json!({"cancelled": true}), "{case}");
+            assert!(recorded.steps.is_empty(), "{case}: {:?}", recorded.steps);
+        }
     }
+}
+
+/// The first state a run stores is its seed, in one write: an update that
+/// follows an empty document would be refused here.
+#[test]
+fn seeding_a_run_without_state_stores_no_empty_document_first() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &seeding_a_run_without_state_stores_no_empty_document_first,
+    )) {
+        return;
+    }
+    let (_root, runtime, run) = interleaving_fixture("interleaving_fixture");
+    runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .connection()
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER one_write BEFORE UPDATE ON job_run_states \
+             BEGIN SELECT RAISE(ABORT, 'a second state write'); END;",
+        )
+        .unwrap();
+    seed_v2_pipeline_run(runtime.host(), &run, &json!({}), None, JobRunTrigger::cli()).unwrap();
+    let seeded = app::run::read_run_state(runtime.stored(), &run.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(seeded.trigger.is_some());
 }
 
 /// The cleanup report adds one entry to the finished run's stored state.
