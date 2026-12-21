@@ -480,8 +480,9 @@ pub enum RecoveryFault {
     Infrastructure,
     /// An Orbit defect: the pipeline, a gate or the applier misbehaved.
     Orbit,
-    /// Something outside Orbit and the task: an upstream service, a
-    /// dependency or a concurrent change on the base.
+    /// A change from outside the task and its run: a base-branch commit, a
+    /// dependency release or a changed upstream contract. An upstream service
+    /// outage is [`Self::Infrastructure`].
     External,
     /// The evidence does not settle whose fault it was.
     #[default]

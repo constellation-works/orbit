@@ -2,7 +2,7 @@
 title: Model Ranking — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-30
+updated_date: 2026-12-21
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -229,6 +229,30 @@ is flagged single-tier, naming the tier (for example `single tier: hard`), in th
 - Cost: a single-tier score is evidence about that tier only; the flag keeps
   that visible rather than implying breadth the model has not shown.
 
+## Rule out other causes before charging the implementer
+
+**Recorded:** 2026-12 · [ORB-40142]
+
+### Context
+
+Final recovery picked `implementer` first and its blind audit picked it almost
+last, so the two could name different faults from the same evidence. Only
+`implementer` is charged.
+
+### Decision
+
+Recovery and audit share one [rubric](specs/recovery-fault-rubric.md). Its order
+puts contract, environment, Orbit and base-branch causes ahead of `implementer`,
+and unproved competing explanations read `unknown`. A new boundary between
+faults goes into that rubric and both prompts together.
+
+### Consequences
+
+- A failure the base already had, or a fix that landed first, reads `external`
+  and charges nobody.
+- Cost: more decisions read `unknown` or charge nobody, and audit judgments made
+  under the two revisions are not comparable.
+
 ## Task References
 
 - [ORB-23297] — designs the model ranking (this folder)
@@ -237,5 +261,6 @@ is flagged single-tier, naming the tier (for example `single tier: hard`), in th
 - [ORB-23304] — R3 calibration and replay readout; recommends wider bands for shadow evaluation
 - [ORB-23839] — adopts the 95% tie-band threshold
 - [ORB-24118] — orders models inside a tied rank band by score instead of cost
+- [ORB-40142] — adopts the shared final-recovery fault rubric
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
