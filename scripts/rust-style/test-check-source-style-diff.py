@@ -410,6 +410,10 @@ def make_repo(test):
             "rustfmt.toml": (ROOT / "rustfmt.toml").read_bytes(),
             "desktop/rustfmt.toml": (ROOT / "desktop/rustfmt.toml").read_bytes(),
             "scripts/rust-style/check-source-style.py": (SCRIPTS / "check-source-style.py").read_bytes(),
+            **{
+                f"scripts/rust-style/source_style/{path.name}": path.read_bytes()
+                for path in sorted((SCRIPTS / "source_style").glob("*.py"))
+            },
             WRAPPER: (SCRIPTS / "check-source-style-diff.py").read_bytes(),
             "src/lib.rs": LIB,
             "src/clean.rs": CLEAN,
@@ -1654,6 +1658,35 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pinned", result.stderr)
+
+    def test_edited_pinned_source_style_module_fails(self):
+        modules = sorted(path.name for path in (SCRIPTS / "source_style").glob("*.py"))
+        self.assertEqual(
+            modules,
+            ["__init__.py", "fix.py", "lex.py", "order.py", "units.py", "use_order.py"],
+        )
+        for name in modules:
+            with self.subTest(module=name):
+                root, base = make_repo(self)
+                rel = f"scripts/rust-style/source_style/{name}"
+                edited = (SCRIPTS / "source_style" / name).read_text(encoding="utf-8") + "\n# local edit\n"
+                commit(root, {rel: edited}, f"edit {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("pinned", result.stderr)
+                self.assertIn(rel, result.stderr)
+
+    def test_copied_checker_and_package_run_under_isolated_mode(self):
+        root, _base = make_repo(self)
+        result = subprocess.run(
+            [sys.executable, "-I", str(root / "scripts/rust-style/check-source-style.py"), "style"],
+            cwd=root,
+            env=ENV,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("breach(es) of STD-12", result.stderr)
 
     def test_unresolved_base_fails(self):
         root, _ = make_repo(self)

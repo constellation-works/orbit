@@ -247,6 +247,11 @@ class FixImplOrder(unittest.TestCase):
         (self.root / "scripts/rust-style").mkdir(parents=True)
         for name in ("check-source-style.py", "fix-impl-order.py"):
             shutil.copy(SCRIPTS / name, self.root / "scripts/rust-style" / name)
+        shutil.copytree(
+            SCRIPTS / "source_style",
+            self.root / "scripts/rust-style/source_style",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         for name, text in {
             "src/moved.rs": SOURCE,
             "src/macro_use.rs": MACRO,
