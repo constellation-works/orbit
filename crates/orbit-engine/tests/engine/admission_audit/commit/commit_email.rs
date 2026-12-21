@@ -995,3 +995,149 @@ fn squash_message_normalizes_historical_model_free_identities_and_deduplicates()
         "historical role addresses must be normalized:\n{rendered}"
     );
 }
+
+#[test]
+fn squash_message_preserves_mixed_case_human_name_matching_historical_local_part() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::squash_message_preserves_mixed_case_human_name_matching_historical_local_part"
+    )) {
+        return;
+    }
+
+    let impl_email = "implementer@example.org";
+    let rev_email = "reviewer@example.org";
+    let rec_email = "recovery@example.org";
+    let orbit_email = "committer@example.org";
+
+    let temp = initialized_git_repo();
+    let repo = temp.path();
+    let base = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+    // A human author named Claude at the legacy implementer address. The
+    // historical writer emitted the lowercase name `claude`, so this display
+    // name is not a historical model-free identity.
+    raw_commit(
+        repo,
+        "a.txt",
+        "1\n",
+        ("Claude", "claude@orbit.local"),
+        ("Claude", "claude@orbit.local"),
+        "feat: human author [ORB-54]\n\nOrbit-Task: ORB-54",
+    );
+    // The same mixed-case identity supplied through an existing trailer,
+    // beside a trailer-only mixed-case human at another legacy address.
+    let trailer_head = raw_commit(
+        repo,
+        "b.txt",
+        "2\n",
+        ("orbit[gemini]", impl_email),
+        ("orbit", orbit_email),
+        "feat: trailer humans [ORB-54]\n\nOrbit-Task: ORB-54\n\
+         Co-authored-by: Claude <claude@orbit.local>\n\
+         Co-authored-by: Codex <codex@orbit.local>",
+    );
+    // The genuine lowercase historical implementer at the same address.
+    let historical_head = raw_commit(
+        repo,
+        "c.txt",
+        "3\n",
+        ("claude", "claude@orbit.local"),
+        ("orbit", "orbit@orbit.local"),
+        "feat: historical implementer [ORB-54]\n\nOrbit-Task: ORB-54",
+    );
+    let head = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+
+    let task = task_with_file("ORB-54", "Mixed-case humans", "a.txt", "gemini");
+    let unconfigured = pr_config_with(CommitEmails {
+        implementer: Some(impl_email.to_string()),
+        reviewer: Some(rev_email.to_string()),
+        recovery: Some(rec_email.to_string()),
+        committer: Some(orbit_email.to_string()),
+    });
+    let squash = orbit_engine::compose_squash_merge_message(
+        &orbit_common::Env::capture(),
+        repo,
+        std::slice::from_ref(&task),
+        &unconfigured,
+        Some(&base),
+        &head,
+        505,
+    );
+    let rendered = format!("{}\n\n{}", squash.title, squash.body);
+    validate(&rendered).expect("squash message meets standard");
+
+    let co_authors: Vec<&str> = rendered
+        .lines()
+        .filter(|line| line.starts_with("Co-authored-by: "))
+        .collect();
+    assert_eq!(
+        co_authors,
+        vec![
+            "Co-authored-by: Claude <claude@orbit.local>".to_string(),
+            "Co-authored-by: Codex <codex@orbit.local>".to_string(),
+            format!("Co-authored-by: orbit[gemini] <{impl_email}>"),
+            format!("Co-authored-by: orbit <{impl_email}>"),
+        ],
+        "unexpected co-authors:\n{rendered}"
+    );
+
+    // Configuring the legacy address itself preserves every name at it as
+    // written, including the genuinely lowercase historical name. That name
+    // shares the mixed-case human's address, so the case-insensitive trailer
+    // deduplication keeps only the first spelling; a lost configured bypass
+    // would instead surface as a distinct rewritten `orbit` trailer.
+    let configured = pr_config_with(CommitEmails {
+        implementer: Some("claude@orbit.local".to_string()),
+        reviewer: Some(rev_email.to_string()),
+        recovery: Some(rec_email.to_string()),
+        committer: Some(orbit_email.to_string()),
+    });
+    let configured_squash = orbit_engine::compose_squash_merge_message(
+        &orbit_common::Env::capture(),
+        repo,
+        std::slice::from_ref(&task),
+        &configured,
+        Some(&base),
+        &head,
+        506,
+    );
+    let configured_rendered = format!("{}\n\n{}", configured_squash.title, configured_squash.body);
+    validate(&configured_rendered).expect("squash message meets standard");
+
+    let configured_co_authors: Vec<&str> = configured_rendered
+        .lines()
+        .filter(|line| line.starts_with("Co-authored-by: "))
+        .collect();
+    assert_eq!(
+        configured_co_authors,
+        vec![
+            "Co-authored-by: Claude <claude@orbit.local>".to_string(),
+            "Co-authored-by: Codex <codex@orbit.local>".to_string(),
+            format!("Co-authored-by: orbit[gemini] <{impl_email}>"),
+        ],
+        "unexpected co-authors:\n{configured_rendered}"
+    );
+
+    // Isolated to the historical commit alone, the configured bypass keeps
+    // the lowercase name as written instead of rewriting it to `orbit`.
+    let isolated_squash = orbit_engine::compose_squash_merge_message(
+        &orbit_common::Env::capture(),
+        repo,
+        std::slice::from_ref(&task),
+        &configured,
+        Some(&trailer_head),
+        &historical_head,
+        507,
+    );
+    let isolated_rendered = format!("{}\n\n{}", isolated_squash.title, isolated_squash.body);
+    let isolated_co_authors: Vec<&str> = isolated_rendered
+        .lines()
+        .filter(|line| line.starts_with("Co-authored-by: "))
+        .collect();
+    assert_eq!(
+        isolated_co_authors,
+        vec!["Co-authored-by: claude <claude@orbit.local>".to_string()],
+        "unexpected co-authors:\n{isolated_rendered}"
+    );
+}
