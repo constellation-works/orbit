@@ -6,6 +6,7 @@ pub(crate) mod claim;
 mod freshness;
 mod identity;
 mod publication;
+mod replay;
 mod resume;
 mod source_identity;
 mod validate;
@@ -21,8 +22,10 @@ pub(super) use freshness::{
     recovery_pinned_base, remote_branch_sha, resolve_pr_base, unmerged_paths,
 };
 pub(in crate::executor::automation) use freshness::{prepare_pr_handoff, rebase_pr_branch};
+pub(super) use identity::{Revision, ValidationRecord};
 pub use publication::push_batch_changes;
 pub(super) use publication::{push_batch_changes_inner, record_published_pr_head};
+pub(super) use replay::kept as kept_deferral;
 pub(in crate::executor::automation) use resume::candidate_resume;
 pub(super) use resume::{publication_admission, published_head_in_run};
 pub(super) use source_identity::verify_publication;

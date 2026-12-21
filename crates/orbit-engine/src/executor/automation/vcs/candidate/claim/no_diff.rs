@@ -25,11 +25,11 @@ use super::validation::{attach_handoff_logs, passed_output, run_claimed_commands
 use crate::context::{
     ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::vcs::candidate::replay::{claimed_deferred_replays, with_replays};
 use crate::executor::automation::vcs::commit::{
     NO_DIFF_EXPECTED_SKIP, claimed_clean_base_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,
 };
-use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
 use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, git_output, resolve_worktree_start_point,

@@ -1933,6 +1933,19 @@ class RelativeImportTests(unittest.TestCase):
                 ("validation/probe.rs", "use crate::review_gate as gate;\n"),
                 ("worktree/probe.rs", "use crate::validation::CommandPort;\n"),
                 ("pr/probe.rs", "use crate::git::Reader;\n"),
+                ("pr/probe.rs", "use super::super::review::Gate;\n"),
+                ("review/probe.rs", "use super::super::delivery::Probe;\n"),
+                ("review/probe.rs", "use super::super::git::LocalReader;\n"),
+                ("review/probe.rs", "use crate::context as host;\n"),
+                ("review/probe.rs", "use crate::pr::{Reader as Forge, PullRequestStatus};\n"),
+                ("review/probe.rs", "use crate::validation::CommandPort;\n"),
+                ("review/probe.rs", "use crate::executor::automation::review as action;\n"),
+                ("review/probe.rs", "use std::{fs as disk, time::Instant};\n"),
+                ("review/probe.rs", "fn decide(query: impl Fn() -> bool) -> bool { query() }\n"),
+                ("review/probe.rs", "use super::super::pr::*;\n"),
+                ("review/probe.rs", "use super::super::candidate::push_batch_changes;\n"),
+                ("candidate/checkout.rs", "use crate::executor::automation::vcs::deferred_sandbox::Probe;\n"),
+                ("review/probe.rs", "use crate::run_review_skip_guard;\n"),
                 ("validation/evidence/probe.rs", "use crate::validation::CommandPort;\n"),
                 ("validation/evidence/probe.rs", "use super::super::CommandPort as Port;\n"),
                 ("validation/evidence/probe.rs", "use super::super::*;\n"),
@@ -1948,6 +1961,8 @@ class RelativeImportTests(unittest.TestCase):
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
                ("candidate/validate.rs", "use super::super::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
+               ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
+               ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),
                ("candidate/checkout.rs", "use super::super::base::chase;\n"),
                ("candidate/checkout.rs", "use super::super::*;\n"),
                ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
@@ -1982,6 +1997,11 @@ class RelativeImportTests(unittest.TestCase):
              "// crate::executor::automation::vcs::git::read\n"
              "pub(in crate::executor::automation::vcs::pr) fn previous_candidate_sha() {}\n"),
             ("validation/baseline/probe.rs", "use super::super::command::Command;\n"),
+            ("review/probe.rs",
+             "use super::super::candidate::{Revision, ValidationRecord};\n"
+             "use crate::executor::automation::vcs::pr::answer::PullRequestStatus;\n"
+             "use super::super::validation::BaseFailureVerdict;\n"
+             "// std::time::Instant, crate::HostEnvironment\n"),
             ("validation/baseline/probe.rs",
              "use crate::executor::automation::vcs::validation::command::Command;\n"
              "pub(in crate::executor::automation::vcs::validation) fn choose() {}\n"),

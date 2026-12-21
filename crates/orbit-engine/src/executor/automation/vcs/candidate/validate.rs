@@ -80,8 +80,8 @@ use crate::context::{
     VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use crate::executor::automation::vcs::candidate::replay::{deferred_replays, with_replays};
 use crate::executor::automation::vcs::commit::{WideningProvenance, attribute_candidate_paths};
-use crate::executor::automation::vcs::deferred_sandbox::{deferred_replays, with_replays};
 use crate::executor::automation::vcs::git::{git_output, git_output_paths, is_ancestor};
 use crate::executor::automation::vcs::handoff::completed_task_ids_from_input;
 use crate::executor::automation::vcs::light_delivery::{

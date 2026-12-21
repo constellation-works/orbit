@@ -26,7 +26,9 @@ pub mod pr;
 mod remote_probe;
 mod resume;
 mod retry_lineage;
+mod review;
 pub mod review_gate;
+mod review_skip;
 pub(crate) mod unmet_criteria;
 pub mod validation;
 pub(crate) mod worktree;
@@ -70,10 +72,7 @@ pub(super) use failure::pr_failure_handoff;
 pub use git::fetch_remote_base;
 pub(super) use landing::pr_checks_watch;
 pub use landing::{handoff_land, landing_wait_gate_cleared};
-pub use light_delivery::{
-    judge_light_delivery, judge_light_delivery_with_key, review_skip_decision,
-    run_review_skip_guard,
-};
+pub use light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
 pub use operations::PR_MERGE_ATTRIBUTION_FIELD;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
@@ -84,6 +83,7 @@ pub use pr::{
 };
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
+pub use review_skip::{review_skip_decision, run_review_skip_guard};
 pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
 pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};
 pub use validation::{

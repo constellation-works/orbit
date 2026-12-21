@@ -13,19 +13,20 @@
 //! any host can fetch it; the candidate head is the commit's parent.
 //!
 //! The run that resumes the candidate squash-merges the repair commit instead
-//! of the head, after [`locate_review_repair`] proves it is that run's
+//! of the head, after candidate recovery proves it is that run's
 //! repair on that head.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{CommitEmails, ReviewGateAdmissionOutput};
+use orbit_types::workflow::CommitEmails;
 use serde_json::Value;
 use std::path::Path;
 
 use super::candidate::claim::push_candidate_ref;
+use super::commit::partial_repair_message;
 use super::commit::{commit_snapshot_detached, commit_worktree_detached};
-use super::commit::{is_partial_repair_message, partial_repair_message};
-use super::git::{git_command_success, git_output, git_output_raw, git_run, working_tree_snapshot};
+use super::git::{git_output, working_tree_snapshot};
 use super::operations::{CANDIDATE_REF_PREFIX, valid_candidate_ref};
+use super::review::interruption::ReviewInFlight;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// The pipeline-state key under which the host that stopped a run records
@@ -34,41 +35,11 @@ use crate::context::{HostEnvironment, VcsEnvironment};
 /// was `carried` to `origin`, and `carry_failure` or `failure` when not.
 pub const INTERRUPTED_REVIEW_KEY: &str = "interrupted_review";
 
-/// Each review gate's admission, reviewer and settlement steps, in pipeline
-/// order. A review is in flight between an admission that applied and its
-/// settlement.
-const REVIEW_GATES: [(&str, &str, &str); 4] = [
-    ("review_gate_admit", "review", "review_gate_settle"),
-    (
-        "landing_review_gate_admit",
-        "landing_review",
-        "landing_review_gate_settle",
-    ),
-    ("re_review_gate_admit", "re_review", "re_review_gate_settle"),
-    (
-        "re_review_gate_admit_2",
-        "re_review_2",
-        "re_review_gate_settle_2",
-    ),
-];
-
 /// The pipeline-state key under which the host that stopped a run records
 /// what [`preserve_rescue_candidate`] kept: `run_id`, `rescue_ref` and
 /// `rescue_commit` (null when nothing was kept), `partial_commit` when
 /// uncommitted changes were committed, and `failure` when keeping failed.
 pub const RESCUE_CANDIDATE_KEY: &str = "rescue_candidate";
-
-/// A review gate a run stopped inside: admitted, not settled.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewInFlight {
-    /// The reviewer step.
-    pub step_id: String,
-    /// The attempt its admission reserved.
-    pub attempt_id: String,
-    /// The admitted reviewer as `provider / model`, which authors the repair
-    /// commit; Orbit authors it when the admission named none.
-    pub reviewer_model: Option<String>,
-}
 
 /// What [`preserve_interrupted_review`] kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,23 +158,7 @@ fn refuse_distinct_staged_candidate(
 /// The latest review gate in `pipeline` (a run's pipeline state) whose
 /// admission applied and whose settlement has not run.
 pub fn review_in_flight(pipeline: &Value) -> Option<ReviewInFlight> {
-    let step = |id: &str| pipeline.get(id).filter(|output| !output.is_null());
-    REVIEW_GATES
-        .iter()
-        .rev()
-        .find_map(|(admit, review, settle)| {
-            if step(settle).is_some() {
-                return None;
-            }
-            let output = ReviewGateAdmissionOutput::from_value(step(admit)?).ok()?;
-            let admitted = output.admitted()?;
-            let attempt_id = admitted.attempt_id.trim();
-            (!attempt_id.is_empty()).then(|| ReviewInFlight {
-                step_id: (*review).to_string(),
-                attempt_id: attempt_id.to_string(),
-                reviewer_model: admitted.reviewer.model_label(),
-            })
-        })
+    ReviewInFlight::latest(pipeline)
 }
 
 /// The ref a stopped review's repair commit is kept under, for `task_id`'s
@@ -272,81 +227,4 @@ pub fn carry_interrupted_review<H: HostEnvironment + ?Sized>(
     )
     .map_err(|error| error.to_string())?;
     push_candidate_ref(host, workspace_path, &branch, commit, &preserved.repair_ref)
-}
-
-/// The repair commit an interrupted review of `source_run_id` kept on
-/// `candidate_head`: `repair_commit` when known, else what `repair_ref`
-/// names here or, fetched once, on `origin`. `Err` says why there is none
-/// to apply: it is missing, or it is not that run's partial repair whose
-/// sole parent is the candidate head.
-pub(in crate::executor::automation::vcs) fn locate_review_repair(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    candidate_head: &str,
-    source_run_id: &str,
-    repair_ref: &str,
-    repair_commit: Option<&str>,
-) -> Result<Result<String, String>, OrbitError> {
-    if !valid_candidate_ref(repair_ref) {
-        return Ok(Err(format!("'{repair_ref}' is not a candidate ref")));
-    }
-    let resolve = |spec: &str| -> Result<Option<String>, OrbitError> {
-        let object = format!("{spec}^{{commit}}");
-        if !git_command_success(process_env, workspace_path, &["cat-file", "-e", &object])? {
-            return Ok(None);
-        }
-        Ok(Some(git_output(
-            process_env,
-            workspace_path,
-            &["rev-parse", "--verify", &object],
-        )?))
-    };
-    let local = match repair_commit {
-        Some(commit) => resolve(commit)?,
-        None => resolve(repair_ref)?,
-    };
-    let commit = match local {
-        Some(commit) => commit,
-        None => {
-            let refspec = format!("+{repair_ref}:{repair_ref}");
-            let _ = git_run(
-                process_env,
-                workspace_path,
-                &["fetch", "--no-tags", "origin", &refspec],
-            )?;
-            match resolve(repair_commit.unwrap_or(repair_ref))? {
-                Some(commit) => commit,
-                None => {
-                    return Ok(Err(format!(
-                        "the reviewer's repair at '{repair_ref}' is not in this repository or on \
-                         origin"
-                    )));
-                }
-            }
-        }
-    };
-    let lineage = git_output(
-        process_env,
-        workspace_path,
-        &["rev-list", "--parents", "-n", "1", &commit],
-    )?;
-    let parents = lineage.split_whitespace().skip(1).collect::<Vec<_>>();
-    if parents != [candidate_head] {
-        return Ok(Err(format!(
-            "repair {commit} at '{repair_ref}' is not a single commit on candidate \
-             {candidate_head}"
-        )));
-    }
-    let message = git_output_raw(
-        process_env,
-        workspace_path,
-        &["log", "-1", "--format=%B", "--end-of-options", &commit],
-    )?;
-    let ours = is_partial_repair_message(&message, Some(source_run_id));
-    if !ours {
-        return Ok(Err(format!(
-            "repair {commit} at '{repair_ref}' is not the partial repair of run '{source_run_id}'"
-        )));
-    }
-    Ok(Ok(commit))
 }

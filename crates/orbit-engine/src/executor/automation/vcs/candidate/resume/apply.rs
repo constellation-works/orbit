@@ -7,6 +7,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 use std::path::Path;
 
+use super::interrupted::locate_review_repair;
 use super::{
     COMPLETED_IMPLEMENTATION_STEPS, Candidate, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome,
     REVIEW_VERDICT_STEP,
@@ -15,7 +16,6 @@ use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironm
 use crate::executor::automation::vcs::git::{
     git_command_success, git_output, git_run, git_success, timeout_recovery_error,
 };
-use crate::executor::automation::vcs::interrupted_review::locate_review_repair;
 
 /// What squash-merging a candidate onto a clean base checkout left behind.
 pub(super) enum Applied {

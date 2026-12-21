@@ -13,9 +13,7 @@ use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
-use crate::executor::automation::vcs::delivery::{
-    OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
-};
+use crate::executor::automation::vcs::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::landing::intent::LandingView;
 use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_for};
@@ -38,6 +36,7 @@ use crate::executor::automation::vcs::pr::{
     diagnostics, read_commit_check_runs,
 };
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
+use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
@@ -601,7 +600,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         // request's hosted CI instead of running them: nothing merges until
         // each reports an explicit success on the pinned head. A skipped or
         // neutral result keeps waiting. Branch protection is separate.
-        let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
+        let owed = Requirements(&context.owed_hosted_checks).verify(&status);
         poll.record_observed_owed(status.head_sha.as_deref(), &owed);
         let mut waiting_on_recovery = refresh_wait;
         if let Step::Continue = poll.recover_failed_checks(

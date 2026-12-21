@@ -2484,7 +2484,7 @@ check_vcs_siblings() {
   local subject="$1" allowed="$2" sibling name forbidden="$vcs_path::*|vcs::*"
   # lib.rs also exposes these subjects at the crate root.
   for name in git pr review_gate validation; do
-    if [[ "$name" != "$subject" && "$name" != "$allowed" ]]; then
+    if [[ "$name" != "$subject" && " $allowed " != *" $name "* ]]; then
       forbidden+="|crate::$name"
     fi
   done
@@ -2496,8 +2496,11 @@ check_vcs_siblings() {
       continue
     fi
     case "$name" in
-      mod|tests|"$subject"|"$allowed") continue ;;
+      mod|tests|"$subject") continue ;;
     esac
+    if [[ " $allowed " == *" $name "* ]]; then
+      continue
+    fi
     forbidden+="|$vcs_path::$name|vcs::$name"
   done
   if ! super_chains_into "$vcs_src" "$subject" "$forbidden" named-path; then
@@ -2508,6 +2511,19 @@ check_vcs_siblings() {
 check_vcs_siblings pr operations
 check_vcs_siblings worktree git
 check_vcs_siblings validation git
+check_vcs_siblings review 'candidate validation pr'
+
+# [ORB-39853] Review takes observations. Even the allowed siblings expose
+# effect ports, so exclude those and the compatibility entry points too.
+review_effects='crate::context|crate::sandbox_spawn|crate::executor::automation::review|crate::normalize_review_decision'
+review_effects+='|HostEnvironment|RuntimeHost|RunLifecycle|ReviewGate|VcsEnvironment|Dispatch|Reader|Writer|Publisher|Merger|ReadView|CommandPort|EvidencePort'
+review_effects+='|std::fs|std::process|std::net|std::time|tokio|chrono|orbit_exec|orbit_store|reqwest|Fn|FnMut|FnOnce'
+review_effects+='|pr::*|candidate::*|validation::*|HostReader|Command|Validation|HostEvidence|Retention|push_batch_changes|read_pr_status|run_host_sandbox_test|landing_wait_gate_cleared'
+review_effects+='|run_private_vcs_operation|run_deferral_probe|run_review_skip_guard|review_skip_decision|judge_light_delivery|judge_light_delivery_with_key'
+if ! super_chains_into "$vcs_src" review "$review_effects" named-path; then
+  echo "orbit-engine vcs review must decide from immutable evidence without effect ports"
+  fail=1
+fi
 
 # [ORB-25493] The PR model sits below candidate resume and delivery. Claim
 # also has its own local delivery module, so resolve its other paths by root.
@@ -2519,9 +2535,12 @@ for consumer in checks base candidate/publication.rs candidate/claim/published.r
 done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
-if ! super_chains_into "$vcs_src" candidate \
-  "$vcs_path::*|vcs::*|$vcs_path::base|vcs::base|$vcs_path::delivery|vcs::delivery|$vcs_path::landing|vcs::landing|$vcs_path::review_gate|vcs::review_gate|crate::review_gate|crate::landing_wait_gate_cleared" named-path; then
-  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review_gate"
+candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
+for higher in base delivery landing review review_gate review_skip interrupted_review deferred_sandbox; do
+  candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
+done
+if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
+  echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review"
   fail=1
 fi
 

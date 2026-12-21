@@ -10,12 +10,12 @@ use super::poll::state::{DriveScope, MergeState, WaitBudget};
 use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks};
 use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::delivery::gate::{OwedHostedChecks, owed_hosted_checks};
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, RequiredChecksQuota, read_pr_status_final_before,
     read_required_checks_with_policy,
 };
 use crate::executor::automation::vcs::pr::{DeliveryPin, PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 
 /// The poll state a merged outcome is judged and reported from.
 pub(super) struct MergeEvidence<'r, 'a, H: ?Sized> {
@@ -212,7 +212,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             ),
         };
         let owed = landing_owed_hosted_checks(self.scope.input);
-        match owed_hosted_checks(status, &owed) {
+        match Requirements(&owed).verify(status) {
             OwedHostedChecks::Passed => {}
             OwedHostedChecks::Waiting(names) => return Err(hold(names.join(", "))),
             OwedHostedChecks::Failed(reason) => return Err(hold(reason)),

@@ -237,13 +237,6 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         input,
         (KNOWN_RED_VALIDATION_EVENT, "known_red"),
         KnownRedValidation::from_entry,
-        |record| evidence::ValidationRecord {
-            command: &record.command,
-            run_id: &record.run_id,
-            base_sha: &record.base_sha,
-            tested_head: &record.tested_head,
-            valid: true,
-        },
     );
     let flaky = evidence::collect_validation_records(
         host,
@@ -252,13 +245,6 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         input,
         (FLAKY_VALIDATION_EVENT, "flaky"),
         FlakyValidation::from_entry,
-        |record| evidence::ValidationRecord {
-            command: &record.command,
-            run_id: &record.run_id,
-            base_sha: &record.base_sha,
-            tested_head: &record.tested_head,
-            valid: record.valid(),
-        },
     );
     let render = |inputs: &BodyInputs<'_>, fields: &str| {
         let (body, missing_sections) = if let Some(body) = &supplied {
