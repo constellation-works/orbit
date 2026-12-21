@@ -108,7 +108,12 @@ The primary diagnostic remains intact.
   existing run pages. For standing `provider_auth_failures` groups, readiness also
   checks crew-indexed `provider_invocation_observed` events and then pages backward
   through up to 20 additional 200-event windows so a busy stream does not mask a newer
-  matching recovery. Host-hold projection still reads only the initial 200-event page.
+  matching recovery. It also performs a bounded per-run lookup (up to 200
+  `provider_invocation_observed` events per run) for candidate successful runs on
+  still-open host and provider pairs so crowded history cannot mask a run's recorded
+  observation and trigger owner-config fallback. A run that reaches that per-run cap
+  is treated as potentially observed and skipped for fallback inference. Host-hold
+  projection still reads only the initial 200-event page.
 - Unavailability and capacity keep the same backoffs and probe rules.
 - Only a successful invocation or run of the same provider account on the same host
   clears it, and only one that started strictly after the failing invocation ended.

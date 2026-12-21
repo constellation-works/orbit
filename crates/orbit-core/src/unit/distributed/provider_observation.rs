@@ -40,6 +40,9 @@ pub(super) struct ClearingObservationScan {
     /// Readiness skips owner-config account inference and the crew-name
     /// fallback for these pairs.
     pub observed_providers: HashSet<(String, String)>,
+    /// Runs that reached `SCAN_LIMIT` rows in a per-run lookup, so older
+    /// observations may have been omitted and fallback inference is unsafe.
+    pub truncated_runs: HashSet<String>,
 }
 
 /// Read completed invocations independently of their parent run's status.
@@ -92,6 +95,7 @@ pub(super) fn provider_clearing_observations_for_open(
     let mut scan = ClearingObservationScan {
         cleared_at: BTreeMap::new(),
         observed_providers: HashSet::new(),
+        truncated_runs: HashSet::new(),
     };
     if open_bounds.is_empty() {
         return Ok(scan);
@@ -182,6 +186,64 @@ pub(super) fn provider_clearing_observations_for_open(
             break;
         }
     }
+    Ok(scan)
+}
+
+/// Look up bounded `provider.invocation.observed` rows for specific
+/// enclosing runs, independent of workspace and per-crew scan caps.
+///
+/// Uses `idx_v2_audit_events_ws_run` via `list_for_runs_partitioned` so
+/// unrelated workspace history cannot crowd out a run's own observations.
+/// Runs whose raw row count reaches `SCAN_LIMIT` are recorded in
+/// `truncated_runs` so callers do not treat an incomplete read as
+/// observation-free.
+pub(super) fn provider_observations_for_runs(
+    rt: &Stored,
+    since: DateTime<Utc>,
+    run_ids: &[String],
+) -> Result<ClearingObservationScan, OrbitError> {
+    let mut scan = ClearingObservationScan {
+        cleared_at: BTreeMap::new(),
+        observed_providers: HashSet::new(),
+        truncated_runs: HashSet::new(),
+    };
+    if run_ids.is_empty() {
+        return Ok(scan);
+    }
+    let workspace_id = rt.base().workspace_id()?;
+    let rows = rt
+        .stores()
+        .host_store()
+        .read()?
+        .v2_audit()
+        .list_for_runs_partitioned(
+            &workspace_id,
+            run_ids,
+            Some("v2_envelope"),
+            Some("provider_invocation_observed"),
+            SCAN_LIMIT,
+        )?;
+    let mut raw_counts: HashMap<String, usize> = HashMap::new();
+    for row in &rows {
+        *raw_counts.entry(row.run_id.clone()).or_default() += 1;
+    }
+    scan.truncated_runs = raw_counts
+        .into_iter()
+        .filter_map(|(run_id, count)| (count >= SCAN_LIMIT).then_some(run_id))
+        .collect();
+    let (fallback_id, fallback_name) = fallback_host_location(rt);
+    let mut runs: HashMap<String, Option<JobRun>> = HashMap::new();
+    let mut parsed = Vec::new();
+    collect_observation_rows(
+        rt,
+        rows,
+        since,
+        fallback_id.as_deref(),
+        &fallback_name,
+        &mut runs,
+        &mut parsed,
+    )?;
+    record_clearing_observations(&parsed, &mut scan);
     Ok(scan)
 }
 
