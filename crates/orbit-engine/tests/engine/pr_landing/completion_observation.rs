@@ -7,6 +7,201 @@ use std::rc::Rc;
 
 use super::*;
 
+#[derive(Default)]
+struct ReaderProbe {
+    observe_calls: Mutex<usize>,
+    read_calls: Mutex<usize>,
+    private_ops: Mutex<Vec<String>>,
+    private_inputs: Mutex<Vec<(String, Value)>>,
+}
+
+struct ObserveOnlyReader<'a> {
+    inner: &'a DeliveryHost,
+    probe: &'a ReaderProbe,
+}
+
+impl orbit_engine::pr::Reader for ObserveOnlyReader<'_> {
+    fn observe(
+        &self,
+        query: orbit_engine::pr::StatusQuery<'_>,
+    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
+        *self.probe.observe_calls.lock().unwrap() += 1;
+        let (operation, input) = query.into_operation();
+        self.inner
+            .run_private_vcs_operation(operation, input)
+            .map(orbit_engine::pr::StatusAnswer::from_response)
+    }
+}
+
+struct FailingBoundReader<'a> {
+    inner: &'a DeliveryHost,
+    probe: &'a ReaderProbe,
+    message: &'static str,
+}
+
+impl orbit_engine::pr::Reader for FailingBoundReader<'_> {
+    fn observe(
+        &self,
+        query: orbit_engine::pr::StatusQuery<'_>,
+    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
+        *self.probe.observe_calls.lock().unwrap() += 1;
+        let (operation, input) = query.into_operation();
+        self.inner
+            .run_private_vcs_operation(operation, input)
+            .map(orbit_engine::pr::StatusAnswer::from_response)
+    }
+
+    fn read(&self, _query: orbit_engine::pr::Query<'_>) -> Result<Value, OrbitError> {
+        *self.probe.read_calls.lock().unwrap() += 1;
+        Err(OrbitError::Execution(self.message.into()))
+    }
+}
+
+struct CustomPrReaderHost<'a> {
+    inner: &'a DeliveryHost,
+    reader: &'a dyn orbit_engine::pr::Reader,
+    probe: &'a ReaderProbe,
+    deny_mutations: bool,
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl Dispatch for CustomPrReaderHost<'_> {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            config: &Value,
+            input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            execute_deterministic_action(self, action, config, input, false, &HashMap::new(), None)
+                .map_err(|error| DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                })
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl HostEnvironment for CustomPrReaderHost<'_> {
+        fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+            Some(self.reader)
+        }
+
+        fn pr_publisher(
+            &self,
+        ) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Publisher + '_> {
+            if self.deny_mutations {
+                orbit_engine::pr::Binding::Unavailable
+            } else {
+                orbit_engine::pr::Binding::Private
+            }
+        }
+
+        fn pr_merger(&self) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Merger + '_> {
+            if self.deny_mutations {
+                orbit_engine::pr::Binding::Unavailable
+            } else {
+                orbit_engine::pr::Binding::Private
+            }
+        }
+
+        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            self.probe.private_ops.lock().unwrap().push(operation.to_string());
+            self.probe
+                .private_inputs
+                .lock()
+                .unwrap()
+                .push((operation.to_string(), input.clone()));
+            self.inner.run_private_vcs_operation(operation, input)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl RuntimeHostRunSettings for CustomPrReaderHost<'_> {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            orbit_engine::RuntimeHostRunSettings::run_settings(self.inner)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl RunLifecycle for CustomPrReaderHost<'_> {
+        fn get_job_run(&self, run_id: &str) -> Res<Option<orbit_types::workflow::JobRun>> {
+            RunLifecycle::get_job_run(self.inner, run_id)
+        }
+
+        fn read_run_state(&self, run_id: &str) -> Res<Option<PipelineState>> {
+            RunLifecycle::read_run_state(self.inner, run_id)
+        }
+
+        fn get_task(&self, task_id: &str) -> Res<orbit_types::task::Task> {
+            RunLifecycle::get_task(self.inner, task_id)
+        }
+
+        fn list_tasks_filtered(
+            &self,
+            status: Option<TaskStatus>,
+            priority: Option<orbit_types::task::TaskPriority>,
+            parent_id: Option<&str>,
+            job_run_id: Option<&str>,
+            external_ref: Option<&ExternalRef>,
+            has_external_ref_system: Option<&str>,
+        ) -> Res<Vec<orbit_types::task::Task>> {
+            RunLifecycle::list_tasks_filtered(
+                self.inner,
+                status,
+                priority,
+                parent_id,
+                job_run_id,
+                external_ref,
+                has_external_ref_system,
+            )
+        }
+
+        fn get_task_comments(&self, task_id: &str) -> Res<Vec<TaskComment>> {
+            RunLifecycle::get_task_comments(self.inner, task_id)
+        }
+
+        fn get_task_history(&self, task_id: &str) -> Res<Vec<TaskHistoryEntry>> {
+            RunLifecycle::get_task_history(self.inner, task_id)
+        }
+
+        fn update_task_from_activity(
+            &self,
+            task_id: &str,
+            update: orbit_engine::TaskActivityUpdate,
+        ) -> Res<orbit_types::task::Task> {
+            RunLifecycle::update_task_from_activity(self.inner, task_id, update)
+        }
+
+        fn apply_task_automation_update(
+            &self,
+            task_id: &str,
+            update: TaskAutomationUpdate,
+        ) -> Res<()> {
+            RunLifecycle::apply_task_automation_update(self.inner, task_id, update)
+        }
+    }
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl Recovery for CustomPrReaderHost<'_> {}
+}
+
+orbit_engine::test_support::impl_test_host! {
+    impl ReviewGate for CustomPrReaderHost<'_> {
+        fn record_review_landing(&self, request: &orbit_engine::ReviewLandingRequest) -> Res<()> {
+            ReviewGate::record_review_landing(self.inner, request)
+        }
+
+        fn release_review_attempt(&self, request: &orbit_engine::ReviewReleaseRequest) -> Res<()> {
+            ReviewGate::release_review_attempt(self.inner, request)
+        }
+    }
+}
+
 #[test]
 fn unreadable_prerequisite_retries_until_green_or_the_original_deadline() {
     isolated(
@@ -414,201 +609,6 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
             });
         },
     );
-}
-
-#[derive(Default)]
-struct ReaderProbe {
-    observe_calls: Mutex<usize>,
-    read_calls: Mutex<usize>,
-    private_ops: Mutex<Vec<String>>,
-    private_inputs: Mutex<Vec<(String, Value)>>,
-}
-
-struct ObserveOnlyReader<'a> {
-    inner: &'a DeliveryHost,
-    probe: &'a ReaderProbe,
-}
-
-impl orbit_engine::pr::Reader for ObserveOnlyReader<'_> {
-    fn observe(
-        &self,
-        query: orbit_engine::pr::StatusQuery<'_>,
-    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
-        *self.probe.observe_calls.lock().unwrap() += 1;
-        let (operation, input) = query.into_operation();
-        self.inner
-            .run_private_vcs_operation(operation, input)
-            .map(orbit_engine::pr::StatusAnswer::from_response)
-    }
-}
-
-struct FailingBoundReader<'a> {
-    inner: &'a DeliveryHost,
-    probe: &'a ReaderProbe,
-    message: &'static str,
-}
-
-impl orbit_engine::pr::Reader for FailingBoundReader<'_> {
-    fn observe(
-        &self,
-        query: orbit_engine::pr::StatusQuery<'_>,
-    ) -> Result<orbit_engine::pr::StatusAnswer, OrbitError> {
-        *self.probe.observe_calls.lock().unwrap() += 1;
-        let (operation, input) = query.into_operation();
-        self.inner
-            .run_private_vcs_operation(operation, input)
-            .map(orbit_engine::pr::StatusAnswer::from_response)
-    }
-
-    fn read(&self, _query: orbit_engine::pr::Query<'_>) -> Result<Value, OrbitError> {
-        *self.probe.read_calls.lock().unwrap() += 1;
-        Err(OrbitError::Execution(self.message.into()))
-    }
-}
-
-struct CustomPrReaderHost<'a> {
-    inner: &'a DeliveryHost,
-    reader: &'a dyn orbit_engine::pr::Reader,
-    probe: &'a ReaderProbe,
-    deny_mutations: bool,
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl Dispatch for CustomPrReaderHost<'_> {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            config: &Value,
-            input: &Value,
-            _tool_context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            execute_deterministic_action(self, action, config, input, false, &HashMap::new(), None)
-                .map_err(|error| DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: error.to_string(),
-                })
-        }
-    }
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl HostEnvironment for CustomPrReaderHost<'_> {
-        fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
-            Some(self.reader)
-        }
-
-        fn pr_publisher(
-            &self,
-        ) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Publisher + '_> {
-            if self.deny_mutations {
-                orbit_engine::pr::Binding::Unavailable
-            } else {
-                orbit_engine::pr::Binding::Private
-            }
-        }
-
-        fn pr_merger(&self) -> orbit_engine::pr::Binding<'_, dyn orbit_engine::pr::Merger + '_> {
-            if self.deny_mutations {
-                orbit_engine::pr::Binding::Unavailable
-            } else {
-                orbit_engine::pr::Binding::Private
-            }
-        }
-
-        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
-            self.probe.private_ops.lock().unwrap().push(operation.to_string());
-            self.probe
-                .private_inputs
-                .lock()
-                .unwrap()
-                .push((operation.to_string(), input.clone()));
-            self.inner.run_private_vcs_operation(operation, input)
-        }
-    }
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl RuntimeHostRunSettings for CustomPrReaderHost<'_> {
-        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
-            orbit_engine::RuntimeHostRunSettings::run_settings(self.inner)
-        }
-    }
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl RunLifecycle for CustomPrReaderHost<'_> {
-        fn get_job_run(&self, run_id: &str) -> Res<Option<orbit_types::workflow::JobRun>> {
-            RunLifecycle::get_job_run(self.inner, run_id)
-        }
-
-        fn read_run_state(&self, run_id: &str) -> Res<Option<PipelineState>> {
-            RunLifecycle::read_run_state(self.inner, run_id)
-        }
-
-        fn get_task(&self, task_id: &str) -> Res<orbit_types::task::Task> {
-            RunLifecycle::get_task(self.inner, task_id)
-        }
-
-        fn list_tasks_filtered(
-            &self,
-            status: Option<TaskStatus>,
-            priority: Option<orbit_types::task::TaskPriority>,
-            parent_id: Option<&str>,
-            job_run_id: Option<&str>,
-            external_ref: Option<&ExternalRef>,
-            has_external_ref_system: Option<&str>,
-        ) -> Res<Vec<orbit_types::task::Task>> {
-            RunLifecycle::list_tasks_filtered(
-                self.inner,
-                status,
-                priority,
-                parent_id,
-                job_run_id,
-                external_ref,
-                has_external_ref_system,
-            )
-        }
-
-        fn get_task_comments(&self, task_id: &str) -> Res<Vec<TaskComment>> {
-            RunLifecycle::get_task_comments(self.inner, task_id)
-        }
-
-        fn get_task_history(&self, task_id: &str) -> Res<Vec<TaskHistoryEntry>> {
-            RunLifecycle::get_task_history(self.inner, task_id)
-        }
-
-        fn update_task_from_activity(
-            &self,
-            task_id: &str,
-            update: orbit_engine::TaskActivityUpdate,
-        ) -> Res<orbit_types::task::Task> {
-            RunLifecycle::update_task_from_activity(self.inner, task_id, update)
-        }
-
-        fn apply_task_automation_update(
-            &self,
-            task_id: &str,
-            update: TaskAutomationUpdate,
-        ) -> Res<()> {
-            RunLifecycle::apply_task_automation_update(self.inner, task_id, update)
-        }
-    }
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl Recovery for CustomPrReaderHost<'_> {}
-}
-
-orbit_engine::test_support::impl_test_host! {
-    impl ReviewGate for CustomPrReaderHost<'_> {
-        fn record_review_landing(&self, request: &orbit_engine::ReviewLandingRequest) -> Res<()> {
-            ReviewGate::record_review_landing(self.inner, request)
-        }
-
-        fn release_review_attempt(&self, request: &orbit_engine::ReviewReleaseRequest) -> Res<()> {
-            ReviewGate::release_review_attempt(self.inner, request)
-        }
-    }
 }
 
 fn plant_configured_policy(fx: &Fixture) {
