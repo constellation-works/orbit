@@ -39,7 +39,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 use super::ResidentEffectiveAuthority;
-use super::cycle::live_cycle_from_history;
+use super::cycle::{cycle_lease_holds, live_cycle_from_history};
 use super::wake::{
     CONDITION_BASELINE_EVENT, ConditionBaseline, ResidentTaskWakeItem, ResidentWakeItemKey,
     ResidentWakeObservation, settled_decisions,
@@ -399,7 +399,7 @@ pub(crate) fn resident_cycle_dead(
     live: &ResidentLiveCycle,
     now: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
-    if live.expires_at <= now {
+    if !cycle_lease_holds(live, now) {
         return Ok(true);
     }
     match show_job_run(rt, &live.run_id) {
