@@ -404,7 +404,7 @@ worker for B
                               └─ pr::Reader.observe → EngineHost(B)
 ```
 
-The last two calls are in place. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the existing run-bound host and keeps it across polls (isolated in [ORB-39841]). The view can only read. Core uses the shared [PR wire protocol](../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/mod.rs) (typed in [ORB-39847]). Its [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs) selects the quota class, sends the request and decodes JSON (separated in [ORB-39849]). The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the opaque answer with the PR parser.
+The last two calls are in place. The [completion driver](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/drive.rs) borrows a `pr::ReadView` from the existing run-bound host and keeps it across polls (isolated in [ORB-39841]). The view can only read. Core uses the shared [PR wire protocol](../../../crates/orbit-engine/src/executor/automation/vcs/operations/pr/mod.rs), whose [typed private operation identifiers and PR wire-label constants](../../../crates/orbit-engine/src/executor/automation/vcs/operations/identifier.rs) were introduced in [ORB-39847]. [ORB-39849] wired Core to this protocol and separated its [forge transport](../../../crates/orbit-core/src/adapter/engine_host/automation/version_control/forge/transport.rs), which selects the quota class, sends the request and decodes JSON. The [status view](../../../crates/orbit-engine/src/executor/automation/vcs/pr/status.rs) interprets the opaque answer with the PR parser.
 
 In the proposed path, the adapter returns typed forge facts or an error. The PR domain interprets the facts, review evaluates immutable inputs and delivery decides how to proceed. The job records ordinary progress through B's checkpoint port. A final recovery decision follows the [separate settlement path](#which-run-changes). Neither path rewrites A.
 
@@ -536,7 +536,7 @@ Before moving code, characterize these cases through the existing entry points. 
 - [ORB-39845] — defined the admitted run execution port (`ExecutionPort`).
 - [ORB-39846] — bound one host per target invocation in `composition/execution.rs`.
 - [ORB-39847] — typed private VCS operation identifiers and PR wire labels.
-- [ORB-39849] — separated forge transport, publication and audited merge.
+- [ORB-39849] — wired Core to the shared PR wire protocol and separated forge transport, publication and audited merge.
 - [ORB-39881] — clarified what the PR 85 resume fixture exercises.
 - [ORB-39927] — updated the replacement-worker links to point at checkpoint reload and host binding.
 
