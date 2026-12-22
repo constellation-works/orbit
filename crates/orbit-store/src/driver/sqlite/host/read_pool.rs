@@ -37,7 +37,9 @@
 //! beside, and its readers are read-only opens that change no pragma. It needs
 //! a pool as much as a writable store does: on one shared connection, a scan
 //! of a large store stalls every other read through that handle, including
-//! ones made while holding the task commit locks.
+//! ones made while holding the task commit locks. An observational store on
+//! static storage has no pool: a reader opened later could see commits that
+//! its first connection does not.
 //! They carry the same registered SQL functions as the writer, so a query
 //! behaves identically whichever connection serves it.
 //!
@@ -164,14 +166,17 @@ impl ReadPool {
         pool
     }
 
-    /// A pool for one observational handle. It is never shared: a reader of
-    /// static storage (`immutable=1`) does not see later commits, so a later
-    /// open must not inherit one.
+    /// A pool for one observational handle on live storage. It is never
+    /// shared, so a later open resolves the path afresh.
     pub(crate) fn observational(path: &Path) -> Arc<Self> {
         Arc::new(Self {
             access: ReaderAccess::ReadOnly,
             ..Self::new(path.to_path_buf())
         })
+    }
+
+    pub(crate) fn is_observational(&self) -> bool {
+        matches!(self.access, ReaderAccess::ReadOnly)
     }
 
     fn new(path: PathBuf) -> Self {
@@ -340,7 +345,7 @@ impl ReadPool {
         let conn = match self.access {
             ReaderAccess::Writable => self.open_query_only()?,
             ReaderAccess::ReadOnly => {
-                open_existing_store_read_only(&self.path, OBSERVED_STORE_NAME)?
+                open_existing_store_read_only(&self.path, OBSERVED_STORE_NAME)?.connection
             }
         };
         register_sql_functions(&conn)?;

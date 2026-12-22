@@ -354,20 +354,30 @@ fn resolved_observation_path(path: &Path) -> Result<PathBuf, OrbitError> {
 /// That read is made here, and a store it finds unwritable is opened through
 /// [`open_observational`] like any other.
 pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
+    open_existing_with_currency(path).map(|opened| opened.connection)
+}
+
+/// [`open_existing_read_only`], keeping the currency of the connection it
+/// opened.
+fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitError> {
     // A missing database fails the plain open below with SQLite's own error;
     // `open_existing_store_read_only` names it instead.
     if path.is_file()
         && (directory_is_effectively_read_only(path) || filesystem_is_read_only(path)?)
     {
-        return open_observational(path).map(|opened| opened.connection);
+        return open_observational(path);
     }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(super::errors::sqlite_store_error)?;
     if first_read_is_denied_a_write(&connection) {
         drop(connection);
-        return open_observational(path).map(|opened| opened.connection);
+        return open_observational(path);
     }
-    Ok(connection)
+    Ok(OpenedConnection {
+        connection,
+        read_only: true,
+        currency: ObservationCurrency::Live,
+    })
 }
 
 /// Whether `connection`'s first read fails because SQLite may not write
@@ -388,8 +398,12 @@ fn first_read_is_denied_a_write(connection: &Connection) -> bool {
 /// created. Only absence is classified so: a file that exists but cannot be
 /// read or parsed keeps SQLite's own error, which a writable open does not
 /// repair. A path whose existence cannot be determined (for example a parent
-/// directory denied to this identity) is left to SQLite as well.
-pub fn open_existing_store_read_only(path: &Path, store: &str) -> Result<Connection, OrbitError> {
+/// directory denied to this identity) is left to SQLite as well. The result
+/// says whether the connection stays current with later commits.
+pub fn open_existing_store_read_only(
+    path: &Path,
+    store: &str,
+) -> Result<OpenedConnection, OrbitError> {
     if matches!(path.try_exists(), Ok(false)) {
         return Err(OrbitError::StoreWritableOpenOwed(format!(
             "the {store} '{}' does not exist, and an observation never creates it. Run `orbit \
@@ -397,7 +411,7 @@ pub fn open_existing_store_read_only(path: &Path, store: &str) -> Result<Connect
             path.display()
         )));
     }
-    open_existing_read_only(path)
+    open_existing_with_currency(path)
 }
 
 /// Whether the executing identity cannot create files beside `path`, which is

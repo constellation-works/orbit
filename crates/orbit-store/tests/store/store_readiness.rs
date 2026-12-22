@@ -109,6 +109,79 @@ fn read_only_store_serves_a_read_while_another_read_is_open() {
     assert_eq!(version.unwrap(), SUPPORTED_SCHEMA_VERSION);
 }
 
+/// A refresh swaps in a writable open, which migrates. An observational handle
+/// must refuse it and stay read-only.
+#[test]
+fn read_only_store_refuses_to_refresh_into_a_writable_one() {
+    if !store_readiness_isolated("read_only_store_refuses_to_refresh_into_a_writable_one") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let store = Store::open_read_only(&database).expect("supported schema remains readable");
+
+    store
+        .refresh_file_connections(&database)
+        .expect_err("an observational handle never becomes writable");
+
+    assert!(store.is_read_only());
+}
+
+/// With no wal-index to read, the handle's first connection does not see later
+/// commits. A second reader opened once a writer publishes one would, so the
+/// handle's answers would go forward and back again.
+#[cfg(unix)]
+#[test]
+fn static_read_only_store_does_not_mix_older_and_newer_reads() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !store_readiness_isolated("static_read_only_store_does_not_mix_older_and_newer_reads") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let directory = root.path().join("state");
+    std::fs::create_dir(&directory).unwrap();
+    let database = supported_database(&directory);
+    Connection::open(&database)
+        .unwrap()
+        .execute_batch("CREATE TABLE probe(x)")
+        .unwrap();
+    let writable = std::fs::metadata(&directory).unwrap().permissions();
+    let read_only = std::fs::Permissions::from_mode(0o555);
+    let count = |store: &Store| {
+        store
+            .with_read_connection(|conn| {
+                Ok(conn
+                    .query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
+                    .unwrap())
+            })
+            .unwrap()
+    };
+
+    std::fs::set_permissions(&directory, read_only.clone()).unwrap();
+    let store = Store::open_read_only(&database).expect("static storage remains readable");
+    let first = count(&store);
+
+    std::fs::set_permissions(&directory, writable.clone()).unwrap();
+    let writer = Connection::open(&database).unwrap();
+    writer.execute("INSERT INTO probe VALUES (1)", []).unwrap();
+    std::fs::set_permissions(&directory, read_only).unwrap();
+
+    let held = store.read().expect("hold one read view");
+    let other = store.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || sender.send(count(&other)));
+    // A second connection would answer while the view is held.
+    let early = receiver.recv_timeout(std::time::Duration::from_secs(1));
+    drop(held);
+    let second = early.unwrap_or_else(|_| receiver.recv().expect("second read"));
+    reader.join().unwrap().unwrap();
+    let third = count(&store);
+
+    std::fs::set_permissions(&directory, writable).unwrap();
+    assert_eq!([first, second, third], [0, 0, 0]);
+}
+
 /// A read-only directory refuses the WAL sidecars, so SQLite reports the
 /// denial natively; the translator, not the message text, must classify it so
 /// the store degrades to observational reads instead of failing the open.

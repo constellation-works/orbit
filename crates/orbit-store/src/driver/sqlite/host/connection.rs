@@ -1,6 +1,7 @@
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::{
-    apply_default_pragmas, open_private, pragma, sqlite_error, sqlite_store_error,
+    ObservationCurrency, apply_default_pragmas, open_private, pragma, sqlite_error,
+    sqlite_store_error,
 };
 use orbit_common::text::unicode_lower;
 use orbit_common::{OrbitError, StorageLayer};
@@ -209,11 +210,17 @@ impl Store {
     /// after they exit, completion accounting must use the authoritative path
     /// rather than a connection retained from before the child ran.
     pub fn refresh_file_connections(&self, path: &Path) -> Result<(), OrbitError> {
-        let readers = self.readers.as_ref().ok_or_else(|| {
-            OrbitError::Store(
-                "connection refresh requires a writable file-backed store".to_string(),
-            )
-        })?;
+        // The fresh open below is writable and migrates, which an
+        // observational handle must never become.
+        let readers = self
+            .readers
+            .as_ref()
+            .filter(|pool| !pool.is_observational())
+            .ok_or_else(|| {
+                OrbitError::Store(
+                    "connection refresh requires a writable file-backed store".to_string(),
+                )
+            })?;
 
         {
             // Serialize before the fresh handle's write probe. Otherwise a
@@ -244,16 +251,20 @@ impl Store {
     /// the database, applying migrations, or changing database pragmas. Use a fresh
     /// connection so a cached runtime handle cannot hide a replaced path. Reads
     /// get their own read-only connections from a pool private to this handle,
-    /// so a slow read does not stall the others.
+    /// so a slow read does not stall the others. A handle on static storage
+    /// keeps to its one connection, because a reader opened later could see
+    /// commits that one does not.
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
-        let conn = orbit_common::storage::sqlite::open_existing_store_read_only(
+        let opened = orbit_common::storage::sqlite::open_existing_store_read_only(
             path,
             OBSERVED_STORE_NAME,
         )?;
-        register_sql_functions(&conn)?;
+        register_sql_functions(&opened.connection)?;
+        let readers =
+            (opened.currency == ObservationCurrency::Live).then(|| ReadPool::observational(path));
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
-            readers: Some(ReadPool::observational(path)),
+            conn: Arc::new(Mutex::new(opened.connection)),
+            readers,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
