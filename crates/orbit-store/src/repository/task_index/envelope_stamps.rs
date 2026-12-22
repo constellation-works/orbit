@@ -30,7 +30,7 @@ impl TaskRegistryStore {
     ) -> Result<HashMap<String, EnvelopeStampRecord>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
         let conn = self.read()?;
-        if self.db.pre_ledger() && !has_envelope_stamps(&conn)? {
+        if self.db.ledger_version() == 0 && !has_envelope_stamps(&conn)? {
             return Ok(HashMap::new());
         }
         let mut stmt = conn

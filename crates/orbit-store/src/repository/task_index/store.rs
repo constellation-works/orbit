@@ -42,10 +42,10 @@ impl TaskRegistryStore {
         }
     }
 
-    /// Whether this read-only open found a readable pre-ledger registry, which
-    /// the next writable open adopts onto the ledger and migrates.
-    pub fn owes_ledger_adoption(&self) -> bool {
-        self.db.pre_ledger()
+    /// Whether this read-only open found an older registry, which the next
+    /// writable open migrates.
+    pub fn owes_migration(&self) -> bool {
+        self.db.owes_migration()
     }
 
     /// Whether this registry was opened for observation only.

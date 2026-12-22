@@ -309,19 +309,16 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
         && layout::current_layout_version(shared_root)
             .is_ok_and(|current| current < layout::SUPPORTED_LAYOUT_VERSION)
     {
-        return Some(pending_warning(
-            "workspace layout",
-            "orbit migrate --confirm",
-        ));
+        return Some(pending_warning("workspace layout"));
     }
     let registry = task_registry_path(&roots.global_root);
     if registry.exists()
         && TaskRegistryStore::open_read_only(&registry).map_or_else(
             |error| error.owes_writable_store_open(),
-            |registry| registry.owes_ledger_adoption(),
+            |registry| registry.owes_migration(),
         )
     {
-        return Some(pending_warning("task registry", "orbit task list"));
+        return Some(pending_warning("task registry"));
     }
     let store = roots.global_root.join("orbit.db");
     if store.exists()
@@ -329,7 +326,7 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
             .and_then(|store| store.schema_version())
             .is_ok_and(|version| version < compiled.store_schema.version)
     {
-        return Some(pending_warning("host store", "orbit migrate --confirm"));
+        return Some(pending_warning("host store"));
     }
     None
 }
@@ -378,10 +375,10 @@ fn holds_entry(dir: &Path, counts: fn(&str) -> bool) -> bool {
     })
 }
 
-fn pending_warning(subject: &str, remedy: &str) -> String {
+fn pending_warning(subject: &str) -> String {
     format!(
         "a {subject} migration is pending and this report left it unapplied; \
-         run `{remedy}` to apply it"
+         run `orbit migrate --confirm` to apply it"
     )
 }
 

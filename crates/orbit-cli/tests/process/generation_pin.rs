@@ -298,9 +298,80 @@ fn reports_under_their_own_generation_leave_pending_migrations_in_place() {
     let pending = ledger();
     let output = workspace.output(&workspace.repo, &["config", "show"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains("orbit task list"), "{stderr}");
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("task registry migration is pending")
+            && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
     assert_eq!(ledger(), pending, "the report migrated the registry");
+}
+
+/// The state an older binary leaves: the authority still records its image, and
+/// the task registry stands at the ledger version it shipped. Whichever command
+/// comes first after the upgrade works, and the one a report names migrates.
+#[test]
+fn every_first_command_after_an_upgrade_reads_the_older_task_registry() {
+    let workspace = Workspace::new();
+    let task_id = workspace.task_with_artifact();
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let ledger = || -> i64 {
+        registry
+            .query_row(
+                "SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.v%'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("registry ledger")
+    };
+    let shipped = ledger();
+    registry
+        .execute_batch(
+            "DROP TABLE audit_steps; DELETE FROM schema_meta WHERE key = 'migration.v0004';",
+        )
+        .expect("restore the older registry");
+    let older = ledger();
+    assert_eq!(older, shipped - 1, "a newer step needs its own rewind here");
+
+    let digest = "b".repeat(64);
+    let lock = workspace.global_root().join(".generation.lock");
+    let compat = workspace.global_root().join(".generation-compat.json");
+    let recorded = fs::read_to_string(&lock).expect("generation record");
+    let recorded = recorded.trim().trim_start_matches("1:").to_string();
+    for path in [&lock, &compat] {
+        let record = fs::read_to_string(path).expect("generation state");
+        assert!(record.contains(&recorded), "{}: {record}", path.display());
+        fs::write(path, record.replace(&recorded, &digest)).expect("record the older image");
+    }
+
+    for args in [
+        &["task", "list"][..],
+        &["task", "show", &task_id],
+        &["search", "fixture"],
+        &["workspace", "list"],
+        &["run", "history"],
+        &["friction", "list"],
+        &["decision", "list"],
+        &["config", "show"],
+        &["job", "list"],
+        &["doctor"],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("store error"), "orbit {args:?}: {text}");
+        if args != ["doctor"] {
+            assert!(output.status.success(), "orbit {args:?}: {text}");
+        }
+        assert_eq!(ledger(), older, "orbit {args:?} migrated the registry");
+    }
+
+    workspace.ok(&["migrate", "--confirm"]);
+    assert_eq!(ledger(), shipped, "the named command left it pending");
 }
 
 /// Every file under `dir` with its contents.
@@ -515,7 +586,8 @@ fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("task registry migration is pending") && stderr.contains("orbit task list"),
+        stderr.contains("task registry migration is pending")
+            && stderr.contains("orbit migrate --confirm"),
         "{stderr}"
     );
     assert!(!has_ledger(), "the report migrated the registry");

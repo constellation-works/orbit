@@ -58,7 +58,7 @@ impl DoctorCommand {
         let remediation = if missing_store && bootstrap.owes_writable_store_open() {
             "Run `orbit task list` once to create the workspace stores, then rerun `orbit doctor`."
         } else if needs_migration {
-            "Run `orbit task list` once to migrate the workspace stores, then rerun `orbit doctor`."
+            "Run `orbit migrate --confirm` to migrate the workspace stores, then rerun `orbit doctor`."
         } else {
             "Fix the check above, then rerun `orbit doctor` for the full report."
         };

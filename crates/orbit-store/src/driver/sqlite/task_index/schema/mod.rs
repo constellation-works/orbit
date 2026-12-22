@@ -20,7 +20,9 @@ use crate::contract::MigrationCompatibility;
 /// Stable ordered registry of task-registry migrations. Append-only, with
 /// frozen bodies, under the same rules as the store's `host::schema::MIGRATIONS`:
 /// never renumber or edit a shipped entry, and give each entry private
-/// shape-defining code. Every prefix is guarded by the task registry schema
+/// shape-defining code. A read-only open reads an older registry as it stands,
+/// so a reader of what an entry adds must do without it below that version.
+/// Every prefix is guarded by the task registry schema
 /// golden (`make goldens`).
 pub(crate) const MIGRATIONS: &[Migration] = &[
     // The pre-ledger v5 format, its action keys and its envelope stamps. A
