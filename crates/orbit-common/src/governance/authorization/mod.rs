@@ -95,7 +95,9 @@ pub use catalog::{
     governed_tool,
 };
 pub use decision::{AuthorizationDenial, authorize};
-pub use env::{OPERATOR_OVERRIDE_ENV, agent_context_declared, operator_override_active};
+pub use env::{
+    OPERATOR_OVERRIDE_ENV, agent_context_declared, operator_override_active, process_is_confined,
+};
 pub use grants::{
     GrantedToolEffect, ToolGrantClassification, ToolGrantability, classify_agent_tool_grant,
 };

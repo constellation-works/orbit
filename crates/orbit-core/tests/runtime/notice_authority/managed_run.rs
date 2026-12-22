@@ -996,6 +996,7 @@ fn broker_run(
     cwd: &Path,
 ) -> orbit_engine::PluginBrokerRun {
     orbit_engine::PluginBrokerRun {
+        envelope: orbit_engine::test_support::managed_run_envelope(run_id, Some(task_id)),
         run_id: run_id.into(),
         job_run_id: Some(run_id.into()),
         task_id: Some(task_id.into()),

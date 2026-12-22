@@ -211,7 +211,6 @@ pub(super) fn fixture_root_outside_profile_write_grants() -> tempfile::TempDir {
         PathBuf::from("/private/var/folders"),
         PathBuf::from("/dev"),
         home.join("Library/Caches"),
-        home.join(".orbit/state/logs"),
         home.join(".codex"),
         home.join(".claude"),
         home.join(".gemini"),

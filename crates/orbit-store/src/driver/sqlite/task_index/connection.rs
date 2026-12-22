@@ -6,10 +6,12 @@ use orbit_common::storage::sqlite::{
 };
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 
 use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
+use crate::driver::sqlite::commit_step::{self, REGISTRY_COMMIT_STEP};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 
 /// Task index database handle: one writer connection behind a mutex plus a
@@ -177,16 +179,23 @@ impl TaskIndexDb {
 
     /// Run `write` in one `BEGIN IMMEDIATE` transaction on the writer
     /// connection, committing when it returns `Ok` and rolling back otherwise.
+    /// When a reserved tool call records steps on this thread and `write`
+    /// changed a row, the call's step is inserted in the same transaction,
+    /// naming the writer that called in.
+    #[track_caller]
     pub(crate) fn write<T>(
         &self,
         write: impl FnOnce(&Transaction<'_>) -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
+        let writer = Location::caller();
         let mut conn = orbit_common::fs::lock_wait::mutex(&self.conn)
             .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sqlite_store_error)?;
+        let changes_before = tx.total_changes();
         let value = write(&tx)?;
+        commit_step::record_store_step(&tx, changes_before, REGISTRY_COMMIT_STEP, writer)?;
         tx.commit().map_err(sqlite_store_error)?;
         Ok(value)
     }

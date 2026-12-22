@@ -4,7 +4,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::support::{Fixture, isolated, json_ok};
+use super::support::{Fixture, Server, isolated, json_ok};
 
 fn write_host_entry(fixture: &Fixture, name: &str, machine_id: &str, prefix: &str, pad: usize) {
     let text = format!(
@@ -37,7 +37,13 @@ fn host_names(body: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn read_response_without_finishing_request_body(origin: &str, method: &str, path: &str) -> Value {
+fn read_response_without_finishing_request_body(
+    server: &Server,
+    method: &str,
+    path: &str,
+) -> Value {
+    let origin = &server.origin;
+    let token = server.press_token();
     let authority = origin.strip_prefix("http://").unwrap();
     let mut stream = TcpStream::connect(authority).unwrap();
     stream
@@ -45,7 +51,7 @@ fn read_response_without_finishing_request_body(origin: &str, method: &str, path
         .unwrap();
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n{{"
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nOrigin: {origin}\r\nX-Orbit-Press-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n{{"
     )
     .unwrap();
 
@@ -116,8 +122,7 @@ fn host_edits_are_denied_before_an_incomplete_body_is_read() {
             let server = fixture.server(false);
 
             for (method, path) in [("POST", "/api/hosts"), ("PATCH", "/api/hosts/alpha")] {
-                let response =
-                    read_response_without_finishing_request_body(&server.origin, method, path);
+                let response = read_response_without_finishing_request_body(&server, method, path);
                 assert_eq!(response["code"], "authorization_denied", "{method} {path}");
             }
 
@@ -265,7 +270,7 @@ fn host_rename_denial_audits_decoded_percent_encoded_host_before_body_is_read() 
             let server = fixture.server(false);
 
             let rename_response = read_response_without_finishing_request_body(
-                &server.origin,
+                &server,
                 "PATCH",
                 "/api/hosts/%61lpha",
             );

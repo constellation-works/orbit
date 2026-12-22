@@ -48,7 +48,7 @@ pub use remote::{
 pub use stdio_session::{LIFECYCLE_INTERVAL_ENV, RESUME_ENV, StdioExit, stdin_supports_handover};
 pub use toolset::{
     MCP_ROLE_CONFIG_KEY, MCP_TOOLSETS_CONFIG_KEY, McpSurfaceReport, TOOLSET_NOT_ENABLED_CODE,
-    mcp_surface_report, with_mcp_toolsets,
+    mcp_surface_report, with_mcp_toolsets, with_mcp_toolsets_and_audit,
 };
 
 /// Back-end for the complete MCP tool surface.
@@ -117,6 +117,20 @@ pub trait McpHost: Send + Sync + 'static {
         input: Value,
         session_context: ToolSessionContext,
     ) -> Result<Value, OrbitError>;
+
+    /// [`Self::call_tool`], with the warning a host leaves when the call
+    /// succeeded but its audit record was not written. The adapter shows it
+    /// in the result's `_meta`, never in the tool's own document. A host that
+    /// cannot tell returns none.
+    fn call_tool_with_audit_warning(
+        &self,
+        name: &str,
+        input: Value,
+        session_context: ToolSessionContext,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        self.call_tool(name, input, session_context)
+            .map(|value| (value, None))
+    }
 
     /// Execute a deterministic protocol operation through a launch-selected
     /// internal transport. The default host has no such route.

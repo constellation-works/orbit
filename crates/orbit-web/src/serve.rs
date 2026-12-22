@@ -290,23 +290,19 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     } else {
         None
     };
-    // An operator dashboard checks writes for a press token, so this host
-    // needs its press key. Without one the dashboard still serves.
-    let press_dir = if state.operator_session() {
-        match press_binding::press_dir(env)
-            .and_then(|dir| press_binding::PressKey::load_or_create(&dir).map(|_| dir))
-        {
-            Ok(dir) => {
-                state.set_press_dir(dir.clone());
-                Some(dir)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "no browser can be enrolled for writes on this dashboard");
-                None
-            }
+    // Every dashboard checks writes for a press token, so this host needs its
+    // press key. Without one the dashboard still serves reads.
+    let press_dir = match press_binding::press_dir(env)
+        .and_then(|dir| press_binding::PressKey::load_or_create(&dir).map(|_| dir))
+    {
+        Ok(dir) => {
+            state.set_press_dir(dir.clone());
+            Some(dir)
         }
-    } else {
-        None
+        Err(error) => {
+            tracing::warn!(%error, "no browser can be enrolled for writes on this dashboard");
+            None
+        }
     };
 
     let addr = SocketAddr::new(args.host, args.port);

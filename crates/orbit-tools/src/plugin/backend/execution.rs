@@ -231,7 +231,7 @@ impl PluginBackendSpec {
                 )));
             }
         }
-        let mut write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
+        let write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
         // Each manifest file resolves to the physical file the kernel will
         // check: itself, or the in-workspace target of a final symlink.
         let manifest_write_files = scoped_files
@@ -251,22 +251,12 @@ impl PluginBackendSpec {
                 write_files.push(file.granted.clone());
             }
         }
-        // The write directories the *host itself* adds for a grant, as opposed
-        // to the ones the manifest asked for above. They are also exactly the
-        // `orbit_tools` half of the materialization roots below: one list
-        // decides both, so an entry added to either inventory is granted and
-        // creatable in the same edit and can never again be granted-but-absent
-        // — the drift that reddened CI four times [ORB-12872].
-        let mut host_write_dirs = Vec::new();
         if self.granted(PluginGrant::OrbitTools) {
-            // The callback runs `orbit tool run` in the child: its own
-            // governance, allowlist and audit decide what that call may do,
-            // but it cannot run at all without reading Orbit's roots and
-            // appending to Orbit's stores. Those are two different sets. The
-            // roots are granted read-only and the stores are named one by
-            // one, so holding `orbit_tools` no longer carries the right to
-            // rewrite the binary the scheduler runs unconfined, the recorded
-            // plugin installs, or the MCP authorization ceiling [ORB-12777].
+            // The callback's nested `orbit` reads Orbit's roots to resolve
+            // its workspace, registry and session, and hands the call to the
+            // host that spawned the backend, which runs it and writes every
+            // store. So the grant opens the roots for reading and nothing
+            // beneath them for writing: no store, log, lock or sidecar.
             read.push(self.global_root.clone());
             // Its own witness, and no other plugin's: the nested `orbit tool
             // run` verifies the grants recorded for this plugin before it
@@ -277,21 +267,8 @@ impl PluginBackendSpec {
                 self.global_root
                     .join(plugin_grant_witness_relative(&self.provenance.name)),
             );
-            for relative in ORBIT_TOOLS_GLOBAL_WRITE_DIRS {
-                host_write_dirs.push(self.global_root.join(relative));
-            }
-            for relative in ORBIT_TOOLS_GLOBAL_WRITE_FILES {
-                write_files.push(self.global_root.join(relative));
-            }
             if let Some(workspace_root) = workspace_root {
-                let workspace_orbit = workspace_root.join(".orbit");
-                for relative in ORBIT_TOOLS_WORKSPACE_WRITE_DIRS {
-                    host_write_dirs.push(workspace_orbit.join(relative));
-                }
-                for relative in ORBIT_TOOLS_WORKSPACE_WRITE_FILES {
-                    write_files.push(workspace_orbit.join(relative));
-                }
-                read.push(workspace_orbit);
+                read.push(workspace_root.join(".orbit"));
             }
             // Before it opens anything, the nested `orbit` reads the product
             // marker in every physical ancestor of its roots. An ancestor
@@ -308,7 +285,6 @@ impl PluginBackendSpec {
                 }
             }
         }
-        write.extend(host_write_dirs.iter().cloned());
         let network = if self.granted(PluginGrant::Network) {
             self.permissions.network
         } else {
@@ -324,16 +300,13 @@ impl PluginBackendSpec {
             write_files,
             manifest_write_files,
             // The whole host-materialized prefix set, stated once: the
-            // selected workspace, this plugin's own state tree, and every
-            // directory the host itself put in `write` just above. Nothing
-            // here is a wider tree than the grant it serves — in particular
-            // the global root's `state/` is *not* a prefix, only the two
-            // named stores under it are.
+            // selected workspace and this plugin's own state tree. Nothing
+            // here is a wider tree than the grant it serves, and nothing
+            // under the global root but that state tree is a prefix.
             materialization_roots: workspace_root
                 .into_iter()
                 .map(Path::to_path_buf)
                 .chain(std::iter::once(self.state_dir.clone()))
-                .chain(host_write_dirs)
                 .collect(),
             network,
             caller_read_exclusions: Vec::new(),

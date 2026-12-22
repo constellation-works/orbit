@@ -5,7 +5,6 @@
 //! connector sends to its hub.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::open_read_only_no_follow;
 use orbit_common::fs::physical::resolve_symlinks;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -22,6 +21,13 @@ use crate::ToolContext;
 
 /// How to supply an artifact's bytes, for a put that omits `source_path`.
 pub(crate) const SOURCE_PATH_REMEDY: &str = "`path` is the artifact name, and `source_path` is the local file to attach under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)";
+
+/// A source file `confine_source_path` resolved and admitted: `path` is the
+/// resolved path, which lies under `root`, the canonical workspace root.
+struct ConfinedSource {
+    root: PathBuf,
+    path: PathBuf,
+}
 
 /// Keep the shipped source-file remedy on incomplete calls. Unknown fields
 /// are refused by the operation spec before a source is materialized.
@@ -106,8 +112,12 @@ pub(crate) fn prepare_remote_payload(input: Value, ctx: &ToolContext) -> Result<
     if let Some(error) = checkout_root_source_hint(ctx, &source_path, &resolved) {
         return Err(error);
     }
-    let resolved_source_path = confine_source_path(ctx, &resolved)?;
-    let artifact = read_bounded_artifact(&resolved_source_path, artifact_path.as_deref())?;
+    let source = confine_source_path(ctx, &resolved)?;
+    let artifact = read_bounded_artifact(
+        &source,
+        artifact_path.as_deref(),
+        ctx.brokered_caller.is_some(),
+    )?;
     validate_review_report(&artifact)?;
 
     // Build the attachment input from attachment and transport fields only.
@@ -146,15 +156,43 @@ fn validate_review_report(artifact: &TaskArtifact) -> Result<(), OrbitError> {
     Ok(())
 }
 
+/// Open the admitted source for reading. On Unix the resolved path is walked
+/// down from the workspace root one component at a time and no link is
+/// followed, so the file opened is the one at the admitted path inside the
+/// workspace, whatever the caller changed there since it was checked.
+fn open_confined_source(source: &ConfinedSource) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        let relative = source.path.strip_prefix(&source.root).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "'{}' is not under '{}'",
+                    source.path.display(),
+                    source.root.display()
+                ),
+            )
+        })?;
+        orbit_common::fs::io::open_read_only_beneath(&source.root, relative)
+    }
+    #[cfg(not(unix))]
+    {
+        orbit_common::fs::open_read_only_no_follow(&source.path)
+    }
+}
+
+/// Read the admitted source into an artifact. Only a regular file is read, so
+/// a FIFO or device cannot block or stream without end, and at most the
+/// content limit plus one byte is read. A brokered call runs on the host for
+/// a caller that can edit its workspace, so it reads only a file with a single
+/// hard link: the bytes attached are then those of a file in that workspace.
 fn read_bounded_artifact(
-    source_path: &Path,
+    source: &ConfinedSource,
     artifact_path: Option<&str>,
+    brokered: bool,
 ) -> Result<TaskArtifact, OrbitError> {
-    // `confine_source_path` resolved and checked this path a moment ago, but
-    // the workspace belongs to the caller. Refuse a link swapped in since, and
-    // a FIFO or device that would block or never end: only a regular file is
-    // read.
-    let mut file = open_read_only_no_follow(source_path).map_err(|error| {
+    let source_path = source.path.as_path();
+    let mut file = open_confined_source(source).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             // A missing file is the caller's input error, not an I/O fault:
             // name the recovery, because the caller skipped the scratch write.
@@ -170,12 +208,29 @@ fn read_bounded_artifact(
             ))
         }
     })?;
-    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(OrbitError::InvalidInput(format!(
-            "artifact source '{}' is not a regular file",
+    let metadata = file.metadata().map_err(|error| {
+        OrbitError::Io(format!(
+            "read artifact source '{}': {error}",
+            source_path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(OrbitError::Io(format!(
+            "read artifact source '{}': not a regular file",
             source_path.display()
         )));
     }
+    #[cfg(unix)]
+    if brokered && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+        return Err(OrbitError::InvalidInput(format!(
+            "artifact source '{}' has more than one hard link; a call through the plugin \
+             broker attaches only a file with a single link, so copy it under `.orbit/tmp/` \
+             (`$ORBIT_SCRATCH_DIR`) and attach the copy",
+            source_path.display()
+        )));
+    }
+    #[cfg(not(unix))]
+    let _ = brokered;
     let mut content = Vec::new();
     file.by_ref()
         .take(MAX_TASK_ARTIFACT_CONTENT_BYTES + 1)
@@ -241,7 +296,9 @@ fn checkout_root_source_hint(
         return None;
     }
     let workspace_root = ctx.workspace_root.as_deref()?.canonicalize().ok()?;
-    let candidate = confine_source_path(ctx, &workspace_root.join(source_path)).ok()?;
+    let candidate = confine_source_path(ctx, &workspace_root.join(source_path))
+        .ok()?
+        .path;
     if !candidate.is_file() {
         return None;
     }
@@ -259,7 +316,10 @@ fn checkout_root_source_hint(
 /// remote `agent` session cannot attach host secrets such as
 /// `~/.ssh/id_ed25519`. When a filesystem profile is present,
 /// `check_resolved` additionally applies deny-read rules to the real path.
-fn confine_source_path(ctx: &ToolContext, source_path: &Path) -> Result<PathBuf, OrbitError> {
+fn confine_source_path(
+    ctx: &ToolContext,
+    source_path: &Path,
+) -> Result<ConfinedSource, OrbitError> {
     let workspace_root = ctx.workspace_root.as_deref().ok_or_else(|| {
         OrbitError::InvalidInput("workspace_root is required to attach a source file".to_string())
     })?;
@@ -296,5 +356,8 @@ fn confine_source_path(ctx: &ToolContext, source_path: &Path) -> Result<PathBuf,
         }
     }
 
-    Ok(resolved)
+    Ok(ConfinedSource {
+        root: canonical_workspace,
+        path: resolved,
+    })
 }

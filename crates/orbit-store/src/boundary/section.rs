@@ -169,7 +169,8 @@ impl TaskCommitBoundary {
         let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
         create_private_dir_all(&partition_dir)
             .map_err(|error| OrbitError::from_write_io(&partition_dir, error))?;
-        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
+        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone())
+            .with_ledger(store.clone());
         let boundary = Self {
             checks,
             store,
@@ -220,7 +221,8 @@ impl TaskCommitBoundary {
         checks: &'static super::CommitChecks,
     ) -> Result<Self, OrbitError> {
         let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
-        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
+        let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone())
+            .with_ledger(store.clone());
         let boundary = Self {
             checks,
             store,
@@ -342,6 +344,12 @@ impl TaskCommitBoundary {
     pub(crate) fn with_lock_options(mut self, options: FileLockOptions) -> Self {
         self.lock_options = options;
         self
+    }
+
+    /// The host store this partition commits through, which also keeps its
+    /// bundle writes' generations, steps and receipts.
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
     }
 
     pub(super) fn verify_journal_binding(&self) -> Result<(), OrbitError> {

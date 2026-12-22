@@ -37,9 +37,11 @@ mod plugin_child_cli_surface;
 mod plugin_cli_group;
 mod plugin_friction_sandbox;
 mod plugin_hook_workspace_probe;
+mod plugin_host_route;
 mod plugin_secrets;
 mod proc_spawn_managed;
 mod resident_error_key;
+mod run_broker_cli_surface;
 /// The CLI's short UTC time form, so expected human text follows the clock.
 #[expect(
     dead_code,

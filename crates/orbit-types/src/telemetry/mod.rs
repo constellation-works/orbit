@@ -11,7 +11,10 @@ mod self_reported_actor;
 pub use audit_actor::{
     ACTOR_ALIAS_MAP_VERSION, ActorKind, CanonicalActor, canonical_actor_for_role_label,
 };
-pub use audit_event::{AuditEvent, AuditEventStatus, AuditStats, audit_event_base_json};
+pub use audit_event::{
+    AuditEvent, AuditEventStatus, AuditOwnerFinding, AuditOwnerResolution, AuditStats,
+    audit_event_base_json,
+};
 pub use invocation::{
     AgentEffortUsage, AgentExecutionIdentity, InvocationTrace, LONG_PROMPT_CAPTURE_FLOOR_TOKENS,
     TokenUsage, ToolCallTrace,

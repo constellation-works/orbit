@@ -504,7 +504,7 @@ fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
     registry
         .execute_batch(
             "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;
-             DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
+             DROP TABLE audit_steps; DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
              DROP INDEX idx_task_bundle_index_workspace_type_created;
              ALTER TABLE task_bundle_index DROP COLUMN task_type;
              PRAGMA user_version = 5;",
@@ -536,21 +536,30 @@ fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
 }
 
 #[test]
-fn settlement_hydration_is_refused_at_admission_under_a_foreign_generation() {
+fn a_command_that_stores_evidence_is_refused_at_admission_under_a_foreign_generation() {
     let workspace = Workspace::new();
     let _generation = workspace.foreign_generation();
 
-    let output = workspace.output(
-        &workspace.repo,
+    for args in [
         &[
             "run",
             "settlements-hydrate",
             "--follower-workspace",
             "access",
+        ][..],
+        &[
+            "audit",
+            "resolve",
+            "missing-call",
+            "--finding",
+            "made",
+            "--note",
+            "checked",
         ],
-    );
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "hydration stores evidence");
-    assert!(stderr.contains(REFUSAL), "{stderr}");
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "orbit {args:?} stores evidence");
+        assert!(stderr.contains(REFUSAL), "orbit {args:?}: {stderr}");
+    }
 }

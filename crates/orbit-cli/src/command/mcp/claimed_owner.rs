@@ -8,8 +8,8 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile};
 use orbit_core::app::tool::{
-    ClaimedOwnerCall, ClaimedOwnerRoute, GlobalToolCall, ToolEntryPoint, bridge_claimed_owner_call,
-    execute_global_in_process_tool_dispatch,
+    ClaimedOwnerCall, ClaimedOwnerRoute, GlobalCallEffect, GlobalToolCall, ToolEntryPoint,
+    bridge_claimed_owner_call, execute_global_in_process_tool_dispatch,
 };
 use orbit_mcp::McpHost;
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_family_operation_call};
@@ -105,6 +105,7 @@ impl McpHost for ClaimedOwnerBridge {
                             entry_point: ToolEntryPoint::Mcp,
                             session_context,
                         },
+                        GlobalCallEffect::Refusal,
                         move |_| Err(error),
                     )
                     .map(|outcome| outcome.value)

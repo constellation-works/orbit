@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-18
+updated_date: 2026-12-21
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -347,7 +347,9 @@ operator supplies values; a value never enters argv, the environment, logs, audi
   `output_schema` is checked, so a token refreshed ahead of a call that then failed is kept.
   A process that answered cannot be sent a message afterwards, so a backend learns the
   outcome from the next call's `secrets`, which carries whatever the store now holds. The
-  call's audit row records each name as `applied` or `refused` (§4.4). An entry whose name is
+  call's audit row records each name as `applied` or `refused` (§4.4). A plugin that declares
+  a `rotatable` secret can change Orbit's stored state on any call, so every call of its tools
+  reserves its audit record first, `read_only` ones included. An entry whose name is
   not a valid secret name is refused without being logged or audited by name.
 
   **Response masking.** The host replaces every known secret value delivered for that call,
@@ -426,9 +428,9 @@ loader refuses a row whose grants do not match it: no tools, a `doctor` finding,
 audit row per load pass. The value is
 `sha256("orbit.plugin.grants.v1\n<ns>\n<enabled|disabled>\n<sorted grants>")` — a plain
 digest, not a MAC, because the child can read the whole global root. What bounds an attacker
-is the write boundary: `orbit_tools` makes `orbit.db` writable but never `plugins/`, and an
-`fs` grant may write beneath the global root only inside the plugin's `{{plugin_state}}`
-(§4.3) [ORB-12778].
+is the write boundary: `orbit_tools` makes no Orbit store writable and never `plugins/` (the
+host runs a confined backend's calls, §4.3), and an `fs` grant may write beneath the global
+root only inside the plugin's `{{plugin_state}}` (§4.3) [ORB-12778].
 
 - Grant and build witnesses use private files. The loader requires an owner-only regular file
   and host-owned, non-symlink directories beneath the global root. Reauthorization replaces
@@ -535,9 +537,9 @@ witness, prints the widened requests, and names the full `orbit plugin enable <n
 command.
 `plugin upgrade <ns> <source>` requires an explicit, non-empty source and always prints the
 diff; its own `--grant …` is explicit re-consent. Omitting the source refuses before any
-fetch or install. The recorded `plugins.source` field is informational: a backend with
-`orbit_tools` can rewrite the database, and the host-owned grant witness does not bind that
-field. Review and supply the intended source on every upgrade rather than copying it from
+fetch or install. The recorded `plugins.source` field is informational: the host-owned grant
+witness does not bind that field, and a backend granted `unsandboxed` can rewrite the
+database. Review and supply the intended source on every upgrade rather than copying it from
 the database without checking it.
 
 **Manifest digest binding.** Every load hashes the on-disk `plugin.yaml` and compares it to
@@ -856,6 +858,9 @@ spawn the host writes a record under `{global_root}/state/plugin-callbacks/` (pl
 start time, tool ceiling, token) and hands the backend an open descriptor on that record,
 normally fd 3. Both entry points authenticate the descriptor and enforce the recorded
 install. `ORBIT_PLUGIN` and the retired `ORBIT_PLUGIN_CALLBACK` token are not the current gate.
+A confined backend's nested `orbit` runs no host-run tool itself: it hands the call to the
+host that spawned the backend, which decides, runs and audits it (**The host runs a confined
+backend's calls**, below).
 
 **The session carries the caller's ceiling.** One plugin is reachable from callers with
 different allowlists, so a name-only gate would admit the whole manifest list [ORB-12801].
@@ -881,7 +886,9 @@ call and intersected per action the same way, neither read from the child's envi
 **Session record schema.** Current records use `schema_version: 5` and serialize the plugin's
 name, version and manifest digest; the tool ceiling fixed at mint; the record's own token,
 which names its file; the child's pid and start time (zero until bound); the sandbox workspace
-root and whether the child ran unconfined; and, when known, the spawning caller's workspace id,
+root and whether the child ran unconfined; a report scope, `plugin-session-` and sixteen random
+hex digits, which names the session in the host's `caller_reports` and is no credential; and,
+when known, the spawning caller's workspace id,
 writer label and decision-apply provenance, which are provenance only. The ceiling dates to
 version 2 and the token to version 3. The reader accepts schemas 5 and 4, the numbers of the
 retired application-consent records: a member of that era the current record does not declare
@@ -915,7 +922,8 @@ and an id-only tool call whose task prefix belongs to that host (without an expl
 workspace or root). Both are refused with `policy_denied` before SSH discovery
 or delivery [ORB-21774].
 The error names the destination; a plugin-attributed `WARN` records the tool, destination
-(in the `workspace` field) and refusal in `orbit.jsonl`, as for a direct remote selector.
+(in the `workspace` field) and refusal, as for a direct remote selector. A confined backend
+has no log file, so its `WARN` reaches stderr only; an unconfined one writes `orbit.jsonl`.
 
 **Workspace addressing.** A CLI callback uses the same `workspace` selectors as any
 `orbit tool run` (name, `ws_*` ID or checkout path), but a confined backend only covers the
@@ -925,19 +933,18 @@ is unconfined. Backends the host spawned with the `unsandboxed` grant retain
 cross-workspace local calls. A selector for another local checkout is
 refused before runtime bootstrap or any selected store open, with
 `callback_workspace_outside_sandbox` [ORB-21432]. The error names the selector and explains the
-sandbox limit; a `WARN` entry in `orbit.jsonl` records the plugin, tool, selector and
-code. Changing cwd does not change the host-recorded binding. Sessions minted before
+sandbox limit; a `WARN` on stderr records the plugin, tool, selector and code. Changing cwd
+does not change the host-recorded binding. Sessions minted before
 that binding was recorded must restart their backend before using an explicit
 workspace selector: preflight cannot prove which checkout their sandbox covers.
 This preflight refusal precedes
 the persistent CLI audit guard; same-workspace callbacks still pass through the
-recorded allowlist, session ceiling and normal audit. The host-routed decision and
-application callbacks below retain their separate route.
+recorded allowlist and session ceiling, and the host runs and audits them (below).
 
 A `hm_*/ws_*` selector is decided by the host it names:
 
-- This machine's own ID runs locally, subject to the same checkout preflight.
-- For `orbit tool run`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` entry in `orbit.jsonl` records the plugin, tool, selector and refusal; the same warning reaches stderr. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
+- This machine's own ID names a local workspace, subject to the same checkout preflight.
+- For `orbit tool run`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` on stderr records the plugin, tool, selector and refusal. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
 - A host this machine does not list is refused before the selected workspace is opened, with `invalid_input` naming the host.
 
 For ordinary clients, MCP `tools/call` takes the same selectors. A host-qualified selector there goes through the MCP server's federated router, which refuses a machine it does not list with `unknown_selector` before contacting any destination, a host that does not answer with `unreachable_destination`, a host that answers without the workspace with `stale_route`, and an ambiguous workspace name with `unknown_selector`. (`unknown_host` belongs to the distinct explicit host-resolution entry point `host_workspace_selector`, not to `tools/call` selector routing.)
@@ -947,18 +954,108 @@ the same device and inode in the host-owned session directory; a forged file is 
 The descriptor survives `setsid`, `exec` and a cleared environment when the backend keeps it
 open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3.
 
-**Host-routed callbacks.** `orbit.decision.digest` and `orbit.decision.submit` read core's
-decision-channel store, which no plugin child can read (§4.3). When a session's ceiling admits
-either — or when the call carries a host-attested run binding needing a pre-commit recheck — the
-host hands the backend one end of a datagram socket pair on fd 4 and keeps a server on the other
-for the session's life. A nested `orbit` that holds a valid fd-3 credential and finds that socket
-passes decision callbacks back over it instead of running them, and the host answers them for the
-session it minted: same dispatch, ceiling, governed row and audit row as any identified callback,
-with only the spawning caller's workspace and worker invocation carried over. Decision callbacks
-are still gated on the session's `effective_tools` ceiling before dispatch, so opening fd 4 for a
-bound plugin's `orbit.run_binding.recheck` never admits decision callbacks or grants `orbit_tools`.
-The host refuses any other tool on the route before dispatch, so the socket grants nothing the
-session did not already authorize.
+**The host runs a confined backend's calls.** A confined backend's process tree is granted
+no Orbit store (§4.3), so its nested `orbit` changes none. The registration split that
+decides what a sandboxed agent's nested `orbit` sends to its run's broker
+([specs/agent-call-broker.md](./specs/agent-call-broker.md) §4.2) decides this too: a tool the
+split runs on a host is run by the host that spawned the backend, which already holds the
+session it minted and runs outside the plugin sandbox. That host is whichever process started
+the backend: an operator's `orbit tool run`, an MCP server, a dashboard, a deterministic step
+or a run's broker. One predicate, the confined callback holder (`CallbackHolder` in
+`crates/orbit-tools/src/plugin/callback/host_route/mod.rs`), tells such a process apart, and
+`StoreHost` in `crates/orbit-runtime/src/base/store_host.rs` is the one place a process learns
+that another owns the stores, for this route and for the run broker alike.
+
+- **The route.** When a session's ceiling names any tool, or a bound invocation needs its
+  pre-commit recheck, the host hands the backend one end of a datagram socket pair on fd 4 and
+  keeps a server on the other for the session's life. A call is one stream connection: the
+  nested `orbit` passes one end of a fresh `UnixStream` pair over fd 4 as `SCM_RIGHTS` and
+  writes one length-prefixed JSON frame, `schema_version: 2`, carrying the tool, its input, the
+  workspace the child resolved, the entry point that received the call (`cli` or `mcp`) and an
+  invocation key the child generates. The route carries no identity: possession proves only
+  descent from this backend, which the credential on fd 3 already proves.
+- **The host decides.** The nested `orbit` first applies the recorded allowlist and the
+  session ceiling itself, so a refusal costs no round trip. The host then answers under the
+  session it minted, never one the frame names. It re-reads the recorded install, so a
+  revoked grant stops the next call. It refuses a tool outside the ceiling, a tool the split
+  does not run on a host, a tool that belongs to a plugin other than the session's own, and
+  a call resolved in any workspace but the one its own runtime serves. A call it admits goes
+  through the same dispatch, governed row and capability chokepoint as any identified
+  callback, with the plugin as the caller. The host process's own operator override,
+  terminal and agent envelope never decide it, and the call carries no capability grant: it
+  is decided as the unmanaged local `orbit tool run` the child made.
+  The three plugin tool rows (§4.1) name that caller an agent, so a read-only tool of its
+  own plugin runs, and a mutating one runs only with a consented `agent_callable`
+  declaration. Every other capability-governed call is refused: a plugin mutation the
+  operator kept, an operator-only built-in, the resident-grant request. Agent and model
+  overrides the child passed are dropped, since the caller is the plugin.
+- **Only its own plugin's tools.** A confined child registers another plugin's row inactive
+  (§4.3), so its `orbit` names only its own plugin's tools. The host holds a backend to the
+  same reach: it refuses a routed call of a tool the registry binds to another plugin,
+  before `accepted` and unanswered, whatever the session ceiling names and whoever started
+  the backend. The owner is the plugin name the registry bound the tool to, compared with
+  the name the session records; the frame names neither.
+- **One audit row, the host's.** The host writes the call's row with its own pid, the plugin's
+  name, the entry point the child named (`run` or `run-mcp`) and the child's key as the call
+  id. The child writes none.
+- **Two answers.** The host writes `{"schema_version":2,"accepted":true}` once it admits a
+  call, then dispatches, and the final frame follows. A child whose stream ends cleanly
+  before `accepted`, or whose request did not fully leave, knows nothing ran. One that saw
+  `accepted` and lost the final frame, or whose read failed or wait ran out before any
+  frame, fails with `outcome_unknown`, naming its key so the host's row can be found, and
+  never runs or sends the call again.
+- **Bounds.** At most four calls run at once and sixteen wait; a connection beyond that is
+  refused as busy, retryable. A route that stops accepts no more, gives running calls five
+  seconds, then leaves them to finish on their own with a warning: their rows are already
+  reserved and the child is gone.
+- **What stays in the child.** Tools the split runs in the caller (its caller-side built-ins
+  and every external tool, which have no sandbox but the caller's) and the server-global tools
+  the nested MCP server answers in process (`orbit.workspace.list`). The child opens every
+  store write-free for them (§4.3) and reports what it ran or refused to its host, below.
+- **`orbit.pipeline.wait` is refused** for a confined backend, with `policy_denied`. Its wait
+  loop sleeps in the caller and each status check is the host's to answer; no route carries
+  that check, and the child must not poll its own stores. A plugin that waits on a run polls
+  a read its host answers, such as `orbit.task.show`.
+- **A host with no workspace.** A backend started for a host-global plugin tool has a host
+  whose dispatch serves no workspace. Its route admits exactly what that dispatch runs,
+  host-global tools of the backend's own plugin, and refuses a workspace tool by name. An
+  admitted plugin tool then meets the capability rule above like any other: read-only or
+  opened to agents, it runs, and the server's own session grants never decide it.
+
+**Reports.** A confined child keeps no audit row of its own. What it ran or refused itself (a
+caller-side tool, a refusal before dispatch, an unknown outcome, a plain command refused for a
+plugin child) it sends over the same route as a `report` request, as a process beside a run
+broker reports to that broker. The host stores it in `caller_reports`, apart from the
+authoritative rows it writes for calls it ran: `report_scope` is the session's report scope,
+`report_key` the child's key, the role `plugin:<name>`, and `peer_pid` empty. Workspace, task
+and run are the host's own, when it has them; no run or peer is invented for a call made
+outside a run. Text is bounded and redacted as the broker's
+reports are, one row is kept per scope and key, and a success is stored only for a call that
+can run in the caller. A report has one answer, written after the host stores it, so a whole
+report with no answer is an unknown delivery under its key, never one that did not arrive, as
+on the broker path. A session from before the report scope existed, and an unconfined
+session, cannot report.
+
+**An unconfined backend runs its own calls.** A backend the host spawned with the
+`unsandboxed` grant is not confined, and the guarantee above is about a confined process. Its
+nested `orbit` opens the stores for writing, runs its tools and writes its rows itself, and
+keeps cross-workspace local calls. It hands the host only the decision-channel callbacks
+(`orbit.decision.digest`, `orbit.decision.submit` and the plugin raise), which read core's
+decision-channel store that no plugin child reads (§4.3), and the pre-commit recheck. Its host
+refuses any other tool on the route.
+
+**The recheck keeps its own frame.** `orbit.run_binding.recheck` stays the one-frame
+`schema_version: 1` exchange documented above, which backends speak directly. Opening fd 4
+for it never admits a tool call: every call is still gated on the session's
+`effective_tools` ceiling before dispatch.
+
+**Hold the passed end until the host answers.** On macOS a socket that only an in-flight
+rights message refers to can be emptied by the kernel's collector of unreachable sockets,
+and the host then reads the end of a stream whose request was written in full. The nested
+`orbit` keeps its copy of the end it passed until the host's first frame arrives, and a
+backend that speaks the recheck itself must do the same. The host ends every stream it lets
+go of by shutting it down, so a caller still holding that end reads the end at once. A host
+that dies before its first frame is noticed on macOS only when the call's wait runs out.
 
 The retired environment token and process ancestry never authorize a callback. A caller
 presenting only the old token, or matching a live backend session without a valid descriptor,
@@ -988,7 +1085,7 @@ reliability view.
 | `network: none` (default) | — | TCP bind/connect handled with no rule, refusing every endpoint (needs Landlock ABI 4; older kernels fail closed) | `(deny network*)` |
 | `network: loopback` | `network` | TCP left open (Landlock has no address filter) | `(deny network*)` then loopback re-allows |
 | `network: any` | `network` | TCP left open | `(allow network*)` stands |
-| `permissions.orbit_tools` | `orbit_tools` | See the inventory below | Same inventory: write dirs as `(subpath …)`, named files as file-rooted `(subpath …)` rules; the unreadable trees stay denied as in the first row |
+| `permissions.orbit_tools` | `orbit_tools` | The read roots below, and no write rule | No rule of its own: the compiler's read allow covers the same roots, and no write rule is added; the unreadable trees stay denied as in the first row |
 | `permissions.env_pass` | `env_pass` | Named vars copied into the allowlisted child env via `allowlisted_child_env`; `ORBIT_*` names are refused by `validate_structure`, so `ORBIT_OPERATOR` or `ORBIT_WORKSPACE_CLAIM_TOKEN` never reach a child | same |
 | `requires.programs` | — (resolved at enable) | Each program's recorded path as a read-and-execute file, whatever the caller's `PATH`; also bounded per caller (below) and stamped into `ORBIT_PROC_ALLOWED_PROGRAMS` | The same path as a read `subpath` (the compiler already allows `process*`) |
 | `backend.sandbox: none` | `unsandboxed` | No ruleset | No `sandbox-exec` wrapper |
@@ -1072,23 +1169,33 @@ explicitly (`ToolCaller`). The kind is never inferred from an empty or missing
   absent. A deterministic step widens only what a granted plugin backend may spawn.
 - A plugin that declares no programs is unaffected by either bound.
 
-**The `orbit_tools` inventory.** A callback *is* `orbit tool run`, which needs `config.toml`,
-the recorded install and `workspaces.json`, so the global root and the workspace `.orbit/`
-become **readable**. Before it opens state, the nested `orbit` also reads the product marker
-(`.orbit-product`) in every physical ancestor of those roots, so each such marker that exists
-as a regular file is granted read as a single file and its directory stays unreadable. An
-Orbit root nested under another Orbit tree (a managed worktree inside its repository's
-`.orbit/state/worktrees/`) otherwise refuses every callback with `storage_access_denied`.
-Writable is a named inventory, never the roots:
+**What `orbit_tools` grants.** A callback starts as `orbit tool run`, which needs
+`config.toml`, the recorded install and `workspaces.json` to resolve the call before it hands
+it to the host, so the global root and the workspace `.orbit/` become **readable**. Before it
+opens state, the nested `orbit` also reads the product marker (`.orbit-product`) in every
+physical ancestor of those roots, so each such marker that exists as a regular file is granted
+read as a single file and its directory stays unreadable. An Orbit root nested under another
+Orbit tree (a managed worktree inside its repository's `.orbit/state/worktrees/`) otherwise
+refuses every callback with `storage_access_denied`.
 
-- directories `state/logs`, `state/audit`, `tasks` under the global root, and `tasks`,
-  `frictions`, `state/audit`, `state/logs`, `state/job-runs` under the workspace `.orbit/`;
-- the `orbit.db` and `state/semantic.db` WAL file sets and the two executable-generation
-  locks, as individual files.
+**Nothing under either root is writable.** The grant adds no write rule: not `orbit.db` or its
+`-wal` and `-shm` sidecars, the task registry, `state/audit`, `state/logs`, `tasks`,
+`frictions`, `state/job-runs`, `state/semantic.db*` or the executable-generation lock files,
+and not `bin/orbit`, `plugins/`, `config.toml`, `mcp-callers.toml`, `clock.toml` or the
+workspace's `plugins.yaml`, `routines/` and `auto_tasks/`. The host makes every change a
+confined backend asks for (**The host runs a confined backend's calls**, above). A confined child's nested `orbit` therefore runs write-free:
 
-`bin/orbit` (run unconfined by the scheduler and workers), `plugins/`, `config.toml`,
-`mcp-callers.toml`, `clock.toml`, and the workspace's `plugins.yaml`, `routines/` and
-`auto_tasks/` stay read-only.
+- **Stores open read-only**, with bootstrap skipped, as beside a run broker. SQLite still
+  tries to create or open a WAL database's sidecars for writing and falls back to reading
+  them when the kernel refuses, so reads stay live while the host writes. Where no writer
+  has published sidecars the child reads the main file alone, and creates none.
+- **The generation is joined as a reader.** The child opens the admission files read-only and
+  joins the generation its host recorded. Beside a record it is incompatible with, or with
+  no record to open, it is refused: it never writes one, and it is never granted the lock
+  files to make joining succeed.
+- **No log file.** The child installs no JSONL layer and rotates nothing: the host owns
+  `orbit.jsonl`. Its diagnostics go to stderr.
+- **No audit row.** What the child would have recorded is reported to its host (**The host runs a confined backend's calls**, above).
 
 **Unreadable trees.** `state/plugin-callbacks/`, `plugins/.grants/`, `state/plugins/`,
 `state/plugin-secrets/` and core's decision-channel store `state/decision-channels/` have a
@@ -1109,8 +1216,8 @@ entry in it cannot be renamed, moved out or swapped and then read; the plugin's 
 left out of that deny, so it stays deletable where the plugin may write it. A manifest
 `fs.read` root that resolves inside one of these trees, outside the plugin's own state, is
 dropped from the profile with a warning; no grant re-allows it. Writing `{{plugin_state}}`
-still needs an `fs.write` root there and the `fs` grant (§4.1 admission is unchanged). This is the inventory the agent sandbox grants a nested Orbit
-(`append_linux_runtime_write_roots` in `orbit-core`); widening it is a security decision
+still needs an `fs.write` root there and the `fs` grant (§4.1 admission is unchanged). Neither
+this profile nor an agent sandbox grants an Orbit store; granting one is a security decision
 [ORB-12777] [ORB-12789] [ORB-12798] [ORB-12801]. Agent sandboxes also deny `state/plugins/`,
 `state/plugin-secrets/` and `state/decision-channels/` for reads and writes: on Linux a
 read-only sentinel directory is bound over each tree, on macOS the profile ends with a deny
@@ -1118,21 +1225,19 @@ for each. A backend an agent calls
 is spawned by the run's broker on the host, outside that mask
 ([specs/agent-call-broker.md](./specs/agent-call-broker.md) §6). `plugins/`, `plugins/.grants/` and
 `state/plugin-callbacks/` are not masked. The witness under `plugins/` stays read-only
-only because both grant paths compose: the inventory omits `plugins/`, and `fs.write`
+only because both grant paths compose: `orbit_tools` grants no write, and `fs.write`
 admission refuses global-root descendants outside `{{plugin_state}}` [ORB-12778].
 
 **Host-materialized write roots.** A rule binds to an inode, so a grant naming a missing
 directory would grant nothing. Granted write directories are created before spawn only at or
-beneath exactly three prefixes:
+beneath exactly two prefixes:
 
 | Host-materialized prefix | Present when |
 | --- | --- |
 | the selected workspace root (`{{workspace}}`) | a workspace is selected |
 | the plugin's own state tree (`{{plugin_state}}`) | always, before every backend launch |
-| the `orbit_tools` write directories above | `orbit_tools` is granted |
 
-The third row *is* the `orbit_tools` inventory, so one list decides both what is writable and
-what may be created [ORB-12872]; `<global_root>/state` itself is not a prefix.
+`<global_root>/state` itself is not a prefix, and no Orbit store is one [ORB-12872].
 Orbit creates the plugin's state tree even when the manifest has no `fs.write` grant; creation
 does not grant writes. The macOS profile uses the physical path of each grant and read carve-out,
 including `/private/var` when a temporary root is spelled through `/var`. Metadata-only ancestor
@@ -1148,11 +1253,8 @@ can probe the denied `state/plugins/` parent on macOS.
 - A granted root outside those prefixes is never created, even with consent; it must already
   exist or the call is refused with a diagnostic telling the operator to create it
   (`the_host_materializes_its_own_write_roots_and_never_a_manifest_path_outside_them`).
-- Named write *files* are never created by the materializer (they belong to SQLite and the
-  generation protocol); an absent file yields no grant. While the host is still unconfined, it
-  pins `orbit.db` and `semantic.db` for the child's life: that open creates missing WAL and
-  shared-memory sidecars, and the session holds the connection so last-close cleanup cannot
-  replace the inodes the rule binds. Store connections set `PRAGMA temp_store=MEMORY`, so a
+- Named write *files* (`permissions.fs.write_files`) are never created by the materializer; an
+  absent file yields no grant. Store connections set `PRAGMA temp_store=MEMORY`, so a
   statement journal or temporary table does not need a writable temp directory or a new file
   under the host root.
 

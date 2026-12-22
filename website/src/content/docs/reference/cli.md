@@ -190,7 +190,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit gc worktrees` | Job-run worktrees whose task has settled. `--reclaim` removes only `worktree.reclaim` paths and keeps the checkout. |
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |
 | `orbit gc deployments` | Deployment directories, executable backups, and store backups beyond the newest `--keep <n>` (default 2) of each. |
-| `orbit gc audit` | Audit rows older than `retention.audit_days`. |
+| `orbit gc audit` | Audit rows older than `retention.audit_days`; with `--confirm`, first deletes audit reservations whose row exists and marks unresolved those whose call's process ended. Reservations are never pruned. |
 | `orbit gc runs` | Pipeline state of terminal runs older than `retention.runs_days` (run and step rows stay), plus old backlog forecasts. See [Backlog forecast retention](#backlog-forecast-retention). |
 | `orbit gc journal` | Applied task commit journal rows older than 14 days, except each task's newest. |
 
@@ -310,7 +310,7 @@ See [Schedule recurring work](/how-to/recurring-work/).
 | `orbit mcp listen [addr]` | Serve the same surface on a TCP socket, `127.0.0.1:7879` by default. |
 | `orbit web serve` | Serve the [dashboard](/how-to/dashboard/) on `127.0.0.1:7878`. `--operator` grants operator capability for governed controls. |
 | `orbit web connect <ssh-host>` | Open a remote host's dashboard over an SSH tunnel. |
-| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's operator dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
+| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
 
 ## Advanced
 

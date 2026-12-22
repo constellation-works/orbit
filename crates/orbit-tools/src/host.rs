@@ -269,7 +269,45 @@ pub struct ReservationOwnerContext {
     pub owner_metadata: Option<orbit_types::task::ReservationOwnerMetadata>,
 }
 
+/// What one plugin call proved about its effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginCallReceipt {
+    /// The call was made, as the text says.
+    Made(String),
+    /// The call changed nothing, as the text says.
+    NotMade(String),
+    /// What the call did is unknown.
+    Unknown,
+}
+
 pub trait OrbitToolHost: Send + Sync {
+    /// Run `start`, which launches `program` as this call's child process.
+    /// A host that keeps the audit record first records the child as an
+    /// effect of the reserved call making it, and refuses to start it when
+    /// that record cannot be made; its exit settles the record. The default
+    /// keeps no record.
+    fn run_child_process(
+        &self,
+        _program: &str,
+        start: &mut dyn FnMut() -> Result<orbit_types::tool::ExecutionResult, OrbitError>,
+    ) -> Result<orbit_types::tool::ExecutionResult, OrbitError> {
+        start()
+    }
+
+    /// Run `call`, which sends one call of `tool` to its plugin's backend and
+    /// stores any secret the backend rotated. A host that keeps the audit
+    /// record first records the call as an effect of the reserved call making
+    /// it, and does not send it when that record cannot be made; the backend's
+    /// answer settles the record. The default keeps no record.
+    fn run_plugin_call(
+        &self,
+        _tool: &str,
+        call: &mut dyn FnMut() -> PluginCallReceipt,
+    ) -> Result<(), OrbitError> {
+        call();
+        Ok(())
+    }
+
     /// Prepare a versioned operation before shape validation: check wire
     /// compatibility and apply historical wire defaults.
     /// An incompatible protocol must be reported before a new request shape
@@ -316,19 +354,67 @@ pub trait OrbitToolHost: Send + Sync {
         Ok(())
     }
 
+    /// Decide, before anything is dispatched or reserved, whether this host
+    /// runs `tool` for a plugin backend's child that forwarded it over its
+    /// host route from `workspace`: the logical workspace the child's nested
+    /// `orbit` resolved, or `None` for a call it made outside any workspace.
+    /// `plugin` is the plugin the route's session was minted for, which the
+    /// route resolved and the child's frame never names.
+    ///
+    /// A host admits only a registered tool that the shared registration
+    /// split ([`crate::runs_in_caller`]) runs on a host, only for the
+    /// workspace its own runtime serves (a call is never retargeted to the
+    /// spawning workspace), and never another plugin's tool
+    /// ([`crate::refuse_another_plugins_tool`]). A refusal here
+    /// reaches the child unanswered, so the child audits it. Hosts without a
+    /// workspace runtime refuse.
+    fn admit_host_routed_callback(
+        &self,
+        tool: &str,
+        _workspace: Option<&str>,
+        _plugin: &str,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::PolicyDenied(format!(
+            "this host cannot answer '{tool}' for a plugin backend"
+        )))
+    }
+
     /// Run one callback a plugin backend's child forwarded over its host
-    /// route (`plugin::is_host_routed_callback_tool`), through the same audited
-    /// dispatch a callback the child ran itself would take.
+    /// route and [`Self::admit_host_routed_callback`] admitted, through the
+    /// same audited dispatch a call made on this host would take.
     ///
     /// The route calls this with the child's callback session resolved for
     /// the current thread, so the dispatch derives the caller from that
     /// session. Implementations must not add authority of their own: the
-    /// spawning caller's capabilities are not the callback's. Hosts without a
-    /// workspace runtime refuse.
-    fn execute_host_routed_callback(&self, tool: &str, _input: Value) -> Result<Value, OrbitError> {
+    /// spawning caller's capabilities, and this process's own envelope, are
+    /// not the callback's. Hosts without a workspace runtime refuse.
+    ///
+    /// `call` is what the child said about the call that decides nothing:
+    /// where its nested `orbit` received it, and the key it will name if the
+    /// answer is lost. The host records both on the call's audit row.
+    fn execute_host_routed_callback(
+        &self,
+        tool: &str,
+        _input: Value,
+        _call: &crate::plugin::HostRoutedCall,
+    ) -> Result<Value, OrbitError> {
         Err(OrbitError::PolicyDenied(format!(
             "this host cannot answer '{tool}' for a plugin backend"
         )))
+    }
+
+    /// Store `report`, what a plugin backend's confined child said about one
+    /// invocation that ran in the child or was refused there, apart from the
+    /// audit rows this host records itself.
+    ///
+    /// The route calls this with the child's callback session resolved for
+    /// the current thread; everything that identifies the caller comes from
+    /// that session and this host's own scope, never from the report. Hosts
+    /// without a store refuse.
+    fn store_host_routed_report(&self, _report: Value) -> Result<Value, OrbitError> {
+        Err(OrbitError::PolicyDenied(
+            "this host cannot store a plugin backend's invocation report".to_string(),
+        ))
     }
 
     /// Re-evaluate one bound plugin invocation on its issuing owner immediately

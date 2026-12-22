@@ -20,9 +20,10 @@ pub trait RunLifecycle: Send + Sync {
 
     /// Start this run's plugin broker before a sandboxed provider is spawned.
     ///
-    /// `Ok(None)` means the host offers no broker. An error names why a
-    /// broker-capable host could not bind one; the step still runs without
-    /// it.
+    /// `Ok(None)` means the host has no broker to offer, which no host that
+    /// owns Orbit stores returns for a sandboxed provider. An error names why
+    /// a broker-capable host could not bind one; the provider is then not
+    /// started.
     fn start_plugin_broker(
         &self,
         run: &PluginBrokerRun,

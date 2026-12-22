@@ -64,6 +64,7 @@ mod attention_observation;
 mod attention_provider;
 mod attention_wait;
 mod audit_commit_report;
+mod audit_owner_resolution;
 #[path = "auto_task_job_step/mod.rs"]
 mod auto_task_job_steps;
 mod auto_task_update;
@@ -74,6 +75,7 @@ mod baseline_hold_refresh;
 mod baseline_hold_tick;
 mod baseline_red_repair;
 mod blocked_recheck;
+mod brokered_builtin;
 mod bundle_validation;
 mod cascade_outcomes;
 mod child_wait_audit;

@@ -39,6 +39,7 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
             .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
             .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"));
         assert_registered_host_stores_denied(&runtime, &resolved, provider);
+        assert_no_orbit_store_is_writable(&runtime, &resolved, provider);
         assert_registered_checkout_boundaries_unchanged(&runtime, &resolved, &repo_root);
     }
 
@@ -286,16 +287,15 @@ fn assert_registered_host_stores_denied(
                 resolved.fs_profile.modify
             );
         }
-        for still_granted in [orbit.join("tmp/scratch"), orbit.join("tasks")] {
-            assert!(
-                linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &still_granted)
-                    .unwrap_or_else(|error| panic!("diagnose {}: {error}", still_granted.display()))
-                    .is_none(),
-                "{provider} must keep {} granted: {:?}",
-                still_granted.display(),
-                resolved.fs_profile.modify
-            );
-        }
+        let scratch = orbit.join("tmp/scratch");
+        assert!(
+            linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &scratch)
+                .unwrap_or_else(|error| panic!("diagnose {}: {error}", scratch.display()))
+                .is_none(),
+            "{provider} must keep {} granted: {:?}",
+            scratch.display(),
+            resolved.fs_profile.modify
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -311,6 +311,99 @@ fn assert_registered_host_stores_denied(
             assert!(
                 !last_compiled_file_write_allows(&sbpl, &physical),
                 "{provider} compiled profile must deny {}:\n{sbpl}",
+                physical.display()
+            );
+        }
+    }
+}
+
+/// Every Orbit store an agent sandbox was once granted, as the store itself
+/// and a record inside it: the global logs, audit trail, task store and
+/// database with its sidecars, and the workspace lexical index, tasks,
+/// frictions, audit trail, logs and run records. No profile may write any of
+/// them, because the run's broker makes every store change on the host. A
+/// directory is listed with a record because a rule may name either: Linux
+/// granted the bare directory, macOS its `/**` subtree.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn orbit_store_paths(runtime: &orbit_core::runtime::Run) -> Vec<std::path::PathBuf> {
+    let canonical = |path: &std::path::Path| path.canonicalize().expect("canonical runtime root");
+    let global = canonical(&runtime.base().paths().global_dir);
+    let orbit = canonical(&runtime.base().paths().orbit_dir);
+    [
+        "state/logs",
+        "state/logs/orbit.jsonl",
+        "state/audit",
+        "state/audit/events.jsonl",
+        "tasks",
+        "tasks/ORB-1.yaml",
+        "orbit.db",
+        "orbit.db-wal",
+        "orbit.db-shm",
+    ]
+    .into_iter()
+    .map(|store| global.join(store))
+    .chain(
+        [
+            "state/semantic.db",
+            "state/semantic.db-wal",
+            "state/semantic.db-shm",
+            "tasks",
+            "tasks/ORB-1.yaml",
+            "frictions",
+            "frictions/F-1.md",
+            "state/audit",
+            "state/audit/events.jsonl",
+            "state/logs",
+            "state/logs/run.log",
+            "state/job-runs",
+            "state/job-runs/run.yaml",
+        ]
+        .into_iter()
+        .map(|store| orbit.join(store)),
+    )
+    .collect()
+}
+
+/// No rule of the resolved sandbox lets the agent write an Orbit store.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_no_orbit_store_is_writable(
+    runtime: &orbit_core::runtime::Run,
+    resolved: &orbit_engine::ResolvedSandbox,
+    provider: &str,
+) {
+    #[cfg(target_os = "linux")]
+    for path in orbit_store_paths(runtime) {
+        let denied = linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &path)
+            .unwrap_or_else(|error| panic!("diagnose {}: {error}", path.display()));
+        assert!(
+            denied.is_some(),
+            "{provider} must not write the Orbit store path {}: {:?}",
+            path.display(),
+            resolved.fs_profile.modify
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let sbpl = orbit_exec::compile_macos_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &resolved.fs_profile,
+            provider,
+        )
+        .unwrap_or_else(|error| panic!("compile {provider} profile: {error}"));
+        let fixture = orbit_common::fs::physical::physical_with_missing_tail(
+            runtime
+                .base()
+                .paths()
+                .repo_root
+                .parent()
+                .expect("fixture root"),
+        );
+        for path in orbit_store_paths(runtime) {
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(&path);
+            assert!(
+                !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture),
+                "{provider} compiled profile must not write the Orbit store path {}:\n{sbpl}",
                 physical.display()
             );
         }
@@ -488,7 +581,9 @@ fn sbpl_regex(quoted: &str) -> regex::Regex {
 
 /// [ORB-13458] Every positive macOS `modify` entry compiles to an SBPL write
 /// allow, so provider and runtime conveniences must not hand a reviewer the
-/// source checkout, its managed worktree, or primary workspace `.orbit` stores.
+/// source checkout, its managed worktree, primary workspace `.orbit` stores,
+/// or anything under the global root: neither an Orbit store nor the
+/// implementer's host cache.
 #[cfg(target_os = "macos")]
 fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
     let (_root, runtime, repo_root) = runtime_with_workspace_layout();
@@ -531,26 +626,19 @@ fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
                 .iter()
                 .filter(|rule| !rule.starts_with('!'))
                 .collect::<Vec<_>>();
-            // [ORB-24077] The lexical index rides with the global task store
-            // so nested Orbit task writes can index; it is the one grant
-            // under the registered checkout, and only its database and
-            // sidecars, never `state/**`.
-            let lexical_index = format!("{}/.orbit/state/semantic.db*", canonical_repo.display());
+            // Nothing under the registered checkout is granted, the lexical
+            // index `state/semantic.db*` included.
             for root in &protected {
                 assert!(
-                    writes
-                        .iter()
-                        .filter(|rule| **rule != &lexical_index)
-                        .all(|rule| !rule.starts_with(root.as_str())),
+                    writes.iter().all(|rule| !rule.starts_with(root.as_str())),
                     "{provider} reviewer from {} must not write under {root}: {writes:?}",
                     cwd.display()
                 );
             }
             assert!(
-                writes
-                    .iter()
-                    .any(|rule| *rule == &format!("{global}/tasks/**")),
-                "{provider} reviewer keeps the global task store for nested Orbit calls: {writes:?}"
+                !writes.iter().any(|rule| rule.starts_with(&global)),
+                "{provider} reviewer must not write the global task store or any other \
+                 global Orbit store; the run's broker writes them on the host: {writes:?}"
             );
             assert!(
                 !writes
@@ -558,6 +646,7 @@ fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
                     .any(|rule| rule.starts_with(&format!("{global}/cache"))),
                 "{provider} reviewer must not gain the implementer host cache: {writes:?}"
             );
+            assert_no_orbit_store_is_writable(&runtime, &sandbox, provider);
         }
     }
 }
@@ -780,10 +869,12 @@ fn assert_native_write(profile: &str, path: &std::path::Path, allowed: bool) {
 }
 
 /// The recovery authority is the one durable record a resume trusts, so it
-/// must sit outside every grant the leaf receives — including the run store
-/// the leaf legitimately writes through `orbit.task.*` and audit tools.
+/// must sit outside every grant the leaf receives. The leaf receives no run
+/// store either: its `orbit.task.*` and audit tool calls reach the host
+/// through the run's broker, and the host cache is its only runtime write
+/// root.
 #[cfg(target_os = "linux")]
-fn linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority() {
+fn linux_leaf_reaches_neither_the_run_store_nor_the_recovery_authority() {
     let (_root, runtime, repo_root) = runtime_with_workspace_layout();
     seed_executor(
         &runtime,
@@ -803,30 +894,29 @@ fn linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority() 
         .unwrap_or_else(|_| runtime.base().paths().global_dir.clone());
     let authority = global.join("state/recovery-authority");
 
-    // Runtime SQLite object pins must not be ordinary file descriptions:
-    // closing one can release this process's SQLite POSIX locks [ORB-20976].
-    use std::os::fd::AsRawFd;
+    // The host cache is the one runtime root pinned for a writer: no
+    // database, sidecar or store directory is bound by descriptor.
     use std::os::unix::fs::MetadataExt;
-    for suffix in ["", "-wal", "-shm"] {
-        let path = global.join(format!("orbit.db{suffix}"));
-        let pin = resolved
-            .runtime_write_authority
-            .iter()
-            .find(|pin| pin.path == path)
-            .unwrap_or_else(|| panic!("missing runtime pin {}", path.display()));
-        // SAFETY: `pin` borrows from `resolved`, which outlives this read, so the pinned
-        // descriptor is still open for F_GETFL.
-        let flags = unsafe { libc::fcntl(pin.handle.as_raw_fd(), libc::F_GETFL) };
-        assert!(
-            flags >= 0 && flags & libc::O_PATH != 0,
-            "{} must use a path-only pin",
-            path.display()
-        );
-        let pinned = pin.handle.metadata().expect("pinned metadata");
-        let actual = std::fs::metadata(&path).expect("runtime file metadata");
-        assert_eq!((pinned.dev(), pinned.ino()), (actual.dev(), actual.ino()));
-        assert!(pinned.is_file());
-    }
+    let cache = global.join("cache");
+    let pins = &resolved.runtime_write_authority;
+    assert_eq!(
+        pins.iter()
+            .map(|pin| pin.path.as_path())
+            .collect::<Vec<_>>(),
+        vec![cache.as_path()],
+        "the host cache must be the only runtime write authority"
+    );
+    let pinned = pins[0].handle.metadata().expect("pinned metadata");
+    let actual = std::fs::metadata(&cache).expect("host cache metadata");
+    assert_eq!((pinned.dev(), pinned.ino()), (actual.dev(), actual.ino()));
+    assert!(pinned.is_dir());
+    assert!(
+        linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &cache)
+            .expect("diagnose host cache path")
+            .is_none(),
+        "a writer keeps the host cache: {:?}",
+        resolved.fs_profile.modify
+    );
 
     // The database and both SQLite sidecars: a writer holding any one of them
     // could inject rows, so the deny has to cover the whole root.
@@ -841,24 +931,26 @@ fn linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority() 
         );
     }
 
-    // Removing the run-store grants is not the fix and must not be the effect:
-    // admitted leaf tool writes keep working.
-    for granted in [
+    // The run store is the host's: a leaf that could write the database, a
+    // sidecar, a task record or the audit trail could forge any of them.
+    for store in [
         global.join("orbit.db"),
         global.join("orbit.db-wal"),
         global.join("orbit.db-shm"),
         global.join("tasks"),
         global.join("state/audit"),
+        global.join("state/logs"),
     ] {
         assert!(
-            linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &granted)
-                .expect("diagnose granted path")
-                .is_none(),
-            "admitted leaf write {} must stay granted: {:?}",
-            granted.display(),
+            linux_bwrap_write_grant_diagnostic(&resolved.fs_profile, &store)
+                .expect("diagnose run-store path")
+                .is_some(),
+            "the leaf must not write {}: {:?}",
+            store.display(),
             resolved.fs_profile.modify
         );
     }
+    assert_no_orbit_store_is_writable(&runtime, &resolved, "claude");
 }
 
 #[cfg(target_os = "linux")]
@@ -1066,8 +1158,8 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
 
 #[cfg(target_os = "linux")]
 crate::scenario_table!(
-    linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority_scenarios,
-    linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority,
+    linux_leaf_reaches_neither_the_run_store_nor_the_recovery_authority_scenarios,
+    linux_leaf_reaches_neither_the_run_store_nor_the_recovery_authority,
     resolved_sandbox_never_materializes_checkout_identity_as_a_write_anchor,
     a_failed_linux_resolution_still_writes_nothing_at_a_redirect_target,
     resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses

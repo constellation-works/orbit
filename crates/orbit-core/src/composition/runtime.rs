@@ -23,6 +23,7 @@ use crate::bootstrap::workspace_authority::{
     AUTHORITY_RECORD, admit_workspace_layout_authority,
     verify_workspace_layout_authority as verify_bootstrap_workspace_layout_authority,
 };
+use crate::runtime::StoreHost;
 #[cfg(target_os = "macos")]
 use crate::runtime::run_input::managed_dispatch_context_from_env;
 use crate::runtime::run_input::managed_run_context_from_env;
@@ -64,6 +65,13 @@ pub fn initialize_from_resolved_roots(
     Opening::initialize(env, roots, binding, None)?.into_run()
 }
 
+/// Whether another process owns the stores under `global_root`: the host of
+/// the agent's run this process runs inside, or the host that spawned the
+/// confined plugin backend it descends from ([`StoreHost`]).
+pub(crate) fn host_owns_stores(env: &Env, global_root: &Path) -> bool {
+    StoreHost::of(env, global_root).is_some()
+}
+
 /// Refuse a workspace layout upgrade that `global_root`'s generation authority
 /// does not protect, or a layout or store schema migration the installed orbit
 /// could not keep using, without writing anything.
@@ -86,6 +94,12 @@ pub fn verify_workspace_layout_authority(
 /// Initialize defaults before a write-capable command.
 pub(super) fn bootstrap(env: &Env, roots: &OrbitRuntimeRoots) -> Result<(), OrbitError> {
     validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
+    // Another process owns these roots, beside a run's broker or below a
+    // confined plugin backend: nothing here initializes or migrates them,
+    // and the open below is write-free.
+    if host_owns_stores(env, &roots.global_root) {
+        return Ok(());
+    }
     // Library consumers must also refuse before bootstrap can migrate or
     // reconcile resources under a participating persistent CLI/MCP client.
     let generation = pin_executable_generation(env, &roots.global_root, false)?;
@@ -208,6 +222,15 @@ pub(super) fn prepare(
     let global_root = &roots.global_root;
     let shared_root = &roots.shared_root;
     validate_roots(&[global_root, shared_root, &roots.local_root])?;
+    // Where another process owns the stores every open is write-free,
+    // whatever the command asked for: that host records this process's calls
+    // from its reports. A command aimed at a root proven apart from a run's
+    // reaches here without the broker's address.
+    let access = if host_owns_stores(env, global_root) {
+        StateAccess::WriteFree
+    } else {
+        access
+    };
     let generation = pin_executable_generation(env, global_root, access != StateAccess::Write)?;
     let access = if generation.joined_foreign_generation() {
         StateAccess::WriteFree

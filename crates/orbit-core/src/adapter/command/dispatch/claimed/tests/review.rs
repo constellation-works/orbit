@@ -290,6 +290,7 @@ impl Fixture {
 
     pub(super) fn run(&self, activity: &str) -> PluginBrokerRun {
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(LEAF, Some(TASK)),
             run_id: format!("{LEAF}-{activity}"),
             job_run_id: Some(LEAF.into()),
             task_id: Some(TASK.into()),
@@ -603,6 +604,7 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
                 workspace: None,
                 entry_point: Cli,
                 dry_run: false,
+                call_key: None,
             },
             std::process::id(),
             Arc::new(AtomicBool::new(false)),

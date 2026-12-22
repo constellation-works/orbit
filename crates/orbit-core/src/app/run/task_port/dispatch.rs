@@ -14,6 +14,7 @@ use crate::app::run::check_free_form_act;
 use crate::app::run::check_script_act;
 use crate::app::run::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
 use crate::app::run::free_form_act_card;
+use crate::app::run::free_form_checkout_git;
 use crate::app::run::free_form_cwd_in_own_checkout;
 use crate::app::run::granted_tool_refusal;
 use crate::app::run::host_validation_gates;
@@ -139,6 +140,13 @@ impl TaskDispatchPort for TaskPort<'_> {
 
     fn free_form_cwd_in_own_checkout(&self, cwd: &str) -> Result<bool, String> {
         free_form_cwd_in_own_checkout(self.0.base(), cwd)
+    }
+
+    fn free_form_checkout_git(
+        &self,
+        cwd: &str,
+    ) -> Result<orbit_common::fs::git::CheckoutGit, String> {
+        free_form_checkout_git(self.0.base(), cwd)
     }
 
     fn free_form_act_card(&self, act: &orbit_types::task::FreeFormAct) -> Value {

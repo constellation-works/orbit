@@ -27,6 +27,41 @@ fn remove_path_if_exists_unlinks_a_directory_symlink_without_removing_its_target
     );
 }
 
+/// A file opened beneath a root is the one at that path below the root: a
+/// plain nested file reads, and a directory component that is a link is
+/// refused rather than followed.
+#[cfg(unix)]
+#[test]
+fn a_file_opens_beneath_its_root_only_through_plain_directories() {
+    use orbit_common::fs::io::open_read_only_beneath;
+    use std::io::Read;
+    use std::path::Path;
+
+    let temp = TempDir::new().expect("tempdir");
+    let root = temp.path().join("root");
+    std::fs::create_dir_all(root.join("a/b")).expect("nested directories");
+    std::fs::write(root.join("a/b/file"), b"inside").expect("nested file");
+    let elsewhere = temp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("other directory");
+    std::fs::write(elsewhere.join("file"), b"other").expect("other file");
+    std::os::unix::fs::symlink(&elsewhere, root.join("link")).expect("directory link");
+
+    let mut content = String::new();
+    open_read_only_beneath(&root, Path::new("a/b/file"))
+        .expect("a plain nested file opens")
+        .read_to_string(&mut content)
+        .expect("read nested file");
+    assert_eq!(content, "inside");
+
+    let error = open_read_only_beneath(&root, Path::new("link/file"))
+        .expect_err("a linked directory component is refused");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("symbolic link"), "{error}");
+    let error = open_read_only_beneath(&root, Path::new("a/../a/b/file"))
+        .expect_err("only plain names are walked");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn symlink_that_escapes_is_refused() {

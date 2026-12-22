@@ -121,9 +121,9 @@ pub(in crate::state) struct StateInner {
     session_id: String,
     #[cfg(unix)]
     write_socket: std::sync::OnceLock<String>,
-    /// The directory holding this host's press key, set at boot once an
-    /// operator server has loaded or written the key. Unset on a server
-    /// without `--operator`, and when the key could not be prepared.
+    /// The directory holding this host's press key, set at boot once the
+    /// server has loaded or written the key. Unset when the key could not be
+    /// prepared.
     press_dir: std::sync::OnceLock<PathBuf>,
     /// Test seam: paused just before a freshly-built runtime is published.
     #[cfg(test)]

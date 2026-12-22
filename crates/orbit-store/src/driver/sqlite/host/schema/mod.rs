@@ -8,10 +8,14 @@ mod agent_executions;
 mod agent_task_facts;
 mod application_consents;
 mod assistance_work;
+mod audit_call_key;
 mod audit_events;
+mod audit_reservation;
+mod audit_step;
 mod automation_condition_states;
 mod backlog_forecasts;
 mod baseline;
+mod caller_report;
 mod codebase_task_facts;
 mod consensus_lease;
 mod crew_memory_revisions;
@@ -1048,6 +1052,30 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "remove_consensus_lease",
         compat: MigrationCompatibility::Breaking,
         apply: consensus_lease::apply_remove_consensus_lease,
+    },
+    Migration {
+        version: 117,
+        name: "audit_reservations",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_reservation::apply_audit_reservations,
+    },
+    Migration {
+        version: 118,
+        name: "caller_reports",
+        compat: MigrationCompatibility::Additive,
+        apply: caller_report::apply_caller_reports,
+    },
+    Migration {
+        version: 119,
+        name: "audit_steps",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_step::apply_audit_steps,
+    },
+    Migration {
+        version: 120,
+        name: "audit_call_keys",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_call_key::apply_audit_call_keys,
     },
 ];
 

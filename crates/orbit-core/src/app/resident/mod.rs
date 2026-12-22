@@ -93,8 +93,9 @@ pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
-    resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_workspace_is_local, resident_write_workspace,
+    open_resident_write_destination, resident_cycle_attention_scope,
+    resident_cycle_drain_status_allowed, resident_workspace_is_local,
+    resolve_resident_write_destination,
 };
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 pub(crate) use notice_port::NoticePort;

@@ -13,6 +13,7 @@
 //! delivery PR through it (`app::task::external_merge`). No operation
 //! deletes a branch.
 
+mod audited;
 mod branch_policy;
 mod bubblewrap_coverage;
 mod forge_type;
@@ -41,6 +42,7 @@ use gh::{
 use parse::pull_request_blockers_from_json;
 use parse::{classic_required_contexts, ruleset_required_contexts};
 
+pub(crate) use audited::AuditedTaskPrForge;
 pub use forge_type::*;
 pub use gh::GhTaskPrForge;
 /// How a request to refresh a pull request's head with its base branch ended;

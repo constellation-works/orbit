@@ -61,6 +61,15 @@ impl ExecuteCore for AuditShowArgs {
                 .unwrap_or_else(|| "-".to_string())
         );
         let _ = writeln!(out, "Status:            {}", event.status);
+        // A row the owner settled says what the owner found, never what
+        // Orbit saw the call do.
+        if let Some(resolution) = &event.owner_resolution {
+            let _ = writeln!(
+                out,
+                "Owner's finding:   {} (not observed by Orbit): {}",
+                resolution.finding, resolution.note
+            );
+        }
         let _ = writeln!(out, "Exit code:         {}", event.exit_code);
         let _ = writeln!(out, "Duration (ms):     {}", event.duration_ms);
         let _ = writeln!(out, "Working dir:       {}", event.working_directory);
