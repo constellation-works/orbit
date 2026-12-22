@@ -42,6 +42,12 @@ impl TaskRegistryStore {
         }
     }
 
+    /// Whether this read-only open found a readable pre-ledger registry, which
+    /// the next writable open adopts onto the ledger and migrates.
+    pub fn owes_ledger_adoption(&self) -> bool {
+        self.db.pre_ledger()
+    }
+
     /// Whether this registry was opened for observation only.
     pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
         self.db.is_read_only()
