@@ -1,5 +1,6 @@
 mod checkout;
 mod cleanup;
+mod facts;
 mod fast_forward;
 pub(super) mod gc;
 mod identity;
@@ -13,12 +14,20 @@ mod rescue;
 pub(super) mod setup;
 
 pub(super) use checkout::Checkout;
+pub(super) use facts::{
+    attached_branch, commit_at, commit_tree, commit_with_parents, fetched_origin_tip, file_at,
+    files_in_directory, first_parent_commits, has_origin, head_branch, head_commit,
+    is_contained_in, names_commit, origin_repository, paths_changed_since_fork,
+    refresh_from_origin,
+};
 pub(super) use fast_forward::LocalBase;
 pub use gc::{WorktreeGcOptions, WorktreeGcResult, run_worktree_paths};
 pub use identity::WORKTREE_IDENTITY_INPUT_KEYS;
 pub(in crate::executor::automation) use identity::WorktreeIdentity;
 pub(super) use identity::require_run_id;
-pub(in crate::executor::automation::vcs) use integrate::merge_remote_head_into_base;
+pub(in crate::executor::automation::vcs) use integrate::{
+    integration_grant, integration_time_budget, merge_remote_head_into_base,
+};
 pub(super) use merge::{Batch, BatchResult};
 pub(super) use paths::resolve_shared_worktree_path;
 pub use reclaim::WorktreeReclaimReport;

@@ -2595,6 +2595,12 @@ if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; t
   echo "orbit-engine vcs candidate must not depend on base, delivery, landing or review"
   fail=1
 fi
+# Delivery decides what lands. It asks worktree or candidate for a Git fact and
+# candidate for a validated revision, so neither tool is its own to run.
+if ! super_chains_into "$vcs_src" delivery "$vcs_path::git|vcs::git|crate::git|$vcs_path::validation|vcs::validation|crate::validation" named-path; then
+  echo "orbit-engine vcs delivery must ask worktree or candidate, not git or validation"
+  fail=1
+fi
 
 # Keep the shared check dependencies directed toward lower modules. The
 # matching order is documented in docs/architecture/orbit-engine.md.

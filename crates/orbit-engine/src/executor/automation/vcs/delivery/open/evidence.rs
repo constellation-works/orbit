@@ -8,9 +8,9 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{Revision, ValidationRecord};
-use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::review::Gate;
+use crate::executor::automation::vcs::worktree::{commit_at, head_commit};
 
 /// Keep the latest matching record per command, from delivered tasks' history
 /// followed by a claimed leaf's handed validation output. Claimed leaves cannot
@@ -30,10 +30,9 @@ where
     for<'a> ValidationRecord<'a>: From<&'a T>,
 {
     let kind = key.replace('_', "-");
-    let head = match git_output(
+    let head = match head_commit(
         &host.run_settings().execution.delivery,
         &context.workspace_path,
-        &["rev-parse", "HEAD"],
     ) {
         Ok(head) => head,
         Err(error) => {
@@ -124,11 +123,7 @@ pub(in crate::executor::automation::vcs) fn ensure_reviewed_candidate(
     else {
         return Ok(());
     };
-    let head_sha = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    )?;
+    let head_sha = commit_at(process_env, workspace_path, "HEAD")?;
     let reviewed_base = input_string_field(input, "reviewed_base_sha")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());

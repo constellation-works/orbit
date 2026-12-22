@@ -50,6 +50,20 @@ enum PreservedRepair {
     Unpushed(String),
 }
 
+/// Delete the published `branch` once its pull request merged. Best effort: a
+/// repository that deletes merged branches itself has already removed it.
+pub(in crate::executor::automation::vcs) fn delete_merged_branch(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    branch: &str,
+) {
+    let _ = git::git_command_success(
+        process_env,
+        workspace,
+        &["push", "origin", "--delete", branch],
+    );
+}
+
 /// Publish candidate changes while preserving the remote head and push evidence.
 pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,

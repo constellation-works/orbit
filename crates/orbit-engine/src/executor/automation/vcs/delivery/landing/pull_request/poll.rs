@@ -25,7 +25,6 @@ use crate::executor::automation::vcs::delivery::landing::record::{
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
 };
-use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
@@ -38,6 +37,7 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
+use crate::executor::automation::vcs::worktree::{has_origin, refresh_from_origin};
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {
@@ -401,14 +401,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             return Ok(());
         }
         let candidate = &context.candidate;
-        if git_command_success(
+        if has_origin(
             &self.host.run_settings().execution.delivery,
             &self.workspace,
-            &["remote", "get-url", "origin"],
-        )
-        .unwrap_or(false)
-        {
-            let _ = fetch_remote_base(
+        ) {
+            let _ = refresh_from_origin(
                 &self.host.run_settings().execution.delivery,
                 &self.workspace,
                 &candidate.source_branch,

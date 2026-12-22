@@ -4,9 +4,8 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::candidate::branch_freshness_against_ref;
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
+use crate::executor::automation::vcs::candidate::{
+    BaseTip, branch_freshness_against_ref, refreshed_base_tip,
 };
 use crate::executor::automation::vcs::pr::DeliveryPin;
 
@@ -27,14 +26,10 @@ pub(super) fn base_advance_note(
 ) -> Option<String> {
     let (candidate_sha, base) = (pin.candidate_sha()?, pin.base()?);
     let workspace = Path::new(workspace_path);
-    let base_ref = resolve_worktree_start_point(
-        process_env,
-        workspace,
-        base,
-        base_sync_mode_from_input(input).ok()?,
-    )
-    .ok()?;
-    let base_sha = commit_sha(process_env, workspace, &base_ref).ok()?;
+    let BaseTip {
+        reference: base_ref,
+        commit: base_sha,
+    } = refreshed_base_tip(process_env, workspace, input, base).ok()?;
     let freshness =
         branch_freshness_against_ref(process_env, workspace, candidate_sha, &base_ref, &base_sha)
             .ok()?;

@@ -10,7 +10,6 @@ use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::delivery::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, resolve_permitted_merge,
 };
-use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
 use crate::executor::automation::vcs::operations::process;
 use crate::executor::automation::vcs::operations::{
     self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
@@ -22,6 +21,7 @@ use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
+use crate::executor::automation::vcs::worktree::fetched_origin_tip;
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
@@ -90,15 +90,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
         // A base can turn green while the old candidate checks remain red.
         // Wake landing so its existing base-refresh machinery can act. Require
         // fresh exact-tip push evidence for every currently required check.
-        fetch_remote_base(&process_env, workspace, &context.candidate.base_branch)?;
-        let tip = git_output(
-            &process_env,
-            workspace,
-            &[
-                "rev-parse",
-                &format!("refs/remotes/origin/{}", context.candidate.base_branch),
-            ],
-        )?;
+        let tip = fetched_origin_tip(&process_env, workspace, &context.candidate.base_branch)?;
         let required = read_required_checks_observed(host, workspace, &pr, &mut Value::Null)?;
         if Some(required.head_sha.as_str()) != status.head_sha.as_deref()
             || required.reported_head_sha.as_deref() != Some(&required.head_sha)
@@ -106,7 +98,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
         {
             return Ok(false);
         }
-        let tip = tip.trim();
+        let tip = tip.as_str();
         let check_runs = read_commit_check_runs(host, workspace, tip, None)?;
         let required_names: Vec<String> = required
             .required

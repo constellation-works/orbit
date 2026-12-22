@@ -1967,7 +1967,14 @@ class RelativeImportTests(unittest.TestCase):
                ("candidate/checkout.rs", "use super::super::base::chase;\n"),
                ("candidate/checkout.rs", "use super::super::*;\n"),
                ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
-               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")],
+               ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")]
+            + [("delivery/probe.rs", "use super::super::git::Probe;\n"),
+               ("delivery/landing/probe.rs", "use super::super::super::{worktree, git::{Probe as Tool}};\n"),
+               ("delivery/probe.rs", "use crate::git::Reader;\n"),
+               ("delivery/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::git::Probe;\n"),
+               ("delivery/probe.rs", "fn probe() { crate::executor::automation::vcs::git::read(); }\n"),
+               ("delivery/complete/probe.rs", "use super::super::super::validation::Probe;\n"),
+               ("delivery/probe.rs", "use crate::validation::CommandPort;\n")],
             rejected=True, base=vcs, shared={
                 "validation/mod.rs": (
                     "mod adapter; mod flaky; mod host; mod judgment; mod log; mod scope; "
@@ -2021,6 +2028,10 @@ class RelativeImportTests(unittest.TestCase):
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
             ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
+            ("delivery/probe.rs",
+             "use super::super::{candidate::BaseMerge, worktree::head_commit};\n"
+             "// crate::executor::automation::vcs::git::read\n"
+             'const NOTE: &str = "vcs::git validation";\n'),
             ("candidate/claim/probe.rs", "use super::delivery::repository;\n"),
             ("candidate/resume/probe.rs",
              "use super::super::super::pr::identity::mismatches;\n"

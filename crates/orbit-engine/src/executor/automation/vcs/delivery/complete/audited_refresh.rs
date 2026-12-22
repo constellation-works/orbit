@@ -8,9 +8,9 @@ use super::poll::state::{DriveScope, RefreshState};
 use crate::context::ReviewGate;
 use crate::context::RuntimeHostRunSettings;
 use crate::executor::automation::vcs::checks::verify_refreshed_head_from_base;
-use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
+use crate::executor::automation::vcs::worktree::first_parent_commits;
 
 /// Accept an out-of-run refresh only when the exact first-parent path
 /// matches successful Orbit refreshes of this task and PR.
@@ -75,13 +75,13 @@ pub(super) fn adopt_audited_refresh<H>(
         }
         // The graph proof alone allows a chain of clean merges. Each
         // commit in that chain must also have its own successful audit.
-        let range = format!("{candidate}..{head}");
-        match git_output(
+        match first_parent_commits(
             &scope.host.run_settings().execution.delivery,
             workspace,
-            &["rev-list", "--first-parent", &range],
+            candidate,
+            head,
         ) {
-            Ok(history) if history.lines().eq(audited.iter().map(String::as_str)) => {
+            Ok(history) if history == audited => {
                 pin.adopt_refreshed_candidate(Some(head));
                 refresh.base_adopted = true;
                 refresh.audited_adopted = true;
