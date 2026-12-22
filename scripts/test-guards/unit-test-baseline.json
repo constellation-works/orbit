@@ -319,6 +319,7 @@
         "app/run/pipeline/worker/tests/usage/sampler.rs::counter_intervals_credit_the_minutes_they_cover",
         "app/run/pipeline/worker/tests/usage/sampler.rs::memory_counts_shmem_but_not_page_cache",
         "app/run/pipeline/worker/tests/usage/sampler.rs::sampler_records_one_row_per_minute_with_mean_cores_and_peak_memory",
+        "app/run/pipeline/worker/tests/usage/stall.rs::memory_stall_is_recorded_only_while_pressure_is_sustained",
         "app/run/pipeline/worker/tests/usage/tree.rs::an_unreadable_tree_skips_that_sample_and_keeps_the_run",
         "app/run/pipeline/worker/tests/usage/tree.rs::hold_child_tree",
         "app/run/pipeline/worker/tests/usage/tree.rs::macos_worker_records_a_spawned_child_tree",

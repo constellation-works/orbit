@@ -255,22 +255,39 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             source: grant.handle.clone(),
         })
         .collect();
-    let mut plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
-        &resolved.fs_profile,
-        &orbit_exec::LinuxBwrapCommand {
-            program: binary.to_str().unwrap(),
-            args: &[
-                "--exact".into(),
-                "decision_raise::managed_scenarios".into(),
-                "--nocapture".into(),
-            ],
-            cwd: Some(&worktree),
-            managed_worktree: true,
-        },
-        authority,
-        None,
-    )
+    let args = [
+        "--exact".into(),
+        "decision_raise::managed_scenarios".into(),
+        "--nocapture".into(),
+    ];
+    let command = orbit_exec::LinuxBwrapCommand {
+        program: binary.to_str().unwrap(),
+        args: &args,
+        cwd: Some(&worktree),
+        managed_worktree: true,
+    };
+    let compile_env = orbit_common::Env::capture();
+    let probe = orbit_exec::probe_bwrap();
+    // Without Bubblewrap the plan is never launched, only its post-run guard is
+    // used, so render it without requiring a root-owned `/`.
+    let mut plan = if probe.available {
+        orbit_exec::compile_linux_bwrap_argv_with_authority(
+            &compile_env,
+            &resolved.fs_profile,
+            &command,
+            authority,
+            None,
+        )
+    } else {
+        orbit_exec::compile_linux_bwrap_golden_argv(
+            &compile_env,
+            &resolved.fs_profile,
+            &command,
+            authority,
+            None,
+            None,
+        )
+    }
     .unwrap();
     let guard = plan.take_post_run_guard();
     let env = vec![
@@ -282,7 +299,6 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         ),
         ("HOME".into(), std::env::var("HOME").unwrap()),
     ];
-    let probe = orbit_exec::probe_bwrap();
     let child = if probe.available {
         orbit_exec::spawn_under_linux_bwrap(LinuxBwrapSpawnRequest {
             plan: &plan,
@@ -314,11 +330,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             &orbit_common::Env::capture(),
             &orbit_exec::ExecRequest {
                 program: binary.display().to_string(),
-                args: vec![
-                    "--exact".into(),
-                    "decision_raise::managed_scenarios".into(),
-                    "--nocapture".into(),
-                ],
+                args: args.to_vec(),
                 current_dir: Some(worktree.display().to_string()),
                 timeout_ms: Some(60_000),
                 stdin_mode: orbit_exec::StdinMode::Null,

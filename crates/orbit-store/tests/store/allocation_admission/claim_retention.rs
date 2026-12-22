@@ -406,6 +406,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         conn.execute_batch(
             "DROP INDEX idx_friction_records_automatic_dedupe_key;
              ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;
+             DROP TABLE run_memory_pressure;
              DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0100';",
         )
         .unwrap();

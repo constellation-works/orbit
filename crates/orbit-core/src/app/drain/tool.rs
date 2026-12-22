@@ -6,6 +6,7 @@
 //! `orbit tool run` reach the same application entry points, so the two
 //! surfaces cannot drift into different lifecycle checks.
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
@@ -25,6 +26,7 @@ use crate::unit::distributed::inspect_distributed_claims;
 use crate::unit::distributed::lookup_admission_receipt;
 use crate::unit::distributed::serve_claim_bind;
 use crate::unit::distributed::serve_claim_effort_with_crew;
+use crate::unit::distributed::serve_claim_observe;
 use crate::unit::distributed::serve_claim_settle;
 use crate::unit::distributed::serve_task_pull;
 use crate::unit::distributed::{ClaimSelection, DeclaredCallerContract};
@@ -58,6 +60,7 @@ fn dispatch(
         DrainVerb::ClaimSettle => claim_settle(runtime, session, &input),
         DrainVerb::Claims => claims(runtime.stored(), &input),
         DrainVerb::ClaimEffort => claim_effort(runtime.stored(), session, &input),
+        DrainVerb::ClaimObserve => claim_observe(runtime.stored(), session, &input),
     }
 }
 
@@ -88,6 +91,7 @@ pub(crate) fn prepare_input(verb: DrainVerb, input: &mut Value) -> Result<(), Or
         | DrainVerb::ClaimBind
         | DrainVerb::ClaimSettle
         | DrainVerb::ClaimEffort
+        | DrainVerb::ClaimObserve
         | DrainVerb::Claims => Ok(()),
     }
 }
@@ -215,6 +219,24 @@ fn claim_effort(
         .map(str::to_string);
     let result =
         serve_claim_effort_with_crew(runtime, session, &claim_id, &run_id, effort, crew, model)?;
+    serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
+}
+
+/// `orbit.drain.claim.observe`: the executing machine's report of a live leaf.
+fn claim_observe(
+    runtime: &Stored,
+    session: &ToolSessionContext,
+    input: &OperationInput,
+) -> Result<Value, OrbitError> {
+    let input = input.as_value();
+    let claim_id = orbit_tools::require_str(input, "claim_id")?;
+    let run_id = orbit_tools::require_str(input, "run_id")?;
+    let memory_stalled_since = input
+        .get("memory_stalled_since")
+        .filter(|value| !value.is_null())
+        .map(|_| parse_field::<DateTime<Utc>>(input, "memory_stalled_since"))
+        .transpose()?;
+    let result = serve_claim_observe(runtime, session, &claim_id, &run_id, memory_stalled_since)?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
