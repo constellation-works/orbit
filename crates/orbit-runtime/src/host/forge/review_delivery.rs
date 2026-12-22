@@ -215,7 +215,7 @@ fn delivery_from_evidence(
         _ => return Err(unreadable()),
     }
     let rollup = head_rollup(pull).ok_or_else(unreadable)?;
-    let (head, checks) = (rollup.head_sha, &rollup.contexts);
+    let (head, checks) = (rollup.head_sha, rollup.contexts);
     let mut required = classic_required_contexts(pull)
         .into_iter()
         .collect::<BTreeSet<_>>();

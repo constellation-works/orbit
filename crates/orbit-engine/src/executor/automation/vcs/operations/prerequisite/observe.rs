@@ -101,7 +101,7 @@ fn observe_once(
     if attempt < u64::from(evidence.run_attempt) || attempt > u64::from(evidence.run_attempt) + 1 {
         return Err(unreadable("superseded/ambiguous reserved attempt"));
     }
-    let checks = &snapshot.newest_checks()?;
+    let checks = complete_list(&snapshot.checks, "check_runs")?;
     let statuses = complete_list(&snapshot.statuses, "statuses")?;
     let passed = snapshot
         .required

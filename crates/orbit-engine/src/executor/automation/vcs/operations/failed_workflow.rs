@@ -348,7 +348,7 @@ pub(super) fn observe_failed_workflow(
     if attempt < original || attempt > original + 1 {
         return Err(unreadable("failed workflow reservation attempt changed"));
     }
-    let checks = &snapshot.newest_checks()?;
+    let checks = complete_list(&snapshot.checks, "check_runs")?;
     let statuses = complete_list(&snapshot.statuses, "statuses")?;
     let passed = snapshot
         .required

@@ -452,7 +452,7 @@ fn proves(context: &Value, gate: &RequiredGate) -> bool {
 
 /// How the contexts that prove `gate` stand: failed if any failed, pending if
 /// any is unfinished or unclassified, unreported if none proves it.
-fn gate_standing(contexts: &[&Value], gate: &RequiredGate) -> GateStanding {
+fn gate_standing(contexts: &[Value], gate: &RequiredGate) -> GateStanding {
     let mut standing = None;
     for context in contexts.iter().filter(|context| proves(context, gate)) {
         let this = match orbit_engine::classify_rollup_context(context) {
@@ -483,7 +483,7 @@ pub(super) fn apply_configured_gates(
 ) {
     let contexts = super::rollup::head_rollup(pull)
         .map(|head| head.contexts)
-        .unwrap_or_default();
+        .unwrap_or(&[]);
     let mut names: Vec<&str> = Vec::new();
     for gate in gates {
         if !names.contains(&gate.context.as_str()) {
@@ -516,7 +516,7 @@ pub(super) fn apply_configured_gates(
         }
         let proved = named
             .iter()
-            .map(|gate| gate_standing(&contexts, gate))
+            .map(|gate| gate_standing(contexts, gate))
             .max()
             .unwrap_or(GateStanding::Unreported);
         let standing = flagged.map_or(proved, |flagged| flagged.max(proved));

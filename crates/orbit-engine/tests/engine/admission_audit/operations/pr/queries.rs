@@ -412,26 +412,30 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                     }}]}
                 }}}})
             };
-            let rest_runs = json!({
-                "total_count": 1,
-                "workflow_runs": [{
-                    "name": "CI",
-                    "head_sha": ROLLUP_HEAD,
-                    "check_suite_id": 9,
-                }]
-            });
-            write_json(&runs, rest_runs.clone());
-            let rest_checks = json!({
-                "total_count": 1,
-                "check_runs": [{
-                    "name": "ci",
-                    "status": "completed",
-                    "conclusion": "success",
-                    "head_sha": ROLLUP_HEAD,
-                    "check_suite": {"id": 9},
-                }]
-            });
-            write_json(&checks, rest_checks.clone());
+            write_json(
+                &runs,
+                json!({
+                    "total_count": 1,
+                    "workflow_runs": [{
+                        "name": "CI",
+                        "head_sha": ROLLUP_HEAD,
+                        "check_suite_id": 9,
+                    }]
+                }),
+            );
+            write_json(
+                &checks,
+                json!({
+                    "total_count": 1,
+                    "check_runs": [{
+                        "name": "ci",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "head_sha": ROLLUP_HEAD,
+                        "check_suite": {"id": 9},
+                    }]
+                }),
+            );
             write_json(
                 &statuses,
                 json!({
@@ -512,38 +516,6 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 "a complete graphql rollup skips REST"
             );
 
-            // A failure and a newer pass of one check, on separate pages.
-            reset(&traces);
-            let rerun = |suite: u64, started: &str, conclusion: &str| {
-                let mut node = check("build", "Build");
-                node["conclusion"] = json!(conclusion);
-                node["startedAt"] = json!(started);
-                node["checkSuite"] = json!({
-                    "databaseId": suite,
-                    "app": {"databaseId": 1},
-                    "workflowRun": {
-                        "event": "pull_request",
-                        "workflow": {"databaseId": 7, "name": "Build"},
-                    },
-                });
-                node
-            };
-            let failed = rerun(1, "2026-12-19T05:13:00Z", "FAILURE");
-            let passed = rerun(2, "2026-12-19T05:19:00Z", "SUCCESS");
-            write_json(&page1, page(json!([failed]), true, Some("cursor-2")));
-            write_json(&page2, page(json!([passed]), false, None));
-            let rerun = read(false).expect("rollup with a rerun");
-            assert_eq!(
-                rerun["pull_request"]["statusCheckRollup"],
-                json!([{
-                    "__typename": "CheckRun",
-                    "name": "build",
-                    "status": "COMPLETED",
-                    "conclusion": "SUCCESS",
-                    "workflowName": "Build",
-                }])
-            );
-
             reset(&traces);
             write_json(
                 &page1,
@@ -609,48 +581,6 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 1,
                 "an exit-0 fault is not retried"
             );
-
-            // The REST checks name no workflow run. Only a complete run listing
-            // lets a newer pass replace a failure, and an incomplete one is no
-            // reason to refuse the read.
-            let rest_run = |suite: u64, started: &str, conclusion: &str| {
-                json!({"name":"build","head_sha":ROLLUP_HEAD,"app":{"id":1},
-                    "check_suite":{"id":suite},"status":"completed",
-                    "conclusion":conclusion,"started_at":started})
-            };
-            let listed = |suite: u64| {
-                json!({"name":"Build","head_sha":ROLLUP_HEAD,"check_suite_id":suite,
-                    "workflow_id":7,"event":"pull_request"})
-            };
-            for (case, first, listed_total, conclusions) in [
-                ("complete", "failure", 2, vec!["SUCCESS"]),
-                ("incomplete", "failure", 3, vec!["FAILURE", "SUCCESS"]),
-                ("incomplete", "success", 3, vec!["SUCCESS", "SUCCESS"]),
-            ] {
-                reset(&traces);
-                write_json(
-                    &checks,
-                    json!({"total_count":2,"check_runs":[
-                        rest_run(1, "2026-12-19T05:13:00Z", first),
-                        rest_run(2, "2026-12-19T05:19:00Z", "success")]}),
-                );
-                write_json(
-                    &runs,
-                    json!({"total_count":listed_total,"workflow_runs":[listed(1), listed(2)]}),
-                );
-                let answer = read(false).expect("REST rollup with a run listing");
-                let rollup = answer["pull_request"]["statusCheckRollup"]
-                    .as_array()
-                    .expect("REST rollup");
-                let standing: Vec<_> = rollup
-                    .iter()
-                    .filter(|entry| entry["name"] == "build")
-                    .map(|entry| entry["conclusion"].as_str().expect("conclusion"))
-                    .collect();
-                assert_eq!(standing, conclusions, "{case} listing after a {first}");
-            }
-            write_json(&checks, rest_checks);
-            write_json(&runs, rest_runs);
 
             reset(&traces);
             fs::write(

@@ -74,7 +74,6 @@ pub(super) use failure::pr_failure_handoff;
 pub use git::fetch_remote_base;
 pub use light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
 pub use operations::PR_MERGE_ATTRIBUTION_FIELD;
-pub use operations::newest_check_runs;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };

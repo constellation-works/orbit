@@ -8,7 +8,7 @@ use super::read::{
     base_failures, check_status_token, configured_required_checks, failed_check_history,
     number_selector, poll_token, reported, status_check_rollup,
 };
-use crate::executor::automation::vcs::operations::{self, CheckIdentity};
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::diagnostics;
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
@@ -594,11 +594,10 @@ impl RequiredChecks {
         let mut checks = Vec::new();
         let mut every = Vec::new();
         let mut check_runs = Vec::new();
-        let nodes = contexts["nodes"]
+        for node in contexts["nodes"]
             .as_array()
-            .ok_or_else(|| unreadable("carried no check list"))?;
-        // Every reader below judges the newest run of each check.
-        for node in operations::newest_check_runs(nodes) {
+            .ok_or_else(|| unreadable("carried no check list"))?
+        {
             let name = reported(node.get("name").or_else(|| node.get("context")))
                 .ok_or_else(|| unreadable("named no check"))?;
             let workflow = node
@@ -743,6 +742,25 @@ impl RequiredChecks {
                 required_name == name
                     && (workflow.is_none() || required_workflow.as_deref() == workflow)
             })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckIdentity {
+    workflow: Option<u64>,
+    app_id: u64,
+}
+
+impl CheckIdentity {
+    pub(super) fn parse(suite: &Value) -> Option<Self> {
+        let workflow = match suite.get("workflowRun")? {
+            Value::Null => None,
+            run => Some(run.pointer("/workflow/databaseId")?.as_u64()?),
+        };
+        Some(Self {
+            workflow,
+            app_id: suite.pointer("/app/databaseId")?.as_u64()?,
+        })
     }
 }
 
