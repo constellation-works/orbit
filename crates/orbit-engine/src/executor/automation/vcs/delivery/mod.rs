@@ -11,6 +11,7 @@ mod gate;
 mod head_lag;
 mod infrastructure;
 mod labels;
+mod landing;
 mod local;
 mod merge;
 mod open;
@@ -30,6 +31,8 @@ pub(in crate::executor::automation) use complete::pr_complete;
 pub(in crate::executor::automation::vcs) use gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
+pub(in crate::executor::automation) use landing::pr_checks_watch;
+pub use landing::{handoff_land, landing_wait_gate_cleared};
 pub(in crate::executor::automation) use merge::git_merge;
 pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
 pub(in crate::executor::automation) use open::pr_open;

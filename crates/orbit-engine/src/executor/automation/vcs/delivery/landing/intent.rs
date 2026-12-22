@@ -12,11 +12,13 @@ use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
-use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, diagnostics};
 use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,
+};
+use crate::executor::automation::vcs::worktree::{
+    has_origin, is_contained_in, refresh_from_origin,
 };
 
 /// The owner's view of the landing branch, refreshed once per attempt.
@@ -49,12 +51,11 @@ impl LandingView {
         delivery: &HandoffDelivery,
     ) -> Self {
         if matches!(delivery, HandoffDelivery::LocalCandidate)
-            || !git_command_success(process_env, workspace, &["remote", "get-url", "origin"])
-                .unwrap_or(false)
+            || !has_origin(process_env, workspace)
         {
             return Self { refreshed: false };
         }
-        match fetch_remote_base(process_env, workspace, landing_branch) {
+        match refresh_from_origin(process_env, workspace, landing_branch) {
             Ok(()) => Self { refreshed: true },
             Err(error) => {
                 tracing::warn!(
@@ -173,7 +174,7 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
                 &candidate.landing_branch,
                 &candidate.delivery,
             )?;
-            let merged = crate::executor::automation::vcs::git::is_ancestor(
+            let merged = is_contained_in(
                 &host.run_settings().execution.delivery,
                 &context.workspace_path,
                 &candidate.candidate.commit,

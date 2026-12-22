@@ -14,16 +14,15 @@ use crate::executor::automation::input::{
 };
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
-use crate::executor::automation::vcs::candidate::ensure_branch_fresh_against_base;
+use crate::executor::automation::vcs::candidate::{
+    base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
+};
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
 };
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
-};
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, git_command_success, git_output,
 };
 use crate::executor::automation::vcs::pr;
 use crate::executor::automation::vcs::pr::merge::BatchMerge;
@@ -32,7 +31,7 @@ use crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_
 use crate::executor::automation::vcs::unmet_criteria::{
     record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
-use crate::executor::automation::vcs::worktree;
+use crate::executor::automation::vcs::worktree::{self, head_branch, head_commit};
 
 pub(super) use crate::executor::automation::vcs::pr::merge::{MergeStrategy, PermittedMerge};
 
@@ -125,11 +124,7 @@ fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
         return Ok(None);
     }
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
-    let head = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "HEAD"],
-    )?;
+    let head = head_commit(&host.run_settings().execution.delivery, &workspace_path)?;
     let changed = pull_request_changed_paths(
         &host.run_settings().execution.delivery,
         &workspace_path,
@@ -189,22 +184,14 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
 
     // Get the current branch from the workspace
-    let head = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
+    let head = head_branch(&host.run_settings().execution.delivery, &workspace_path)?;
     let head = head.trim().to_string();
     // The full commit the checks below judge. The provider merges only this
     // head, so a push that lands before the merge request is refused.
-    let reviewed_head_sha = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "HEAD"],
-    )?;
+    let reviewed_head_sha = head_commit(&host.run_settings().execution.delivery, &workspace_path)?;
     let reviewed_head_sha = reviewed_head_sha.trim().to_string();
     let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
-    let base_sync_mode = base_sync_mode_from_input(input)?;
+    let base_sync_mode = base_sync(input)?;
 
     // Check that ALL tasks have APPROVED pr_status
     for task in &batch_tasks {
@@ -307,10 +294,10 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     // Best-effort remote branch cleanup.  Some repos have GitHub's
     // "Automatically delete head branches" enabled, so the remote ref may
     // already be gone — ignore errors.
-    let _ = git_command_success(
+    delete_merged_branch(
         &host.run_settings().execution.delivery,
         &workspace_path,
-        &["push", "origin", "--delete", &head],
+        &head,
     );
 
     // Preserve ship attribution per task across the Review -> Done transition.

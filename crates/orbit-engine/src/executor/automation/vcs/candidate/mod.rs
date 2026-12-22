@@ -16,15 +16,18 @@ use identity::{Identity, Summary};
 pub(super) use checkout::require_clean_checkout;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{
-    BranchFreshness, PrBase, PrBaseError, branch_freshness_against_ref,
-    ensure_branch_fresh_against_base, original_base_sha, rebase_belongs_to_attempt,
-    rebase_provenance_summary, recorded_workspace_matches, recovered_head_checkpoint,
-    recovery_pinned_base, remote_branch_sha, resolve_pr_base, unmerged_paths,
+    BaseMerge, BaseTip, BranchFreshness, PrBase, PrBaseError, base_sync,
+    branch_freshness_against_ref, ensure_branch_fresh_against_base, fork_point, original_base_sha,
+    rebase_belongs_to_attempt, rebase_provenance_summary, recorded_workspace_matches,
+    recovered_head_checkpoint, recovery_pinned_base, refreshed_base_ref, refreshed_base_tip,
+    remote_branch_sha, resolve_pr_base, unmerged_paths,
 };
 pub(in crate::executor::automation) use freshness::{prepare_pr_handoff, rebase_pr_branch};
 pub(super) use identity::{Revision, ValidationRecord};
 pub use publication::push_batch_changes;
-pub(super) use publication::{push_batch_changes_inner, record_published_pr_head};
+pub(super) use publication::{
+    delete_merged_branch, push_batch_changes_inner, record_published_pr_head,
+};
 pub(super) use replay::kept as kept_deferral;
 pub(in crate::executor::automation) use resume::candidate_resume;
 pub(super) use resume::{publication_admission, published_head_in_run};

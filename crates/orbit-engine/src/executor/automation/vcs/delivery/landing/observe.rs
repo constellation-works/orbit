@@ -12,9 +12,11 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{HandoffLandingContext, ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::claim::observe_accepted_revision;
 use crate::executor::automation::vcs::checks::verify_published_base_update;
-use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success, git_output};
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
+use crate::executor::automation::vcs::worktree::{
+    commit_at, is_contained_in, names_commit, refresh_from_origin,
+};
 
 /// Observe the candidate, recording a durable stop when it cannot be confirmed.
 ///
@@ -67,12 +69,7 @@ pub(super) fn observe_candidate(
     // The validated base must still be reachable from the branch this lands on;
     // a rewritten history is not the base the evidence was produced against.
     if !matches!(candidate.delivery, HandoffDelivery::AlreadyLanded { .. })
-        && !crate::executor::automation::vcs::git::is_ancestor(
-            process_env,
-            workspace,
-            &observed_base.commit,
-            &landing,
-        )?
+        && !is_contained_in(process_env, workspace, &observed_base.commit, &landing)?
     {
         return Err(OrbitError::Execution(format!(
             "handoff_land: validated base {} is no longer reachable from landing ref \
@@ -143,11 +140,7 @@ pub(super) fn resolve_landing_ref(
         ],
     };
     for candidate in refs {
-        if git_command_success(
-            process_env,
-            workspace,
-            &["rev-parse", "--verify", &format!("{candidate}^{{commit}}")],
-        )? {
+        if names_commit(process_env, workspace, &candidate)? {
             return Ok(candidate);
         }
     }
@@ -210,7 +203,7 @@ pub(super) fn landing_tip(
 ) -> Option<String> {
     let candidate = &context.candidate;
     if view.refreshed {
-        let _ = fetch_remote_base(
+        let _ = refresh_from_origin(
             process_env,
             &context.workspace_path,
             &candidate.landing_branch,
@@ -223,12 +216,7 @@ pub(super) fn landing_tip(
         &candidate.delivery,
     )
     .ok()?;
-    git_output(
-        process_env,
-        &context.workspace_path,
-        &["rev-parse", &format!("{landing}^{{commit}}")],
-    )
-    .ok()
+    commit_at(process_env, &context.workspace_path, &landing).ok()
 }
 
 pub(super) fn pin_for(candidate: &HandoffCandidate) -> DeliveryPin {

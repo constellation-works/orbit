@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::delivery::body::BODY_TEMPLATE_KEY;
-use crate::executor::automation::vcs::git::git_output_raw;
 use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::worktree::{file_at, files_in_directory};
 
 /// The text of the configured body template for a single-task delivery, as
 /// committed at `base_sha`, so a delivery cannot rewrite the template it is
@@ -41,12 +41,7 @@ pub(super) fn body_template_text(
             }
         }
     };
-    let text = git_output_raw(
-        process_env,
-        workspace_path,
-        &["show", &format!("{base_sha}:{path}")],
-    )
-    .map_err(|error| {
+    let text = file_at(process_env, workspace_path, base_sha, &path).map_err(|error| {
         OrbitError::InvalidInput(format!(
             "pr_open: {BODY_TEMPLATE_KEY}: cannot read '{path}' at base {base_sha}: {error}"
         ))
@@ -63,27 +58,16 @@ fn repository_template_path(
     base_sha: &str,
 ) -> Result<Option<String>, OrbitError> {
     for (directory, name) in REPO_PR_TEMPLATE_LOCATIONS {
-        let tree = if directory.is_empty() {
-            base_sha.to_string()
-        } else {
-            format!("{base_sha}:{directory}")
-        };
         // A missing directory is not an error: the next location is tried.
-        let Ok(listing) = git_output_raw(process_env, workspace_path, &["ls-tree", "-z", &tree])
-        else {
+        let Ok(files) = files_in_directory(process_env, workspace_path, base_sha, directory) else {
             continue;
         };
-        for entry in listing.split('\0') {
-            let Some((meta, file)) = entry.split_once('\t') else {
-                continue;
-            };
-            if meta.split_whitespace().nth(1) == Some("blob") && file.eq_ignore_ascii_case(name) {
-                return Ok(Some(if directory.is_empty() {
-                    file.to_string()
-                } else {
-                    format!("{directory}/{file}")
-                }));
-            }
+        if let Some(file) = files.iter().find(|file| file.eq_ignore_ascii_case(name)) {
+            return Ok(Some(if directory.is_empty() {
+                file.clone()
+            } else {
+                format!("{directory}/{file}")
+            }));
         }
     }
     Ok(None)

@@ -14,16 +14,15 @@ use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
-use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
-use crate::executor::automation::vcs::landing::intent::LandingView;
-use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_for};
-use crate::executor::automation::vcs::landing::poll_cadence::{
+use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
+use crate::executor::automation::vcs::delivery::landing::observe::{adopt_base_update, pin_for};
+use crate::executor::automation::vcs::delivery::landing::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
 };
-use crate::executor::automation::vcs::landing::record::{
-    completion_hold_stop, describe, hold_pr, stop_pr,
+use crate::executor::automation::vcs::delivery::landing::record::{
+    completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
 };
-use crate::executor::automation::vcs::landing::run::{
+use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
 };
 use crate::executor::automation::vcs::pr::answer::{
@@ -38,6 +37,7 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
+use crate::executor::automation::vcs::worktree::{has_origin, refresh_from_origin};
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {
@@ -236,12 +236,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
         );
         if self.waiting_for_checks {
-            crate::executor::automation::vcs::landing::record::stop_waiting_checks(
-                self.host,
-                self.context,
-                &self.diagnostic,
-                &reason,
-            )
+            stop_waiting_checks(self.host, self.context, &self.diagnostic, &reason)
         } else {
             self.stop(false, &reason)
         }
@@ -401,14 +396,11 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             return Ok(());
         }
         let candidate = &context.candidate;
-        if git_command_success(
+        if has_origin(
             &self.host.run_settings().execution.delivery,
             &self.workspace,
-            &["remote", "get-url", "origin"],
-        )
-        .unwrap_or(false)
-        {
-            let _ = fetch_remote_base(
+        ) {
+            let _ = refresh_from_origin(
                 &self.host.run_settings().execution.delivery,
                 &self.workspace,
                 &candidate.source_branch,
@@ -509,7 +501,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 }
 
-pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
+pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,

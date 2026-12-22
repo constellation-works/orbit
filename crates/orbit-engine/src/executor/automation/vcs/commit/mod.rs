@@ -6,6 +6,7 @@ mod clean_tree;
 mod detached;
 mod diagnostics;
 mod diff_capture;
+mod evidence_tree;
 mod finding_invalid;
 mod git_ops;
 mod implementer;
@@ -32,6 +33,7 @@ pub(super) use detached::{
 };
 pub use diff_capture::capture_uncommitted_diff;
 pub(crate) use diff_capture::persist_uncommitted_diff_artifact;
+pub(super) use evidence_tree::write_evidence_tree;
 pub(crate) use implementer::require_implementer_no_diff_artifacts;
 pub use message::reviewer_repair_message;
 pub(super) use message::{is_partial_repair_message, partial_repair_message};

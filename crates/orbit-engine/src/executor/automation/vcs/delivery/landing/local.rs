@@ -16,9 +16,8 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,
 };
-use crate::executor::automation::vcs::git::{Integration, is_ancestor};
 use crate::executor::automation::vcs::handoff::executing_git_run;
-use crate::executor::automation::vcs::worktree::LocalBase;
+use crate::executor::automation::vcs::worktree::{LocalBase, integration_grant, is_contained_in};
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the
 /// landing branch is the entire external effect.
@@ -39,7 +38,7 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         &candidate.delivery,
     )?;
 
-    if is_ancestor(
+    if is_contained_in(
         &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
@@ -86,7 +85,7 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     let before = target.before().to_owned();
     let run_id = input_string_field(input, "run_id");
     let executing = executing_git_run(host, input)?;
-    let integration = Integration::bind(
+    let integration = integration_grant(
         host,
         env,
         EngineDeterministicAction::HandoffLand,
@@ -123,7 +122,7 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     let fast_forwarded = target.apply(&integration)?;
     // The ref itself is the evidence either way: a failed fast-forward left it
     // where it was, which is a resolved intent rather than an uncertain one.
-    let merged = is_ancestor(
+    let merged = is_contained_in(
         &host.run_settings().execution.delivery,
         &workspace,
         &candidate.candidate.commit,
@@ -191,7 +190,7 @@ pub(super) fn land_already_landed<H: RunLifecycle + ReviewGate + HostEnvironment
         &context.candidate.landing_branch,
         &context.candidate.delivery,
     )?;
-    if !is_ancestor(
+    if !is_contained_in(
         &host.run_settings().execution.delivery,
         &workspace,
         covering_commit,
