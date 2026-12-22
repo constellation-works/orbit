@@ -14,15 +14,50 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::UnmetCriteriaReport;
 
 use super::candidate::{self, RevokedHandoff};
+use super::handoff::verify_merged_handoff;
 use crate::app::task::{self, execution_claim_phase_label};
 use crate::runtime::task_pr_forge::MergedPullRequest;
 use crate::runtime::{Run, Stored};
 
-/// What the forge said about a handed-off pull request before the closer took
-/// the task's write lock.
+/// What the forge said about one handoff's pull request before the closer took
+/// the task's write lock. It speaks only for that claim and handoff.
 pub(crate) struct ObservedHandoffMerge {
+    claim_id: String,
+    handoff_id: String,
     pull_request: u64,
-    merged: Result<Option<MergedPullRequest>, OrbitError>,
+    merge: Result<Option<ObservedMerge>, OrbitError>,
+}
+
+impl ObservedHandoffMerge {
+    fn is_of(&self, handoff: &RevokedHandoff) -> bool {
+        self.claim_id == handoff.claim_id
+            && self.handoff_id == handoff.handoff_id
+            && self.pull_request == handoff.pull_request
+    }
+}
+
+/// A merged pull request, and why it is not proven to be what was accepted.
+struct ObservedMerge {
+    merged: MergedPullRequest,
+    unproven: Option<String>,
+}
+
+impl ObservedMerge {
+    /// Judge `merged` by the rule settlement applies: into the landing branch
+    /// and, for a handoff that still holds completion authority, at the
+    /// accepted candidate or a clean base update of it.
+    fn judge(rt: &Run, handoff: &RevokedHandoff, merged: MergedPullRequest) -> Self {
+        let unproven = if merged.base_branch != handoff.landing_branch {
+            Some(format!("its landing branch is {}", handoff.landing_branch))
+        } else {
+            handoff
+                .candidate
+                .as_ref()
+                .and_then(|candidate| verify_merged_handoff(rt, candidate, &merged).err())
+                .map(|error| error.to_string())
+        };
+        Self { merged, unproven }
+    }
 }
 
 /// Ask the forge about the pull request of task `id`'s stopped or revoked
@@ -50,12 +85,16 @@ pub(crate) fn observe_foreign_handoff_merge(
     else {
         return Ok(None);
     };
+    let merge = rt
+        .host()
+        .task_pr_forge()
+        .merged_pull_request(&rt.base().paths().repo_root, handoff.pull_request)
+        .map(|merged| merged.map(|merged| ObservedMerge::judge(rt, &handoff, merged)));
     Ok(Some(ObservedHandoffMerge {
+        claim_id: handoff.claim_id,
+        handoff_id: handoff.handoff_id,
         pull_request: handoff.pull_request,
-        merged: rt
-            .host()
-            .task_pr_forge()
-            .merged_pull_request(&rt.base().paths().repo_root, handoff.pull_request),
+        merge,
     }))
 }
 
@@ -76,8 +115,8 @@ pub(crate) fn foreign_claim_close_refusal(
     } else {
         match candidate::revoked_handoff_with_claims(rt, task, Some(claims)) {
             Ok(Some(handoff)) => match observed {
-                Some(observed) if observed.pull_request == handoff.pull_request => {
-                    ended_handoff(rt, task, claim, &handoff, target, &observed.merged)
+                Some(observed) if observed.is_of(&handoff) => {
+                    ended_handoff(rt, task, claim, &handoff, target, &observed.merge)
                 }
                 _ => changed(),
             },
@@ -142,17 +181,17 @@ fn ended_handoff(
     claim: &ClaimInspection,
     handoff: &RevokedHandoff,
     target: TaskStatus,
-    merged: &Result<Option<MergedPullRequest>, OrbitError>,
+    merge: &Result<Option<ObservedMerge>, OrbitError>,
 ) -> String {
     let number = handoff.pull_request;
     let delivered = format!(
         "{} already handed off pull request #{number}, so there is no run to stop",
         holder(claim)
     );
-    let landing = match merged {
-        Ok(Some(merged)) => format!(
+    let landing = match merge {
+        Ok(Some(observed)) => format!(
             "#{number} merged into {} as {}",
-            merged.base_branch, merged.merge_commit
+            observed.merged.base_branch, observed.merged.merge_commit
         ),
         Ok(None) => format!("#{number} has not merged"),
         Err(error) => format!("Orbit could not check whether #{number} merged ({error})"),
@@ -173,14 +212,19 @@ fn ended_handoff(
     };
     let owed = owed_criteria(&history);
     let hold = candidate::handed_off_criteria_hold(&history, task, handoff);
-    // The merge decides first: accepting a shortfall completes the task, which
-    // only a delivered one may do.
-    let next = match (merged, hold) {
-        (Ok(Some(merged)), _) if merged.base_branch != handoff.landing_branch => format!(
-            "That is not its landing branch {}, so the merge does not deliver the task. Recover \
-             the claim with {}",
-            handoff.landing_branch,
-            recover_command(claim, TaskStatus::Blocked),
+    // The delivery decides first: accepting a shortfall completes the task,
+    // which only a merge proven to be the accepted work may do.
+    let next = match (merge, hold) {
+        (
+            Ok(Some(ObservedMerge {
+                unproven: Some(why),
+                ..
+            })),
+            _,
+        ) => format!(
+            "That merge is not proven to deliver the accepted work: {why}. Inspect it with `orbit \
+             task reconcile-review inspect {}` before closing the task{owed}",
+            task.id
         ),
         (Ok(Some(_)), Some(hold)) => format!("The task is {hold}{owed}"),
         (Ok(Some(_)), None) => format!(

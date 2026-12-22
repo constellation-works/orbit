@@ -103,6 +103,9 @@ pub(crate) struct ForgeState {
     pub(crate) reads: u32,
     pub(crate) merged_list_reads: u32,
     pub(crate) merged_single_reads: u32,
+    /// Runs once, during the next by-number merged read: what another writer
+    /// does between that read and the caller's write lock.
+    pub(crate) during_merged_read: Option<Box<dyn FnOnce() + Send>>,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
     /// Required checks the scripted head reports as failed, and per-read overrides.
@@ -510,6 +513,10 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        let during = self.0.lock().unwrap().during_merged_read.take();
+        if let Some(during) = during {
+            during();
+        }
         let mut state = self.0.lock().unwrap();
         state.merged_single_reads += 1;
         if state.fails_merged_read() {

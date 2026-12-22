@@ -369,7 +369,8 @@ Closing a task (**Mark done**, **Archive** or **Reject**) never settles or cance
 
 | Recorded state | What the refusal says to do |
 | --- | --- |
-| The follower handed off, and a criterion is unmet or partial | Recover the claim. It names the criterion, the proof still missing and whether the pull request merged. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
+| The follower handed off, its pull request merged, and a criterion is unmet or partial | Recover the claim. It names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
+| The merged pull request is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. It does not offer to accept a shortfall. |
 | The follower handed off, and nothing is owed | Run `orbit task settle-merged <task-id>` if the pull request merged. Otherwise retry the landing. |
 | The handoff awaits approval, or the owner's landing job has it | Let that approval or job complete it. |
 | A merge intent is unresolved | Reconcile that landing first. |

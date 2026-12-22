@@ -8,8 +8,14 @@ crate::scenario_table!(
     close_refusal,
     closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof,
     closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it,
+    closing_a_handoff_merged_at_an_unproven_head_never_offers_to_accept_the_shortfall,
+    closing_discards_a_merge_read_for_a_claim_or_handoff_that_changed,
     closing_under_each_claim_state_says_only_what_the_owner_recorded
 );
+
+/// The workspace base is the handoff's landing branch, as a follower's is.
+const LANDS_ON_BASE: &str =
+    "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
 
 /// Phrases that send the operator to stop work.
 const STOP_ADVICE: [&str; 3] = ["Stop the claimed run", "cancel it", "orbit run cancel"];
@@ -78,15 +84,44 @@ fn refused(fx: &Fixture, task: &str, target: TaskStatus, case: &str) -> String {
     preview
 }
 
+/// A stopped handoff of pull request `number` whose second criterion is owed to
+/// the base branch's CI.
+fn stopped_owing_a_criterion(number: u64) -> (Fixture, Handoff) {
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    *fx.handoff_unmet_criteria.borrow_mut() = Some(
+        serde_json::from_value(json!([{
+            "criterion": 2,
+            "status": "partial",
+            "reason": "the Linux run of the named test was not observed",
+            "owed_to": "base_ci",
+        }]))
+        .unwrap(),
+    );
+    let handoff = fx.handed_off(number, Authority::Stopped);
+    (fx, handoff)
+}
+
 /// Merge `handoff`'s exact candidate as pull request `number` outside Orbit. A
 /// stopped handoff has a real candidate, so its merge is a real commit on the
 /// landing branch of the owner's `origin`, which settlement fetches.
 fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: u64) {
+    merge_outside_at(fx, handoff, authority, number, false);
+}
+
+/// [`merge_outside`], with a commit nobody accepted on top of the candidate
+/// when `extra_commit` is set.
+fn merge_outside_at(
+    fx: &Fixture,
+    handoff: &Handoff,
+    authority: Authority,
+    number: u64,
+    extra_commit: bool,
+) {
     fx.merge(number, &handoff.task, "alice", LANDING);
     if authority != Authority::Stopped {
         return;
     }
-    let candidate = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+    let mut head = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
         .unwrap()
         .handoff
         .candidate
@@ -97,30 +132,28 @@ fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: 
     let origin = remote.to_str().unwrap();
     settlement_git(&repo, &["clone", "-q", "--bare", ".", origin]);
     settlement_git(&repo, &["remote", "add", "origin", origin]);
+    if extra_commit {
+        head = commit_tree(
+            &remote,
+            &tree_of(&remote, &head),
+            &[&head],
+            "an unaccepted commit",
+        );
+    }
     let merge = commit_tree(
         &remote,
-        &tree_of(&remote, &candidate),
+        &tree_of(&remote, &head),
         &[LANDING],
         "external squash merge",
     );
     update_ref(&remote, &format!("refs/heads/{LANDING}"), &merge);
-    update_ref(&remote, &format!("refs/pull/{number}/head"), &candidate);
+    update_ref(&remote, &format!("refs/pull/{number}/head"), &head);
     let mut forge = fx.forge.0.lock().unwrap();
-    (forge.recent[0].head_sha, forge.recent[0].merge_commit) = (candidate, merge);
+    (forge.recent[0].head_sha, forge.recent[0].merge_commit) = (head, merge);
 }
 
 fn closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof() {
-    let fx = Fixture::new();
-    *fx.handoff_unmet_criteria.borrow_mut() = Some(
-        serde_json::from_value(json!([{
-            "criterion": 2,
-            "status": "partial",
-            "reason": "the Linux run of the named test was not observed",
-            "owed_to": "base_ci",
-        }]))
-        .unwrap(),
-    );
-    let handoff = fx.handed_off(4970, Authority::Stopped);
+    let (fx, handoff) = stopped_owing_a_criterion(4970);
     let task = handoff.task.as_str();
 
     let unmerged = refused(&fx, task, Done, "stopped, not merged");
@@ -185,10 +218,7 @@ fn closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_pro
 fn closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it() {
     for authority in [Authority::Stopped, Authority::Revoked] {
         let case = format!("{authority:?}, nothing owed");
-        // The delivery lands on the workspace base, as a follower's does.
-        let fx = Fixture::with_config(
-            "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n",
-        );
+        let fx = Fixture::with_config(LANDS_ON_BASE);
         let handoff = fx.handed_off(4971, authority);
         let task = handoff.task.as_str();
         merge_outside(&fx, &handoff, authority, 4971);
@@ -219,6 +249,74 @@ fn closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_complete
 
         assert_eq!(fx.settle_one(task).pr_number, 4971, "{case}");
         fx.assert_done(task, &case);
+    }
+}
+
+fn closing_a_handoff_merged_at_an_unproven_head_never_offers_to_accept_the_shortfall() {
+    let case = "merged with an unaccepted commit";
+    let (fx, handoff) = stopped_owing_a_criterion(4978);
+    let task = handoff.task.as_str();
+    merge_outside_at(&fx, &handoff, Authority::Stopped, 4978, true);
+
+    let message = refused(&fx, task, Done, case);
+    has_all(
+        &message,
+        &[
+            &format!("#4978 merged into {LANDING} as "),
+            "not proven to deliver the accepted work",
+            &format!("orbit task reconcile-review inspect {task}"),
+            "Still missing: criterion 2",
+        ],
+        case,
+    );
+    has_none(&message, &["--status done", "accept the shortfall"], case);
+    has_none(&message, &["settle-merged"], case);
+    let error = fx.settle_err(task, "settlement refuses that head");
+    has_all(&error, &["held for review"], case);
+    review_handed_off(&fx, &handoff, case);
+}
+
+fn closing_discards_a_merge_read_for_a_claim_or_handoff_that_changed() {
+    for (case, identity) in [
+        ("another claim, same pull request", "claim"),
+        ("another handoff, same pull request", "handoff"),
+    ] {
+        let (fx, handoff) = stopped_owing_a_criterion(4979);
+        let task = handoff.task.as_str();
+        merge_outside(&fx, &handoff, Authority::Stopped, 4979);
+        let old = match identity {
+            "claim" => handoff.claim_id.clone(),
+            _ => handoff.handoff_id.clone(),
+        };
+        let new = format!("{}-again", &old[..old.len() - 6]);
+        let db = fx.runtime.base().global_root().join("orbit.db");
+        // Every record of the old identity becomes the new one's, so only the
+        // identity differs: the pull request, phase and authority stay.
+        fx.forge.0.lock().unwrap().during_merged_read = Some(Box::new(move || {
+            rusqlite::Connection::open(db)
+                .unwrap()
+                .execute(
+                    "UPDATE task_coordination_rows
+                     SET row_id = replace(row_id, ?1, ?2),
+                         payload_json = replace(payload_json, ?1, ?2)",
+                    [&old, &new],
+                )
+                .unwrap();
+        }));
+        let before = task::get_task_history(fx.runtime.stored(), task).unwrap();
+        let message = close(&fx, task, Done, true).expect_err(case).to_string();
+        has_all(&message, &["its claim changed while it was read"], case);
+        has_none(&message, &["merged into", "--status done"], case);
+        assert_eq!(
+            task::get_task_history(fx.runtime.stored(), task).unwrap(),
+            before,
+            "{case}: nothing is written"
+        );
+        fx.assert_status(task, Review, case);
+
+        // The next attempt reads for the claim that stands now.
+        let again = close(&fx, task, Done, true).expect_err(case).to_string();
+        has_all(&again, &[&format!("#4979 merged into {LANDING} as ")], case);
     }
 }
 
