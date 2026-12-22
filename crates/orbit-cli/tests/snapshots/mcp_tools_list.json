@@ -964,7 +964,7 @@
         },
         "hold": {
           "type": "object",
-          "description": "Hold; {} releases."
+          "description": "Hold (adds no-drain); {} releases it and removes no-drain."
         },
         "granted_tools": {
           "type": "array",

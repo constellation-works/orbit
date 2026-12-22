@@ -3884,7 +3884,7 @@
       },
       {
         "name": "hold",
-        "description": "Hold; {} releases.",
+        "description": "Hold (adds no-drain); {} releases it and removes no-drain.",
         "param_type": "object",
         "required": false
       },
