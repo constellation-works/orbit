@@ -44,10 +44,10 @@ A sandboxed run is refused when the full path of Orbit's data folder is longer t
 ### Highlights
 
 - **Shell completion**: `orbit completions` prints a completion script for bash, zsh or fish. ([ORB-38096])
-- **Your own pull requests**: Link a pull request you opened by hand to its task, and Orbit settles the task after the merge. ([ORB-40093])
+- **Your own pull requests**: Link a pull request you opened by hand to its task. After the merge, Orbit settles eligible tasks once the required checks and reviews pass. ([ORB-40093])
 - **Git email addresses**: Set the email that Orbit uses for implementer, reviewer, recovery and committer in a workspace's commits. ([ORB-39996])
-- **Reasons for skipped tasks**: `orbit run show` lists each task a run left out with its recorded reason and what to do about it. ([ORB-40533])
-- **Reports only read**: Reports such as `orbit config show` no longer upgrade an older workspace. They warn, and the next command that writes does it. ([ORB-40570])
+- **Reasons for skipped tasks**: For backlog tasks a run recorded as excluded, `orbit run show` displays the reason and any recorded remedy. ([ORB-40533])
+- **Reports only read**: When a report such as `orbit config show` finds a pending migration, it leaves the older workspace untouched and names the command to run. ([ORB-40570])
 
 ## 0.61.1 - 2026-12-17
 
