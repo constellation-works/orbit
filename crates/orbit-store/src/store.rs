@@ -1,40 +1,6 @@
 //! Store facade: consistent read snapshots (`Store::read`) and IMMEDIATE write
 //! transactions (`Store::write`) over the host SQLite driver.
 
-use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{Connection, TransactionBehavior};
-use std::path::Path;
-
-use crate::Store;
-use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
-use crate::driver::sqlite::host::read_pool::ReadGuard;
-use crate::repository::admission_load::AdmissionLoadRepository;
-use crate::repository::audit::{AuditEventRepository, V2AuditRepository};
-use crate::repository::automation::AutomationRepository;
-use crate::repository::backlog_forecast::BacklogForecastRepository;
-use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
-use crate::repository::condition::ConditionRepository;
-use crate::repository::drain_intent::DrainIntentRepository;
-use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
-use crate::repository::friction::FrictionRepository;
-use crate::repository::incident::IncidentRepository;
-use crate::repository::invocation::InvocationRepository;
-use crate::repository::job_run::JobRunRepository;
-use crate::repository::landed_diff::LandedDiffRepository;
-use crate::repository::local_pull::LocalPullRepository;
-use crate::repository::notice::NoticeRepository;
-use crate::repository::plugin::PluginRepository;
-use crate::repository::provider_limit::ProviderLimitRepository;
-use crate::repository::reliability::ReliabilityRepository;
-use crate::repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
-use crate::repository::retention::RetentionRepository;
-use crate::repository::review::ReviewRepository;
-use crate::repository::routine::RoutineRepository;
-use crate::repository::script_grant::ScriptGrantRepository;
-use crate::repository::tool::ToolRepository;
-
 /// Run one change just before a downstream write opens its transaction.
 /// The hook is available only to tests that enable `test-support`.
 #[cfg(feature = "test-support")]
@@ -73,6 +39,40 @@ pub(crate) mod before_write_hook {
         }
     }
 }
+
+use orbit_common::OrbitError;
+use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::storage::sqlite::sqlite_store_error;
+use rusqlite::{Connection, TransactionBehavior};
+use std::path::Path;
+
+use crate::Store;
+use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
+use crate::driver::sqlite::host::read_pool::ReadGuard;
+use crate::repository::admission_load::AdmissionLoadRepository;
+use crate::repository::audit::{AuditEventRepository, V2AuditRepository};
+use crate::repository::automation::AutomationRepository;
+use crate::repository::backlog_forecast::BacklogForecastRepository;
+use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
+use crate::repository::condition::ConditionRepository;
+use crate::repository::drain_intent::DrainIntentRepository;
+use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
+use crate::repository::friction::FrictionRepository;
+use crate::repository::incident::IncidentRepository;
+use crate::repository::invocation::InvocationRepository;
+use crate::repository::job_run::JobRunRepository;
+use crate::repository::landed_diff::LandedDiffRepository;
+use crate::repository::local_pull::LocalPullRepository;
+use crate::repository::notice::NoticeRepository;
+use crate::repository::plugin::PluginRepository;
+use crate::repository::provider_limit::ProviderLimitRepository;
+use crate::repository::reliability::ReliabilityRepository;
+use crate::repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+use crate::repository::retention::RetentionRepository;
+use crate::repository::review::ReviewRepository;
+use crate::repository::routine::RoutineRepository;
+use crate::repository::script_grant::ScriptGrantRepository;
+use crate::repository::tool::ToolRepository;
 
 /// One consistent read view of the host store.
 ///
