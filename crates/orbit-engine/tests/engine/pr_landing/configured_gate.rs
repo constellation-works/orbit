@@ -19,6 +19,9 @@ const MACOS: &str = "ci (macos-latest)";
 /// GitHub Actions, the app behind every run these cases report by default.
 const ACTIONS: u64 = 15368;
 
+/// Where a check run names the event that triggered its workflow.
+const EVENT: &str = "/checkSuite/workflowRun/event";
+
 fn run(name: &str, status: &str, conclusion: &str) -> Value {
     run_from(name, status, conclusion, ACTIONS)
 }
@@ -946,9 +949,6 @@ fn evidence(suite: u64, minute: u32, status: &str, conclusion: &str) -> Value {
     })
 }
 
-/// Where a check run names the event that triggered its workflow.
-const EVENT: &str = "/checkSuite/workflowRun/event";
-
 /// `run` with the value at `pointer` replaced.
 fn altered(mut run: Value, pointer: &str, value: Value) -> Value {
     *run.pointer_mut(pointer).expect(pointer) = value;
@@ -957,7 +957,8 @@ fn altered(mut run: Value, pointer: &str, value: Value) -> Value {
 
 /// Completes one head whose required `evidence` check reports `runs`, through
 /// `pr_complete` and then owner landing, and asserts each lands exactly when
-/// `lands`. `arrange` changes the planted forge.
+/// `lands`. `arrange` changes the planted forge. Only logical waits spend the
+/// deadline, so a slow host cannot turn a landing into a refusal.
 fn assert_both_routes(
     sandbox: &Path,
     case: &str,
@@ -971,9 +972,10 @@ fn assert_both_routes(
             let (fx, host) = opened(row);
             plant(&fx, &[rollup(runs)], None, Some(&classic(&["evidence"])));
             arrange(&fx);
-            let result = if route == "pr_complete" {
-                finish(&fx, &host, 1)
-            } else {
+            let result = with_completion_clock(|| {
+                if route == "pr_complete" {
+                    return finish(&fx, &host, 1);
+                }
                 let mut owner = accepted_landing(&fx, host);
                 owner.context.owed_hosted_checks.clear();
                 execute_deterministic_action(
@@ -985,7 +987,7 @@ fn assert_both_routes(
                     &HashMap::new(),
                     None,
                 )
-            };
+            });
             assert_eq!(result.is_ok(), lands, "{case}: {result:?}");
             assert_eq!(
                 fx.merge_requests().len(),
