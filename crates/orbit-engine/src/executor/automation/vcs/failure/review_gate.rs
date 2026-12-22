@@ -17,7 +17,9 @@ use crate::context::{
 };
 use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
 use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::commit::{is_partial_repair_message, partial_repair_message};
+use crate::executor::automation::vcs::commit::{
+    commit_reviewer_repairs, is_partial_repair_message, partial_repair_message, uncommitted_paths,
+};
 use crate::executor::automation::vcs::git::{git_output, git_output_raw};
 
 /// A fresh run resets its review ledger; bound automatic continuations across
@@ -58,7 +60,7 @@ pub(super) fn preserve_review_gate_candidate<
         .filter(|attempt_id| !attempt_id.is_empty());
     let settings = host.run_settings();
     let partial_repair = match &reviewer_model {
-        Some(model) => crate::executor::automation::vcs::review_gate::commit_reviewer_repairs(
+        Some(model) => commit_reviewer_repairs(
             &settings.execution.delivery,
             workspace_path,
             model,
@@ -73,10 +75,7 @@ pub(super) fn preserve_review_gate_candidate<
         )?,
         None => None,
     };
-    let leftover = crate::executor::automation::vcs::review_gate::uncommitted_paths(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-    )?;
+    let leftover = uncommitted_paths(&host.run_settings().execution.delivery, workspace_path)?;
     let head = git_output(
         &host.run_settings().execution.delivery,
         workspace_path,

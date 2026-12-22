@@ -3,7 +3,7 @@
 /// A fenced code block's delimiter run: the marker character and its length.
 /// A block closes only on a run of the same marker at least as long.
 #[derive(Clone, Copy)]
-pub(super) struct Fence {
+pub(in crate::executor::automation::vcs) struct Fence {
     marker: char,
     len: usize,
 }
@@ -13,7 +13,7 @@ pub(super) struct Fence {
 /// plain-text titles/commit subjects and prose, and repeated rendering is safe.
 /// Emails with a dotted domain, `scheme://` URLs, closed Markdown link
 /// destinations, co-author trailers and Markdown code are kept.
-pub(super) fn neutralize_mentions(text: &str) -> String {
+pub(in crate::executor::automation::vcs) fn neutralize_mentions(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut fence = None;
     let mut prose_start = 0;
@@ -51,7 +51,7 @@ pub(super) fn neutralize_mentions(text: &str) -> String {
 /// `Orbit-Review-Crew: haiku@xhigh` is not a mention. Pull request titles and
 /// bodies do not take this exemption: a body ending in `Fixes: thanks @ada`
 /// is prose and its mention is neutralized.
-pub(super) fn neutralize_commit_message(text: &str) -> String {
+pub(in crate::executor::automation::vcs) fn neutralize_commit_message(text: &str) -> String {
     match orbit_types::workflow::trailer_block_start(text) {
         Some(start) => {
             let mut output = neutralize_mentions(&text[..start]);
@@ -244,14 +244,14 @@ fn is_email_at(text: &str, at: usize) -> bool {
 
 /// The fence a template line opens. A backtick fence's info string cannot
 /// hold a backtick, else the line is inline code.
-pub(super) fn opens_fence(line: &str) -> Option<Fence> {
+pub(in crate::executor::automation::vcs) fn opens_fence(line: &str) -> Option<Fence> {
     let (fence, info) = fence_run(line)?;
     (fence.marker != '`' || !info.contains('`')).then_some(fence)
 }
 
 /// Whether a template line closes the open fence: the same marker, a run at
 /// least as long as the opener, and nothing but whitespace after the run.
-pub(super) fn closes_fence(line: &str, open: Fence) -> bool {
+pub(in crate::executor::automation::vcs) fn closes_fence(line: &str, open: Fence) -> bool {
     fence_run(line).is_some_and(|(fence, info)| {
         fence.marker == open.marker && fence.len >= open.len && info.trim().is_empty()
     })

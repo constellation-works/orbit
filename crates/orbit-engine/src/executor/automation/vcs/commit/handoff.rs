@@ -5,28 +5,26 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 use std::path::PathBuf;
 
-use super::conventions::meaningful_execution_summary;
+use super::convention::meaningful_execution_summary;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
 
-pub(super) use super::git::rebase_in_progress;
-
-pub(super) const FAILED_HANDOFF_ACTOR: &str = "system";
+pub(in crate::executor::automation::vcs) const FAILED_HANDOFF_ACTOR: &str = "system";
 
 /// The durable execution-summary first line that blocks delivery.
 const DELIVERY_FAILED_LINE: &str = "Outcome: failed";
 
-pub(super) struct HandoffContext {
-    pub(super) batch_id: String,
-    pub(super) workspace_path: PathBuf,
-    pub(super) tasks: Vec<Task>,
+pub(in crate::executor::automation::vcs) struct HandoffContext {
+    pub(in crate::executor::automation::vcs) batch_id: String,
+    pub(in crate::executor::automation::vcs) workspace_path: PathBuf,
+    pub(in crate::executor::automation::vcs) tasks: Vec<Task>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum FailedHandoffPhase {
+pub(in crate::executor::automation::vcs) enum FailedHandoffPhase {
     Prepare,
     Rebase,
     Push,
@@ -62,19 +60,22 @@ impl FailedHandoffPhase {
 }
 
 /// Idempotency key for the forge-hold comment of one batch.
-pub(super) fn forge_hold_operation_id(batch_id: &str) -> String {
+pub(in crate::executor::automation::vcs) fn forge_hold_operation_id(batch_id: &str) -> String {
     format!("forge-hold:{batch_id}")
 }
 
 /// Idempotency key for the failed-handoff comment of one batch and phase.
-pub(super) fn failed_handoff_operation_id(batch_id: &str, phase: FailedHandoffPhase) -> String {
+pub(in crate::executor::automation::vcs) fn failed_handoff_operation_id(
+    batch_id: &str,
+    phase: FailedHandoffPhase,
+) -> String {
     format!("pr-handoff-failed:{batch_id}:{}", phase.label())
 }
 
 /// Whether a once-per-key comment carrying `operation_id` is already on the
 /// task. The typed receipt is authoritative; the text form is only the
 /// legacy fallback below.
-pub(super) fn comment_already_recorded(
+pub(in crate::executor::automation::vcs) fn comment_already_recorded(
     comments: &[TaskComment],
     operation_id: &str,
     legacy_prefix: &str,
@@ -98,7 +99,9 @@ pub(super) fn comment_already_recorded(
 
 /// Idempotency key and legacy text prefix for a review-repair comment,
 /// derived from its recipe body: `review-repair-after-merge:<pr_number>`.
-pub(super) fn review_repair_comment_key(body: &str) -> Option<(String, String)> {
+pub(in crate::executor::automation::vcs) fn review_repair_comment_key(
+    body: &str,
+) -> Option<(String, String)> {
     let prefix = review_repair_prefix(body)?;
     let pr_number = prefix.rsplit('#').next()?;
     Some((
@@ -117,7 +120,9 @@ pub(super) fn review_repair_comment_key(body: &str) -> Option<(String, String)> 
 /// Empty and placeholder summaries keep their existing rejection. Other
 /// meaningful summary shapes remain deliverable; only an explicit failed line
 /// is authoritative enough to block Git mutation and task promotion.
-pub(super) fn reject_failed_delivery(task: &Task) -> Result<(), OrbitError> {
+pub(in crate::executor::automation::vcs) fn reject_failed_delivery(
+    task: &Task,
+) -> Result<(), OrbitError> {
     let Some(summary) = meaningful_execution_summary(&task.execution_summary) else {
         return Err(OrbitError::Execution(format!(
             "task '{}' requires a meaningful persisted execution_summary before delivery",
@@ -137,7 +142,7 @@ pub(super) fn reject_failed_delivery(task: &Task) -> Result<(), OrbitError> {
 }
 
 /// Whether `summary`'s first nonblank line is exactly `Outcome: failed`.
-pub(super) fn reports_failure(summary: &str) -> bool {
+pub(in crate::executor::automation::vcs) fn reports_failure(summary: &str) -> bool {
     summary.lines().map(str::trim).find(|line| !line.is_empty()) == Some(DELIVERY_FAILED_LINE)
 }
 
@@ -153,13 +158,13 @@ pub(super) fn reports_failure(summary: &str) -> bool {
 ///
 /// So under the trusted worker binding, for the claim's own task, a step the
 /// pipeline handed this run's implementer output judges that output instead:
-/// the source [`claim_handoff`](super::candidate::claim::claim_handoff) composes the
+/// the source `claim_handoff` composes the
 /// owner's summary from and refuses on. A current summary reporting
 /// `Outcome: failed` is still refused here, before the caller touches Git.
 /// A claimed implementer that reported no summary is not refused; its handoff
 /// carries a generic delivery statement. Without the binding, or without
 /// implementer output in the input, the durable gate applies unchanged.
-pub(super) fn reject_failed_attempt<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn reject_failed_attempt<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     task: &Task,
@@ -182,7 +187,7 @@ pub(super) fn reject_failed_attempt<H: RunLifecycle + ?Sized>(
 /// judge it: `None` outside a claimed leaf, for a task other than the claim's,
 /// or when the step was handed no implementer output; `Some(None)` when the
 /// implementer output carries no summary text.
-pub(super) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     task: &Task,
@@ -196,7 +201,9 @@ pub(super) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
 
 /// Refuse any task, branch or pull-request mutation once the executing run
 /// has already turned terminal (`interrupted`, `cancelled`, etc.).
-pub(super) fn ensure_executing_run_not_terminal<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn ensure_executing_run_not_terminal<
+    H: RunLifecycle + ?Sized,
+>(
     host: &H,
     run_id: &str,
     action: &str,
@@ -214,7 +221,7 @@ pub(super) fn ensure_executing_run_not_terminal<H: RunLifecycle + ?Sized>(
 /// The dispatcher normally injects the executing run into `run_id`. When
 /// that field already names a worktree token, it supplies `job_run_id`
 /// instead. An existing run must never be mistaken for a token.
-pub(super) fn executing_git_run<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn executing_git_run<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Option<String>, OrbitError> {
@@ -229,7 +236,7 @@ pub(super) fn executing_git_run<H: RunLifecycle + ?Sized>(
     Ok(requested)
 }
 
-pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn load_handoff_context<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     action: &str,
@@ -288,7 +295,9 @@ pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
     })
 }
 
-pub(super) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>> {
+pub(in crate::executor::automation::vcs) fn completed_task_ids_from_input(
+    input: &Value,
+) -> Option<Vec<String>> {
     let ids = input
         .get("completed_task_ids")?
         .as_array()?
@@ -301,7 +310,9 @@ pub(super) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>
     (!ids.is_empty()).then_some(ids)
 }
 
-pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
+pub(in crate::executor::automation::vcs) fn record_failed_handoff<
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
+>(
     host: &H,
     context: &HandoffContext,
     input: &Value,
@@ -399,14 +410,14 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
 }
 
 /// The implement step's output, when the pipeline passed it as `implementation`.
-pub(super) fn implementation_output(input: &Value) -> Option<&Value> {
+pub(in crate::executor::automation::vcs) fn implementation_output(input: &Value) -> Option<&Value> {
     input
         .get("implementation")
         .filter(|value| value.is_object())
 }
 
 /// `value` as trimmed text, when it is text and not blank.
-pub(super) fn trimmed_text(value: Option<&Value>) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn trimmed_text(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .map(str::trim)
@@ -416,7 +427,7 @@ pub(super) fn trimmed_text(value: Option<&Value>) -> Option<String> {
 
 /// Whether this step was handed this run's implementer output at all: an
 /// explicit `execution_summary` or the implement step's `implementation`.
-pub(super) fn carries_implementer_output(input: &Value) -> bool {
+pub(in crate::executor::automation::vcs) fn carries_implementer_output(input: &Value) -> bool {
     input_string_field(input, "execution_summary").is_some()
         || implementation_output(input).is_some()
 }

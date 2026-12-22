@@ -7,8 +7,8 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::delivery::body::BODY_TEMPLATE_KEY;
-use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::worktree::{file_at, files_in_directory};
 
 /// The text of the configured body template for a single-task delivery, as

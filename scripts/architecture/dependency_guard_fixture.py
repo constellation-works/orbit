@@ -153,9 +153,9 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/validation/mod.rs",
-    f"{VCS}/conventions.rs",
-    f"{VCS}/handoff.rs",
-    f"{VCS}/delivery_marker.rs",
+    f"{VCS}/commit/convention.rs",
+    f"{VCS}/commit/handoff.rs",
+    f"{VCS}/commit/delivery_marker.rs",
     # Distinguish a sibling from the local worktree::cleanup module.
     f"{VCS}/cleanup.rs",
     f"{VCS}/candidate/commit_action.rs",

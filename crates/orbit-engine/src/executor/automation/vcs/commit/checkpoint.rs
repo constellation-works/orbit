@@ -9,12 +9,12 @@ use super::already::landed::{self as already_landed, AlreadyLanded};
 use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
+use super::retry_lineage::retry_chain_to;
 use super::tagged_no_diff;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::retry_lineage::retry_chain_to;
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
 ///

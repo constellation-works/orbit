@@ -14,10 +14,10 @@ use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::retry_lineage::{
+use crate::executor::automation::vcs::commit::retry_lineage::{
     LineageStep, LineageStop, RetryLineage, ensure_retry_descends_from,
 };
+use crate::executor::automation::vcs::git::commit_sha;
 
 const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;
 

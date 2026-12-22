@@ -18,15 +18,15 @@ use orbit_types::task::{
 };
 use std::path::Path;
 
-use super::git::git_output_paths;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::vcs::git::git_output_paths;
 
 /// Both built-in tags and mapped review profiles read the whole batch
 /// before asking Git for paths. Preserve untagged tasks for the refusal.
-pub(super) struct TaggedTasks<'a>(Vec<(&'a str, Vec<String>)>);
+pub(in crate::executor::automation::vcs) struct TaggedTasks<'a>(Vec<(&'a str, Vec<String>)>);
 
 impl<'a> TaggedTasks<'a> {
-    pub(super) fn read<H: RunLifecycle + ?Sized>(
+    pub(in crate::executor::automation::vcs) fn read<H: RunLifecycle + ?Sized>(
         host: &H,
         task_ids: &'a [String],
         tag: &str,
@@ -41,7 +41,7 @@ impl<'a> TaggedTasks<'a> {
         Ok(tagged.then_some(Self(tasks)))
     }
 
-    pub(super) fn pairs(&self) -> Vec<(&str, &[String])> {
+    pub(in crate::executor::automation::vcs) fn pairs(&self) -> Vec<(&str, &[String])> {
         self.0
             .iter()
             .map(|(id, tags)| (*id, tags.as_slice()))
@@ -108,7 +108,9 @@ pub fn judge_light_delivery_with_key(
 
 /// The decision for `tag` over `task_ids` and the candidate `head` on
 /// `base`, or `None` when no delivered task carries the tag.
-pub(super) fn light_delivery_decision<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn light_delivery_decision<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -136,7 +138,7 @@ pub(super) fn light_delivery_decision<H: RunLifecycle + HostEnvironment + ?Sized
 
 /// Record `decision` in each delivered task's history unless the task's
 /// latest entry already records it, so a retried step records it once.
-pub(super) fn record_light_delivery<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn record_light_delivery<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
     decision: &LightDeliveryDecision,

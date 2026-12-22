@@ -1,13 +1,18 @@
 mod already;
+pub(super) mod attribution;
 mod author;
 mod checkpoint;
 mod clean_tree;
+pub(super) mod convention;
+pub(super) mod delivery_marker;
 mod detached;
 mod diagnostics;
 mod diff_capture;
 mod evidence_tree;
 pub(super) mod finding_invalid;
+pub(super) mod forge_text;
 mod git_ops;
+pub(super) mod handoff;
 mod implementer;
 mod message;
 mod no_diff;
@@ -15,6 +20,7 @@ mod published_replay;
 mod recovery;
 mod regression;
 mod repair;
+pub(super) mod retry_lineage;
 mod scope;
 mod squash;
 mod summary;
@@ -48,9 +54,8 @@ pub(crate) use recovery::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
 };
 pub(super) use regression::resolve_regression_landed_commits;
-pub(super) use repair::{
-    commit_reviewer_repairs_in, reviewer_repair_identities, stage_everything, staged_paths,
-};
+pub(super) use repair::reviewer_repair_identities;
+pub use repair::{commit_reviewer_repairs, commits_between, uncommitted_paths};
 pub use scope::validate_claim_new_paths;
 pub(super) use scope::{
     NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,

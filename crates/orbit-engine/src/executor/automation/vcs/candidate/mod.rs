@@ -8,6 +8,7 @@ mod commit_action;
 mod failure_handoff;
 mod freshness;
 mod identity;
+pub(super) mod light_delivery;
 mod publication;
 mod replay;
 mod resume;

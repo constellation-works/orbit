@@ -18,8 +18,8 @@ use regex::RegexSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::git::git_output;
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Task-id markers are short, bracketed, whitespace-free, and mix letters with
 /// digits (`[ORB-10644]`, `[T20260430-31B]`, `[GITHUB-PR-902]`). The bound
@@ -30,7 +30,7 @@ const MAX_MARKER_LEN: usize = 64;
 /// as a bracketed marker, as one id of an older comma-separated bracket list
 /// (`[ORB-1, ORB-2]`), or as an `Orbit-Task` trailer value. Quoted `Fixes:`
 /// attribution is excluded, and `max_count` limits only accepted deliveries.
-pub(super) fn commits_matching(
+pub(in crate::executor::automation::vcs) fn commits_matching(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     marker: &str,
@@ -87,7 +87,7 @@ pub(super) fn commits_matching(
 
 /// Search for several known ids in one history walk per batch. Keep each
 /// id's independent grep and ownership test, and keep Git's evidence order.
-pub(super) fn commits_matching_ids(
+pub(in crate::executor::automation::vcs) fn commits_matching_ids(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     ids: &BTreeSet<String>,
@@ -251,7 +251,7 @@ fn matching_messages(
 }
 
 /// Whether any commit reachable from `from` carries `marker`.
-pub(super) fn marker_reachable(
+pub(in crate::executor::automation::vcs) fn marker_reachable(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     marker: &str,
@@ -275,7 +275,7 @@ pub(super) fn marker_reachable(
 /// An `Orbit-Task: <id>` trailer yields `[<id>]`, so a bundle whose subject
 /// had no room for every id still reports each one. An older subject's
 /// comma-separated list (`[ORB-1, ORB-2]`) yields one marker per id.
-pub(super) fn delivery_markers(message: &str) -> Vec<String> {
+pub(in crate::executor::automation::vcs) fn delivery_markers(message: &str) -> Vec<String> {
     let mut markers: Vec<String> = Vec::new();
     visit_owned_delivery_tokens(message, |token| {
         if is_marker(token) {

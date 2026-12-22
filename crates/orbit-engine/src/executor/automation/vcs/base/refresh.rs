@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReviewDecision;
@@ -313,16 +314,8 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
             .base_branch
             .clone()
             .ok_or_else(|| refused("landing branch unavailable"))?,
-        candidate: crate::executor::automation::vcs::review_gate::revision(
-            process_env,
-            workspace,
-            head,
-        )?,
-        base: crate::executor::automation::vcs::review_gate::revision(
-            process_env,
-            workspace,
-            base.trim(),
-        )?,
+        candidate: revision(process_env, workspace, head)?,
+        base: revision(process_env, workspace, base.trim())?,
         delivery: orbit_types::workflow::handoff::HandoffDelivery::PullRequest { number },
     }))
 }

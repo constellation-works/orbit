@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 /// value: distinct sorted identities with no key prefix. `Trailer::render`
 /// adds the key, so commit producers must use this rather than
 /// `orchestration_trailer`.
-pub(super) fn orchestration_trailer_value(tasks: &[Task]) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn orchestration_trailer_value(
+    tasks: &[Task],
+) -> Option<String> {
     let values = tasks
         .iter()
         .filter_map(orchestration_attribution)
@@ -19,7 +21,9 @@ pub(super) fn orchestration_trailer_value(tasks: &[Task]) -> Option<String> {
 
 /// The fully formatted `Orchestrated-By: …` line for PR bodies, which append
 /// the line directly rather than rendering a typed trailer.
-pub(super) fn orchestration_trailer(tasks: &[Task]) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn orchestration_trailer(
+    tasks: &[Task],
+) -> Option<String> {
     orchestration_trailer_value(tasks).map(|value| format!("Orchestrated-By: {value}"))
 }
 

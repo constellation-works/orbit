@@ -13,10 +13,10 @@ use crate::executor::automation::input::{input_string_field, required_input_stri
 use crate::executor::automation::vcs::candidate::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
 };
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{
-    self, git_output_raw, git_path, git_timeout_error, timeout_recovery_error,
+    self, git_output_raw, git_path, git_timeout_error, rebase_in_progress, timeout_recovery_error,
 };
-use crate::executor::automation::vcs::handoff::{HandoffContext, rebase_in_progress};
 
 /// How the current HEAD relates to the certified recovery of the prepared
 /// rewrite; see [`recovered_rewrite`].

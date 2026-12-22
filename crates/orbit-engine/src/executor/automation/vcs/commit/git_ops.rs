@@ -4,9 +4,9 @@ use orbit_types::workflow::CommitEmails;
 use std::path::Path;
 
 use super::author::GitAuthor;
+use super::forge_text;
 use super::scope::exact_delivery_paths;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::forge_text;
 use crate::executor::automation::vcs::git::{
     self, LocalReader, ReadView, git_output, parse_status_porcelain_z,
 };

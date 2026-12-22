@@ -12,10 +12,10 @@ use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use crate::executor::automation::vcs::handoff::{
+use crate::executor::automation::vcs::candidate::light_delivery::light_delivery_decision;
+use crate::executor::automation::vcs::commit::handoff::{
     implementation_output, implementer_summary, reports_failure, trimmed_text,
 };
-use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 
 /// The claimed-task artifact carrying findings the claimed worker could not
 /// file on the owner [ORB-14792].

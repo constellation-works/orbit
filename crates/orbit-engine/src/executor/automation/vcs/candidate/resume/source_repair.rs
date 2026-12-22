@@ -16,6 +16,8 @@ use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::commit::handoff::completed_task_ids_from_input;
+use crate::executor::automation::vcs::commit::retry_lineage::repair_ledger_runs;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr::PullRequestStatus;
 use crate::executor::automation::vcs::pr::identity;
@@ -467,13 +469,11 @@ pub(in crate::executor::automation::vcs) fn published_head_in_run<H: RunLifecycl
             .get("run_id")
             .or_else(|| input.get("job_run_id"))
             .and_then(Value::as_str),
-        crate::executor::automation::vcs::handoff::completed_task_ids_from_input(input)
-            .and_then(|ids| ids.into_iter().min()),
+        completed_task_ids_from_input(input).and_then(|ids| ids.into_iter().min()),
     ) else {
         return Ok(false);
     };
-    let ledger_runs =
-        crate::executor::automation::vcs::retry_lineage::repair_ledger_runs(host, run_id)?;
+    let ledger_runs = repair_ledger_runs(host, run_id)?;
     let pushes =
         orbit_types::workflow::pr_auto_fix_pushes(&host.get_task_history(&task_id)?, pr_number);
     let mut current = head.to_string();

@@ -248,7 +248,7 @@ uncertain still parks the task in `blocked`, now with a diagnosis and a named hu
 ## Requests identify admissions and claims identify attempts
 
 **Recorded:** 2026-09 · design-review revision of the contract authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-engine/src/executor/automation/vcs/handoff.rs::load_handoff_context`
+**Code anchors:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-engine/src/executor/automation/vcs/commit/handoff.rs::load_handoff_context`
 
 ### Context
 

@@ -11,9 +11,7 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{CommitEmails, CommitIdentity, RequiredValidationFailureKind};
 use std::path::Path;
 
-use super::commit::{
-    commit_reviewer_repairs_in, reviewer_repair_identities, stage_everything, staged_paths,
-};
+use super::commit::reviewer_repair_identities;
 use super::git::{
     BaseSyncMode, git_failure_error, git_output, git_output_raw, git_run_bytes, git_success,
     git_timeout_error, resolve_worktree_start_point,
@@ -22,9 +20,11 @@ use super::review::landing::Landing;
 use super::review::repair::Repair;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
-pub use super::commit::reviewer_repair_message;
+pub use super::commit::handoff::implementer_summary;
+pub use super::commit::{
+    commit_reviewer_repairs, commits_between, reviewer_repair_message, uncommitted_paths,
+};
 pub use super::git::revision;
-pub use super::handoff::implementer_summary;
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
     carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,
@@ -109,127 +109,6 @@ pub fn candidate_identity_at(
         head,
         commits,
     })
-}
-
-/// Commits in `base..head` with the attribution Git recorded, oldest first.
-pub fn commits_between(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    base: &str,
-    head: &str,
-) -> Result<Vec<CommitIdentity>, OrbitError> {
-    let raw = git_output_raw(
-        process_env,
-        workspace_path,
-        &[
-            "log",
-            "--reverse",
-            "--first-parent",
-            "--format=%H%x1f%T%x1f%an <%ae>%x1f%cn <%ce>%x1f%s%x1e",
-            &format!("{base}..{head}"),
-        ],
-    )?;
-    raw.split('\u{1e}')
-        .map(str::trim)
-        .filter(|record| !record.is_empty())
-        .map(|record| {
-            let mut fields = record.split('\u{1f}');
-            let mut next = |name: &str| {
-                fields.next().map(str::to_string).ok_or_else(|| {
-                    OrbitError::Execution(format!(
-                        "git log omitted the {name} field for a candidate commit"
-                    ))
-                })
-            };
-            Ok(CommitIdentity {
-                commit: next("commit")?,
-                tree: next("tree")?,
-                author: next("author")?,
-                committer: next("committer")?,
-                subject: next("subject")?,
-            })
-        })
-        .collect()
-}
-
-/// Paths the reviewer changed in the worktree and has not committed,
-/// including new files.
-pub fn uncommitted_paths(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-) -> Result<Vec<String>, OrbitError> {
-    let status = git_output_raw(
-        process_env,
-        workspace_path,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-    )?;
-    let mut paths = Vec::new();
-    let mut fields = status.split('\0');
-    while let Some(entry) = fields.next() {
-        if entry.is_empty() {
-            continue;
-        }
-        let mut codes = entry.chars();
-        let (Some(index_state), Some(worktree_state)) = (codes.next(), codes.next()) else {
-            continue;
-        };
-        // A rename or copy is followed by a second NUL-terminated field holding
-        // the source path, which belongs to the record before it rather than
-        // starting a new record. An intent-to-add rename is reported with only
-        // the worktree column set (` R`), so either column marks it. Both names
-        // changed, so both are reported.
-        let renamed = matches!(index_state, 'R' | 'C') || matches!(worktree_state, 'R' | 'C');
-        let source = if renamed {
-            fields.next().filter(|source| !source.is_empty())
-        } else {
-            None
-        };
-        let Some(path) = entry.get(3..) else {
-            continue;
-        };
-        if !path.is_empty() {
-            paths.push(path.to_string());
-        }
-        if let Some(source) = source {
-            paths.push(source.to_string());
-        }
-    }
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
-}
-
-/// Commit every uncommitted change as one reviewer-attributed repair commit.
-/// Returns `None` when the worktree was clean.
-pub fn commit_reviewer_repairs(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-    reviewer_model: &str,
-    message: &str,
-    commit_emails: &CommitEmails,
-) -> Result<Option<CommitIdentity>, OrbitError> {
-    stage_everything(process_env, workspace_path)?;
-    if staged_paths(process_env, workspace_path)?.is_empty() {
-        return Ok(None);
-    }
-    commit_reviewer_repairs_in(
-        process_env,
-        workspace_path,
-        reviewer_model,
-        message,
-        commit_emails,
-    )?;
-    let head = revision(process_env, workspace_path, "HEAD")?;
-    let mut commits = commits_between(
-        process_env,
-        workspace_path,
-        &format!("{}^", head.commit),
-        &head.commit,
-    )?;
-    commits
-        .pop()
-        .map(Some)
-        .ok_or_else(|| OrbitError::Execution("reviewer repair commit was not recorded".into()))
 }
 
 /// The repair commit a settlement already made for `attempt_id`, when HEAD

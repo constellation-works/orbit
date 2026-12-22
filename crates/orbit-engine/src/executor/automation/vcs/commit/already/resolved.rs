@@ -21,10 +21,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
+use crate::executor::automation::vcs::commit::convention::meaningful_execution_summary;
+use crate::executor::automation::vcs::commit::handoff::implementer_summary;
+use crate::executor::automation::vcs::commit::handoff::reports_failure;
 use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::handoff::implementer_summary;
-use crate::executor::automation::vcs::handoff::reports_failure;
 
 /// Checkpoint decision for an already-resolved clean base.
 pub(in crate::executor::automation::vcs::commit) const DECISION: &str = "verified_already_resolved";

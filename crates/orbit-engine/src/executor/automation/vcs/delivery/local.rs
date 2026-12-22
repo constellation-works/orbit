@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::merge::tagged_candidate_requires_pr_review;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::canonicalize_existing_dir;
-use crate::executor::automation::vcs::handoff::executing_git_run;
+use crate::executor::automation::vcs::commit::handoff::executing_git_run;
 use crate::executor::automation::vcs::worktree::{
     Batch, BatchResult, integration_grant, integration_time_budget, require_run_id,
 };

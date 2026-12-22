@@ -17,12 +17,12 @@ use super::scope::{
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::vcs::commit::checkpoint::pinned_object_id;
 use crate::executor::automation::vcs::commit::clean_tree::{Specification, Verifier};
+use crate::executor::automation::vcs::commit::delivery_marker::delivery_markers;
 use crate::executor::automation::vcs::commit::no_diff;
-use crate::executor::automation::vcs::delivery_marker::delivery_markers;
-use crate::executor::automation::vcs::git;
-use crate::executor::automation::vcs::retry_lineage::{
+use crate::executor::automation::vcs::commit::retry_lineage::{
     LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage,
 };
+use crate::executor::automation::vcs::git;
 
 pub(in crate::executor::automation::vcs::commit) const ARTIFACT: &str = "already-landed.json";
 

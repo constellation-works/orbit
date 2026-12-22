@@ -2489,18 +2489,18 @@ if dependency_matches -n '\.review\(\)|ReviewRepository' \
   fail=1
 fi
 
-# [ORB-24097] `vcs::conventions` is the lower owner of the shared task
+# [ORB-24097] `vcs::commit::convention` is the lower owner of the shared task
 # projections; it must not name `pr` or `delivery`, and the named commit/handoff
 # consumers must read the projections from conventions, not PR rendering.
 # Unrelated PR operations in those consumers stay legal.
 vcs_src="$repo_root/crates/orbit-engine/src/executor/automation/vcs"
-if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs" ||
-  ! super_chains_into "$vcs_src" conventions.rs 'delivery' named-path; then
+if dependency_matches -n '\bpr\b' "$vcs_src/commit/convention.rs" ||
+  ! super_chains_into "$vcs_src" commit/convention.rs 'delivery' named-path; then
   echo "orbit-engine vcs conventions must not reference pr or delivery; it owns the shared task projections"
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
-for consumer in handoff.rs candidate/commit_action.rs commit/summary.rs commit/already/resolved.rs; do
+for consumer in commit/handoff.rs candidate/commit_action.rs commit/summary.rs commit/already/resolved.rs; do
   if dependency_matches -n "\b(pr|delivery|body)::(${projection_names})\b|\b(pr|delivery)::\*|\b(pr|delivery)::body::\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then

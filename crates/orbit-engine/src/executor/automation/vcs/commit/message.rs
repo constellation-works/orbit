@@ -10,10 +10,10 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
+use super::attribution::orchestration_trailer_value;
 use super::author::GitAuthor;
+use super::convention::{TaskValues, meaningful_execution_summary};
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer_value;
-use crate::executor::automation::vcs::conventions::{TaskValues, meaningful_execution_summary};
 
 /// The summary of the commit that keeps a stopped reviewer's edits; its
 /// subject is `<type>: partial reviewer repairs preserved [ID]`.
