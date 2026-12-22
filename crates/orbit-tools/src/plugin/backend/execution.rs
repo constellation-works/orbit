@@ -30,13 +30,28 @@ impl PluginBackendSpec {
         self.config.rendered_values()
     }
 
-    pub(crate) fn template_vars(&self, workspace_root: Option<&Path>) -> PluginTemplateVars {
-        PluginTemplateVars {
-            workspace: workspace_root.map(|path| path.to_string_lossy().into_owned()),
+    pub(crate) fn template_vars(
+        &self,
+        workspace_root: Option<&Path>,
+    ) -> Result<PluginTemplateVars, PluginManifestError> {
+        // A template value is text, so a root that text cannot name exactly is
+        // refused rather than rendered.
+        let workspace = workspace_root
+            .map(|path| {
+                path.to_str().map(str::to_owned).ok_or_else(|| {
+                    PluginManifestError::new(
+                        "{{workspace}}",
+                        format!("workspace root `{}` is not valid UTF-8", path.display()),
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(PluginTemplateVars {
+            workspace,
             plugin_root: self.plugin_root.to_string_lossy().into_owned(),
             plugin_state: self.state_dir.to_string_lossy().into_owned(),
             config: self.config.rendered_values(),
-        }
+        })
     }
 
     /// The manifest's `fs.write_files` entries rendered for a call made from
@@ -47,7 +62,7 @@ impl PluginBackendSpec {
         &self,
         workspace_root: Option<&Path>,
     ) -> Result<Vec<PathBuf>, OrbitError> {
-        let vars = self.template_vars(workspace_root);
+        let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
         Ok(render_fs_roots(self, &vars)
             .map_err(plugin_refusal)?
             .write_files)
@@ -103,7 +118,7 @@ impl PluginBackendSpec {
         _process_env: &orbit_common::Env,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
-        let vars = self.template_vars(workspace_root);
+        let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
         let roots = render_fs_roots(self, &vars).map_err(plugin_refusal)?;
         // The operator's roots, rendered under the manifest's own rule. They
         // narrow both lists: one `--grant fs=<roots>` scopes reads and writes
@@ -462,8 +477,10 @@ impl PluginBackendSpec {
         if !self.granted(PluginGrant::Fs) {
             return Vec::new();
         }
-        let vars = self.template_vars(workspace_root);
         let Some(declared) = self.grants.fs_roots() else {
+            return Vec::new();
+        };
+        let Ok(vars) = self.template_vars(workspace_root) else {
             return Vec::new();
         };
         let (Ok(roots), Ok(granted)) = (

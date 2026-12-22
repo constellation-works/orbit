@@ -98,7 +98,7 @@ bwrap:
   --ro-bind-fd <fd> /tmp/orbit-workspace
   --ro-bind-fd <fd> /tmp/orbit-workspace
   --ro-bind-fd <fd> /tmp/orbit-workspace
-  --bind-fd <fd> /tmp/orbit-workspace/
+  --bind-fd <fd> /tmp/orbit-workspace
   --ro-bind-fd <fd> /tmp/orbit-workspace/.orbit
   --bind-fd <fd> /tmp/orbit-workspace/.orbit/auto_tasks
   --bind-fd <fd> /tmp/orbit-workspace/.orbit/routines

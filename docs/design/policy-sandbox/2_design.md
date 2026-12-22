@@ -46,6 +46,8 @@ The shipped default expresses the versioned Orbit boundary as an ordered `.orbit
 2. **Normalization.** Trim, convert backslashes, strip leading `./`, reject absolute, `~`, and parent-traversal rules, then compile the narrow glob syntax to regex.
 3. **Deny injection.** Append `denyRead` to `read` as negated rules. Walk `denyModify` in order: ordinary entries append as negated rules, while `!<path>` entries are host exceptions. An exception is intersected with the selected profile, so an empty/read-only profile gains nothing and profile negative rules still narrow the result.
 
+Rules are text: a sandbox launch whose workspace root is not valid UTF-8 is refused.
+
 The implicit `unrestricted` profile appears only when an activity omitted `fsProfile:` and the policy did not define `unrestricted`. A real profile with that name shadows the fallback.
 
 ---
@@ -294,7 +296,7 @@ When `<cwd>/target` is mounted at `/tmp/orbit-build`, the mounted target is a bi
 
 The plugin mask comes after every one of those mounts, the stable toolchain aliases included, and before `--chdir`: `--ro-bind <sentinel> <tree>` for `state/plugins/`, `state/plugin-secrets/`, `state/decision-channels/` and `state/github-run-logs/`, then `--dev-bind /dev/null <file>` for an existing `clock.env` (a plain bind is mounted `nodev`, so `--ro-bind` would make the file fail to open with `EACCES` instead of reading empty) (an absent one is skipped, since Bubblewrap cannot mount over a missing path, and a non-regular file refuses the plan), so no earlier grant can expose a tree or the file again. Mounts in the sandbox are locked, so an agent's nested user namespace cannot unmount the mask. A mount hides one path, so the plan refuses to start if a tree or the file is also reachable through another: an alias bind of the plan's own (a tree under the managed worktree would reappear under `/tmp/orbit-workspace`), or a second host mount of the tree's filesystem that a top-level host bind carries, found in `/proc/self/mountinfo` and confirmed by device and inode. The same applies to what is mounted beneath a masked tree.
 
-Linked worktrees whose `.git` file points into host `/tmp` restore only their canonical gitdir and common directory as read-only `--ro-bind-fd` mounts. Retained descriptors let Bubblewrap resolve those sources after `/tmp` becomes private, without exposing unrelated scratch.
+Linked worktrees whose `.git` file points into host `/tmp` restore only their canonical gitdir and common directory as read-only `--ro-bind-fd` mounts. Retained descriptors let Bubblewrap resolve those sources after `/tmp` becomes private, without exposing unrelated scratch. A pointer must be a small regular file, and a restored directory must hold a `HEAD`.
 
 #### 7.1.1 Write-grant anchors are derived from the effective profile at each spawn
 
@@ -438,7 +440,10 @@ existing match, and pins the match's writable ancestors up to it. A
 subdirectory holding a `.env` therefore cannot be moved to host scratch and
 back. A `modify` glob skips ancestors its own regex already denies; a `read`
 glob pins them, since a read deny does not stop a rename. Matches created after
-compile get no pins.
+compile get no pins. The default credential denies and the agent mask pin every
+existing directory above the paths they name, whether or not a rule grants it.
+They leave out the host scratch roots, what is above those, and the
+system-owned directories above the system keychains.
 
 A read-denied match is not pinned itself: a `file-write*` deny would also deny
 writing it, and would not stop moving a file out of it or swapping it with a

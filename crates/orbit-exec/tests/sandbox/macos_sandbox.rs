@@ -640,6 +640,231 @@ probe move-unmatched 'mv "$WS/plain" "$WS/plain-moved"'
     );
 }
 
+/// Run `script` in `workspace` under the profile compiled for the rules and
+/// return its verdict lines.
+fn rule_verdicts(
+    workspace: &std::path::Path,
+    modify: Vec<String>,
+    read: Vec<String>,
+    script: &str,
+) -> Vec<String> {
+    let profile = ResolvedFsProfile {
+        name: "implementer".to_string(),
+        read,
+        modify,
+    };
+    let profile_text =
+        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &profile, "codex")
+            .expect("compile");
+    let script = format!(
+        r#"probe() {{ if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }}
+{script}"#
+    );
+    let child = spawn_under_macos_sandbox(MacosSandboxSpawnRequest {
+        profile_text: &profile_text,
+        program: "/bin/sh",
+        args: &["-c".to_string(), script],
+        env: &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
+        cwd: Some(workspace),
+        stdin: Stdio::null(),
+        stdout: Stdio::piped(),
+        stderr: Stdio::piped(),
+        inherited_fds: &[],
+    })
+    .expect("spawn under sandbox-exec");
+    let (stdout, _) = wait_bounded(child);
+    stdout.lines().map(str::to_owned).collect()
+}
+
+/// A subtree deny with a wildcard before its `/**` covers the path it names as
+/// one without a wildcard does: a file there, an empty directory, a full one
+/// and a name created later.
+#[test]
+fn sandbox_exec_subtree_glob_denies_the_path_it_names_and_what_is_beneath_it() {
+    if !macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "sandbox_exec_subtree_glob_denies_the_path_it_names_and_what_is_beneath_it",
+    ) {
+        return;
+    }
+    let build = || {
+        let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
+        let workspace = fixture.path().canonicalize().expect("canonical workspace");
+        for dir in ["file", "empty/.git", "full/.git", "later"] {
+            std::fs::create_dir_all(workspace.join(dir)).expect("fixture dir");
+        }
+        for file in [
+            "file/.git",
+            "file/other",
+            "file/.gitignore",
+            "full/.git/config",
+        ] {
+            std::fs::write(workspace.join(file), "fixture").expect("fixture file");
+        }
+        (fixture, workspace)
+    };
+
+    let (_fixture, workspace) = build();
+    let ws = workspace.display();
+    let verdicts = rule_verdicts(
+        &workspace,
+        vec![format!("{ws}/**"), format!("!{ws}/**/.git/**")],
+        vec![format!("{ws}/**")],
+        r#"
+probe append 'printf x >> file/.git'
+probe rename-file 'mv file/.git file/moved'
+probe replace 'mv -f file/other file/.git'
+probe unlink 'rm -f file/.git'
+probe rename-empty 'mv empty/.git empty/moved'
+probe rmdir 'rmdir empty/.git'
+probe rename-full 'mv full/.git full/moved'
+probe write-beneath 'printf x >> full/.git/config'
+probe create 'mkdir later/.git'
+probe longer-name 'printf x >> file/.gitignore'
+"#,
+    );
+    assert_eq!(
+        verdicts,
+        [
+            "append:denied",
+            "rename-file:denied",
+            "replace:denied",
+            "unlink:denied",
+            "rename-empty:denied",
+            "rmdir:denied",
+            "rename-full:denied",
+            "write-beneath:denied",
+            "create:denied",
+            "longer-name:allowed",
+        ]
+    );
+
+    let (_fixture, workspace) = build();
+    let ws = workspace.display();
+    let verdicts = rule_verdicts(
+        &workspace,
+        vec![format!("{ws}/**")],
+        vec![format!("{ws}/**"), format!("!{ws}/**/.git/**")],
+        r#"
+probe read-file 'cat file/.git'
+probe list 'ls full/.git'
+probe read-beneath 'cat full/.git/config'
+probe rename-file 'mv file/.git file/moved'
+probe rename-empty 'mv empty/.git empty/moved'
+probe longer-name 'cat file/.gitignore'
+"#,
+    );
+    assert_eq!(
+        verdicts,
+        [
+            "read-file:denied",
+            "list:denied",
+            "read-beneath:denied",
+            "rename-file:denied",
+            "rename-empty:denied",
+            "longer-name:allowed",
+        ]
+    );
+}
+
+/// The ancestor pins beside a deny leave the deny whole: what is beneath an
+/// existing directory that a wildcard component names stays denied.
+#[test]
+fn sandbox_exec_subtree_glob_with_a_wildcard_last_name_denies_what_is_beneath_it() {
+    if !macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "sandbox_exec_subtree_glob_with_a_wildcard_last_name_denies_what_is_beneath_it",
+    ) {
+        return;
+    }
+    for pattern in ["keys-*", "*", "k*"] {
+        let fixture = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("fixture root");
+        let workspace = fixture.path().canonicalize().expect("canonical workspace");
+        std::fs::create_dir_all(workspace.join("held/keys-1/deep")).expect("denied dir");
+        std::fs::create_dir(workspace.join("open")).expect("open dir");
+        std::fs::write(workspace.join("held/keys-1/key"), "fixture").expect("denied file");
+        let ws = workspace.display();
+        let verdicts = rule_verdicts(
+            &workspace,
+            vec![format!("{ws}/**"), format!("!{ws}/held/{pattern}/**")],
+            vec![format!("{ws}/**")],
+            r#"
+probe write 'printf x >> held/keys-1/key'
+probe create 'touch held/keys-1/made'
+probe create-deep 'touch held/keys-1/deep/made'
+probe remove 'rm -f held/keys-1/key'
+probe move-out 'mv held/keys-1/key open/key'
+probe rename 'mv held/keys-1 open/keys'
+probe beside 'touch open/made'
+"#,
+        );
+        assert_eq!(
+            verdicts,
+            [
+                "write:denied",
+                "create:denied",
+                "create-deep:denied",
+                "remove:denied",
+                "move-out:denied",
+                "rename:denied",
+                "beside:allowed",
+            ],
+            "{pattern}"
+        );
+    }
+}
+
+/// A rule reaches the directory its prefix resolves to and no sibling, also
+/// when that directory's own name holds a wildcard character.
+#[test]
+fn sandbox_exec_rule_resolved_to_a_wildcard_name_reaches_that_directory_only() {
+    if !macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "sandbox_exec_rule_resolved_to_a_wildcard_name_reaches_that_directory_only",
+    ) {
+        return;
+    }
+    // Outside every implicit write grant, so only the rule can allow a write.
+    let fixture = fixture_root_outside_profile_write_grants();
+    let workspace = fixture.path().canonicalize().expect("canonical workspace");
+    for name in ["a*", "ab"] {
+        std::fs::create_dir(workspace.join(name)).expect("fixture dir");
+        std::fs::write(workspace.join(name).join("key"), "fixture").expect("fixture file");
+    }
+    std::os::unix::fs::symlink(workspace.join("a*"), workspace.join("link")).expect("link");
+    let ws = workspace.display();
+    let script = r#"
+probe write-target 'touch "a*/key"'
+probe write-sibling 'touch ab/key'
+probe read-target 'cat "a*/key"'
+probe list-target 'ls "a*"'
+probe read-sibling 'cat ab/key'
+"#;
+
+    let granted = rule_verdicts(&workspace, vec![format!("{ws}/link/**")], vec![], script);
+    assert_eq!(
+        granted[..2],
+        ["write-target:allowed", "write-sibling:denied"]
+    );
+
+    let denied = rule_verdicts(
+        &workspace,
+        vec![format!("{ws}/**"), format!("!{ws}/link/**")],
+        vec![format!("!{ws}/link/**")],
+        script,
+    );
+    assert_eq!(
+        denied,
+        [
+            "write-target:denied",
+            "write-sibling:allowed",
+            "read-target:denied",
+            "list-target:denied",
+            "read-sibling:allowed",
+        ]
+    );
+}
+
 /// Profile delivery must leave nothing in the writable temp root for a
 /// confined process to replace before a retry. Isolate TMPDIR in a child test
 /// so other tests and concurrent runs cannot affect the no-file assertion.

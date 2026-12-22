@@ -479,6 +479,103 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
     }
 }
 
+/// An operator's subtree denies with a wildcard in them cover the path they
+/// name and what is beneath it in the profile a managed worktree really gets,
+/// where the resolver's own grants sit among the policy's clauses.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_resolved_profile_applies_an_operators_subtree_globs_whole() {
+    let test = "macos_resolved_profile_applies_an_operators_subtree_globs_whole";
+    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test) {
+        return;
+    }
+    let (root, runtime, repo_root) = runtime_with_workspace_layout();
+    drop(runtime);
+    let policy = include_str!("../../../assets/policies/default.yaml")
+        .replace("  denyRead:\n", "  denyRead:\n    - \"**/unread/**\"\n")
+        .replace(
+            "  denyModify:\n",
+            "  denyModify:\n    - \"**/unwritten/**\"\n    - vault/keys-*/**\n",
+        );
+    let global = root.path().join("home/.orbit");
+    std::fs::write(global.join("resources/policies/default.yaml"), policy)
+        .expect("operator policy");
+    let runtime = orbit_core::composition::from_roots(&global, &repo_root.join(".orbit"))
+        .expect("runtime with the operator policy");
+    let repo = repo_root.canonicalize().expect("canonical repo");
+
+    for (index, provider) in ["claude", "codex"].into_iter().enumerate() {
+        let worktree = repo.join(format!(".orbit/state/worktrees/orbit-jrun-globs-{index}"));
+        for directory in ["a", "b", "c", "d/unread", "e/unwritten", "vault/keys-1"] {
+            std::fs::create_dir_all(worktree.join(directory)).expect("worktree layout");
+        }
+        for file in [
+            "a/unread",
+            "b/unwritten",
+            "d/unread/key",
+            "vault/keys-1/key",
+        ] {
+            std::fs::write(worktree.join(file), "fixture").expect("worktree file");
+        }
+        seed_executor(
+            &runtime,
+            provider,
+            Some(orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec),
+        );
+        let sandbox = EngineHost::new(&runtime)
+            .resolve_executor_sandbox(provider, Some("implementer"), Some(&worktree))
+            .expect("resolve writer sandbox")
+            .expect("macOS sandbox");
+        let profile = orbit_exec::compile_macos_scoped_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &sandbox.fs_profile,
+            provider,
+            sandbox.workspace_write_scope.as_ref(),
+        )
+        .expect("compile writer profile");
+        let script = r#"
+probe() { if (eval "$2") >/dev/null 2>&1; then echo "$1:allowed"; else echo "$1:denied"; fi; }
+probe read-file 'cat a/unread'
+probe rename-read-file 'mv a/unread a/moved'
+probe list-directory 'ls d/unread'
+probe read-beneath 'cat d/unread/key'
+probe write-file 'printf x >> b/unwritten'
+probe unlink-file 'rm -f b/unwritten'
+probe rename-empty-directory 'mv e/unwritten e/moved'
+probe create-named-path 'mkdir c/unwritten'
+probe write-beneath 'printf x >> vault/keys-1/key'
+probe create-beneath 'touch vault/keys-1/made'
+probe write-beside 'touch a/made vault/made'
+"#;
+        let output = orbit_common::process::run_bounded_capped(
+            std::process::Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &profile, "/bin/sh", "-c", script])
+                .current_dir(&worktree),
+            std::time::Duration::from_secs(20),
+            64 * 1024,
+        )
+        .expect("run sandbox-exec probes");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            [
+                "read-file:denied",
+                "rename-read-file:denied",
+                "list-directory:denied",
+                "read-beneath:denied",
+                "write-file:denied",
+                "unlink-file:denied",
+                "rename-empty-directory:denied",
+                "create-named-path:denied",
+                "write-beneath:denied",
+                "create-beneath:denied",
+                "write-beside:allowed",
+            ],
+            "{provider}: {output:?}\n{profile}"
+        );
+    }
+}
+
 /// Create or append to `path` under `profile` with the native wrapper.
 #[cfg(target_os = "macos")]
 fn assert_native_write(profile: &str, path: &std::path::Path, allowed: bool) {
@@ -797,3 +894,48 @@ crate::scenario_table!(
     a_failed_linux_resolution_still_writes_nothing_at_a_redirect_target,
     resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses
 );
+
+/// Rules are text: a workspace root that is not valid UTF-8 is refused, and an
+/// ordinary root is anchored as written. [ORB-40316]
+#[cfg(target_os = "linux")]
+#[test]
+fn a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox() {
+    if !super::isolate(
+        module_path!(),
+        "a_workspace_root_must_be_valid_utf8_to_resolve_a_sandbox",
+    ) {
+        return;
+    }
+
+    use orbit_types::workflow::ExecutorSandboxKind;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (_root, runtime, repo_root) = runtime_with_workspace_layout();
+    let parent = repo_root.canonicalize().expect("canonical repo");
+    let ordinary = parent.join("ordinary");
+    let unnamed = parent.join(std::ffi::OsStr::from_bytes(b"unnamed-\xff"));
+    for dir in [&ordinary, &unnamed] {
+        std::fs::create_dir(dir).expect("workspace dir");
+    }
+    let link = parent.join("linked");
+    std::os::unix::fs::symlink(&unnamed, &link).expect("linked workspace");
+    seed_executor(&runtime, "claude", Some(ExecutorSandboxKind::LinuxBwrap));
+    let resolve = |cwd: &std::path::Path| {
+        EngineHost::new(&runtime).resolve_executor_sandbox("claude", Some("implementer"), Some(cwd))
+    };
+
+    for root in [&unnamed, &link] {
+        let error = resolve(root)
+            .map(|_| ())
+            .expect_err("no rule can name this root");
+        assert!(error.to_string().contains("not valid UTF-8"), "{error:?}");
+    }
+
+    let profile = resolve(&ordinary)
+        .expect("resolve an ordinary root")
+        .expect("the executor declares a sandbox")
+        .fs_profile;
+    let subtree = format!("{}/**", ordinary.display());
+    assert!(profile.read.contains(&subtree), "{:?}", profile.read);
+    assert!(profile.modify.contains(&subtree), "{:?}", profile.modify);
+}

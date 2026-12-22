@@ -400,16 +400,16 @@ pub(super) fn resolve_fs_profile_absolute(
         .policy_engine()
         .def()
         .effective_profile(profile_name)?;
-    let workspace_root = workspace_override
-        .unwrap_or(&runtime.paths().repo_root)
-        .canonicalize()
-        .unwrap_or_else(|_| {
-            workspace_override.map_or_else(
-                || runtime.paths().repo_root.clone(),
-                std::path::Path::to_path_buf,
-            )
-        });
-    let workspace_str = workspace_root.display().to_string();
+    let given = workspace_override.unwrap_or(&runtime.paths().repo_root);
+    let workspace_root = given.canonicalize().unwrap_or_else(|_| given.to_path_buf());
+    // Rules are text, so a root that text cannot name exactly gets none.
+    let (Some(_), Some(workspace_str)) = (given.to_str(), workspace_root.to_str()) else {
+        return Err(orbit_common::OrbitError::PolicyDenied(format!(
+            "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
+            given.display()
+        )));
+    };
+    let workspace_str = workspace_str.to_string();
 
     let profile = ResolvedFsProfile {
         name: resolved.name,

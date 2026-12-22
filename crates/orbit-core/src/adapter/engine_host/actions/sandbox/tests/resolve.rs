@@ -255,6 +255,9 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
         std::fs::create_dir_all(&objects).unwrap();
         std::fs::create_dir_all(&git_dir).unwrap();
         std::fs::create_dir_all(&worktree).unwrap();
+        for directory in [&common, &git_dir] {
+            std::fs::write(directory.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
         let pointer = worktree.join(".git");
         std::fs::write(&pointer, format!("gitdir: {}\n", git_dir.display())).unwrap();
         std::fs::write(git_dir.join("commondir"), format!("{}\n", common.display())).unwrap();

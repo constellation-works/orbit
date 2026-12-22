@@ -33,7 +33,7 @@ wrapper: /usr/bin/bwrap
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
---bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace/
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit /tmp/orbit-workspace/.orbit
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp /tmp/orbit-workspace/.orbit/tmp
 --ro-bind-fd <fd> /tmp/orbit-build
