@@ -13,7 +13,7 @@ use crate::executor::automation::vcs::git::{
 
 /// The worktree index for one commit scope. Inspections keep the delivery
 /// environment, while each mutation goes through the selected writer.
-pub(super) struct Index<'a> {
+pub(in crate::executor::automation::vcs) struct Index<'a> {
     writer: Option<&'a dyn git::IndexWriter>,
     process_env: &'a dyn VcsEnvironment,
     workspace: &'a Path,
@@ -21,7 +21,7 @@ pub(super) struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn new(
+    pub(in crate::executor::automation::vcs) fn new(
         writer: Option<&'a dyn git::IndexWriter>,
         process_env: &'a dyn VcsEnvironment,
         workspace: &'a Path,
@@ -36,7 +36,7 @@ impl<'a> Index<'a> {
     }
 
     /// Explicit paths preserve other staged candidates for their owning tasks.
-    pub(super) fn commit(
+    pub(in crate::executor::automation::vcs) fn commit(
         &self,
         message: &str,
         resolved_model: Option<&str>,
@@ -50,7 +50,7 @@ impl<'a> Index<'a> {
         self.commit_as(message, &author, paths)
     }
 
-    pub(super) fn commit_as(
+    pub(in crate::executor::automation::vcs) fn commit_as(
         &self,
         message: &str,
         author: &GitAuthor,
@@ -70,7 +70,10 @@ impl<'a> Index<'a> {
         })
     }
 
-    pub(super) fn stage_paths(&self, files: &[String]) -> Result<(), OrbitError> {
+    pub(in crate::executor::automation::vcs) fn stage_paths(
+        &self,
+        files: &[String],
+    ) -> Result<(), OrbitError> {
         if files.is_empty() {
             return Ok(());
         }
@@ -151,7 +154,7 @@ pub(super) fn git_rm_cached_nul(
     )
 }
 
-pub(super) fn staged_changed_files(
+pub(in crate::executor::automation::vcs) fn staged_changed_files(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
@@ -162,7 +165,7 @@ pub(super) fn staged_changed_files(
     )
 }
 
-pub(super) fn ensure_named_branch(
+pub(in crate::executor::automation::vcs) fn ensure_named_branch(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
@@ -193,7 +196,7 @@ pub(super) fn ensure_no_unmerged_changes(
     )
 }
 
-pub(super) fn check_conflicts(
+pub(in crate::executor::automation::vcs) fn check_conflicts(
     view: &ReadView<'_>,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {

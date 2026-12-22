@@ -11,7 +11,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct GitAuthor {
+pub(in crate::executor::automation::vcs) struct GitAuthor {
     name: String,
     email: String,
 }
@@ -25,7 +25,7 @@ impl GitAuthor {
     }
 
     /// Orbit itself: every workflow commit's committer, and author fallback.
-    pub(super) fn orbit(emails: &CommitEmails) -> Self {
+    pub(in crate::executor::automation::vcs) fn orbit(emails: &CommitEmails) -> Self {
         role_author(CommitRole::Orbit, None, emails)
     }
 
@@ -118,7 +118,7 @@ pub(super) fn git_author_for_task(task: &Task, emails: &CommitEmails) -> Option<
 
 /// The author and co-authors of a commit delivering `tasks`: their one
 /// implementer, or Orbit with every distinct implementer as a co-author.
-pub(super) fn commit_author_for_tasks(
+pub(in crate::executor::automation::vcs) fn commit_author_for_tasks(
     tasks: &[Task],
     emails: &CommitEmails,
 ) -> (Option<GitAuthor>, Vec<GitAuthor>) {

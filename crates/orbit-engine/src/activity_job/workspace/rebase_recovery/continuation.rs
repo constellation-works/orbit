@@ -18,7 +18,9 @@ use crate::activity_job::workspace::rebase_repairs::{
 };
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
+use crate::executor::automation::vcs::candidate::absorbed::{
+    ABSORBING_STEP, AbsorbedReason, covering_commit,
+};
 use crate::executor::automation::vcs::orbit_committer_identity;
 
 impl WorktreeBoundaryGuard {

@@ -51,7 +51,7 @@ npm install -g @orbit-tools/cli
 orbit init    # machine name, task-ID prefix, agent skills, and Linux sandbox setup
 ```
 
-Open your agent in the repo and ask it to **“set up Orbit for this repo”**. The bundled `orbit-setup` skill registers it, connects MCP, runs `orbit doctor`, and asks for choices such as the PR target branch. Start a fresh agent session, then ask: **“Add a hello.txt file containing hello; file it as an Orbit task.”** Approve and ship the task when prompted, review and merge the PR, then approve the task to close it. Watch with `orbit web serve`.
+Open your agent in the repo and ask it to **“set up Orbit for this repo”**. The bundled `orbit-setup` skill registers it, connects MCP, runs `orbit doctor`, and asks for choices such as the PR target branch. Start a fresh agent session, then ask: **“Add a hello.txt file containing hello; file it as an Orbit task.”** Approve and ship the task when prompted, review and merge the PR, then approve the task to close it. To watch it run, [open the dashboard](#open-the-dashboard).
 
 Prefer a plugin? [Install Orbit for Claude Code, Codex, or Cursor](https://orbit-cli.com/getting-started/install/#install-as-an-agent-plugin). Every MCP tool has a CLI twin; for the same loop without an agent, see [your first task from the terminal](https://orbit-cli.com/getting-started/first-task/#from-the-terminal).
 
@@ -61,7 +61,6 @@ Prefer a plugin? [Install Orbit for Claude Code, Codex, or Cursor](https://orbit
 ```bash
 cd <repo> && orbit workspace init --mcp    # add --ship-mode local to skip PRs
 orbit doctor
-orbit web serve
 ```
 
 Review and commit the checkout files listed by `workspace init`, including MCP client files, before the first ship. Local delivery refuses tracked changes, merge conflicts, and untracked paths overlapping incoming changes.
@@ -73,11 +72,27 @@ Review and commit the checkout files listed by `workspace init`, including MCP c
 | To… | Run |
 |---|---|
 | Inspect a task or run | `orbit task show <ID>` · `orbit run show <RUN_ID>` |
-| Open the dashboard | `orbit web serve` (remote: `orbit web connect <host>`) |
 | Open the dashboard in a desktop window | Build the app in [`desktop/`](desktop/README.md) |
 | Pick the default crew (provider and model) | `orbit config set workflow.default_crew <crew>` |
 | Route tasks to crews by complexity | `orbit config set --global workflow.hard_complexity_crews '["opus"]'` ([automatic crew pools by complexity](docs/config/06-crews.md#automatic-crew-pools-by-complexity)) |
 | Upgrade | `npm install -g @orbit-tools/cli@latest` (`orbit update --check` shows what's new) |
+
+## Open the dashboard
+
+```bash
+orbit web serve --operator
+```
+
+Your browser opens `http://127.0.0.1:7878` with every workspace on this machine, and that browser can make changes for eight hours. Keep the terminal open; Ctrl-C stops the dashboard.
+
+| You want to… | Do this |
+|---|---|
+| Read, approve, ship and cancel, but not change settings or run automations | Leave out `--operator` |
+| Keep making changes after eight hours | `orbit web open` |
+| Make changes from a different browser | `orbit web open --no-open`, then paste the link there |
+| Open another machine's dashboard | `orbit web connect <ssh-host>` |
+
+The [dashboard guide](https://orbit-cli.com/how-to/dashboard/) covers its views, phone access and troubleshooting.
 
 ## Learn more
 

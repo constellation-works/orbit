@@ -3,7 +3,7 @@ title: "Run execution boundaries"
 type: design
 owner: codex
 created_date: 2026-12-20
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: run-execution
 doc_role: design
@@ -103,7 +103,7 @@ A reader cannot return a writer. Only an admitted owner gets a landing operation
 
 The last row is a known gap. Narrowing those two consumers was dropped. [ORB-39858] checks instead whether an unbound, cancelled or finished run can still act through agent, shell, script or tool calls. File a fix for each hole it finds.
 
-A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. [ORB-39856] adds a guard for this.
+A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. [ORB-39856] will guard what the callback files import. That guard cannot see a run started through the shared applier, so the refusal has its own test.
 
 ## Selecting a resume route
 
@@ -184,7 +184,7 @@ Preserve command, audit, error and stored formats throughout.
 | [ORB-39864], [ORB-39866] | Rebuild the job executor from narrow ports | No defect was named | The executor receives the whole host |
 | [ORB-39867], [ORB-39870] | Regroup catalog, admission, submission and resume | It rearranged working code | Admission checks stay spread over several files |
 | [ORB-39869] | Unify launch and replacement worker entry | [ORB-39846] already did it | Nothing found |
-| [ORB-39871] | Put recovery behind its own module | No host recovery callback was found that starts a run. A guard row covers it | A separate recovery module |
+| [ORB-39871] | Put recovery behind its own module | The one case found where a recovery callback starts a run was fixed on its own in [ORB-40548] | A separate recovery module |
 | [ORB-39872] | Make run observation read-only | Showing a run also settles dead workers, on purpose | A tidier folder |
 | [ORB-39873] | Move `executor/automation` and `activity_job` to new paths | Mostly renames across hundreds of files that change every day | Folder names do not show the boundaries |
 
@@ -223,5 +223,6 @@ Preserve command, audit, error and stored formats throughout.
 - [ORB-39874] — proposed boundary guards; folded into [ORB-39856].
 - [ORB-39875] — verifies what was built.
 - [ORB-39881] — clarified what the PR 85 resume fixture exercises.
+- [ORB-40548] — refuses `resume_run` when a live run applies its own recovery.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -2500,7 +2500,7 @@ if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs" ||
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
-for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/resolved.rs; do
+for consumer in handoff.rs candidate/commit_action.rs commit/summary.rs commit/already/resolved.rs; do
   if dependency_matches -n "\b(pr|delivery|body)::(${projection_names})\b|\b(pr|delivery)::\*|\b(pr|delivery)::body::\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\b(pr|delivery)::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then

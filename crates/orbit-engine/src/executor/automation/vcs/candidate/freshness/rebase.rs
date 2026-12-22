@@ -16,7 +16,7 @@ use super::rebase_recovery::{
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::absorbed::{
+use crate::executor::automation::vcs::candidate::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
 };
 use crate::executor::automation::vcs::candidate::candidate_validate;

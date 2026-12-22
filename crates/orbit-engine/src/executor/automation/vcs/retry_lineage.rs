@@ -145,3 +145,78 @@ pub(super) fn repair_ledger_runs<H: RunLifecycle + ?Sized>(
         "auto_fix: {refusal}; refusing inherited repair authority"
     )))
 }
+
+pub(super) fn ensure_retry_descends_from<H: RunLifecycle + ?Sized>(
+    host: &H,
+    operation: &str,
+    ancestor_label: &str,
+    task_id: &str,
+    run_id: &str,
+    ancestor_run_id: &str,
+) -> Result<(), OrbitError> {
+    let current = host.get_job_run(run_id)?.ok_or_else(|| {
+        OrbitError::Execution(format!(
+            "{operation}: cannot verify ownership for task '{task_id}'; active run '{run_id}' was not found"
+        ))
+    })?;
+    let mut lineage = RetryLineage::same_job(&current);
+    loop {
+        match lineage.step(host)? {
+            LineageStep::Ancestor(_, parent) if parent.run_id == ancestor_run_id => return Ok(()),
+            LineageStep::Ancestor(..) => {}
+            LineageStep::Stop(LineageStop::Root) => {
+                return Err(OrbitError::Execution(format!(
+                    "{operation}: run '{run_id}' is not a retry descendant of {ancestor_label} '{ancestor_run_id}' for task '{task_id}'"
+                )));
+            }
+            LineageStep::Stop(LineageStop::Missing(parent_run_id)) => {
+                return Err(OrbitError::Execution(format!(
+                    "{operation}: cannot verify ownership for task '{task_id}'; retry ancestor '{parent_run_id}' was not found"
+                )));
+            }
+            LineageStep::Stop(LineageStop::CrossJob {
+                run_id: parent_run_id,
+                job_id: parent_job_id,
+            }) => {
+                return Err(OrbitError::Execution(format!(
+                    "{operation}: retry lineage for run '{run_id}' crosses from job '{}' to job '{parent_job_id}' at run '{parent_run_id}'; refusing handoff for task '{task_id}'",
+                    current.job_id
+                )));
+            }
+            LineageStep::Stop(_) => break,
+        }
+    }
+
+    Err(OrbitError::Execution(format!(
+        "{operation}: run '{run_id}' has no bounded retry lineage to {ancestor_label} '{ancestor_run_id}' for task '{task_id}'"
+    )))
+}
+
+/// The bounded retry chain from `run_id` up to `ancestor_run_id`, both ends
+/// included, or `None` when `run_id` does not descend from that ancestor
+/// through same-job `retry_source_run_id` links.
+pub(super) fn retry_chain_to<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+    ancestor_run_id: &str,
+) -> Result<Option<Vec<String>>, OrbitError> {
+    let Some(run) = host.get_job_run(run_id)? else {
+        return Ok(None);
+    };
+    let mut lineage = RetryLineage::same_job(&run);
+    let mut chain = vec![run.run_id];
+    loop {
+        if chain.last().is_some_and(|id| id == ancestor_run_id) {
+            return Ok(Some(chain));
+        }
+        let LineageStep::Ancestor(_, parent) = lineage.step(host)? else {
+            return Ok(None);
+        };
+        // The chain holds at most `RETRY_LINEAGE_MAX_HOPS` runs, `run_id`
+        // included.
+        if chain.len() == RETRY_LINEAGE_MAX_HOPS || chain.contains(&parent.run_id) {
+            return Ok(None);
+        }
+        chain.push(parent.run_id);
+    }
+}
