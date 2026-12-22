@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
