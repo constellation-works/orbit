@@ -119,7 +119,7 @@ pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
 pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
-pub use orbit_agent::provider_supports_continuity;
+pub use orbit_agent::{ANTIGRAVITY_THIRD_PARTY_FAMILIES, provider_supports_continuity};
 
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]

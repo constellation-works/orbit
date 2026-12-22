@@ -59,15 +59,42 @@ model = "opus-model"
 const ANTIGRAVITY_QUOTA: &str = "Individual quota reached. Please upgrade your subscription to \
      increase your limits. Resets in 1h37m37s.";
 
+/// What Antigravity writes when the quota its non-Gemini models share runs out.
+const ANTIGRAVITY_THIRD_PARTY_QUOTA: &str = "Third-party quota reached. Please switch to Gemini \
+     models or upgrade your subscription to increase your limits. Resets in 130h28m28s.";
+
+/// Antigravity crews on a GPT and a Gemini model, none on a Claude model.
+const ANTIGRAVITY_WITHOUT_CLAUDE: &str = r#"[workflow]
+default_crew = "opus"
+medium_complexity_crews = ["gpt-oss", "gemini-flash"]
+provider_limit_explicit_crews = "pool"
+
+[crews.gpt-oss]
+provider = "antigravity"
+model = "gpt-oss-120b-medium"
+
+[crews.gemini-flash]
+provider = "antigravity"
+model = "gemini-3.8-flash-high"
+
+[crews.opus]
+provider = "claude"
+model = "opus-model"
+"#;
+
 /// Antigravity crews on both of its quota pools, and a Claude default.
 const ANTIGRAVITY_POOLS: &str = r#"[workflow]
 default_crew = "opus"
-medium_complexity_crews = ["opus-high", "gemini-flash"]
+medium_complexity_crews = ["opus-high", "gpt-oss", "gemini-flash"]
 provider_limit_explicit_crews = "pool"
 
 [crews.opus-high]
 provider = "antigravity"
 model = "claude-opus-5-5-high"
+
+[crews.gpt-oss]
+provider = "antigravity"
+model = "gpt-oss-120b-medium"
 
 [crews.gemini-flash]
 provider = "antigravity"
@@ -756,8 +783,9 @@ crate::scenario_table!(
     a_newer_reading_below_full_releases_usage_limit_holds_without_touching_other_holds
 );
 
-/// Antigravity's third-party quota is scoped to the invoked model family, so
-/// the hold leaves the same account's Gemini crew to take the task.
+/// Antigravity's Claude and GPT models share one quota, so a third-party limit
+/// naming either family holds the task from the crews of both and leaves the
+/// same account's Gemini crew to take it.
 #[test]
 fn an_antigravity_third_party_limit_leaves_its_gemini_crew_eligible() {
     if !isolated(
@@ -765,15 +793,89 @@ fn an_antigravity_third_party_limit_leaves_its_gemini_crew_eligible() {
     ) {
         return;
     }
-    let fx = fixture(ANTIGRAVITY_POOLS);
-    let task = fx.task("opus-high");
-    let limit = ProviderLimitFailure {
-        model: Some("claude".to_string()),
-        ..resetting_at(Utc::now() + Duration::hours(130))
-    };
-    let run = fx.admit(&task, "opus-high");
-    fx.fail(&run, &limit_failure("antigravity", &limit));
+    for family in ["claude", "gpt"] {
+        let fx = fixture(ANTIGRAVITY_POOLS);
+        let task = fx.task("opus-high");
+        let limit = ProviderLimitFailure {
+            model: Some(family.to_string()),
+            ..resetting_at(Utc::now() + Duration::hours(130))
+        };
+        let run = fx.admit(&task, "opus-high");
+        fx.fail(&run, &limit_failure("antigravity", &limit));
 
-    assert_eq!(fx.last_hold(&task).excluded_crews, ["opus-high"]);
+        assert_eq!(
+            fx.last_hold(&task).excluded_crews,
+            ["gpt-oss", "opus-high"],
+            "{family}"
+        );
+        assert!(fx.admitted(&task, &[]), "a Gemini crew takes the task");
+    }
+}
+
+/// From the provider to the retry: a run that passed no model is named
+/// `claude`, and on an account with no crew on a Claude model the hold still
+/// leaves the Gemini crew.
+#[cfg(unix)]
+#[test]
+fn a_model_less_third_party_quota_without_a_claude_crew_leaves_gemini_eligible() {
+    if !isolated(
+        "provider_limit_hold::a_model_less_third_party_quota_without_a_claude_crew_leaves_gemini_eligible",
+    ) {
+        return;
+    }
+    let fx = fixture(ANTIGRAVITY_WITHOUT_CLAUDE);
+    let task = fx.task("gpt-oss");
+    let run = fx.admit(&task, "gpt-oss");
+    let message = fail_antigravity_step(&fx, &task, &run, ANTIGRAVITY_THIRD_PARTY_QUOTA);
+    let limit = ProviderLimitFailure::from_text(&message).expect("a typed limit");
+    assert_eq!(limit.model.as_deref(), Some("claude"), "{message}");
+
+    assert_eq!(fx.status(&task), TaskStatus::Backlog);
+    assert_eq!(fx.last_hold(&task).excluded_crews, ["gpt-oss"]);
     assert!(fx.admitted(&task, &[]), "a Gemini crew takes the task");
+    assert_eq!(fx.exclusion(&task, &["gpt-oss"])["crew"], "gemini-flash");
+}
+
+/// Run the implementation step against a fake Antigravity that reports `quota`
+/// and passes no model, fail the run with the step's message and return it.
+#[cfg(unix)]
+fn fail_antigravity_step(fx: &Fixture, task: &str, run: &str, quota: &str) -> String {
+    use orbit_engine::{V2AuditWriter, execute_job_with_resume};
+    use orbit_types::workflow::activity_job::Provider;
+    use serde_json::json;
+
+    use super::provider_failure_hold::{FakeCodex, Pipeline, implementation_job};
+
+    let stdout = format!(
+        r#"{{"status":"ERROR","response":"","error":{}}}"#,
+        serde_json::to_string(quota).unwrap()
+    );
+    let agy = FakeCodex::named(&fx.repo, "agy", &stdout);
+    let host = Pipeline::new(fx, agy.path.clone());
+    let audit = V2AuditWriter::with_disk_sinks(
+        &fx.repo.join("audit"),
+        orbit_store::Store::open_in_memory().unwrap(),
+        "ws_fixture",
+        run,
+        "fixture",
+        Some(&fx.repo),
+    )
+    .unwrap();
+    let outcome = execute_job_with_resume(
+        &implementation_job(Provider::Antigravity),
+        json!({ "prompt": "implement", "task_ids": [task] }),
+        run,
+        audit,
+        &host,
+        None,
+    );
+    let message = match &outcome {
+        Ok(outcome) => {
+            assert!(!outcome.success, "{outcome:?}");
+            outcome.message.clone().unwrap_or_default()
+        }
+        Err(error) => error.to_string(),
+    };
+    fx.fail(run, &message);
+    message
 }
