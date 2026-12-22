@@ -23,8 +23,7 @@ use orbit_config::{
 };
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState, RESIDENT_AUTHORITY_GRANT,
-    RESIDENT_AUTHORITY_REJECT, Task, TaskStatus,
+    DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState, Task, TaskStatus,
 };
 use orbit_types::workflow::{
     RESIDENT_DEFAULT_RIGHTS_TASK_TAG, RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS,
@@ -37,7 +36,8 @@ use std::path::{Path, PathBuf};
 
 use super::grant::{
     ResidentGrantCaller, ResidentGrantOutcome, append_resident_authority_change,
-    ensure_grantable_workspaces, grant_mandate_ended, names, read_authority,
+    ensure_grantable_workspaces, ensure_request_bound_to_authority, grant_mandate_ended, names,
+    not_applicable, read_authority,
 };
 use super::resident_mandate_from_artifact;
 use super::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
@@ -579,37 +579,15 @@ pub(crate) fn raise_default_rights_grant_request(
 }
 
 /// Apply a human's answer to a `resident_authority` request targeting
-/// `resident.default_rights`. Caller holds the holder task's write lock.
+/// `resident.default_rights`. The caller has matched the answer id and refused
+/// automation actors; it holds the holder task's write lock.
 pub(super) fn apply_default_rights_grant_answer(
     rt: &Stored,
     request: &DecisionRequest,
     grant: &ResidentGrantRequest,
     default_rights: &ResidentDefaultRightsRequest,
-    answer_id: &str,
     actor_label: &str,
 ) -> Result<(), OrbitError> {
-    let not_applicable = |why: String| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::AnswerNotApplicable,
-            format!("{why}; nothing was applied and the request stays open"),
-        )
-    };
-    match answer_id {
-        RESIDENT_AUTHORITY_REJECT => return Ok(()),
-        RESIDENT_AUTHORITY_GRANT => {}
-        other => {
-            return Err(OrbitError::decision_refused(
-                DecisionRefusalCode::AnswerNotAllowed,
-                format!("`{other}` is not a grant answer; nothing was applied"),
-            ));
-        }
-    }
-    if is_automation_actor(actor_label) {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::CallerNotAllowed,
-            format!("a resident grant is the human's; `{actor_label}` is automation"),
-        ));
-    }
     let task_id = request.task_id.as_str();
     let task = task::get_task(rt, task_id)?;
     if task.status.is_terminal() {
@@ -620,21 +598,7 @@ pub(super) fn apply_default_rights_grant_answer(
     }
     let history = task::get_task_history(rt, task_id)?;
     let authority = read_authority(&history)?;
-    let DecisionBinding::ResidentAuthority { revision } = request.binding else {
-        return Err(not_applicable(format!(
-            "decision request `{}` is not bound to an authority revision",
-            request.id
-        )));
-    };
-    if revision != authority.revision {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::RequestSuperseded,
-            format!(
-                "resident.default_rights changed since decision request `{}` was raised; nothing was applied",
-                request.id
-            ),
-        ));
-    }
+    ensure_request_bound_to_authority(request, &authority, "resident.default_rights")?;
     let scope = match default_rights.scope.as_str() {
         "global" => ConfigScope::Global,
         "workspace" => ConfigScope::Workspace,

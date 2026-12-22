@@ -25,8 +25,8 @@ mod request;
 
 pub use authority::{ResidentGrantOutcome, grant_resident_authority};
 pub(super) use authority::{
-    append_resident_authority_change, ensure_grantable_workspaces, grant_mandate_ended,
-    read_authority,
+    append_resident_authority_change, ensure_grantable_workspaces,
+    ensure_request_bound_to_authority, grant_mandate_ended, not_applicable, read_authority,
 };
 pub use dashboard::{
     ResidentDashboardGrant, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
