@@ -57,7 +57,15 @@ pub(super) const TERMS: &[Term] = &[
         key: ESCAPED_REGRESSIONS,
         label: "Escaped regressions",
         weight: -0.5,
-        definition: "regression_from links with escape no_test against the row's landed tasks, mostly delivery-review findings, each at its severity weight (critical 8, high 4, medium 2, low 1, nit 0.25), so a medium one costs as much as a review reject. Expected counts use other rows' rate for the same tier and expected change size, falling back to other rows in the tier, then the fleet, or zero without peers; never the row's own escapes or diff. A link whose defect site a pre-landing review finding on the row's candidate already cited or fixed is that review's reject or repair and is not counted again.",
+        definition: "regression_from links with escape no_test against the row's landed tasks, \
+            mostly delivery-review findings, each at its severity weight (critical 8, high 4, \
+            medium 2, low 1, nit 0.25), so a medium one costs as much as a review reject. \
+            Expected counts use other rows' rate for the same tier and expected change size; with \
+            fewer than 30 such tasks, the shortfall is filled at other rows' rate for the tier, \
+            itself filled from all tiers when that thin, or zero without peers; never the row's \
+            own escapes or diff. A link whose defect site a pre-landing review finding on the \
+            row's candidate already cited or fixed is that review's reject or repair and is not \
+            counted again.",
         group: "problem",
     },
 ];
@@ -803,7 +811,7 @@ fn row_input<'a>(
                 ),
             ),
         ],
-        escaped_regressions_fallback: None,
+        escaped_regressions_support: None,
         expected: None,
         denominators,
         sample_units: Vec::new(),
