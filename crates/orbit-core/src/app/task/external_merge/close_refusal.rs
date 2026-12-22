@@ -97,6 +97,14 @@ fn holder(claim: &ClaimInspection) -> &str {
         .unwrap_or(&location.machine_id)
 }
 
+/// When the owner last recorded anything about `claim`, to the minute.
+fn last_update(claim: &ClaimInspection) -> String {
+    chrono::DateTime::parse_from_rfc3339(&claim.updated_at).map_or_else(
+        |_| claim.updated_at.clone(),
+        |at| at.to_utc().format("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}
+
 /// A claim with no accepted handoff. The owner cannot see whether its run is
 /// alive, so the message says what is recorded and where to look.
 fn unfinished_claim(claim: &ClaimInspection) -> String {
@@ -111,13 +119,13 @@ fn unfinished_claim(claim: &ClaimInspection) -> String {
              cancel it on that machine",
             run.run_id,
             holder(claim),
-            claim.updated_at,
+            last_update(claim),
         ),
         (_, None) => format!(
             "{} holds its claim (phase {phase}, last updated {}) and has bound no run to it, so \
              whether work started is unknown. Check that machine",
             holder(claim),
-            claim.updated_at,
+            last_update(claim),
         ),
     };
     format!(

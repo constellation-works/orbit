@@ -245,7 +245,7 @@ fn closing_under_each_claim_state_says_only_what_the_owner_recorded() {
             },
             &[
                 "machine-1 holds its claim (phase claimed",
-                "whether work started is unknown",
+                " UTC) and has bound no run to it, so whether work started is unknown",
                 "--phase claimed --status blocked",
             ],
             false,
