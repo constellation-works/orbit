@@ -1,22 +1,23 @@
 //! A decision whose run changes between the applier's read and its write.
 //!
-//! The other writer holds the store's write lock while the decision is
-//! applied, so the applier reads the old state and its own write waits. Were
-//! the applier slow to start, its first read would see the new state and
-//! refuse for the same reason: a slow host weakens a row, never fails it.
+//! The other change is made from a hook that runs once, just before the
+//! applier's first write takes the store's lock. The applier has then already
+//! read the run and passed its early check, so only the check inside the
+//! write can refuse the decision.
 
 use orbit_common::OrbitError;
 use orbit_engine::FinalRecoveryApplied;
+use orbit_store::test_support::with_change_before_next_write;
 use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 use rusqlite::{Connection, params};
-use std::time::Duration;
+use std::cell::OnceCell;
+use std::rc::Rc;
 
 use super::{Fixture, archive, fixture};
 
-/// How long the applier gets to reach its blocked write.
-const REACH_WRITE: Duration = Duration::from_millis(400);
+type OtherChange = fn(&Connection, &str, &mut PipelineState);
 
 fn resume() -> FinalRecoveryDecision {
     FinalRecoveryDecision::Resume {
@@ -25,34 +26,38 @@ fn resume() -> FinalRecoveryDecision {
     }
 }
 
-/// Admit `task`'s recovery, then apply `decision` while `other` changes the
-/// run first. Returns the run, what `other` left stored, and the answer.
+/// Admit `task`'s recovery, then apply `decision` with `other` changing the
+/// run between the applier's read and its write. Returns the run, what `other`
+/// left stored, and the answer.
 fn overtaken(
     fixture: &Fixture,
     task: &str,
     decision: FinalRecoveryDecision,
-    other: impl FnOnce(&Connection, &str, &mut PipelineState),
+    other: OtherChange,
 ) -> (String, String, Result<FinalRecoveryApplied, OrbitError>) {
     let run = fixture.running_run(task);
     fixture.admit(&run, task);
-    let connection = Connection::open(fixture.store_path()).unwrap();
-    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     let step = matches!(decision, FinalRecoveryDecision::Resume { .. }).then_some(1);
-    let (left, answer) = std::thread::scope(|scope| {
-        let applied = scope.spawn(|| fixture.apply_result(&run, task, decision, step));
-        std::thread::sleep(REACH_WRITE);
-        let mut state: PipelineState = serde_json::from_str(&stored(&connection, &run)).unwrap();
-        other(&connection, &run, &mut state);
-        connection
-            .execute(
-                "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
-                params![serde_json::to_string(&state).unwrap(), run],
-            )
-            .unwrap();
-        let left = stored(&connection, &run);
-        connection.execute_batch("COMMIT").unwrap();
-        (left, applied.join().unwrap())
-    });
+    let left = Rc::new(OnceCell::new());
+    let change = {
+        let (left, run, path) = (left.clone(), run.clone(), fixture.store_path());
+        move || {
+            let connection = Connection::open(path).unwrap();
+            let mut state: PipelineState =
+                serde_json::from_str(&stored(&connection, &run)).unwrap();
+            other(&connection, &run, &mut state);
+            connection
+                .execute(
+                    "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
+                    params![serde_json::to_string(&state).unwrap(), run],
+                )
+                .unwrap();
+            left.set(stored(&connection, &run)).unwrap();
+        }
+    };
+    let answer =
+        with_change_before_next_write(change, || fixture.apply_result(&run, task, decision, step));
+    let left = left.get().expect("the applier reached its write").clone();
     (run, left, answer)
 }
 
@@ -67,8 +72,7 @@ fn stored(connection: &Connection, run: &str) -> String {
 }
 
 fn a_decision_overtaken_by_another_change_is_refused_and_stores_nothing() {
-    type Other = fn(&Connection, &str, &mut PipelineState);
-    let rows: [(&str, FinalRecoveryDecision, Other, &str); 5] = [
+    let rows: [(&str, FinalRecoveryDecision, OtherChange, &str); 5] = [
         (
             "resume after archive",
             resume(),
