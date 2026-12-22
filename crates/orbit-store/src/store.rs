@@ -67,7 +67,9 @@ use crate::repository::notice::NoticeRepository;
 use crate::repository::plugin::PluginRepository;
 use crate::repository::provider_limit::ProviderLimitRepository;
 use crate::repository::reliability::ReliabilityRepository;
-use crate::repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+use crate::repository::resource_usage::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};
 use crate::repository::retention::RetentionRepository;
 use crate::repository::review::ReviewRepository;
 use crate::repository::routine::RoutineRepository;
@@ -213,6 +215,11 @@ impl Snapshot<'_> {
     /// Read-only access to worker resource-limit breach evidence in this snapshot.
     pub fn worker_resource_limit(&self) -> WorkerResourceLimitRepository<'_, Self> {
         WorkerResourceLimitRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to runs stalled on their memory limit in this snapshot.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_snapshot(self)
     }
 
     /// Read-only access to host-local installed-plugin records in this snapshot.
@@ -380,6 +387,11 @@ impl Tx<'_> {
     /// Read-write access to worker resource-limit breach evidence inside this transaction.
     pub fn worker_resource_limit(&self) -> WorkerResourceLimitRepository<'_, Self> {
         WorkerResourceLimitRepository::for_tx(self)
+    }
+
+    /// Read-write access to runs stalled on their memory limit inside this transaction.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_tx(self)
     }
 
     /// Read-write access to host-local installed-plugin records inside this transaction.

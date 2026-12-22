@@ -38,6 +38,7 @@ use crate::app::task;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
 use crate::unit::backlog_forecast::record_scheduled_backlog_forecast;
 use crate::unit::landing;
+use crate::unit::pull_drain;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 use crate::unit::store_opener::StoreOpener;
 
@@ -359,6 +360,9 @@ fn run_pre_admission_maintenance(
         None,
         |workspace, runtime| {
             workspaces::deliver_recorded_pull_settlements(workspace, runtime);
+            // After delivery, so a leaf whose claim just settled is not
+            // reported as live.
+            pull_drain::report_live_claimed_leaves(runtime, now_utc);
             Ok(())
         },
     );

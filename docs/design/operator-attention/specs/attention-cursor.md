@@ -44,8 +44,8 @@ sorted keys and no insignificant whitespace.
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `merge_settlement_refused` | refusal code, PR number, merged head SHA and refusal reason |
 | `run_failed` | run id and state |
-| `run_stuck` | run id, whether the cause is a dead owner or the wall-clock bound, owner liveness, and the current step id, status and source |
-| `claim_stale` | claim id, phase and the set of diagnostics that hold |
+| `run_stuck` | run id, whether the cause is a dead owner, memory pressure or the wall-clock bound, owner liveness, and the current step id, status and source |
+| `claim_stale` | claim id, phase, the set of diagnostics that hold and whether the bound run is known to be alive |
 | `delivery_stale_base` | the detail object: base, ahead/behind counts, owner and origin commit ids, owner-only commits, and tracked changes |
 | `ci_red` | per workflow: `workflow`, failing run's `run_id`, `conclusion`, and optional `os_stranded_repair` task id |
 | `friction_untriaged` | friction id |

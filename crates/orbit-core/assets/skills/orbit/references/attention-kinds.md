@@ -8,15 +8,7 @@ Contents:
 - [Red CI](#red-ci)
 - [Untriaged friction](#untriaged-friction)
 - [Runtime kinds](#runtime-kinds)
-- [Host health](attention-kinds-hosts.md#host-health)
-- [Fleet notices](attention-kinds-hosts.md#fleet-notices)
-- [Stalled residents](attention-kinds-hosts.md#stalled-residents)
-- [Tripped routines](attention-kinds-hosts.md#tripped-routines)
-- [Standing-drain keeper](attention-kinds-hosts.md#standing-drain-keeper)
-- [Held ready tasks](attention-kinds-hosts.md#held-ready-tasks)
-- [Parked locks](attention-kinds-hosts.md#parked-locks)
-- [Provider-limit waits](attention-kinds-hosts.md#provider-limit-waits)
-- [Stale owner base](attention-kinds-hosts.md#stale-owner-base)
+- [Host, fleet and provider kinds, and memory stalls](attention-kinds-hosts.md)
 
 ## Review waits
 
@@ -127,6 +119,8 @@ owner before reconciliation or a run beyond its bound:
 - a run declaring a deadline (a drain's stamped/extended window, or an explicit input deadline/timeout) is stuck only past that deadline plus 120 minutes, or when pipeline `updated_at`/step activity stalls for 120 minutes — a drain in-window with an advancing pipeline is not stuck, and its item names `declared_deadline` and `last_progress_at`;
 - a run declaring no bound is stuck beyond 120 minutes.
 
+It also reports a live run stalled on its own memory limit (`detail.cause` `memory_pressure`), including a claimed run on another host: [memory stalls](attention-kinds-hosts.md#memory-stalls).
+
 Each item carries `detail.owner_liveness`: `alive`, `stopped`, or `unknown`. `unknown` means the owner cannot be judged here (foreign PID namespace, unavailable probe); it evidences neither life nor death. Cause and recovery advice are unchanged.
 
 `detail.current_step_id`/`detail.current_step_status` name the latest recorded step and state. `current_step_source` is `step_row` (persisted row), `audit` (no row, but the lifecycle audit trail records a step; null status in flight), or `none` (nothing recorded; both fields null). No step is inferred; no step output/log text is included.
@@ -135,12 +129,13 @@ Linux uses `/proc` start identity with PID-namespace fencing; macOS uses libproc
 
 `claim_stale` uses owner-side claim inspection and says “possibly stale”: reservation expiry, a missing/terminal local bound run, unresolved merge intent, or invalidated landing are diagnostics. A remote run missing locally proves nothing.
 
-Recovery advice uses `orbit.task.recover` `recover_claim` (`claim_id`, `workspace` known); `needs` declares `reason`, `request_key`, `expected_phase`, and a lifecycle-allowed `status` (e.g. blocked/backlog). Read `detail.phase` and inspect the claim first.
+When the reservation expired but the bound run is known alive (`detail.run_alive`), `next` inspects the run and offers no recovery.
+
+Otherwise, recovery advice uses `orbit.task.recover` `recover_claim` (`claim_id`, `workspace` known); `needs` declares `reason`, `request_key`, `expected_phase`, and a lifecycle-allowed `status` (e.g. blocked/backlog). Read `detail.phase` and inspect the claim first.
 
 The summary names who may call it: an operator, or a resident cycle holding `recover` after reservation expiry with no live run on the claiming host. Attention never executes recovery/resume/cancellation; generic resume advice keeps ordinary admission guards.
 
 Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
-
 
 ## Final-recovery wait
 

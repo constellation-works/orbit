@@ -137,7 +137,8 @@ pub(crate) use serve::{
     observe_landing_handoff, serve_claim_effort_with_crew,
 };
 pub use serve::{
-    compact_admission_receipts, serve_claim_bind, serve_claim_settle, serve_task_pull,
+    compact_admission_receipts, serve_claim_bind, serve_claim_observe, serve_claim_settle,
+    serve_task_pull,
 };
 pub(crate) use settlement::{
     OWNER_BUSY_EPISODE_LIMIT, claim_failure_excludes_crew, claim_failure_suppresses_host,

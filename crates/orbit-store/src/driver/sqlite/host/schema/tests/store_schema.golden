@@ -685,3 +685,7 @@ v115 remove_path_leases
 v116 remove_consensus_lease
 - ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        , elected_term INTEGER)"]
 
+v117 run_memory_pressure
++ ["index","sqlite_autoindex_run_memory_pressure_1","run_memory_pressure",null]
++ ["table","run_memory_pressure","run_memory_pressure","CREATE TABLE run_memory_pressure (\n            workspace_id TEXT NOT NULL,\n            run_id TEXT NOT NULL,\n            stalled_since TEXT,\n            observed_at TEXT,\n            report_attempted_at TEXT,\n            reported_stall INTEGER NOT NULL DEFAULT 0,\n            PRIMARY KEY (workspace_id, run_id),\n            FOREIGN KEY (workspace_id, run_id) REFERENCES job_runs(workspace_id, run_id)\n                ON DELETE CASCADE\n        )"]
+

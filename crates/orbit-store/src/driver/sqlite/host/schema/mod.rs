@@ -49,6 +49,7 @@ mod provider_crew_outages;
 mod provider_limit_observations;
 mod routine_breakers;
 mod routine_cursors;
+mod run_memory_pressure;
 mod run_resource_minutes;
 mod script_grant;
 mod task_commit_journal;
@@ -1048,6 +1049,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "remove_consensus_lease",
         compat: MigrationCompatibility::Breaking,
         apply: consensus_lease::apply_remove_consensus_lease,
+    },
+    Migration {
+        version: 117,
+        name: "run_memory_pressure",
+        compat: MigrationCompatibility::Additive,
+        apply: run_memory_pressure::apply_run_memory_pressure,
     },
 ];
 

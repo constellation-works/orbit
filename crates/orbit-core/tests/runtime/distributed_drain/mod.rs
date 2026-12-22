@@ -56,6 +56,7 @@ mod interrupted_review;
 mod landing_attribution;
 mod landing_repair;
 mod late_effort;
+mod leaf_observation;
 mod metadata;
 mod no_diff;
 mod ordering;

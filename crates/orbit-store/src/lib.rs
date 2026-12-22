@@ -310,7 +310,9 @@ pub use repository::plugin::PluginRepository;
 pub use repository::policy_def::PolicyDefRepository;
 pub use repository::provider_limit::ProviderLimitRepository;
 pub use repository::reliability::ReliabilityRepository;
-pub use repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+pub use repository::resource_usage::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};
 pub use repository::retention::{RetentionRepository, visit_blob_reference_text};
 pub use repository::review::ReviewRepository;
 pub use repository::script_grant::ScriptGrantRepository;

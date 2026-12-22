@@ -894,6 +894,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0116".to_string(),
                 "remove_consensus_lease".to_string()
             ),
+            (
+                "migration.v0117".to_string(),
+                "run_memory_pressure".to_string()
+            ),
         ]
     );
 }
