@@ -89,6 +89,18 @@ impl TaskCoordination {
         })
     }
 
+    /// [`Self::landing_attempt`] without entering the commit boundary, so it
+    /// never recovers a pending commit. For reports that write nothing.
+    pub fn observe_landing_attempt(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Option<LandingAttempt>, OrbitError> {
+        self.boundary
+            .task_coordination_row(ATTEMPT, handoff_id)?
+            .map(|r| decode(&r.payload_json))
+            .transpose()
+    }
+
     pub(super) fn verify_reserved_landing_retry(
         &self,
         auth: &ClaimInvocation,
