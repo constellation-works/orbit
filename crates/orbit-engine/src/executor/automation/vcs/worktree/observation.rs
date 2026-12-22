@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     self, BINARY_PATCH_DIFF_ARGS, commit_sha, fetch_remote_base, git_command_success, git_output,
-    git_output_bytes, git_output_paths, git_output_raw, is_ancestor, slug, working_tree_snapshot,
+    git_output_bytes, git_output_paths, git_output_raw, is_ancestor, slug,
 };
 
 /// The commit the checkout is on.
@@ -61,15 +61,6 @@ pub(in crate::executor::automation::vcs) fn rebase_in_progress(
     checkout: &Path,
 ) -> Result<bool, OrbitError> {
     git::rebase_in_progress(process_env, checkout)
-}
-
-/// The tree `HEAD` plus every uncommitted change would commit. The index is
-/// neither read nor written.
-pub(in crate::executor::automation::vcs) fn working_tree(
-    process_env: &dyn VcsEnvironment,
-    checkout: &Path,
-) -> Result<String, OrbitError> {
-    working_tree_snapshot(process_env, checkout, None)
 }
 
 /// The commit `reference` names, verified to be a commit.

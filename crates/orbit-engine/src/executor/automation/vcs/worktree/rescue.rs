@@ -98,6 +98,17 @@ pub(in crate::executor::automation::vcs) fn pin_rescue_candidate(
     .map(|_| ())
 }
 
+/// Write the tree that `HEAD` plus every uncommitted change would commit, and
+/// name it. Git stages the changes in a scratch index, so this can add blobs
+/// and trees to the object database. No ref, file or entry of the checkout's
+/// own index changes.
+pub(in crate::executor::automation::vcs) fn working_tree(
+    process_env: &dyn VcsEnvironment,
+    checkout: &Path,
+) -> Result<String, OrbitError> {
+    working_tree_snapshot(process_env, checkout, None)
+}
+
 /// Refuse when the real index holds a version of a path the working-tree
 /// snapshot `tree` does not. Worktree GC refuses this same ambiguity: one tree
 /// cannot be the recovery of both versions, and a ref that named only the
