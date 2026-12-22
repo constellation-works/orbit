@@ -57,12 +57,16 @@ pub fn clock_env_file_path(global_root: &Path) -> PathBuf {
 
 /// The `pass` entries the file at `path` holds a non-empty value for, parsed
 /// without touching the process environment. `Ok(None)` when the file does not
-/// exist. Fails closed for a file that is a symlink, not a regular file, owned
-/// by another user, or readable by group or others.
+/// exist or is the agent sandbox's `/dev/null` mask. Fails closed for a file that
+/// is a symlink, not a regular file, owned by another user, or readable by group
+/// or others.
 pub fn read_env_file(
     path: &Path,
     pass: &[String],
 ) -> Result<Option<Vec<(String, String)>>, OrbitError> {
+    if is_null_device_mask(path) {
+        return Ok(None);
+    }
     let file = match crate::fs::io::open_read_only_no_follow(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -88,6 +92,27 @@ pub fn read_env_file(
         .read_to_string(&mut text)
         .map_err(|error| OrbitError::Io(format!("cannot read {}: {error}", path.display())))?;
     Ok(Some(parse_env_text(&text, pass)))
+}
+
+/// Whether `path` is the character device `/dev/null` itself. The agent sandbox
+/// hides `clock.env` by binding `/dev/null` over it, so reads yield nothing and
+/// no operator repair applies: it is treated as absent. Nothing is read from it.
+/// A symlink to `/dev/null` is not the mask and stays refused, as does any other
+/// device or non-regular file.
+#[cfg(unix)]
+fn is_null_device_mask(path: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    metadata.file_type().is_char_device()
+        && std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == metadata.rdev())
+}
+
+#[cfg(not(unix))]
+fn is_null_device_mask(_path: &Path) -> bool {
+    false
 }
 
 /// Whether the effective user alone can modify this owner configuration entry.
