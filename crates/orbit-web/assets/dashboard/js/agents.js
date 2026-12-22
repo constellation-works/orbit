@@ -503,21 +503,35 @@ function setRoleCount(forRole, payload) {
   const node = $(`agents-count-${forRole}`);
   if (!node) return;
   if (!payload) {
-    node.textContent = "";
+    if (node.childNodes.length) node.replaceChildren();
     setBadgeDescription(node, "");
     return;
   }
   if (payload.status === "not_computed") {
-    node.textContent = "—";
+    setRoleCountText(node, "—", false);
     setBadgeDescription(node, "Not computed yet");
     return;
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
   const ranked = rows.filter((row) => row.rank != null).length;
-  node.textContent = `${ranked} ranked`;
+  setRoleCountText(node, `${ranked}`, true);
   const unjudged = rows.filter((row) => row.unjudged).length;
   setBadgeDescription(node, `${plural(ranked, "ranked row")}; ${rows.length - ranked - unjudged} below ${payload.min_support} ${payload.unit}`
     + (unjudged ? `; ${unjudged} unjudged` : ""));
+}
+
+// The count keeps its value and word apart so phone widths can show the
+// number alone (agents.css) while the full wording stays on screen above
+// 640px and in the button's accessible description. An unchanged count
+// leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
+function setRoleCountText(node, value, withWord) {
+  const current = node.querySelector(".agents-role-count-value")?.textContent;
+  const hasWord = Boolean(node.querySelector(".agents-role-count-word"));
+  if (current === value && hasWord === withWord) return;
+  node.replaceChildren(
+    el("span", { class: "agents-role-count-value", text: value }),
+    ...(withWord ? [el("span", { class: "agents-role-count-word", text: " ranked" })] : []),
+  );
 }
 
 function rows() {

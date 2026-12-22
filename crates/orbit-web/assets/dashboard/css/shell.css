@@ -1291,6 +1291,16 @@ main {
   min-height: 0;
 }
 
+/* Phone: every main view shares one gutter (STD-07 R1), so panels keep the
+   same left and right edge from view to view. The shell sets the horizontal
+   padding; each view keeps its own vertical padding. The value is the page
+   padding of the approved small-viewport board (compact-viewports spec,
+   "Board padding"). */
+@media (max-width: 760px) {
+  :root { --phone-gutter: var(--space-8); }
+  .shell main { padding-inline: var(--phone-gutter); }
+}
+
 /* `main` has an author display rule, so make the Automation and Jobs subviews'
    HTML hidden state win at every breakpoint (including the compact
    `main { ... !important }` layout below).  The router owns which

@@ -29,6 +29,12 @@ impl ExecuteCore for ResidentCommand {
             ResidentVerb::Show => show::block(&value),
             ResidentVerb::List => list::block(&value),
         };
-        Ok(Payload::blocks(value, vec![block]).into())
+        let records = matches!(spec.verb, ResidentVerb::List).then(|| list::records(&value));
+        let payload = Payload::blocks(value, vec![block]);
+        Ok(match records {
+            Some(records) => payload.with_records(records),
+            None => payload,
+        }
+        .into())
     }
 }

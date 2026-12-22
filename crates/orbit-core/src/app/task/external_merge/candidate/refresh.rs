@@ -111,6 +111,8 @@ pub(in crate::app::task::external_merge) struct RevokedHandoff {
         Option<orbit_types::workflow::handoff::HandoffCandidate>,
     /// The latest stopped attempt's readable cause, when authority is pending.
     pub(in crate::app::task::external_merge) stopped_reason: Option<String>,
+    /// The `orbit task retry-handoff` command for the stopped attempt.
+    retry_command: String,
 }
 
 impl RevokedHandoff {
@@ -118,11 +120,12 @@ impl RevokedHandoff {
         if self.candidate.is_some() {
             format!(
                 "its owner landing stopped: {}; its handoff still holds completion authority. \
-                 Resume it with the owner's Retry landing action or `orbit task retry-handoff` \
-                 (see `orbit task retry-handoff --help`)",
+                 Resume it with the owner's Retry landing action, or give a reason and request \
+                 key to `{}` (see `orbit task retry-handoff --help`)",
                 self.stopped_reason
                     .as_deref()
-                    .unwrap_or("no readable stop reason was recorded")
+                    .unwrap_or("no readable stop reason was recorded"),
+                self.retry_command
             )
         } else {
             "an operator revoked its handoff's completion authority".to_string()
@@ -660,6 +663,7 @@ fn refresh_handoff_with_claims(
         }
         None | Some(LandingStartState::Revoked) | Some(LandingStartState::Pending) => {}
     }
+    let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
     let candidate = accepted.handoff.candidate;
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
@@ -673,6 +677,7 @@ fn refresh_handoff_with_claims(
         landing_branch: candidate.landing_branch.clone(),
         candidate: (authority == Some(LandingStartState::Pending)).then_some(candidate),
         stopped_reason: None,
+        retry_command,
     }))
 }
 
@@ -741,6 +746,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
             "{unsettled}: an owner landing job still carries its revoked handoff"
         ));
     }
+    let retry_command = stopped_retry_command(rt, &accepted, attempt.as_ref());
     let candidate = accepted.handoff.candidate;
     let HandoffDelivery::PullRequest { number } = candidate.delivery else {
         return Err(format!(
@@ -763,7 +769,22 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
                 LandingStopEvidence::JsonString { decoded, .. } => decoded,
                 other => other.operator_reason().to_string(),
             }),
+        retry_command,
     }))
+}
+
+/// The retry command a stopped handoff's refusal names on this owner.
+fn stopped_retry_command(
+    rt: &Stored,
+    accepted: &AcceptedHandoff,
+    attempt: Option<&LandingAttempt>,
+) -> String {
+    let workspace = rt
+        .base()
+        .workspace_id()
+        .unwrap_or_else(|_| "<owner-workspace-id>".into());
+    let landing = attempt.and_then(|attempt| task::StoppedLanding::of(accepted, attempt));
+    task::retry_handoff_command(&workspace, landing.as_ref())
 }
 
 /// PRs kept with this task's released or failed claim candidates. The

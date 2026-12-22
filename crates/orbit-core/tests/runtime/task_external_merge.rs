@@ -24,7 +24,9 @@ use orbit_core::app::review::{
 };
 use orbit_core::app::task;
 use orbit_core::composition::core_for_command;
-use orbit_core::runtime::task_pr_forge::ForgePullRequest;
+use orbit_core::runtime::task_pr_forge::{
+    ForgePullRequest, ReviewDelivery, ReviewDeliveryHead, TaskPrForge,
+};
 use orbit_core::test_support::EngineHost;
 use orbit_core::unit::landing;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
@@ -100,6 +102,12 @@ crate::scenario_table!(
 
 #[cfg(unix)]
 crate::scenario_table!(
+    stopped_landing_retry_values,
+    a_stopped_landings_attention_command_opens_the_next_attempt_until_it_goes_stale
+);
+
+#[cfg(unix)]
+crate::scenario_table!(
     unmet_criteria_hold_merged_publication,
     blocked_task_without_plan_and_merged_pr_recovers_via_remedy
 );
@@ -126,6 +134,41 @@ crate::scenario_table!(
     land_refuses_a_conflicting_pull_request_immediately,
     land_refuses_a_pull_request_retargeted_before_merge,
 );
+
+/// An open delivery whose base is green, so attention offers the landing retry.
+struct RetryableDelivery;
+
+impl TaskPrForge for RetryableDelivery {
+    fn review_delivery(
+        &self,
+        _: &std::path::Path,
+        _: u64,
+        _: Instant,
+    ) -> Result<Option<ReviewDelivery>, OrbitError> {
+        Ok(Some(ReviewDelivery::Open(ReviewDeliveryHead {
+            head_sha: LAND_HEAD.into(),
+            conflicting: false,
+            failed_required_checks: Vec::new(),
+            pending_required_checks: false,
+            base_green: true,
+            observed_at: Utc::now(),
+            pushed_at: None,
+            activity_at: None,
+        })))
+    }
+
+    fn open_pull_requests(&self, _: &std::path::Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn authenticated_login(&self, _: &std::path::Path) -> Result<String, OrbitError> {
+        Ok(BOT.into())
+    }
+
+    fn close_pull_request(&self, _: &std::path::Path, _: u64, _: &str) -> Result<(), OrbitError> {
+        panic!("attention must never write to the forge");
+    }
+}
 
 fn has_all(text: &str, needles: &[&str], case: &str) {
     for needle in needles {
@@ -758,6 +801,246 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
         );
         review_handed_off(&fx, &handoff, "stopped/revoked stays review and handed off");
     }
+}
+
+/// The input `orbit task retry-handoff` would send for `command`.
+fn retry_input(command: &str) -> Value {
+    let words: Vec<&str> = command
+        .split_whitespace()
+        .map(|word| word.trim_matches('\''))
+        .collect();
+    assert_eq!(words[..3], ["orbit", "task", "retry-handoff"], "{command}");
+    let mut input = json!({"action": "retry_handoff", "handoff_id": words[3]});
+    for flag in words[4..].chunks(2) {
+        let name = match flag[0] {
+            "--owner-workspace" => "workspace",
+            "--candidate" => "expected_candidate_commit",
+            "--base" => "expected_base_commit",
+            "--attempt" => "expected_latest_attempt",
+            "--state" => "expected_latest_state",
+            "--reason" => "reason",
+            "--request" => "request_key",
+            other => panic!("unknown retry flag {other}: {command}"),
+        };
+        input[name] = if name == "expected_latest_attempt" {
+            json!(flag[1].parse::<u32>().unwrap())
+        } else {
+            json!(flag[1])
+        };
+    }
+    input
+}
+
+/// Answer the retry's fresh read of the open pull request: a `gh` that only
+/// views it, and a local remote standing in for its repository.
+#[cfg(unix)]
+fn serve_open_delivery(
+    fx: &mut Fixture,
+    number: u64,
+    candidate: &HandoffCandidate,
+) -> orbit_common::test_env::ScopedEnv {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = fx._root.path();
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    // Its path ends in the slug the handoff names.
+    let remote = root.join("owner/repository.git");
+    let remote_path = remote.to_str().unwrap();
+    std::fs::create_dir_all(root.join("owner")).unwrap();
+    settlement_git(&repo, &["clone", "-q", "--bare", ".", remote_path]);
+    settlement_git(
+        &repo,
+        &[
+            "config",
+            &format!("url.{remote_path}.insteadOf"),
+            "https://github.com/owner/repository.git",
+        ],
+    );
+    let answer = root.join("pr.json");
+    let status = json!({
+        "number": number, "state": "OPEN", "headRefName": candidate.source_branch,
+        "headRefOid": candidate.candidate.commit, "baseRefName": candidate.base_branch,
+        "url": format!("https://github.com/owner/repository/pull/{number}"),
+        "mergedAt": null, "mergeCommit": null, "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN", "statusCheckRollup": [], "reviewDecision": "",
+        "isDraft": false, "autoMergeRequest": null,
+    });
+    std::fs::write(&answer, status.to_string()).unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = \"pr view {number}\" ] || exit 99\ncat '{}'\n",
+            answer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let env = orbit_common::test_env::scoped([("PATH", Some(path.to_str().unwrap()))]);
+    fx.runtime = orbit_core::test_support::with_runtime_env(
+        fx.runtime.clone(),
+        orbit_common::Env::capture(),
+    );
+    let jobs = fx.runtime.base().global_root().join("resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/jobs/task_landing_pipeline.yaml"),
+        jobs.join("task_landing_pipeline.yaml"),
+    )
+    .unwrap();
+    orbit_core::test_support::install_substitute_pipeline_worker(["true".to_string()]);
+    env
+}
+
+#[cfg(unix)]
+fn a_stopped_landings_attention_command_opens_the_next_attempt_until_it_goes_stale() {
+    let mut fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+    let handoff = fx.handed_off(4939, Authority::Stopped);
+    let accepted = fx
+        .runtime
+        .stored()
+        .stores()
+        .tasks()
+        .find_accepted_handoff(&handoff.claim_id)
+        .unwrap()
+        .unwrap()
+        .handoff
+        .candidate;
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    // Attention reads a pull request only for a checkout with a forge remote.
+    git2::Repository::open(&fx.runtime.base().paths().repo_root)
+        .unwrap()
+        .remote("origin", "https://github.com/owner/repository.git")
+        .unwrap();
+    let forge = std::sync::Arc::new(RetryableDelivery);
+    let runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let next_step = |runtime: &orbit_core::runtime::Run| {
+        let response =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                runtime,
+                "orbit.attention",
+                json!({"kind": "review_delivery_stalled", "task": handoff.task}),
+                None,
+                None,
+                orbit_core::adapter::command::ToolEntryPoint::Mcp,
+                operator.clone(),
+            )
+            .unwrap()
+            .value;
+        assert_eq!(response["degraded"], json!([]), "{response}");
+        response["items"][0]["next"].clone()
+    };
+    let workspace = runtime.base().workspace_id().unwrap();
+    let command = |attempt: u32| {
+        format!(
+            "orbit task retry-handoff '{}' --owner-workspace '{workspace}' \
+             --candidate '{}' --base '{}' --attempt '{attempt}' --state stopped \
+             --reason '<reason>' --request '<request-key>'",
+            handoff.handoff_id, accepted.candidate.commit, accepted.base.commit
+        )
+    };
+
+    let next = next_step(&runtime);
+    assert_eq!(next["command"], command(1), "{next}");
+    assert_eq!(next["needs"], json!(["reason", "request_key"]), "{next}");
+    let refusal = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains(&command(1)), "{refusal}");
+
+    let filled = |request_key: &str| {
+        let mut input = next["input"].clone();
+        input["reason"] = json!("checks-passed-since");
+        input["request_key"] = json!(request_key);
+        let command = next["command"]
+            .as_str()
+            .unwrap()
+            .replace("<reason>", "checks-passed-since")
+            .replace("<request-key>", request_key);
+        assert_eq!(retry_input(&command), input, "command and input differ");
+        input
+    };
+    let _gh = serve_open_delivery(&mut fx, 4939, &accepted);
+    let runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge);
+    let run = |input: Value| {
+        orbit_engine::HostEnvironment::run_tool_with_context(
+            &EngineHost::new(&runtime),
+            "orbit.task.recover",
+            input,
+            orbit_tools::ToolContext {
+                session_context: operator.clone(),
+                ..Default::default()
+            },
+        )
+    };
+    run(filled("retry-1")).expect("the filled command opens the next attempt");
+    let attempts = landing::landing_attempts(runtime.stored()).unwrap();
+    assert_eq!(attempts.len(), 1, "{attempts:?}");
+    assert_eq!(attempts[0].attempt, 2, "{attempts:?}");
+
+    // Stop the new attempt too, so only the attempt number is out of date.
+    task::mutate_execution_claim(
+        runtime.host(),
+        Some(&ClaimInvocation::trusted_operator(
+            handoff.task.clone(),
+            handoff.claim_id.clone(),
+            "operator".into(),
+        )),
+        "stop-again",
+        &ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "the pull request's required checks are not green".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .unwrap();
+    // The retry path refuses while attempt 2's job run is not recorded terminal.
+    // The worker's observer records that once its substitute exits, so wait on
+    // the same unreconciled read the retry makes instead of racing it.
+    let job_run_id = attempts[0]
+        .job_run_id
+        .clone()
+        .expect("attempt 2 carries its landing job run");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !orbit_core::app::run::show_job_run_observed(runtime.stored(), &job_run_id)
+        .unwrap()
+        .state
+        .is_terminal()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "attempt 2's job run {job_run_id} never recorded a terminal state"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let before = landing::landing_attempts(runtime.stored()).unwrap();
+    let error = run(filled("retry-2")).expect_err("a stale command is refused");
+    assert!(error.to_string().contains("stale"), "{error}");
+    assert_eq!(landing::landing_attempts(runtime.stored()).unwrap(), before);
+    // libgit2 applies the fixture redirect to the remote URL attention checks.
+    settlement_git(
+        &repo,
+        &[
+            "config",
+            "--remove-section",
+            &format!(
+                "url.{}",
+                fx._root.path().join("owner/repository.git").display()
+            ),
+        ],
+    );
+    assert_eq!(next_step(&runtime)["command"], command(2));
 }
 
 fn a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merged() {

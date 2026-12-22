@@ -1,4 +1,4 @@
-Initialize the global Orbit root (~/.orbit)
+Set up Orbit: create its root directory (~/.orbit)
 
 Usage: orbit init [OPTIONS]
 

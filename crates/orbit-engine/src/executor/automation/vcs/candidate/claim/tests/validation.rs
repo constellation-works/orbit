@@ -27,6 +27,14 @@ impl Reader for ReadOnly<'_> {
     fn status(&self, _: &Path) -> Result<Vec<u8>, OrbitError> {
         Ok(if self.dirty { vec![0xff, 0] } else { vec![] })
     }
+
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> Result<Vec<String>, OrbitError> {
+        panic!("a claim summary reads no changed paths")
+    }
+
+    fn remote_ref(&self, _: &Path, _: &str, _: &str) -> Result<Option<String>, OrbitError> {
+        panic!("a claim summary reads no remote ref")
+    }
 }
 
 // No host or writer. The base and the judgment must remain usable after the

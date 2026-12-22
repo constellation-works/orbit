@@ -32,6 +32,24 @@ impl git::Reader for EngineHost<'_> {
             .run_bytes(None, &[])?
             .checked(workspace, &args)
     }
+
+    fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        git::LocalReader::for_run(&self.run_settings()).changed_paths(workspace, base, head)
+    }
+
+    fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        git::LocalReader::for_run(&self.run_settings()).remote_ref(workspace, reference, purpose)
+    }
 }
 
 impl git::Writer for EngineHost<'_> {

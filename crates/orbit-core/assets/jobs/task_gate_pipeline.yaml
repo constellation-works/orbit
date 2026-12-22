@@ -87,10 +87,10 @@
 #   remains the fallback for abandoned/crashed runs.
 # - `starvation_check`, `dispatch_child` and `require_child_success` carry no
 #   `when:`: each always runs, so `release_reservation` may safely read
-#   `steps.starvation_check.output` and `steps.dispatch_child.output` — see
-#   design doc §8.2 on why a condition may only read the output of a step
-#   that must not be skippable independently of the reader. A deferred gate
-#   holds no reservation, so `release_reservation` skips it.
+#   `steps.starvation_check.output` and `steps.dispatch_child.output` — a
+#   condition may only read the output of a step that always runs, because a
+#   step that can be skipped may produce no output for the condition to read.
+#   A deferred gate holds no reservation, so `release_reservation` skips it.
 
 schemaVersion: 2
 kind: Job

@@ -78,16 +78,17 @@ own address; switching tabs never refetches and changes nothing.
   under p90), with the newest earlier model's task-hour score below the table.
   Residual charts, stored forecasts and the method note (which tasks were
   sampled, since when) sit behind it.
-- **Data gaps** (`#analytics/forecast/data-gaps`): one sentence on where the
-  figures stand and why, then only nonzero coverage checks, in one
+- **Data gaps** (`#analytics/forecast/data-gaps`): a short statement of where
+  the figures stand and why, then only nonzero coverage checks, in one
   **Open gaps** card. Its **This backlog** and **History** groups flow across
   two columns where the width allows, each check with a count and a definition
   behind its info icon. The tab label carries the open-check count; the header
   says how many other checks are clear.
 
-  - A collapsed **Details** section holds the unavailable-forecast note with
-    its evidence, a partial-history note when historical checkpoints could not
-    be read, and the full coverage checklist.
+  - A collapsed **Details** section holds any schedulable-subset figures and
+    their limits, the proposed-work reason when its totals are withheld, the
+    unavailable-forecast note with its evidence, a partial-history note when
+    historical checkpoints could not be read, and the full coverage checklist.
 
 The Forecast tab's **Scenario** switch picks which tasks the figures forecast:
 

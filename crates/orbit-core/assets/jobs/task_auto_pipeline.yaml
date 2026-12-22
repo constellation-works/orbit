@@ -10,14 +10,11 @@
 #   empty list is a no-op, the success guard is skipped, and the Run succeeds
 #   with zero child Runs.
 #
-# Concurrency cap (AC 7)
-# - `fan_out.max_workers` bounds the number of in-flight child gate
-#   Runs via a `Semaphore` in `run_fan_out` (orbit-engine). The value
-#   is a literal `u32` in the v2 `FanOutBlock` schema — it is NOT a
-#   templated expression, so the `input.concurrency` default is a
-#   structural placeholder callers can override by forking this YAML.
-#   A future amendment to `FanOutBlock` to accept templated numerics
-#   would let the top-level `concurrency` input flow through.
+# Concurrency cap
+# - `fan_out.max_workers` bounds how many child gate runs are in flight
+#   at once. The value is a literal number in this file, not a templated
+#   expression, so the `input.concurrency` default cannot change it at
+#   run time; fork this YAML and edit the literal to retune the cap.
 #
 # Child-run status
 # - `invoke_and_wait` returns child status as data so gate workflows can run

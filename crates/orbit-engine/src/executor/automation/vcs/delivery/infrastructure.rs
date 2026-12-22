@@ -12,8 +12,8 @@ use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, RequiredChecks};
-use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::remote_probe::exact_remote_ref_sha;
 
 pub(super) enum InfrastructureStep {
@@ -21,11 +21,12 @@ pub(super) enum InfrastructureStep {
     Wait,
 }
 
-/// Task and execution identity for mechanical recovery; this carries no
-/// permission to admit an agent repair.
+/// Task and execution identity for mechanical recovery, with the reader its
+/// completion borrowed; this carries no permission to admit an agent repair.
 pub(super) struct InfrastructureOwner<'a> {
     pub(super) run_id: &'a str,
     pub(super) task_ids: &'a [String],
+    pub(super) pull_requests: &'a ReadView<'a>,
 }
 
 impl InfrastructureOwner<'_> {
@@ -204,7 +205,8 @@ pub(super) fn recover<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         .as_deref()
         .ok_or_else(|| stopped(pr, "missing prerequisite head"))?;
     deadline.remaining()?;
-    let policy = read_view(host)
+    let policy = owner
+        .pull_requests
         .required_checks(json!({"workspace_path":workspace,"pr":pr,"deadline_ms":deadline_ms}))
         .and_then(|response| RequiredChecks::from_response(&response))
         .map_err(|error| {

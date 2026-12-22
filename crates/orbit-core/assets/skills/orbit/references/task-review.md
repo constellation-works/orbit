@@ -48,7 +48,7 @@ Authors and reviewers of such a migration:
 
 ## Prior completion markers in upgrades
 
-A versioned recovery or migration can pass with fresh state while an earlier completion marker skips the changed step for existing installs. STD-03 §R26 requires fixes to reach existing installs through the upgrade path.
+A versioned recovery or migration can pass with fresh state while an earlier completion marker skips the changed step for existing installs. A fix must reach existing installs through the upgrade path.
 
 Authors and reviewers changing versioned recovery, migration, or other upgrade steps:
 

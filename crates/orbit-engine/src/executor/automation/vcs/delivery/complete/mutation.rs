@@ -9,15 +9,14 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::merge_quota::record_unsent_merge;
+use super::poll::state::DriveScope;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
-use crate::executor::automation::vcs::delivery::merge::{
-    MergeStrategy, PermittedMerge, resolve_permitted_merge,
-};
+use crate::executor::automation::vcs::delivery::merge::{MergeStrategy, PermittedMerge};
 use crate::executor::automation::vcs::handoff::load_handoff_context;
-use crate::executor::automation::vcs::pr;
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
+use crate::executor::automation::vcs::pr::{self, ReadView};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// The provider response from a merge request plus any preflight Bubblewrap
@@ -200,14 +199,12 @@ pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
 }
 
 pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
-    host: &H,
-    input: &Value,
-    workspace_path: &str,
-    pr_number: &str,
+    scope: &DriveScope<'_, H>,
     strategy: MergeStrategy,
     auto: bool,
     reviewed_head_sha: Option<&str>,
 ) -> Result<RequestedMerge, OrbitError> {
+    let (host, input, pr_number) = (scope.host, scope.input, scope.pr_number);
     let context = load_handoff_context(host, input, "pr_complete")?;
     let task_ids = context
         .tasks
@@ -218,6 +215,7 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     let bubblewrap =
         crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
             host,
+            &scope.observation.pull_requests,
             &context.workspace_path,
             pr_number,
             head,
@@ -259,7 +257,7 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
         "report_merge_throttled": reviewed_head_sha.is_some(),
         "report_ambiguous": reviewed_head_sha.is_some(),
         "report_conflict": reviewed_head_sha.is_some(),
-        "workspace_path": workspace_path,
+        "workspace_path": scope.workspace_path,
         (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
             crate::executor::automation::vcs::pr_merge_attribution(input),
     });
@@ -287,8 +285,8 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     })
 }
 
-pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(super) fn resolved_capabilities(
+    view: &ReadView<'_>,
     workspace_path: &str,
     pr_number: &str,
     selected: &mut Option<PermittedMerge>,
@@ -297,7 +295,7 @@ pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
         return Ok(capabilities.clone());
     }
     let capabilities =
-        resolve_permitted_merge(host, workspace_path, pr_number).map_err(|error| {
+        PermittedMerge::resolve(view, workspace_path, pr_number).map_err(|error| {
             let wrapper = OrbitError::Execution(format!(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"

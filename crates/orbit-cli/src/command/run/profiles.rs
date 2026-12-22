@@ -150,7 +150,8 @@ impl ExecuteCore for RunProfilesArgs {
         if let Some(flags) = build_flags(&profiles.profiles) {
             blocks.push(Block::text(flags));
         }
-        Ok(Payload::blocks(doc, blocks).into())
+        let records = doc["profiles"].as_array().cloned().unwrap_or_default();
+        Ok(Payload::blocks(doc, blocks).with_records(records).into())
     }
 }
 

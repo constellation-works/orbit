@@ -17,13 +17,14 @@
 //! A newline is not a separator. `*`, `?`, and `**` match a newline inside a
 //! path segment; only `/` bounds `*` and `?`.
 //!
-//! A NUL written in a rule matches nothing. The Linux sandbox matches each
-//! byte of a path that is not part of UTF-8 text as one NUL, so only `*`,
-//! `?` and `**` cover such a byte and no literal spells it.
+//! A NUL written in a rule matches nothing. Each byte of a path that is not
+//! part of UTF-8 text is matched as one NUL, so only `*`, `?` and `**` cover
+//! such a byte and no literal spells it.
 //!
-//! All inputs are normalized to forward-slash separators and stripped of
-//! leading `./`. Paths that escape the workspace (`..`, `~`, absolute) are
-//! rejected as `PolicyError::Invalid`.
+//! Rules use forward slashes and drop a leading `./`; a backslash in a rule is
+//! read as `/`. A path is matched by its real name instead: see
+//! [`normalize_glob_path`] and [`render_glob_path`]. Paths that escape the
+//! workspace (`..`, `~`, absolute) are rejected as `PolicyError::Invalid`.
 
 use regex::{Regex, RegexBuilder};
 use std::path::{Component, Path};
@@ -46,10 +47,14 @@ const MATCHES_NOTHING: &str = r"[^\s\S]";
 
 /// Normalize a workspace-relative path for glob matching.
 ///
-/// Trims whitespace, replaces backslashes with forward slashes, strips a
-/// leading `./`, and rejects paths that try to escape the workspace
-/// (`..`, `~`, absolute). Returns an empty string for the workspace root
-/// (`.`).
+/// The result spells the file's real name. On Linux and macOS a backslash and
+/// a leading or trailing space are part of a name, so both stay; on Windows a
+/// backslash is a separator. Rules are normalized separately, when a policy is
+/// loaded. Returns an empty string for the workspace root (`.`).
+///
+/// Rejects a path that tries to escape the workspace (`..`, `~`, absolute). On
+/// every platform a backslash counts as a separator for that test alone, so
+/// neither spelling of an escape gets through.
 ///
 /// [ORB-10009] The result is rebuilt from the path's normal components, so
 /// redundant separators collapse to a canonical spelling: `a/./b`, `a//b`,
@@ -57,52 +62,64 @@ const MATCHES_NOTHING: &str = r"[^\s\S]";
 /// `secret/key.txt` could be dodged by spelling the same file
 /// `secret/./key.txt` while a broad allow rule (`**`) still matched.
 pub fn normalize_glob_path(path: &str) -> Result<String, PolicyError> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if path.is_empty() {
         return Err(PolicyError::Invalid(
             "filesystem path must not be empty".to_string(),
         ));
     }
-
-    let mut normalized = trimmed.replace('\\', "/");
-    while let Some(stripped) = normalized.strip_prefix("./") {
-        normalized = stripped.to_string();
-    }
-    if normalized == "." {
-        normalized.clear();
-    }
-    if normalized == "~"
-        || normalized.starts_with("~/")
-        || normalized.starts_with("../")
-        || normalized == ".."
-    {
+    if escapes_workspace(path) {
         return Err(PolicyError::Invalid(format!(
             "filesystem path `{path}` must stay inside the workspace root"
         )));
     }
+    Ok(join_normal_components(Path::new(&native_separators(
+        path.to_owned(),
+    ))))
+}
 
-    let path_ref = Path::new(&normalized);
-    if path_ref.is_absolute() {
-        return Err(PolicyError::Invalid(format!(
-            "filesystem path `{path}` must stay inside the workspace root"
-        )));
-    }
-
-    for component in path_ref.components() {
-        match component {
-            Component::CurDir | Component::Normal(_) => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(PolicyError::Invalid(format!(
-                    "filesystem path `{path}` must stay inside the workspace root"
-                )));
+/// `path` as the text a glob is matched against.
+///
+/// A backslash is an ordinary byte of a name on Linux and macOS, so only
+/// Windows reads it as `/`; elsewhere `*.env` must still cover `a\b.env`.
+/// Each byte that is not part of UTF-8 text becomes one NUL, which only a
+/// wildcard matches: U+FFFD would not do, since a file can really be named
+/// with it and a rule can spell it.
+pub fn render_glob_path(path: &Path) -> String {
+    native_separators(match path.to_str() {
+        Some(text) => text.to_owned(),
+        None => {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            let mut text = String::with_capacity(bytes.len());
+            for chunk in bytes.utf8_chunks() {
+                text.push_str(chunk.valid());
+                text.extend(chunk.invalid().iter().map(|_byte| '\0'));
             }
+            text
         }
-    }
+    })
+}
 
-    // [ORB-10009] Canonical spelling: drop `.` segments, duplicate and
-    // trailing separators, so rule matching cannot be dodged by an
-    // equivalent-but-differently-spelled path.
-    Ok(join_normal_components(path_ref))
+/// `text` with `/` for every separator this platform reads in a path.
+fn native_separators(text: String) -> String {
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text
+    }
+}
+
+/// Whether `path`, read with either separator and without surrounding
+/// whitespace, is absolute, starts at `~` or climbs through `..`.
+fn escapes_workspace(path: &str) -> bool {
+    let mut spelled = path.trim().replace('\\', "/");
+    while let Some(stripped) = spelled.strip_prefix("./") {
+        spelled = stripped.to_string();
+    }
+    spelled == "~"
+        || spelled.starts_with("~/")
+        || Path::new(&spelled)
+            .components()
+            .any(|component| !matches!(component, Component::CurDir | Component::Normal(_)))
 }
 
 /// Rebuild a validated relative path from its `Normal` components, dropping

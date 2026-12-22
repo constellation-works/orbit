@@ -87,9 +87,6 @@ pub use executor::automation::vcs::candidate::claim::{
     observe_accepted_published_handoff, observe_candidate, observe_no_diff_candidate,
     observe_published_candidate, verify_handoff_pull_request_head,
 };
-pub use executor::automation::vcs::completion_hold::{
-    candidate_commit_completion_hold, candidate_completion_hold,
-};
 pub use executor::automation::vcs::git;
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
@@ -115,6 +112,7 @@ pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_M
 pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
+pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
 pub use orbit_agent::provider_supports_continuity;
 
 #[cfg(test)]

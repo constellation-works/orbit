@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
+use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";
@@ -185,6 +186,54 @@ impl Fixture {
             files.keys()
         );
         files
+    }
+}
+
+/// A bare `run ship` in the forgeless workspace excludes the task. `run show`
+/// names the command whose detail carries the rebind that lifts the refusal,
+/// and following that command reaches the rebind.
+#[test]
+fn run_show_points_a_forgeless_exclusion_at_the_detail_that_names_the_rebind() {
+    let fixture = Fixture::new();
+    let plain = fixture.task("Plain forgeless task", &[]);
+    fixture.success(&["run", "ship"]);
+    let run_id = settled_run_id(&fixture);
+
+    let shown = fixture.success(&["run", "show", &run_id, "--no-reconcile"]);
+    assert!(
+        shown.contains(&format!("Excluded task {plain}: pr_forge_remote_missing")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("orbit run readiness {plain} --json")),
+        "run show must name the readiness detail: {shown}"
+    );
+
+    let followed = fixture.json(&["run", "readiness", &plain, "--json"]);
+    let entry = followed["tasks"]
+        .as_array()
+        .expect("readiness tasks")
+        .iter()
+        .find(|task| task["task_id"] == plain.as_str())
+        .unwrap_or_else(|| panic!("{plain} missing from readiness: {followed}"));
+    let detail = entry["detail"].as_str().expect("readiness detail");
+    assert!(detail.contains(REBIND), "{entry}");
+}
+
+/// `run ship` returns at submission; the bare run settles on its own.
+fn settled_run_id(fixture: &Fixture) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let history = fixture.json(&["run", "history", "--no-reconcile", "--json"]);
+        let run = &history["runs"][0];
+        if run["state"]
+            .as_str()
+            .is_some_and(|state| state != "pending" && state != "running")
+        {
+            return run["run_id"].as_str().expect("run id").to_string();
+        }
+        assert!(Instant::now() < deadline, "run did not settle: {history}");
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

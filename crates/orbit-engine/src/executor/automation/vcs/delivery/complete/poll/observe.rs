@@ -25,7 +25,7 @@ use crate::executor::automation::vcs::delivery::gate::{
 };
 use crate::executor::automation::vcs::delivery::workflow_failure;
 use crate::executor::automation::vcs::pr::StatusQuery;
-use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, read_pr_wait_identity};
+use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
@@ -243,7 +243,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         // request uses the final pass only within a nonzero wait budget.
         let final_pass = self.merge.merge_requested
             || (deadline_ms.is_some() && self.merge.operator_merge_pending);
-        self.pull_requests
+        scope
+            .observation
+            .pull_requests
             .status(StatusQuery {
                 workspace: scope.workspace(),
                 number: scope.pr_number,
@@ -367,7 +369,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             status,
             &self.pin,
             scope.reviewed_head_sha.as_deref(),
-            scope.workspace_path,
+            &scope.observation.checkout,
             scope.pr_number,
             self.budget.remaining_seconds(),
         )? {
@@ -395,7 +397,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         let auto_fix = scope.auto_fix;
         let pr_number = scope.pr_number;
         let state = checked_pr_state(
-            scope.host,
+            &scope.observation.pull_requests,
             scope.workspace(),
             pr_number,
             status,
@@ -469,13 +471,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         self.budget.catch_up()?;
         self.mutated = self.merge.requested() || self.refresh.attempted();
         let scope = &self.scope;
-        let status = read_pr_wait_identity(
-            scope.host,
-            scope.workspace(),
-            scope.pr_number,
-            self.budget.deadline_ms,
-        )
-        .map_err(|error| self.context().observation_error(error))?;
+        let status = scope
+            .observation
+            .pull_requests
+            .wait_identity(scope.workspace(), scope.pr_number, self.budget.deadline_ms)
+            .map_err(|error| self.context().observation_error(error))?;
         if status.state.as_deref() != Some("OPEN")
             || status.merged_at.is_some()
             || status.head_sha.as_deref() != Some(&target.head_sha)
@@ -487,7 +487,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             return Ok(None);
         }
         match read_commit_check_runs(
-            scope.host,
+            &scope.observation.pull_requests,
             scope.workspace(),
             &target.head_sha,
             self.budget.observation_budget(),

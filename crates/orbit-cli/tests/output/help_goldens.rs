@@ -494,11 +494,11 @@ fn plugin_help_wraps_and_aligns_in_a_pty_and_stays_flat_when_piped() {
                 .expect("plugin description column");
             let built_in = lines
                 .iter()
-                .find(|line| line.contains("Initialize the global Orbit root"))
+                .find(|line| line.contains("Set up Orbit:"))
                 .expect("built-in root description");
             assert_eq!(
                 plugin_column,
-                built_in.find("Initialize the global Orbit root").unwrap(),
+                built_in.find("Set up Orbit:").unwrap(),
                 "plugin description column at {width} columns"
             );
             assert!(

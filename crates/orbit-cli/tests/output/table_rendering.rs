@@ -1350,6 +1350,80 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
 }
 
 #[test]
+fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
+    let workspace = workspace();
+    // `routine list` needs a machine identity.
+    workspace.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "ndjson-test-host",
+            "--task-prefix",
+            "TST",
+        ],
+        "initialize machine identity",
+    );
+    // Each list with the `--json` keys that hold its rows.
+    let lists: [(&[&str], &[&str]); 11] = [
+        (&["routine", "list"], &["routines", "retired", "owner_only"]),
+        (&["task", "eligible"], &["tasks"]),
+        (&["search", "NDJSON"], &["results"]),
+        (&["run", "settlements"], &["settlements"]),
+        (&["run", "profiles"], &["profiles"]),
+        (&["decision", "list"], &["requests"]),
+        (&["experiment", "list"], &["experiments"]),
+        (&["agents", "ci-failures"], &["records"]),
+        (&["resident", "list"], &["mandates", "seats"]),
+        (&["task", "locks", "list"], &["by_task", "by_reservation"]),
+        (&["tool", "list", "--role", "agent"], &["tools"]),
+    ];
+    let check = || {
+        for (command, keys) in lists {
+            let label = command.join(" ");
+            let json = workspace.run(&[command, &["--json"]].concat(), &label);
+            let doc: Value = serde_json::from_slice(&json.stdout).expect("valid json document");
+            let rows: Vec<&Value> = keys
+                .iter()
+                .flat_map(|key| doc[*key].as_array().expect("row array"))
+                .collect();
+            let ndjson = workspace.run(&[command, &["--format", "ndjson"]].concat(), &label);
+            let records: Vec<Value> = String::from_utf8(ndjson.stdout)
+                .expect("utf-8 stdout")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+                .collect();
+            assert_eq!(records.len(), rows.len(), "{label}: {records:?}");
+            for (record, row) in records.iter().zip(rows) {
+                let keys = |value: &Value| {
+                    value
+                        .as_object()
+                        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+                };
+                assert_eq!(keys(record), keys(row), "{label}: {record}");
+            }
+        }
+    };
+
+    check();
+    workspace.add_tasks(["First NDJSON task", "Second NDJSON task"]);
+    check();
+
+    // A note only the dropped document carried still reaches the reader.
+    let noted = workspace.run(
+        &["search", "qzxv wjkq", "--format", "ndjson"],
+        "search note ndjson",
+    );
+    assert!(noted.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&noted.stderr).contains("note: "),
+        "{}",
+        String::from_utf8_lossy(&noted.stderr)
+    );
+}
+
+#[test]
 fn notice_list_format_ndjson_streams_records_without_envelope() {
     let workspace = workspace();
 

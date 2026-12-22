@@ -289,7 +289,9 @@ pub(crate) use finding_verification::{
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
-pub(crate) use handoff_claim::landing_claim;
+pub(crate) use handoff_claim::{
+    StoppedLanding, landing_claim, observe_stopped_landing, retry_handoff_command,
+};
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
     authoritative_recovery_outcome, effective_actor_label,

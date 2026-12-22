@@ -177,3 +177,183 @@ fn a_replayed_write_wildcard_never_reaches_siblings_of_a_kept_root() {
         "a wildcard confined to the root is still replayed: {rules:?}"
     );
 }
+
+/// A backslash is an ordinary character of a name on Linux and macOS.
+#[cfg(unix)]
+#[test]
+fn the_callers_rules_match_a_root_by_its_real_name() {
+    let roots = ["{{workspace}}/gen\\out"];
+    let mut fixture = Fixture::new(&roots, &roots);
+    fixture.spec.permissions.fs.write_files = vec!["{{workspace}}/log\\1.txt".into()];
+    let root = fixture.worktree.join("gen\\out");
+    std::fs::create_dir(&root).expect("root");
+    let file = fixture.worktree.join("log\\1.txt");
+    std::fs::write(&file, "log").expect("file");
+    let profile = |read: &[&str], modify: &[&str]| {
+        fixture
+            .spec
+            .brokered_sandbox_profile(&orbit_common::Env::capture(), &fixture.caller(read, modify))
+            .expect("profile")
+    };
+
+    let excluded = profile(&["**", "!gen?out"], &["**", "!gen?out", "!log?1.txt"]);
+    assert!(!excluded.read.contains(&root), "{:?}", excluded.read);
+    assert!(!excluded.write.contains(&root), "{:?}", excluded.write);
+    assert!(!excluded.write_files.contains(&file));
+
+    let kept = profile(&["**", "!gen/out"], &["**", "!gen/out", "log?1.txt"]);
+    assert!(kept.read.contains(&root), "{:?}", kept.read);
+    assert!(kept.write.contains(&root), "{:?}", kept.write);
+    assert!(kept.write_files.contains(&file));
+    assert!(
+        kept.caller_write_rules
+            .contains(&file.display().to_string()),
+        "the caller's own grant of the file is replayed: {:?}",
+        kept.caller_write_rules
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_callers_rules_are_anchored_at_the_worktrees_real_name() {
+    let mut fixture = Fixture::new(&[], &["{{workspace}}/denied", "{{workspace}}/allowed"]);
+    let renamed = fixture.worktree.with_file_name("check\\out");
+    std::fs::rename(&fixture.worktree, &renamed).expect("rename worktree");
+    fixture.worktree = renamed;
+
+    let profile = fixture
+        .spec
+        .brokered_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &fixture.caller(&["**"], &["**", "!denied/**"]),
+        )
+        .expect("profile");
+
+    assert!(profile.write.contains(&fixture.worktree.join("allowed")));
+    assert!(!profile.write.contains(&fixture.worktree.join("denied")));
+}
+
+/// The host sends rules it has already made absolute, so they carry the
+/// worktree's real name.
+#[cfg(unix)]
+#[test]
+fn an_absolute_rule_keeps_the_worktrees_real_name() {
+    let mut fixture = Fixture::new(
+        &["{{workspace}}/private", "{{workspace}}/allowed"],
+        &[
+            "{{workspace}}/denied",
+            "{{workspace}}/sub",
+            "{{workspace}}/gen",
+        ],
+    );
+    let renamed = fixture.worktree.with_file_name("check\\out");
+    std::fs::rename(&fixture.worktree, &renamed).expect("rename worktree");
+    fixture.worktree = renamed;
+    let absolute = |tail: &str| format!("{}/{tail}", fixture.worktree.display());
+    let excluded = |tail: &str| format!("!{}", absolute(tail));
+
+    let everything = absolute("**");
+    let read = [&everything, &excluded("private/**"), &excluded("**/.env")];
+    let modify = [&everything, &excluded("denied/**"), &excluded("**/.env")];
+    let profile = fixture
+        .spec
+        .brokered_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &fixture.caller(&read.map(String::as_str), &modify.map(String::as_str)),
+        )
+        .expect("profile");
+
+    let root = |name: &str| fixture.worktree.join(name);
+    assert!(
+        profile.read.contains(&root("allowed")),
+        "{:?}",
+        profile.read
+    );
+    assert!(
+        !profile.read.contains(&root("private")),
+        "{:?}",
+        profile.read
+    );
+    assert_eq!(
+        profile.caller_read_exclusions,
+        [absolute("private/**"), absolute("**/.env")]
+    );
+    assert!(profile.write.contains(&root("gen")), "{:?}", profile.write);
+    for excluded in ["denied", "sub"] {
+        assert!(
+            !profile.write.contains(&root(excluded)),
+            "{:?}",
+            profile.write
+        );
+    }
+}
+
+/// Linux only: macOS refuses to create a name that is not UTF-8 text.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_non_utf8_root_is_matched_only_by_a_wildcard() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new(&[], &["{{workspace}}/gen"]);
+    let target = fixture.worktree.join(OsStr::from_bytes(b"caf\xe9"));
+    std::fs::create_dir(&target).expect("target");
+    // The granted root is a link, so its real name is the one that is matched.
+    std::fs::remove_dir_all(fixture.worktree.join("gen")).expect("remove gen");
+    let root = fixture.worktree.join("gen");
+    std::os::unix::fs::symlink(&target, &root).expect("link");
+    let writes = |rule: &str| {
+        let caller = fixture.caller(&["**"], &["**", rule]);
+        let profile = fixture
+            .spec
+            .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
+            .expect("profile");
+        profile.write.contains(&root) || profile.write.contains(&target)
+    };
+    assert!(!writes("!caf?"));
+    assert!(writes("!caf\u{fffd}"));
+}
+
+/// Linux only: macOS refuses to create a name that is not UTF-8 text.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_worktree_name_no_rule_can_spell_is_refused_before_anything_uses_it() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut fixture = Fixture::new(&[], &["{{workspace}}/gen"]);
+    let readable = fixture.worktree.clone();
+    let named = readable.with_file_name(OsStr::from_bytes(b"check\xe9"));
+    let refused = |fixture: &Fixture| {
+        let error = fixture
+            .spec
+            .brokered_sandbox_profile(
+                &orbit_common::Env::capture(),
+                &fixture.caller(&["**"], &["**"]),
+            )
+            .expect_err("rules cannot be anchored at a name they cannot spell");
+        assert!(
+            matches!(&error, orbit_common::OrbitError::PolicyDenied(message)
+                if message.starts_with("the worktree")),
+            "{error:?}"
+        );
+    };
+
+    // The name as given is a link to a worktree whose real name is text.
+    std::os::unix::fs::symlink(&readable, &named).expect("link");
+    fixture.worktree = named.clone();
+    refused(&fixture);
+
+    // The real name, reached through a link whose name is text.
+    std::fs::remove_file(&named).expect("remove link");
+    std::fs::rename(&readable, &named).expect("rename worktree");
+    std::os::unix::fs::symlink(&named, &readable).expect("link");
+    fixture.worktree = readable;
+    refused(&fixture);
+
+    // A profile that cannot be built has its own error, so this one shows the
+    // worktree is refused first.
+    fixture.worktree = named;
+    fixture.spec.permissions.fs.write = vec!["{{unknown}}/gen".into()];
+    refused(&fixture);
+}

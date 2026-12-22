@@ -487,6 +487,9 @@ pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> V
     else {
         return Vec::new();
     };
+    let first_task_id = excluded
+        .iter()
+        .find_map(|entry| entry.get("id").and_then(serde_json::Value::as_str));
 
     let lines = excluded
         .iter()
@@ -529,6 +532,14 @@ pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> V
 
     let mut output = vec![format!("Excluded backlog tasks ({}):", lines.len())];
     output.extend(lines);
+    // The reason code alone does not say what to do. `run readiness --json`
+    // carries the detail each exclusion records, so one pointer serves the
+    // whole section.
+    if let Some(task_id) = first_task_id {
+        output.push(format!(
+            "Details and remedy: orbit run readiness {task_id} --json"
+        ));
+    }
     output
 }
 

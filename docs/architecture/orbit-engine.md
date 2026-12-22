@@ -62,9 +62,11 @@ The [contracts](../../crates/orbit-engine/src/context/pr_observation.rs) live be
 
 | Capability | Use |
 |---|---|
-| `pr::Reader` | `pr::ReadView` borrows only the reader. It can observe status, wait for identity, look up PRs and read required checks and merge settings. Completion keeps the view across polls. |
+| `pr::Reader` | `pr::ReadView` borrows only the reader. It can observe status, wait for identity, look up PRs and read required checks, commit check runs, current gates and merge settings. |
 | `pr::Publisher` | Create a PR, add labels, edit its body, mark it ready or close it. Core checks the bound run before dispatch. |
 | `pr::Merger` | Only the owner can request a merge. Core rechecks the role and bound run and sends the request through the [merge audit](../../crates/orbit-core/src/app/task/external_merge/merge_audit.rs), which records the request and its outcome. |
+
+Completion borrows the run's Git reader and PR reader once, in [`executor/automation/vcs/delivery/complete/observation.rs`](../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/observation.rs). Every poll reads the changed paths, the remote refs and the pull request through them. Refreshes, repairs and merges bind their own capability when they are chosen.
 
 A batch checks the PR head against the reviewed commit before judging required checks. It confirms the base and policy again before requesting the merge. If the provider reports a merge already in progress, one fresh observation must prove the pinned head landed. Otherwise the tasks stay in review.
 

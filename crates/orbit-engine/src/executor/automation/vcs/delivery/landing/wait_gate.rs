@@ -17,6 +17,7 @@ use crate::executor::automation::vcs::operations::{
 use crate::executor::automation::vcs::pr::answer::{
     ReviewDecision, read_pr_status, read_required_checks_observed,
 };
+use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
@@ -99,7 +100,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
             return Ok(false);
         }
         let tip = tip.as_str();
-        let check_runs = read_commit_check_runs(host, workspace, tip, None)?;
+        let check_runs = read_commit_check_runs(&read_view(host), workspace, tip, None)?;
         let required_names: Vec<String> = required
             .required
             .iter()
@@ -159,7 +160,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
     if gate == LandingWaitGate::ForgeObservationUnavailable {
         let mut unreported = UnreportedChecks::new();
         let Ok(state) = checked_pr_state(
-            host,
+            &read_view(host),
             workspace,
             &pr,
             &status,
@@ -185,7 +186,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
     }
     let mut unreported = UnreportedChecks::new();
     let state = checked_pr_state(
-        host,
+        &read_view(host),
         workspace,
         &pr,
         &status,

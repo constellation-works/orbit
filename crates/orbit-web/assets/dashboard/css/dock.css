@@ -108,23 +108,21 @@
 
 /* The aggregate-only Fleet view reuses the existing panel and rows. */
 
-/* Keep the shared tab strip on one line even when Fleet and counts appear
-   (STD-07 R39). The strip keeps its full size wherever it fits: log-tail.js
-   measures the strip's natural width against the dock head and adds
-   `dock-tabs-compact` only when the full-size strip would overflow, then
-   `dock-tabs-tight` when the shrunken strip still would. A fixed width
+/* Keep the tab strip on one line with every tab name whole (STD-07 R39).
+   log-tail.js measures the strip's natural width against the dock head and
+   adds, only while it would still overflow, `dock-tabs-compact` (smaller
+   type), then `dock-tabs-tight` (a count pill keeps its number, the drain
+   state goes), then `dock-tabs-dot` (each pill is a dot). A fixed width
    breakpoint cannot do this, because the dock's usual width fits the
-   full-size strip. The log's full state and drain status remain in their
-   accessible names and tooltips when the dock only has room for less. */
+   full-size strip. Shortened text stays in the tab's accessible name. */
 .dock-head.dock-tabs-compact .dock-seg { font-size: var(--text-sm); }
 .dock-head.dock-tabs-compact .dock-seg .dock-seg-count:not(:empty) { padding: var(--space-2) var(--space-4); font-size: var(--text-xs); }
 .dock-head.dock-tabs-tight .dock-seg-group { gap: var(--space-6); }
-.dock-head.dock-tabs-tight .dock-seg { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dock-head.dock-tabs-tight .dock-seg .dock-seg-label { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dock-head.dock-tabs-tight .dock-seg .dock-seg-count,
-.dock-head.dock-tabs-tight .dock-seg .dock-drain-state { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.dock-head.dock-tabs-tight .dock-log-state { max-width: 64px; }
+/* Clipped, not `display: none`: the text stays in the accessible name. */
+.dock-head.dock-tabs-tight .dock-seg-count { position: relative; }
+.dock-head.dock-tabs-tight .dock-count-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dock-head.dock-tabs-tight .dock-drain-state { display: none; }
+.dock-head.dock-tabs-dot .dock-seg .dock-seg-count:not(:empty) { flex: none; width: var(--space-8); height: var(--space-8); padding: 0; overflow: hidden; text-indent: 100%; white-space: nowrap; border-radius: 50%; background: currentColor; }
 
 /* Residents dock: a toolbar (cycle routine, start), configured seats first
    with the live shift or the empty-seat reason under each, then compact cards

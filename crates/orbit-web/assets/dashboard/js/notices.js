@@ -189,7 +189,7 @@ function setDockNoticeCount(count, reasons = []) {
   // description, never a native tooltip on the badge (STD-07 §R41).
   state.removeAttribute("aria-label");
   if (open > 0) {
-    state.textContent = `${open} open`;
+    state.replaceChildren(String(open), el("span", { class: "dock-count-word", text: " open" }));
     setBadgeDescription(state, degraded.length
       ? `${open} open in the workspaces that were read. Coverage is incomplete: ${degraded.join("; ")}`
       : "");

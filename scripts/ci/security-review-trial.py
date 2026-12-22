@@ -31,6 +31,7 @@ PATHS = (
     "crates/orbit-core/src/app/task/external_merge/**",
     "crates/orbit-core/src/app/update/**",
     "crates/orbit-engine/src/executor/automation/vcs/candidate/freshness/base_merge.rs",
+    "crates/orbit-engine/src/executor/automation/vcs/candidate/publication.rs",
     "crates/orbit-engine/src/executor/automation/vcs/checks/**",
     "crates/orbit-engine/src/executor/automation/vcs/commit/evidence_tree.rs",
     "crates/orbit-engine/src/executor/automation/vcs/delivery/**",
