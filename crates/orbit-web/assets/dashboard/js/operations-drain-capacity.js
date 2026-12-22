@@ -540,6 +540,35 @@ function dismissProviderAuth(scopeKey, runKeys) {
   }
 }
 
+// The fix hint is a sentence whose commands are backtick-quoted (the
+// provider and executor relogin hints), not a bare command: render only the
+// quoted spans as code and the rest as ordinary text, with no literal
+// backticks. A hint with no quoted span is a bare command and stays code as
+// a whole. An unmatched backtick is dropped rather than shown.
+function providerAuthFixNodes(text) {
+  const value = String(text);
+  const parts = value.split(/(`[^`]+`)/g);
+  const isSpan = part => part.length > 2 && part.startsWith("`") && part.endsWith("`");
+  if (!parts.some(isSpan)) {
+    const stripped = value.replaceAll("`", "");
+    if (!stripped) return [];
+    // No backticks at all: the whole hint is a bare command. With only an
+    // unmatched backtick, the markup is broken, so the text reads plain.
+    return value.includes("`") ? [stripped] : [el("code", { class: "drain-provider-auth-fix", text: stripped })];
+  }
+  const nodes = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (isSpan(part)) {
+      nodes.push(el("code", { class: "drain-provider-auth-fix", text: part.slice(1, -1) }));
+    } else {
+      const plain = part.replaceAll("`", "");
+      if (plain) nodes.push(plain);
+    }
+  }
+  return nodes;
+}
+
 // One row per host and provider account whose login is still failing: the
 // provider's default login, or a crew that sets `env` (`provider/crew`). A
 // later successful run of that account on that host drops the row. Operators
@@ -566,8 +595,8 @@ export function autoDrainProviderAuth(failures, { workspaceId = "" } = {}) {
       if (run?.run_id) body.append(runLink(run.run_id));
     });
     if (item.fix_command) {
-      body.append(" ");
-      body.append(el("code", { class: "drain-provider-auth-fix", text: item.fix_command }));
+      const fixNodes = providerAuthFixNodes(item.fix_command);
+      if (fixNodes.length) body.append(" ", ...fixNodes);
     }
     const dismiss = el("button", {
       class: "drain-note-dismiss",
