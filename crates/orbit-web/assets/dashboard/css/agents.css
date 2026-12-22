@@ -11,8 +11,9 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--fg-mute);
+  white-space: nowrap;
 }
-#agents-roles .subtab { min-height: 44px; }
+#agents-roles .subtab { min-height: 44px; white-space: nowrap; }
 #agents-panel { overflow: clip; }
 /* The figures share the panel header, between the title and the row count. */
 #agents-panel > header .agents-meta { flex: 1 1 320px; min-width: 0; font-weight: 400; }
@@ -352,7 +353,14 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
   .agents-score-col { min-width: 0; }
   .agents-score-col > .agents-bar { width: 40px; }
   .agents-score-value { min-width: 0; margin-left: var(--space-6); }
-  #agents-roles { overflow-x: auto; scrollbar-width: none; }
+  /* All four role tabs fit one line at phone width (STD-07 R39): tighter
+     insets and number-only counts, the word staying in the accessible
+     description. If larger counts ever overflow, router.js scrolls the
+     selected tab into view instead of leaving it under the edge fade. */
+  #agents-roles { overflow-x: auto; scrollbar-width: none; padding-inline: var(--space-10); gap: var(--space-2); }
+  #agents-roles .subtab { padding-inline: var(--space-8); }
+  .agents-role-count { margin-left: var(--space-2); }
+  .agents-role-count-word { display: none; }
   /* The role window and execution controls need the full row at phone width,
      so their labels sit above the segments. Rank keeps its compact labels in
      the control row and may wrap them when the other controls need space. */
