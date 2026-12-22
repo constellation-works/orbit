@@ -155,7 +155,9 @@ fn source_transfer_repairs_legacy_publication_pairing() {
         ])
         .assert()
         .failure();
-    absent_binding_rebind.stderr(predicate::str::contains("has no publication binding"));
+    absent_binding_rebind.stderr(predicate::str::contains(
+        "has no publication binding; run `orbit workspace publication bind` first",
+    ));
     let restored = run_json(
         &repo,
         &home,

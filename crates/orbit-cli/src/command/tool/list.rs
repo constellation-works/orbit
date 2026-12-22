@@ -104,8 +104,12 @@ impl ExecuteCore for ToolListArgs {
                 "tools": surface.tools,
                 "approx_tokens": surface.approx_tokens,
             },
-            "tools": records,
+            "tools": &records,
         });
-        Ok(Payload::blocks(doc, vec![Block::text(summary), Block::table(table)]).into())
+        Ok(
+            Payload::blocks(doc, vec![Block::text(summary), Block::table(table)])
+                .with_records(records)
+                .into(),
+        )
     }
 }

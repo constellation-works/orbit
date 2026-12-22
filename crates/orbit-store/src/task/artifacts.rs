@@ -194,6 +194,9 @@ impl TaskV2Store {
             {
                 artifacts.push(history);
             }
+            // The manifest is its own recorded write: its publish commits the
+            // artifacts, whatever becomes of the envelope write that follows.
+            let mut manifest_write = self.bundle_store.begin_manifest_write(id)?;
             let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
             for artifact in &artifacts {
                 let path = normalize_v2_artifact_path(&artifact.path)?;
@@ -253,7 +256,11 @@ impl TaskV2Store {
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                 files: by_path.into_values().collect(),
             };
-            self.bundle_store.rewrite_artifact_manifest(id, &manifest)?;
+            manifest_write.publish_manifest(&manifest)?;
+            manifest_write.finish()?;
+            drop(manifest_write);
+
+            let mut pending = self.bundle_store.begin_pending_write(id)?;
             let context_files = bundle.envelope.context_files.clone();
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
             let creation_sealed_at = append_creation_grant(
@@ -272,7 +279,10 @@ impl TaskV2Store {
             self.bundle_store.append_events(id, &pending_events)?;
             bundle.envelope.updated_at = now;
             bundle.envelope.context_creation_sealed_at = creation_sealed_at;
-            self.bundle_store.rewrite_envelope(id, &bundle.envelope)?;
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &bundle.envelope)?;
+            pending.finish()?;
+            drop(pending);
             self.publish_task_index(&bundle.envelope, "task artifact update")?;
             Ok(())
         })

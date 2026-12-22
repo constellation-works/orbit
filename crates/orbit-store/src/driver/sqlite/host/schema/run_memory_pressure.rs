@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
 
-/// v117: one row per run whose worker is stalled on its own memory limit, or
+/// v121: one row per run whose worker is stalled on its own memory limit, or
 /// whose follower reports it to the claim's owner. A new table only: an older
 /// binary never reads or writes it.
 pub(super) fn apply_run_memory_pressure(conn: &Connection) -> Result<(), OrbitError> {

@@ -648,8 +648,9 @@ function bindOnce() {
     if (event.key !== 'Tab' || !ui.anchor) return;
     const active = document.activeElement;
     // The pressure explainer hint sits between Close and Pin in DOM order, so
-    // the cycle runs chip → Close → hint → Pin → chip. Tab on the hint itself
-    // moves on naturally (Pin is next), as does Shift+Tab (Close is previous).
+    // Tab runs chip → Close → hint → Pin → whatever follows the chip. Tab on the
+    // hint itself moves on naturally (Pin is next), as does Shift+Tab (Close is
+    // previous).
     const hint = ui.pressureHint?.isConnected ? ui.pressureHint : null;
     if (event.shiftKey) {
       if (active === ui.closeButton) {
@@ -665,7 +666,8 @@ function bindOnce() {
       if (hint) hint.focus?.();
       else ui.pinButton?.focus?.();
     } else if (active === ui.pinButton) {
-      event.preventDefault?.();
+      // The dialog sits at the end of the body. Hand focus back to its chip and
+      // leave the event alone, so the browser's own Tab carries on from there.
       focusQuietly(ui.anchor);
     }
   });

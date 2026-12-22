@@ -84,7 +84,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         .success()
         .get_output()
         .clone();
-    let text = String::from_utf8(output.stdout).unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("warning:") && text.contains(&id), "{text}");
     fixture
         .command(&["task", "show", &id, "--json"])

@@ -4,6 +4,7 @@ use orbit_core::Core;
 use super::export::AuditExportArgs;
 use super::list::AuditListArgs;
 use super::prune::AuditPruneArgs;
+use super::resolve::AuditResolveArgs;
 use super::show::AuditShowArgs;
 use super::stats::AuditStatsArgs;
 use crate::command::{CommandOut, ExecuteCore};
@@ -29,6 +30,8 @@ pub enum AuditSubcommand {
     Show(AuditShowArgs),
     /// Prune old audit events
     Prune(AuditPruneArgs),
+    /// Settle an unresolved call, or one with an unknown step, with what you found it did
+    Resolve(AuditResolveArgs),
     /// Export audit events to file
     Export(AuditExportArgs),
     /// Show audit event statistics
@@ -41,6 +44,7 @@ impl ExecuteCore for AuditSubcommand {
             AuditSubcommand::List(args) => args.execute(core),
             AuditSubcommand::Show(args) => args.execute(core),
             AuditSubcommand::Prune(args) => args.execute(core),
+            AuditSubcommand::Resolve(args) => args.execute(core),
             AuditSubcommand::Export(args) => args.execute(core),
             AuditSubcommand::Stats(args) => args.execute(core),
         }

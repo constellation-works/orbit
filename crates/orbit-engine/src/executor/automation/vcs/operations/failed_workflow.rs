@@ -10,7 +10,7 @@ use std::path::Path;
 use super::input::{number, same, text};
 use super::prerequisite::{self, Snapshot, api, complete_list, unreadable};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 fn workflow_path(run: &Value) -> Result<&str, OrbitError> {
     let path = text(run, "path", unreadable)?;

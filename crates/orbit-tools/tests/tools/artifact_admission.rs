@@ -391,6 +391,55 @@ fn an_unreadable_source_keeps_its_io_error_and_is_not_a_missing_file_refusal() {
     );
 }
 
+/// A call through a run's plugin broker attaches only a source with a single
+/// hard link; an in-process call attaches one with several, as before.
+#[cfg(unix)]
+#[test]
+fn a_brokered_attach_reads_only_a_singly_linked_source() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let source = workspace.path().join("notes.txt");
+    std::fs::write(&source, "evidence\n").expect("write source");
+    let single = workspace.path().join("single.txt");
+    std::fs::write(&single, "evidence\n").expect("write single source");
+    std::fs::hard_link(&source, workspace.path().join("second-name.txt")).expect("second link");
+    let host = RecordingHost::default();
+    let context = |brokered: bool| ToolContext {
+        cwd: Some(workspace.path().to_string_lossy().into_owned()),
+        workspace_root: Some(workspace.path().to_path_buf()),
+        orbit_host: Some(Arc::new(host.clone())),
+        brokered_caller: brokered.then(|| orbit_tools::plugin::BrokeredCaller {
+            worktree: workspace.path().to_path_buf(),
+            fs_profile: orbit_types::policy::ResolvedFsProfile {
+                name: "test".into(),
+                read: vec![],
+                modify: vec![],
+            },
+            proc_allowed_programs: vec![],
+            proc_disallowed_programs: None,
+        }),
+        ..ToolContext::default()
+    };
+    let put = |brokered: bool, source: &std::path::Path| {
+        registry().execute(
+            "orbit.task.artifact.put",
+            &context(brokered),
+            json!({"id": "ORB-00001", "source_path": source, "path": "notes.txt"}),
+        )
+    };
+
+    let error = put(true, &source).expect_err("a brokered attach needs a single link");
+    assert!(
+        error.to_string().contains("more than one hard link"),
+        "{error}"
+    );
+    assert_invalid_input(error);
+    assert_eq!(*host.calls.lock().expect("host call"), 0);
+
+    put(true, &single).expect("a singly linked source attaches through the broker");
+    put(false, &source).expect("an in-process attach keeps its links");
+    assert_eq!(*host.calls.lock().expect("host call"), 2);
+}
+
 fn registry() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();

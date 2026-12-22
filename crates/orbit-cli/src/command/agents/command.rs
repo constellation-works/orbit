@@ -26,7 +26,14 @@ impl ExecuteCore for AgentsCommand {
                     AgentsVerb::Show => show::blocks(&value),
                     AgentsVerb::CiFailures => ci_failures::blocks(&value),
                 };
-                Ok(Payload::blocks(value, blocks).into())
+                let records = matches!(spec.verb, AgentsVerb::CiFailures)
+                    .then(|| value["records"].as_array().cloned().unwrap_or_default());
+                let payload = Payload::blocks(value, blocks);
+                Ok(match records {
+                    Some(records) => payload.with_records(records),
+                    None => payload,
+                }
+                .into())
             }
         }
     }

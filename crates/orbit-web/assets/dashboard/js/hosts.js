@@ -467,8 +467,9 @@ function tabContent(payload, hosts) {
   if (fleetTab === "remote-access") {
     const local = hosts.find(row => row.local);
     const selected = getHost() || local?.name || "the serving host";
-    // Only an operator dashboard takes press tokens, so only it offers to add a browser.
-    const enrol = editable() ? {
+    // Every dashboard adds a browser for itself. One for another host goes through the
+    // forward, which only an operator dashboard may use to write.
+    const enrol = !getHost() || editable() ? {
       enrolled: pressEnrolled(),
       ticket: addBrowser?.host === getHost() ? addBrowser : null,
       add: mintTicket,

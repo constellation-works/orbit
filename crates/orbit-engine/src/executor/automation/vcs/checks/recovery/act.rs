@@ -21,6 +21,7 @@ use crate::executor::automation::vcs::checks::rerun::{
 };
 use crate::executor::automation::vcs::checks::suspect::green_base_proof;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
@@ -357,10 +358,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             match host.admit_handoff_base_update(&context.handoff_id, &request)? {
                 orbit_types::workflow::PrBaseUpdateAdmission::Reserved => {}
                 orbit_types::workflow::PrBaseUpdateAdmission::Observe(previous) => {
-                    crate::executor::automation::vcs::completion_deadline::Deadline(
-                        previous.deadline_ms,
-                    )
-                    .remaining()?;
+                    Deadline(previous.deadline_ms).remaining()?;
                     return Ok(CheckRecoveryStep::Wait);
                 }
                 // A spent budget waits out the deadline for the base itself to

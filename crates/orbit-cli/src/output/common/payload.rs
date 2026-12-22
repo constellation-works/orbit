@@ -232,10 +232,10 @@ pub enum Block {
     /// every mode (`output-modes.md` §5), so a pipe receives only records
     /// while a human still sees the notice.
     Notice(String),
-    /// A terminal-only notice whose text is already in the structured
-    /// document. Table and plain modes write it to stderr; `json` and `ndjson`
-    /// omit it because the document carries the same text. Use only when the
-    /// document has the text.
+    /// A notice whose text is already in the structured document. Table and
+    /// plain modes write it to stderr, as does `ndjson` when the payload has
+    /// its own records and so never emits the document; a mode that emits the
+    /// document omits it. Use only when the document has the text.
     TerminalNotice(String),
     /// A grid the renderer lays out: width, color, header suppression, and the
     /// plain form are applied here, not by the command.

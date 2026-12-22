@@ -25,7 +25,7 @@ use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
-use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, merger};
+use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, merger, read_view};
 use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
 };
@@ -218,6 +218,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         });
         evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!(landed_pull_request_evidence(
             host,
+            &read_view(host),
             &self.workspace,
             &delivered,
             task_ids,
@@ -312,6 +313,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         let bubblewrap = if !context.operator_approved {
             crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
                 host,
+                &read_view(host),
                 &self.workspace,
                 &pr_number,
                 Some(&head),
@@ -332,7 +334,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // detected, and that window is accepted.
         // A moved base needs a fresh landing, not a repair of the candidate.
         if let Err(error) = confirm_merge_base(
-            host,
+            &read_view(host),
             &self.workspace,
             &pr_number,
             self.unreported.merge_base(),

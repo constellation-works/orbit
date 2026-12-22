@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{evidence, followup, lookup, superseded, template};
+use crate::context::retry_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
@@ -25,7 +26,6 @@ use crate::executor::automation::vcs::handoff::{
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{Publication, ReadView, prepare_publication, read_view};
-use crate::executor::automation::vcs::remote_probe;
 use crate::executor::automation::vcs::worktree::{head_branch, paths_changed_since_fork};
 
 /// Inputs for [`open_or_reuse_unchecked`].
@@ -418,7 +418,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                             head,
                             "reconciling pull request creation after a transient GitHub failure"
                         );
-                        remote_probe::fixed_wait(operations::GITHUB_TRANSIENT_RETRY_DELAY);
+                        retry_wait::fixed_wait(operations::GITHUB_TRANSIENT_RETRY_DELAY);
                         attempt += 1;
                         continue;
                     }

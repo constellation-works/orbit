@@ -13,10 +13,11 @@ use super::record::{
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::completion_hold::{
+use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, candidate_commit_changed_paths,
 };
 use crate::executor::automation::vcs::handoff::executing_git_run;
+use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{LocalBase, integration_grant, is_contained_in};
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the
@@ -56,9 +57,10 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     // [ORB-23365] A candidate the landing ref does not already contain is
     // still unlanded, so a completion hold stops it here, before the
     // fast-forward below moves the branch.
+    let settings = host.run_settings();
+    let env = &settings.execution.delivery;
     let changed = candidate_commit_changed_paths(
-        &host.run_settings().execution.delivery,
-        &workspace,
+        &Checkout::local(env, &workspace),
         &candidate.base.commit,
         &candidate.candidate.commit,
     );
@@ -66,8 +68,6 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
         return Err(held);
     }
 
-    let settings = host.run_settings();
-    let env = &settings.execution.delivery;
     let target = match LocalBase::inspect(
         env,
         &workspace,

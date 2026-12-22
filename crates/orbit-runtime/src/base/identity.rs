@@ -38,6 +38,11 @@ impl Base {
     pub fn workspace_forward_warning(&self) -> Option<&str> {
         self.workspace_forward_warning.as_deref()
     }
+
+    /// The migration this open left pending, with the command that applies it.
+    pub fn pending_migration_warning(&self) -> Option<&str> {
+        self.pending_migration_warning.as_deref()
+    }
 }
 
 impl crate::Base {
@@ -77,6 +82,12 @@ impl crate::Base {
     /// refill it.
     pub fn with_opened_registered_workspace(mut self, identity: Option<(String, String)>) -> Self {
         self.opened_registered_workspace = Some(identity);
+        self
+    }
+
+    /// Record the migration this open left pending.
+    pub fn with_pending_migration_warning(mut self, warning: Option<String>) -> Self {
+        self.pending_migration_warning = warning;
         self
     }
 

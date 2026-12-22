@@ -336,8 +336,8 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
 }
 
 /// A v114 store holding a stale `consensus_lease` row migrates through v115
-/// and v116, drops the `consensus_lease` table, records the current schema, and
-/// reopens idempotently.
+/// and v116, drops the `consensus_lease` table, and reopens idempotently at
+/// the newest schema.
 #[test]
 fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
     if !migration_freeze_isolated("consensus_lease_removal_migrates_from_v114_and_drops_lease_row")
@@ -392,12 +392,9 @@ fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
             .pending
             .iter()
             .map(|entry| (entry.version, entry.name))
+            .take(2)
             .collect::<Vec<_>>(),
-        [
-            (115, "remove_path_leases"),
-            (116, "remove_consensus_lease"),
-            (117, "run_memory_pressure"),
-        ]
+        [(115, "remove_path_leases"), (116, "remove_consensus_lease"),]
     );
 
     let store = Store::open(&path).unwrap();

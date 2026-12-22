@@ -10,7 +10,7 @@ use super::input::{number, same, text};
 use super::prerequisite::{Snapshot, api, unreadable};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::ci::log_signature::{LineKind, classify_log_lines, log_payload};
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::read_cache::contents_endpoint;
 
 /// The run a dependency record is authenticated against: its deadline,

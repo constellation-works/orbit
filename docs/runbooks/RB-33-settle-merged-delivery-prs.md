@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-20
+last_validated: 2026-12-22
 created_date: 2026-12-10
 ---
 
@@ -365,19 +365,38 @@ orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <r
 
 ### When the dashboard refuses to close the task
 
-Closing a task (**Mark done**, **Archive** or **Reject**) never settles or cancels a claim that another machine holds. The refusal starts with `Task <id> cannot close yet` and names what this owner recorded:
+Closing a task (**Mark done**, **Archive** or **Reject**) never settles or cancels a claim that another machine holds. The refusal for such a claim starts with `Task <id> cannot close yet` and names what this owner recorded. An unresolved merge intent is refused first, with its own message, `This claim has an unresolved merge. Reconcile its landing before closing the task.`, which has no such prefix and no forge answer.
 
-| Recorded state | What the refusal says to do |
+#### The landing stopped or its authority was revoked
+
+This is a handoff that delivered a pull request, and either its landing stopped while the handoff still holds completion authority, or an operator revoked that authority. The next step depends on the action you chose.
+
+For **Archive** or **Reject**, recover the claim on this owner with the command in the refusal. It carries the status you asked for, whether or not the pull request merged. Do not settle the merge or retry the landing: both can complete the task instead.
+
+For **Mark done**, the first matching row applies:
+
+| Recorded state | Next step |
 | --- | --- |
-| The follower handed off, its pull request merged, and a criterion is unmet or partial | Recover the claim. It names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
-| The merged pull request is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. It does not offer to accept a shortfall. |
-| The follower handed off, and nothing is owed | Run `orbit task settle-merged <task-id>` if the pull request merged. Otherwise retry the landing. |
-| The handoff awaits approval, or the owner's landing job has it | Let that approval or job complete it. |
-| A merge intent is unresolved | Reconcile that landing first. |
+| The pull request merged, but the merge is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. The refusal does not offer to accept a shortfall, even when a criterion is unmet. |
+| The accepted work merged, and a criterion is unmet or partial | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
+| The accepted work merged, and nothing is owed | Run `orbit task settle-merged <task-id>`. |
+| The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Retry landing** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
+| The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
+
+#### Every other state
+
+| Recorded state | Next step |
+| --- | --- |
+| The handoff awaits approval, or it is approved and its landing has not stopped | To complete the task, let that approval or landing job finish. To archive or reject it, withdraw the handoff: run the `revoke-handoff` and `recover-claim` commands in the refusal, then close the task. |
+| A landing job still carries a handoff whose authority was revoked | Wait for that job to end, then close the task again. The refusal names no command. |
+| The landing stopped or its authority was revoked, and the handoff delivered no pull request | Recover the claim to `blocked` or `backlog` with the command in the refusal, then close the task. |
+| A merge intent is unresolved | Reconcile that landing first, as the unresolved-merge message above says. |
 | A run on another machine holds the claim | Check that run on its machine. The owner cannot see whether it is still working. |
 | No run is bound to the claim | Check the machine that holds it. Whether work started is unknown. |
 
-After a handoff there is no run to stop, so do not stop the follower or its drain. Orbit asks the forge once whether the handed-off pull request merged. If it cannot, the refusal says so.
+#### What Orbit asks the forge
+
+After a handoff there is no run to stop, so do not stop the follower or its drain. For a claim another machine holds, Orbit asks the forge once whether the handed-off pull request merged. It asks only when that handoff's landing stopped with its authority still held or its authority was revoked, and the handoff delivered a pull request. A handoff that awaits approval, that a dispatched owner landing job carries, or that delivered no pull request gets no forge read. If the forge cannot answer, the refusal says so.
 
 ### When an unmet-criteria hold refuses the settlement
 

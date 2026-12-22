@@ -162,6 +162,13 @@ impl RoutedSession for InProcessRoutedSession {
                 "worker routed binding mismatch".into(),
             ));
         }
+        // A worker's key goes only with its binding, as an owner's server
+        // accepts it from a remote hop.
+        destination_context.call_key = call_context
+            .worker_invocation
+            .is_some()
+            .then_some(call_context.call_key)
+            .flatten();
         destination_context.worker_invocation = call_context.worker_invocation;
         destination_context.worker_host_call = call_context.worker_host_call;
         if destination_context.worker_invocation.is_some() {

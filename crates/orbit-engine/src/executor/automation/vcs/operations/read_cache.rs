@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 /// How long one worktree's repository identity is reused.
 pub(super) const IDENTITY_TTL: Duration = Duration::from_secs(10 * 60);

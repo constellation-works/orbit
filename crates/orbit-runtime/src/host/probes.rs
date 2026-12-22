@@ -131,6 +131,12 @@ impl Host {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn with_fixture_confinement(mut self, confined: bool) -> Self {
+        self.stored_mut().base_mut().fixture_confinement = Some(confined);
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_env(mut self, env: orbit_common::Env) -> Self {
         let base = self.stored_mut().base_mut();
         base.policy.execution_env_policy = base
@@ -163,10 +169,12 @@ impl Host {
     }
 
     /// Replace the forge a terminal task decision closes PRs through, so a
-    /// fixture can observe closures without a real repository.
+    /// fixture can observe closures without a real repository. Its changes
+    /// are recorded as the real forge's are.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_task_pr_forge(mut self, forge: Arc<dyn TaskPrForge>) -> Self {
-        self.task_pr_forge = Arc::new(forge.into());
+        let store = self.stored().stores().host_store().clone();
+        self.task_pr_forge = Arc::new(super::forge::AuditedTaskPrForge::wrap(forge, store).into());
         self
     }
 
@@ -206,13 +214,18 @@ impl Host {
 }
 
 impl Host {
+    /// The forge. Every change it makes is recorded as an effect of the
+    /// reserved call making it; an in-memory runtime's forge sends nothing.
     pub fn task_pr_forge(&self) -> &dyn TaskPrForge {
         self.task_pr_forge
             .get_or_init(|| {
                 if self.base().is_in_memory() {
                     Arc::new(super::forge::NoTaskPrForge)
                 } else {
-                    super::forge::default_task_pr_forge(self.base().env())
+                    super::forge::AuditedTaskPrForge::wrap(
+                        super::forge::default_task_pr_forge(self.base().env()),
+                        self.stored().stores().host_store().clone(),
+                    )
                 }
             })
             .as_ref()

@@ -709,18 +709,9 @@ pub fn with_post_run_guard_without_user_namespace<T>(body: impl FnOnce() -> T) -
     body()
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn post_run_guard_seam_restores_outer_scope_on_nested_drop() {
-        super::with_post_run_guard_without_user_namespace(|| {
-            assert!(super::post_run_guard_without_user_namespace());
-            super::with_post_run_guard_without_user_namespace(|| {
-                assert!(super::post_run_guard_without_user_namespace());
-            });
-            assert!(super::post_run_guard_without_user_namespace());
-        });
-        assert!(!super::post_run_guard_without_user_namespace());
-    }
+/// Test probe for the private post-run guard flag. Production builds never
+/// compile it; the sibling `tests/sandbox_spawn.rs` reads the flag through it.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn post_run_guard_without_user_namespace_for_tests() -> bool {
+    post_run_guard_without_user_namespace()
 }

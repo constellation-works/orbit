@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
+use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";
@@ -185,6 +186,62 @@ impl Fixture {
             files.keys()
         );
         files
+    }
+}
+
+/// A bare `run ship` in the forgeless workspace excludes the task and records
+/// the refusal's remedy. After the workspace rebinds to local delivery, readiness
+/// no longer reports that refusal, so `run show` must print the remedy the run
+/// was refused with, not point at the current-mode readiness.
+#[test]
+fn run_show_keeps_a_forgeless_refusals_recorded_remedy_after_a_local_rebind() {
+    let fixture = Fixture::new();
+    let plain = fixture.task("Plain forgeless task", &[]);
+    fixture.success(&["run", "ship"]);
+    let run_id = settled_run_id(&fixture);
+
+    let shown = fixture.success(&["run", "show", &run_id, "--no-reconcile"]);
+    assert!(
+        shown.contains(&format!("Excluded task {plain}: pr_forge_remote_missing")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(REBIND),
+        "run show must print the recorded remedy: {shown}"
+    );
+
+    fixture.success(&["workspace", "ship-mode", "local"]);
+    let readiness = fixture.readiness(&plain);
+    assert_ne!(
+        readiness["reason"], "pr_forge_remote_missing",
+        "current mode is local: {readiness}"
+    );
+
+    let rebound = fixture.success(&["run", "show", &run_id, "--no-reconcile"]);
+    assert!(
+        rebound.contains(REBIND),
+        "run show must keep the recorded remedy after the rebind: {rebound}"
+    );
+    assert!(
+        !rebound.contains(&format!("orbit run readiness {plain} --json")),
+        "an entry with a recorded detail must not point at readiness: {rebound}"
+    );
+}
+
+/// `run ship` returns at submission; the bare run settles on its own.
+fn settled_run_id(fixture: &Fixture) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let history = fixture.json(&["run", "history", "--no-reconcile", "--json"]);
+        let run = &history["runs"][0];
+        if run["state"]
+            .as_str()
+            .is_some_and(|state| state != "pending" && state != "running")
+        {
+            return run["run_id"].as_str().expect("run id").to_string();
+        }
+        assert!(Instant::now() < deadline, "run did not settle: {history}");
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

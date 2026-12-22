@@ -22,7 +22,7 @@ pub use crate::adapter::command::{
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::adapter::command::tool_suggestions::unknown_tool_error;
 pub use crate::adapter::command::{
-    ClaimedOwnerCall, ClaimedOwnerRoute, GlobalAuditStoreCache, GlobalToolCall,
+    ClaimedOwnerCall, ClaimedOwnerRoute, GlobalAuditStoreCache, GlobalCallEffect, GlobalToolCall,
     bridge_claimed_owner_call, execute_global_in_process_tool_dispatch,
     execute_global_in_process_tool_dispatch_with_audit_writer, owner_route_unavailable,
     tool_suggestion_context,
@@ -107,6 +107,12 @@ pub enum Command {
     },
     /// Read the workspace roots, identity and claim state needed to bind a CLI tool call.
     CliWorkspaceBinding,
+    /// Read what the run's host recorded for this run's keyed calls: the one
+    /// `key` names, or the newest. Only inside a run, through its broker.
+    CallState {
+        /// The key a lost answer named, or `None` for the run's newest calls.
+        key: Option<String>,
+    },
 }
 
 /// Workspace and identity facts read from a [`Core`] for CLI tool binding and session context.

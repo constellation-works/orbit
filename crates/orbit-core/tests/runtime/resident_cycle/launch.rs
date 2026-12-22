@@ -324,6 +324,10 @@ fn delivery_broker(
     orbit_core::test_support::start_test_run_broker(
         &fx.runtime,
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(
+                run,
+                brief["task_id"].as_str(),
+            ),
             run_id: run.into(),
             job_run_id: Some(run.into()),
             task_id: Some(brief["task_id"].as_str().unwrap().into()),

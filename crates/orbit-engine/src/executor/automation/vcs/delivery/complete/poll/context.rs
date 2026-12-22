@@ -6,6 +6,7 @@ use orbit_types::workflow::PrAutoFixBaseRed;
 use std::time::Duration;
 
 use super::state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::PrBase;
@@ -15,7 +16,6 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::complete::mutation::observation_failure;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// The drive scope and budget of one poll, with whether its reads follow a
 /// merge request or any mutation by this completion.

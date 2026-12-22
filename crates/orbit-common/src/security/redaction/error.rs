@@ -203,6 +203,15 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             code,
             message: redact(&message),
         },
+        OrbitError::CallKeyClaimed {
+            reused,
+            execution_id,
+            message,
+        } => OrbitError::CallKeyClaimed {
+            reused,
+            execution_id,
+            message: redact(&message),
+        },
         OrbitError::ClaimRefused { kind, message } => OrbitError::ClaimRefused {
             kind,
             message: redact(&message),

@@ -1,6 +1,7 @@
-// Analytics › Forecast's Data gaps tab: one sentence on where the figures stand,
-// the coverage checks that are not zero, grouped into this backlog and its
-// history, and every check with its definition behind Details.
+// Analytics › Forecast's Data gaps tab: a short statement of where the figures
+// stand, the coverage checks that are not zero, grouped into this backlog and its
+// history, and behind Details what qualifies the statement and every check with
+// its definition.
 
 import {
   el, forecastView, forecastCard, forecastMoreSection, reportsReviewMode,
@@ -214,9 +215,12 @@ export function otherChecksClearText() {
 
 // Full totals withheld with no unavailable object: the schedulable subset names
 // the tasks that cannot be scheduled, and any figures it holds are labelled as a
-// subset estimate. A gap with no named reason reads unknown, never as standing totals.
-function withheldTotalsSentence(forecast, coverage = forecastView.payload.coverage) {
+// subset estimate. A gap with no named reason reads unknown, never as standing
+// totals. `lead` says why; `detail` holds the subset's figures and limits.
+function withheldTotals(forecast, coverage = forecastView.payload.coverage) {
   if (num(forecast.tasks) === 0) return null;
+  const withheld = (lead, detail = []) => ({ status: "withheld", lead, detail: detail.filter(Boolean).join(" ") });
+  const unknown = (lead) => ({ status: "unknown", lead, detail: "" });
   const subset = forecast.schedulable_subset;
   const excluded = subset && typeof subset === "object" ? forecastCount(subset.of) - forecastCount(subset.tasks) : 0;
   if (excluded > 0) {
@@ -227,20 +231,21 @@ function withheldTotalsSentence(forecast, coverage = forecastView.payload.covera
       quantilePair(subset.usd) ? `cost ${formatForecastRange(subset.usd, formatForecastUsd)}` : null,
       quantilePair(subset.tokens) ? `tokens ${formatForecastRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
-    if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
+    if (!figures.length) return withheld(lead, [why.figuresText]);
     const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? " has" : "s have"} a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
-    return [lead, subsetFigures, why.figuresText].filter(Boolean).join(" ");
+    return withheld(lead, [subsetFigures, why.figuresText]);
   }
-  if (hasUnsupportedReturnTail(forecast, coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
-  if (forecastCount(coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
+  if (hasUnsupportedReturnTail(forecast, coverage)) return withheld("A blocked task has an unsupported return tail, so full totals are withheld.");
+  if (forecastCount(coverage?.no_history) > 0) return unknown("Some tasks have no delivery history, so full totals are unknown.");
   // A subset with no figures and no exclusion names the reason the tiles give.
   const subsetMissing = forecastSubsetReason(forecast, coverage).missing;
-  if (subsetMissing) return `Full totals are unknown because ${subsetMissing}.`;
-  return "The full totals are unknown: the forecast did not report why.";
+  if (subsetMissing) return unknown(`Full totals are unknown because ${subsetMissing}.`);
+  return unknown("The full totals are unknown: the forecast did not report why.");
 }
 
-// One sentence: where the figures stand and why, from the live reasons.
-function gapsSentence() {
+// Where the figures stand, from the live reasons: `lead` is the short statement
+// at the top of the tab, `detail` the paragraphs Details holds for it.
+function gapsSummary() {
   const forecast = forecastView.payload.forecast || {};
   const approvedForecast = forecastView.payload.if_approved;
   const approved = proposedForecastUnavailable();
@@ -248,29 +253,34 @@ function gapsSentence() {
   const approvedWithheld = !approved && forecastCount(forecastView.payload.backlog?.proposed) > 0
     && forecastCount(subset?.of) > forecastCount(subset?.tasks)
     && !quantilePair(approvedForecast?.time_to_drain_hours)
-    ? withheldTotalsSentence(approvedForecast, forecastSummary.proposedForecastCoverage(forecastView.payload)) : null;
+    ? withheldTotals(approvedForecast, forecastSummary.proposedForecastCoverage(forecastView.payload)) : null;
   const approvedClause = approved ? `With proposed work approved: ${approved.label}.`
-    : approvedWithheld ? `With proposed work approved: ${approvedWithheld}` : "";
+    : approvedWithheld ? `With proposed work approved, full totals are ${approvedWithheld.status}.` : "";
+  const approvedDetail = approvedWithheld
+    ? ["With proposed work approved:", approvedWithheld.lead, approvedWithheld.detail].filter(Boolean).join(" ")
+    : "";
+  const summary = (current, detail = "") => ({
+    lead: [current, approvedClause].filter(Boolean).join(" "),
+    detail: [detail, approvedDetail].filter(Boolean),
+  });
   const info = forecast.tasks ? forecastUnavailableInfo(forecast, forecastView.payload) : null;
   if (info) {
-    const current = forecastBaselineFigures(forecast.pre_regression_baseline)
+    return summary(forecastBaselineFigures(forecast.pre_regression_baseline)
       ? `${info.label}, so totals show the baseline only.`
-      : `${info.label}, so there is no forecast.`;
-    return [current, approvedClause].filter(Boolean).join(" ");
+      : `${info.label}, so there is no forecast.`);
   }
   const open = openCoverageCount();
   if (!quantilePair(forecast.time_to_drain_hours)) {
-    const withheld = withheldTotalsSentence(forecast);
-    if (withheld) return [withheld, approvedClause].filter(Boolean).join(" ");
+    const current = withheldTotals(forecast);
+    if (current) return summary(current.lead, current.detail);
   }
   if (approvedClause) {
-    const primaryTotals = forecastView.scenario === "arrivals"
+    return summary(forecastView.scenario === "arrivals"
       ? "The primary totals include arrivals."
-      : "The current backlog's totals stand.";
-    return `${primaryTotals} ${approvedClause}`;
+      : "The current backlog's totals stand.");
   }
-  if (!open) return gapsClearNote();
-  return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
+  if (!open) return summary(gapsClearNote());
+  return summary(`The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`);
 }
 
 // One group of open gaps; a group with none renders nothing.
@@ -291,14 +301,16 @@ function gapGroup(title, items) {
 /// The Data gaps tab.
 export function dataGapsPanelNodes() {
   const open = openCoverageItems();
+  const summary = gapsSummary();
+  const summaryNotes = summary.detail.map((text) => el("p", { class: "fc-line fc-gap-note", text }));
   return [
-    el("p", { class: "fc-gaps-sentence", text: gapsSentence() }),
+    el("p", { class: "fc-line", text: summary.lead }),
     open.length ? forecastCard("Open gaps", null, [el("div", { class: "fc-gap-groups" }, [
       gapGroup("This backlog", open.filter(([key]) => !HISTORY_CHECK_KEYS.has(key))),
       gapGroup("History", open.filter(([key]) => HISTORY_CHECK_KEYS.has(key))),
     ])]) : null,
     el("div", { class: "fc-more-list" }, [
-      forecastMoreSection("gaps-details", "Details", null, [unavailableNote(), partialHistoryNote(), ...coverageChecklist()]),
+      forecastMoreSection("gaps-details", "Details", null, [...summaryNotes, unavailableNote(), partialHistoryNote(), ...coverageChecklist()]),
     ]),
   ];
 }

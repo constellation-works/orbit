@@ -85,7 +85,7 @@ the server from starting: add a login, then restart.
    **Remote connections** then lists that device with recent requests.
    **Remote refusals** groups the last 24 hours by reason, such as no Tailscale
    login or an unlisted login.
-4. On an `--operator` server, enrol the device with **Add a browser** and open
+4. Enrol the device with **Add a browser** and open
    its URL there within five minutes.
 
 The same status is available from a local shell; loopback requests are not

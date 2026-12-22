@@ -8,13 +8,13 @@ use serde_json::json;
 use super::drive::{DeliveredMerge, Delivery};
 use super::poll::state::{DriveScope, MergeState, WaitBudget};
 use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks};
-use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr::answer::{
-    PullRequestStatus, RequiredChecksQuota, read_pr_status_final_before,
-    read_required_checks_with_policy,
+    PullRequestStatus, RequiredChecksQuota, read_required_checks_with_policy,
 };
-use crate::executor::automation::vcs::pr::{DeliveryPin, PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr::{
+    DeliveryPin, PrMergeState, StatusQuery, classify_pr_state,
+};
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 
 /// The poll state a merged outcome is judged and reported from.
@@ -30,10 +30,7 @@ pub(super) struct MergeEvidence<'r, 'a, H: ?Sized> {
 impl<H: ?Sized> MergeEvidence<'_, '_, H> {
     /// Shared landing evidence and truthful attribution for normal and
     /// reconciled reads.
-    pub(super) fn delivered(&self, status: &PullRequestStatus) -> Result<Delivery, OrbitError>
-    where
-        H: HostEnvironment,
-    {
+    pub(super) fn delivered(&self, status: &PullRequestStatus) -> Result<Delivery, OrbitError> {
         let scope = self.scope;
         if scope.exact_review_required {
             ensure_pr_head_is_reviewed(
@@ -131,10 +128,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
     pub(super) fn read_reconciled(
         &self,
         previous: &PullRequestStatus,
-    ) -> Result<Option<Delivery>, OrbitError>
-    where
-        H: HostEnvironment,
-    {
+    ) -> Result<Option<Delivery>, OrbitError> {
         let scope = self.scope;
         let repository = self
             .merge
@@ -157,12 +151,12 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
                 "missing or inconsistent pinned PR identity".into(),
             ));
         }
-        let status = read_pr_status_final_before(
-            scope.host,
-            scope.workspace(),
-            scope.pr_number,
-            self.budget.deadline_ms,
-        )?;
+        let status = scope.observation.pull_requests.status(StatusQuery {
+            workspace: scope.workspace(),
+            number: scope.pr_number,
+            deadline_ms: Some(self.budget.deadline_ms),
+            final_pass: true,
+        })?;
         if status.number_selector != previous.number_selector || status.url != previous.url {
             return Err(OrbitError::Execution(
                 "PR number or repository URL changed during reconciliation".into(),
@@ -198,10 +192,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
 
     /// Verify the review's named jobs and, when the worker was waiting for
     /// checks, re-read the complete branch policy on the landed head.
-    fn verify_external_merge_checks(&self, status: &PullRequestStatus) -> Result<(), OrbitError>
-    where
-        H: HostEnvironment,
-    {
+    fn verify_external_merge_checks(&self, status: &PullRequestStatus) -> Result<(), OrbitError> {
         let hold = |reason| OrbitError::DeliveryRefused {
             cause: None,
             refusal: DeliveryRefusal::RequirementsUnsatisfied,
@@ -223,7 +214,7 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             .filter(|_| self.merge.waited_pr_url.is_some())
         {
             let required = read_required_checks_with_policy(
-                self.scope.host,
+                &self.scope.observation.pull_requests,
                 self.scope.workspace(),
                 self.scope.pr_number,
                 RequiredChecksQuota::FinalPass,

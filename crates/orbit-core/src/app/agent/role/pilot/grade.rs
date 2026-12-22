@@ -191,10 +191,38 @@ impl Graded {
     }
 }
 
+/// One placed task: its tiers as indexes into [`TIERS`], and the model that
+/// implemented it.
+pub(super) struct PlacedTier<'a> {
+    pub(super) assessed: usize,
+    pub(super) observed: usize,
+    pub(super) model: &'a str,
+}
+
+/// How often placed tasks' assessed and observed tiers agree beyond what
+/// chance gives within each implementing model.
+///
+/// Comparing within a model keeps the model's mix of tiers, and how widely its
+/// relative costs spread, out of the credit. A model whose tasks all carry one
+/// assessed tier, or one observed tier, or whose assessed and observed tiers
+/// share none, agrees exactly as often as chance, so it adds nothing.
+pub(super) struct ChanceAgreement {
+    /// Tasks on tier minus the chance-expected number: the sum of `tasks`.
+    pub(super) excess: f64,
+    /// Whether any implementing model's assessed and observed tiers can pair
+    /// differently: each spans two or more tiers and one tier is in both.
+    /// Without one, every pairing of its tasks agrees alike, so tier skill
+    /// cannot be told from chance.
+    pub(super) identifiable: bool,
+    /// Each task's part of `excess`: its match, less its share of the chance
+    /// level of its assessed and observed tiers.
+    pub(super) tasks: BTreeMap<usize, f64>,
+}
+
 /// Placed tasks' observed tiers plus the window-level diagnostics naming the
 /// basis and the implementing-model association in the raw cost ranking.
 pub(super) struct ObservedTiers<'a> {
-    pub(super) tiers: BTreeMap<&'a str, (usize, usize)>,
+    pub(super) tiers: BTreeMap<&'a str, PlacedTier<'a>>,
     unplaced_no_model_or_distribution: usize,
     models_with_distribution: usize,
     model_explained: Option<f64>,
@@ -432,6 +460,59 @@ fn model_explained_rank_variance(entries: &[(&str, f64)]) -> Option<f64> {
     Some((between_ss / total_ss).clamp(0.0, 1.0))
 }
 
+/// Whether a model's tier counts span two or more tiers.
+fn varies(counts: &[i64]) -> bool {
+    counts.iter().filter(|count| **count > 0).count() > 1
+}
+
+/// Grade `placed` tasks against chance; `tasks` is keyed by index into
+/// `placed`.
+pub(super) fn chance_agreement(placed: &[&PlacedTier<'_>]) -> ChanceAgreement {
+    let mut models: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, task) in placed.iter().enumerate() {
+        models.entry(task.model).or_default().push(index);
+    }
+    let mut agreement = ChanceAgreement {
+        excess: 0.0,
+        identifiable: false,
+        tasks: BTreeMap::new(),
+    };
+    for indexes in models.values() {
+        let mut assessed = [0i64; TIERS.len()];
+        let mut observed = [0i64; TIERS.len()];
+        let mut on_tier = 0i64;
+        for &index in indexes {
+            let task = placed[index];
+            assessed[task.assessed] += 1;
+            observed[task.observed] += 1;
+            on_tier += i64::from(task.assessed == task.observed);
+        }
+        // Agreement changes with the pairing only when both margins span two or
+        // more tiers and one tier appears on both sides: a constant margin, or
+        // tiers that share none, fixes the agreement at chance.
+        let shared_tier = assessed
+            .iter()
+            .zip(&observed)
+            .any(|(a, o)| *a > 0 && *o > 0);
+        agreement.identifiable |= varies(&assessed) && varies(&observed) && shared_tier;
+        // Integer numerators, so agreement exactly at chance is exactly zero.
+        let tasks = indexes.len() as i64;
+        let chance: i64 = assessed.iter().zip(&observed).map(|(a, o)| a * o).sum();
+        agreement.excess += (tasks * on_tier - chance) as f64 / tasks as f64;
+        for &index in indexes {
+            let task = placed[index];
+            let matched = i64::from(task.assessed == task.observed);
+            let part = tasks * tasks * matched
+                - tasks * (observed[task.assessed] + assessed[task.observed])
+                + chance;
+            agreement
+                .tasks
+                .insert(index, part as f64 / (tasks * tasks) as f64);
+        }
+    }
+    agreement
+}
+
 /// Assessed tasks whose newest pilot receipt falls in `window`.
 pub(super) fn assessed_in_window(
     facts: &AgentFacts,
@@ -492,19 +573,19 @@ pub(super) fn place_observed_tiers<'a>(
         }
     }
     let models_with_distribution = medians.len();
-    let mut placed: Vec<(&'a str, usize, f64)> = Vec::new();
+    let mut placed: Vec<(&'a str, usize, &'a str, f64)> = Vec::new();
     for (task_id, assessed_tier, model, cost) in candidates {
         let Some(&median) = medians.get(model) else {
             unplaced_no_model_or_distribution += 1;
             continue;
         };
-        placed.push((task_id, assessed_tier, cost / median));
+        placed.push((task_id, assessed_tier, model, cost / median));
     }
     let mut proportions = [0usize; TIERS.len()];
-    for &(_, tier, _) in &placed {
+    for &(_, tier, _, _) in &placed {
         proportions[tier] += 1;
     }
-    placed.sort_by(|left, right| left.2.total_cmp(&right.2));
+    placed.sort_by(|left, right| left.3.total_cmp(&right.3));
     let observed: Vec<usize> = proportions
         .iter()
         .enumerate()
@@ -514,13 +595,18 @@ pub(super) fn place_observed_tiers<'a>(
     let mut start = 0;
     while start < placed.len() {
         let mut end = start + 1;
-        while end < placed.len() && placed[end].2 == placed[start].2 {
+        while end < placed.len() && placed[end].3 == placed[start].3 {
             end += 1;
         }
         // A tie spanning a cut provides no evidence for any individual tier.
         if observed[start] == observed[end - 1] {
-            for &(id, assessed, _) in &placed[start..end] {
-                tiers.insert(id, (assessed, observed[start]));
+            for &(id, assessed, model, _) in &placed[start..end] {
+                let tier = PlacedTier {
+                    assessed,
+                    observed: observed[start],
+                    model,
+                };
+                tiers.insert(id, tier);
             }
         }
         start = end;

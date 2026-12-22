@@ -38,5 +38,15 @@ pub(super) fn blocks(value: &Value) -> Vec<Block> {
         .collect::<Vec<_>>()
         .join(", ");
     table = table.trailing_notice(format!("Window: {}. {counts}.", text(&value["window"])));
+    let unreadable = value["unreadable_tasks"]
+        .as_array()
+        .map(|tasks| tasks.iter().map(text).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if !unreadable.is_empty() {
+        table = table.trailing_notice(format!(
+            "not read: task history of {}; their failures are not counted",
+            unreadable.join(", ")
+        ));
+    }
     vec![Block::table(table)]
 }

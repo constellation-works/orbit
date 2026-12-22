@@ -10,9 +10,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::ReadView;
 use super::answer::{CheckState, classify_check_fields, poll_token};
-use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::operations;
 
 /// One latest check run reported for a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,8 +368,8 @@ fn matches_owed_name(check_run_name: &str, owed: &str, bare_alias: Option<&str>)
 
 /// Read the latest check runs for `commit` through `ci.commit_check_runs` and
 /// parse the answer against `commit`.
-pub(in crate::executor::automation::vcs) fn read_commit_check_runs<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn read_commit_check_runs(
+    view: &ReadView<'_>,
     workspace_path: &Path,
     commit: &str,
     deadline_ms: Option<u64>,
@@ -382,6 +381,6 @@ pub(in crate::executor::automation::vcs) fn read_commit_check_runs<H: HostEnviro
     if let Some(deadline_ms) = deadline_ms {
         input["deadline_ms"] = json!(deadline_ms);
     }
-    let response = host.run_private_vcs_operation(operations::CI_COMMIT_CHECK_RUNS, input)?;
+    let response = view.commit_check_runs(input)?;
     CommitCheckRuns::from_response(commit, &response)
 }

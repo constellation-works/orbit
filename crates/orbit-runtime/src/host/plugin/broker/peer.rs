@@ -121,9 +121,9 @@ impl NamespaceAnchor {
 #[derive(Debug)]
 pub(crate) struct Peer {
     pub(crate) pid: u32,
-    start: ProcessStartKey,
+    pub(crate) start: ProcessStartKey,
     #[cfg(target_os = "linux")]
-    pidfd: Option<OwnedFd>,
+    pub(crate) pidfd: Option<OwnedFd>,
 }
 
 /// Why a connection was refused. Logged by the host; never sent to the peer.
@@ -192,7 +192,10 @@ pub fn reauthenticate(peer: &Peer, anchor: &PeerAnchor) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn peer_unchanged(peer: &Peer) -> bool {
+/// Whether the process that connected is still running. An exited process
+/// keeps its PID and start time until its parent reaps it, so its state is
+/// checked as well.
+pub(crate) fn peer_unchanged(peer: &Peer) -> bool {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsFd;
@@ -208,6 +211,13 @@ fn peer_unchanged(peer: &Peer) -> bool {
         {
             return false;
         }
+    }
+    #[cfg(target_os = "macos")]
+    if !matches!(
+        orbit_common::process::identity::darwin_bsd_info(peer.pid, true),
+        Ok(Some(info)) if !info.is_zombie
+    ) {
+        return false;
     }
     process_start_key(peer.pid) == Some(peer.start)
 }

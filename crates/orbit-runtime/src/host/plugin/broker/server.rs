@@ -375,7 +375,7 @@ impl Worker {
             return;
         }
         let response = match parse_request(&body) {
-            Ok(request) => match self.call(&stream, request, peer.pid) {
+            Ok((kind, request)) => match self.call(&stream, kind, request, peer.pid) {
                 (Ok(output), _) => output_response(output),
                 (Err(error), action_key) => call_error_response(&error, action_key.as_deref()),
             },
@@ -387,6 +387,7 @@ impl Worker {
     fn call(
         &self,
         stream: &UnixStream,
+        kind: super::RequestKind,
         request: super::BrokerRequest,
         peer_pid: u32,
     ) -> (
@@ -426,8 +427,21 @@ impl Worker {
                 }
             }
             let _finish = Finish(&finished);
-            self.dispatch
-                .call_with_action_key(request, peer_pid, Arc::clone(&cancelled))
+            match kind {
+                super::RequestKind::Call => {
+                    self.dispatch
+                        .call_with_action_key(request, peer_pid, Arc::clone(&cancelled))
+                }
+                super::RequestKind::PipelineWaitCheck => {
+                    (self.dispatch.pipeline_wait_check(request, peer_pid), None)
+                }
+                super::RequestKind::InvocationReport => {
+                    (self.dispatch.invocation_report(request, peer_pid), None)
+                }
+                super::RequestKind::CallState => {
+                    (self.dispatch.call_state(request, peer_pid), None)
+                }
+            }
         })
     }
 }

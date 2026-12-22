@@ -5,10 +5,12 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{CommitEmails, EngineDeterministicAction};
 use std::path::Path;
 
-use super::{GitOutcome, IntegrationRequest, Integrator, command_timeout, git_timeout_error};
+use super::{
+    GitOutcome, IntegrationRequest, Integrator, command_timeout, git_timeout_error,
+    orbit_committer_identity,
+};
 use crate::context::git::IntegrationStep;
 use crate::context::{HostEnvironment, VcsEnvironment};
-use crate::executor::automation::vcs::orbit_committer_identity;
 
 pub(in crate::executor::automation::vcs) struct Integration<'a> {
     env: &'a dyn VcsEnvironment,

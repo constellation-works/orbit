@@ -327,6 +327,7 @@ function setAnalyticsSubtabImpl(ctx, name, view = ctx.getReliabilityView()) {
   }
   syncViewTabs("reliability-views", view, name === "reliability");
   syncViewTabs("agents-roles", typeof ctx.getAgentsRole === "function" ? ctx.getAgentsRole() : "rank", name === "agents");
+  if (name === "agents") scrollAgentsRoleIntoView();
   for (const [key, mainId] of Object.entries(ANALYTICS_MAINS)) {
     const node = $(mainId);
     if (node) node.style.display = key === shown ? "grid" : "none";
@@ -348,6 +349,7 @@ function setAgentsRoleImpl(ctx, name) {
   ctx.setAgentsRole(name);
   const shown = typeof ctx.getAnalyticsSubtab === "function" ? ctx.getAnalyticsSubtab() === "agents" : true;
   syncViewTabs("agents-roles", name, shown);
+  if (shown) scrollAgentsRoleIntoView();
 }
 
 function setOperationsSubtabImpl(ctx, name) {
@@ -532,6 +534,47 @@ function syncHorizontalTabScrollCues() {
     strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
     strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
   }
+}
+
+// The Agents role strip scrolls sideways only when its tabs cannot fit
+// (agents.css fits them at phone width today). Opening a role directly
+// must still land with its tab fully in view, clear of the 12px edge
+// fades (components.css), the way the rail snaps its active item into
+// view. Centering keeps the tab clear of both fades; at either end the
+// end fade is gone once the strip reaches that end.
+function agentsRoleStrip() {
+  const strip = $("agents-roles");
+  const active = strip?.querySelector(".subtab.active");
+  return strip && active && !strip.hidden ? { strip, active } : null;
+}
+
+function scrollAgentsRoleIntoView() {
+  const found = agentsRoleStrip();
+  if (!found) return;
+  const { strip, active } = found;
+  if (strip.scrollWidth <= strip.clientWidth + 1) {
+    strip.scrollLeft = 0;
+    return;
+  }
+  const left = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+  strip.scrollLeft = Math.round(Math.max(0, Math.min(left, strip.scrollWidth - strip.clientWidth)));
+  syncHorizontalTabScrollCues();
+}
+
+// Counts arrive after the route settles and can widen the strip past the
+// selected tab. Nudge only a clipped tab back to a fade-clear edge, so a
+// strip the operator scrolled deliberately is left alone.
+function revealAgentsRoleIfClipped() {
+  const found = agentsRoleStrip();
+  if (!found) return;
+  const { strip, active } = found;
+  const box = strip.getBoundingClientRect();
+  const rect = active.getBoundingClientRect();
+  const fade = 12;
+  if (rect.left < box.left + fade) strip.scrollLeft -= box.left + fade - rect.left;
+  else if (rect.right > box.right - fade) strip.scrollLeft += rect.right - (box.right - fade);
+  else return;
+  syncHorizontalTabScrollCues();
 }
 
 function setActiveTabImpl(ctx, raw, opts = {}) {
@@ -1263,14 +1306,20 @@ function initTabsImpl(ctx) {
   for (const entry of document.querySelectorAll(".rail, .rail-foot, .rail .tabs, .rail .tab, .rail-subtabs .subtab")) {
     railLayout.observe(entry);
   }
-  const horizontalTabCueChanges = new MutationObserver(syncHorizontalTabScrollCues);
+  const horizontalTabCueChanges = new MutationObserver(() => {
+    syncHorizontalTabScrollCues();
+    revealAgentsRoleIfClipped();
+  });
   for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main, #analytics-metrics-main, #analytics-experiments-main, #fleet-body")) {
     horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
   }
   document.addEventListener("scroll", (event) => {
     if (event.target?.matches?.("#agents-roles, .band-tabs")) syncHorizontalTabScrollCues();
   }, { capture: true, passive: true });
-  window.addEventListener("resize", syncHorizontalTabScrollCues, { passive: true });
+  window.addEventListener("resize", () => {
+    syncHorizontalTabScrollCues();
+    revealAgentsRoleIfClipped();
+  }, { passive: true });
   syncHorizontalTabScrollCues();
   $("skip-link")?.addEventListener("click", (event) => {
     const main = activePaneMain();

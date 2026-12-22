@@ -327,20 +327,28 @@ pub fn owner_route_unavailable(name: &str, cause: &str) -> OrbitError {
 /// An unreachable broker means the run's step runner is gone, so the call
 /// cannot be retried from inside the sandbox. Other caller-side refusals —
 /// a busy listener, a request over its limit — keep their own code.
+/// The refusal keeps the broker's error as its payload's `cause`, so the
+/// row recording it knows the broker was unavailable.
 fn coordinator_unavailable(name: &str, error: OrbitError) -> OrbitError {
     match error {
         OrbitError::RemoteTool {
             code: RemoteToolCode::PluginBrokerUnavailable,
             message,
-            ..
-        } => owner_route_unavailable(
-            name,
-            &format!(
-                "the call could not reach this run's coordinator ({message}); the step \
+            payload: cause,
+        } => {
+            let mut refusal = owner_route_unavailable(
+                name,
+                &format!(
+                    "the call could not reach this run's coordinator ({message}); the step \
                      runner that carries a claimed worker's owner calls has stopped or is \
                      restarting"
-            ),
-        ),
+                ),
+            );
+            if let OrbitError::RemoteTool { payload, .. } = &mut refusal {
+                payload["cause"] = cause;
+            }
+            refusal
+        }
         other => other,
     }
 }

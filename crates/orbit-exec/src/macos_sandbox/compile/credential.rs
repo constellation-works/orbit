@@ -4,10 +4,12 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::MacosLoginKeychainAccess;
-use super::fs_rule::{emit_read_deny_literal, emit_read_deny_subpath, emit_subpath_mask};
+use super::fs_rule::{
+    emit_mask_pins, emit_read_deny_literal, emit_read_deny_subpath, emit_subpath_mask,
+};
 use crate::credential_paths::{
-    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, USER_KEYCHAINS_SUBPATH,
-    credential_read_denies, non_empty_env_path,
+    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, SYSTEM_CREDENTIAL_SUBPATHS,
+    USER_KEYCHAINS_SUBPATH, credential_read_denies, non_empty_env_path,
 };
 use crate::macos_sandbox::sbpl_filter;
 
@@ -118,6 +120,11 @@ pub(super) fn emit_provider_credential_read_reallow(
 /// Emit the shared credential read denies as SBPL clauses. The list itself
 /// lives in [`crate::credential_paths`] so Linux Bubblewrap masks the same
 /// locations.
+///
+/// The existing directories above every entry are pinned first, as they are
+/// above a mask (see [`emit_mask_pins`]): no clause after this point grants a
+/// write. The system keychains get no pins, since the system owns the
+/// directories above them and no profile grants those.
 pub(super) fn emit_default_credential_read_denies(
     home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
@@ -125,10 +132,24 @@ pub(super) fn emit_default_credential_read_denies(
     app: Option<&orbit_common::env::GithubApp>,
     out: &mut String,
 ) {
-    for deny in credential_read_denies(home, cargo_home, xdg_config_home, app) {
-        let path = crate::path_identity::physical_with_missing_tail(&deny.path)
-            .display()
-            .to_string();
+    let denies: Vec<_> = credential_read_denies(home, cargo_home, xdg_config_home, app)
+        .into_iter()
+        .map(|deny| {
+            let physical = crate::path_identity::physical_with_missing_tail(&deny.path);
+            (deny, physical)
+        })
+        .collect();
+    let pinned = denies
+        .iter()
+        .filter(|(deny, _)| {
+            !SYSTEM_CREDENTIAL_SUBPATHS
+                .iter()
+                .any(|system| deny.path == Path::new(system))
+        })
+        .map(|(_, physical)| physical.as_path());
+    emit_mask_pins(pinned, out);
+    for (deny, physical) in &denies {
+        let path = physical.display().to_string();
         if deny.file {
             emit_read_deny_literal(&path, out);
         } else if deny.unix_sockets {

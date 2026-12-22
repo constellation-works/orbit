@@ -89,6 +89,12 @@ impl<'a> Tally<'a> {
             .map(|(unit, count)| (unit.as_str(), *count))
     }
 
+    /// Replace the summed count with its exact total. Signed fractional
+    /// parts that cancel would otherwise leave rounding noise as a count.
+    pub(super) fn set_count(&mut self, count: f64) {
+        self.count = count;
+    }
+
     pub(super) fn add(
         &mut self,
         task: &'a TaskFacts,
@@ -118,17 +124,36 @@ pub(super) struct Stat {
     pub(super) value: Value,
 }
 
+/// The peer evidence behind an implementer row's escaped-regression
+/// expectation.
+pub(super) struct EscapeSupport {
+    /// Other rows' row-task observations in the `(tier, size)` buckets the
+    /// row's tasks fall in, each bucket counted once.
+    pub(super) peer_tasks: usize,
+    /// Peer observations a bucket needs before its rate is used alone.
+    pub(super) min_peer_tasks: usize,
+    /// The row's tasks whose bucket has fewer.
+    pub(super) thin_tasks: usize,
+    /// Whether any thin bucket's rate borrowed from a broader pool.
+    pub(super) adjusted: bool,
+    /// Whether any task's bucket had no peers at all.
+    pub(super) fallback: bool,
+}
+
 /// A term rated per 100 of its own units rather than the row's.
 pub(super) struct Denominator {
     pub(super) units: usize,
     /// Below this many units the term is provisional: rated and shown, but
     /// left out of the raw score.
     pub(super) min_support: usize,
+    /// Why these units cannot measure the term at all. A withheld term is
+    /// provisional whatever its support, and has no rate.
+    pub(super) withheld: Option<&'static str>,
 }
 
 impl Denominator {
     fn provisional(&self) -> bool {
-        self.units < self.min_support
+        self.units < self.min_support || self.withheld.is_some()
     }
 }
 
@@ -154,8 +179,8 @@ pub(super) struct RowInput<'a> {
     pub(super) provisional: Option<usize>,
     pub(super) tallies: BTreeMap<&'static str, Tally<'a>>,
     pub(super) stats: Vec<Stat>,
-    /// Whether an implementer escape expectation used a broader reference.
-    pub(super) escaped_regressions_fallback: Option<bool>,
+    /// Implementers only: what the escape expectation rests on.
+    pub(super) escaped_regressions_support: Option<EscapeSupport>,
     /// Implementer reference counts for the row's tier mix; other roles
     /// retain their uncentred score when absent.
     pub(super) expected: Option<BTreeMap<&'static str, f64>>,
@@ -198,6 +223,13 @@ impl RowInput<'_> {
         self.denominators
             .get(key)
             .is_some_and(Denominator::provisional)
+    }
+
+    /// Why `key` is withheld from the score, if it is.
+    fn withheld(&self, key: &str) -> Option<&'static str> {
+        self.denominators
+            .get(key)
+            .and_then(|denominator| denominator.withheld)
     }
 }
 
@@ -273,8 +305,14 @@ impl Scored<'_> {
                 "value": stat.value,
             })).collect::<Vec<_>>(),
         });
-        if let Some(fallback) = self.input.escaped_regressions_fallback {
-            payload["escaped_regressions_fallback"] = json!(fallback);
+        if let Some(support) = &self.input.escaped_regressions_support {
+            payload["escaped_regressions_fallback"] = json!(support.fallback);
+            payload["escaped_regressions_support"] = json!({
+                "peer_tasks": support.peer_tasks,
+                "min_peer_tasks": support.min_peer_tasks,
+                "thin_tasks": support.thin_tasks,
+                "adjusted": support.adjusted,
+            });
         }
         if !self.input.denominators.is_empty() {
             payload["term_units"] = json!(
@@ -292,6 +330,18 @@ impl Scored<'_> {
                     .map(|(key, _)| *key)
                     .collect::<Vec<_>>()
             );
+            let withheld: serde_json::Map<String, Value> = self
+                .input
+                .denominators
+                .keys()
+                .filter_map(|key| {
+                    let reason = self.input.withheld(key)?;
+                    Some(((*key).to_string(), json!(reason)))
+                })
+                .collect();
+            if !withheld.is_empty() {
+                payload["withheld_terms"] = Value::Object(withheld);
+            }
         }
         if let Some(reviewed) = self.input.reviewed_units {
             payload["reviewed_units"] = json!(reviewed);
@@ -365,6 +415,9 @@ impl Scored<'_> {
                 if let Some(denominator) = self.input.denominators.get(term.key) {
                     payload["units"] = json!(denominator.units);
                     payload["provisional"] = json!(denominator.provisional());
+                    if let Some(reason) = denominator.withheld {
+                        payload["withheld"] = json!(reason);
+                    }
                 }
                 payload
             })
@@ -372,7 +425,9 @@ impl Scored<'_> {
     }
 
     fn measured_rate(&self, key: &str, rate: f64) -> Value {
-        if self.input.reviewed_units == Some(0) && self.input.denominators.contains_key(key) {
+        let unreviewed =
+            self.input.reviewed_units == Some(0) && self.input.denominators.contains_key(key);
+        if unreviewed || self.input.withheld(key).is_some() {
             Value::Null
         } else {
             number(rate)
@@ -576,7 +631,7 @@ fn resampled_interval(
                 || input
                     .denominators
                     .get(term.key)
-                    .is_some_and(|meta| denominator < meta.min_support)
+                    .is_some_and(|meta| denominator < meta.min_support || meta.withheld.is_some())
             {
                 continue;
             }

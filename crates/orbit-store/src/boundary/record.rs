@@ -23,7 +23,8 @@ impl TaskCommitBoundary {
             checks: self.checks,
             store: self.store.clone(),
             registry: self.registry.clone(),
-            bundle_store: TaskBundleStoreV2::new(self.registry.clone(), workspace_id.to_owned()),
+            bundle_store: TaskBundleStoreV2::new(self.registry.clone(), workspace_id.to_owned())
+                .with_ledger(self.store.clone()),
             workspace_id: workspace_id.to_owned(),
             partition_dir: self.registry.workspace_partition_dir(workspace_id)?,
             lock_options: self.lock_options,

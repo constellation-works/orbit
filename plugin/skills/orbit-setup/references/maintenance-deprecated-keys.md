@@ -35,7 +35,6 @@ boolean value is rewritten in place and the key kept.
 
 | Key | What to do instead | Recognized until |
 |---|---|---|
-| `crew_memory.enabled` | Remove the ignored key. | At least 2026-12-22 08:00 UTC |
 | `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 

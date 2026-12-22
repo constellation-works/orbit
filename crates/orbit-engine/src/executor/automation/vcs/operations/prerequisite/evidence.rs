@@ -7,9 +7,9 @@ use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapsh
 use super::support::{api, complete_list, unreadable};
 use super::workflow::{gate_present, workflow};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::CI_PREREQUISITE_EVIDENCE;
 use crate::executor::automation::vcs::operations::ci::ci_job_log;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::failed_workflow;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
 use crate::executor::automation::vcs::operations::workflow_dependency::dependency;

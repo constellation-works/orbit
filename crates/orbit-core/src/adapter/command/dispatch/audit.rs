@@ -2,6 +2,7 @@
 //! a tool call is recorded under.
 
 use orbit_common::{Env, OrbitError};
+use orbit_store::contract::{AuditCallKeyClaim, AuditCallState};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::identity::{
     normalize_agent_family_for_model, normalize_optional_attribution_label,
@@ -261,4 +262,34 @@ pub(super) fn brokered_role_label(agent: Option<&str>, model: Option<&str>) -> S
     let family = brokered_agent_identity(agent, model);
     normalize_optional_attribution_label(family.as_deref().or(model), model)
         .unwrap_or_else(|| "agent".to_string())
+}
+
+/// What a host knows of one keyed call: the claim, and the state of the call
+/// that holds it. A run's broker answers with it, and so does an owner asked
+/// for a claimed worker's call.
+pub(crate) fn call_claim_answer(claim: &AuditCallKeyClaim) -> Value {
+    let mut call = serde_json::json!({
+        "key": claim.key.key,
+        "tool": claim.key.tool_name,
+        "input_digest": claim.key.input_digest,
+        "claimed_at": claim.claimed_at.to_rfc3339(),
+        "execution_id": claim.execution_id,
+        "state": claim.state.as_str(),
+    });
+    match &claim.state {
+        AuditCallState::Completed {
+            status,
+            owner_finding,
+        } => {
+            call["status"] = serde_json::json!(status.to_string());
+            if let Some(finding) = owner_finding {
+                call["owner_finding"] = serde_json::json!(finding.as_str());
+            }
+        }
+        AuditCallState::Unsettled { status } => {
+            call["status"] = serde_json::json!(status.to_string());
+        }
+        AuditCallState::Pending | AuditCallState::Unresolved | AuditCallState::Unknown => {}
+    }
+    call
 }

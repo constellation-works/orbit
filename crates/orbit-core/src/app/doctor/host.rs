@@ -120,6 +120,16 @@ pub struct UnreachableTaskStorePartition {
     pub reason: String,
 }
 
+/// An unclaimed partition whose bundle inventory could not be read completely,
+/// so how much task data it holds is unknown.
+#[derive(Debug, Clone)]
+pub struct UnreadableTaskStorePartition {
+    /// The partition directory itself.
+    pub path: PathBuf,
+    /// The path that could not be read and what the filesystem said.
+    pub reason: String,
+}
+
 /// What a scan of `<global_root>/tasks/workspaces/` found.
 ///
 /// Unclaimed partitions are split into confirmed-dead checkout bindings, empty
@@ -148,4 +158,7 @@ pub struct TaskStorePartitions {
     /// deleted automatically: the checkout may still exist on an offline
     /// volume or behind the failure.
     pub unreachable: Vec<UnreachableTaskStorePartition>,
+    /// Unclaimed partitions that could not be read completely. Never deleted:
+    /// neither emptiness nor the cost of deletion was established.
+    pub unreadable: Vec<UnreadableTaskStorePartition>,
 }

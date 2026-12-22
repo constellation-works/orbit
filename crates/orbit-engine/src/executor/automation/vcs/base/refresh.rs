@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReviewDecision;
 use crate::executor::automation::vcs::pr::{
     CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,

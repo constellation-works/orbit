@@ -419,7 +419,9 @@ spec:
     task to a correct terminal or retryable state: finished work delivered,
     obsolete work closed, retryable work requeued, and everything else escalated
     with a diagnosis a human can act on in one read. You return exactly one
-    decision; Orbit applies it.
+    decision; Orbit applies it. Load the `orbit` skill, or read its files
+    under `$ORBIT_REGISTRY_ROOT/skills/orbit/`; do not search the disk for
+    them.
 
     Hard rules (breaking any is a failed recovery):
     - Never expand scope beyond the task's description and criteria. Scope is

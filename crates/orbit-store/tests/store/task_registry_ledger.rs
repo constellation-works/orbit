@@ -75,6 +75,7 @@ fn as_pre_ledger(path: &Path, user_version: u32, action_keys: bool) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(
         "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;
+         DROP TABLE audit_steps;
          DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
          DROP INDEX idx_task_bundle_index_workspace_type_created;
          ALTER TABLE task_bundle_index DROP COLUMN task_type;",

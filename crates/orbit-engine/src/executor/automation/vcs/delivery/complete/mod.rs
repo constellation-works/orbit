@@ -106,6 +106,7 @@ mod inherited_refresh;
 mod merge_evidence;
 mod merge_quota;
 mod mutation;
+mod observation;
 mod poll;
 mod reviewed;
 mod run;

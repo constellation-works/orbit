@@ -217,8 +217,8 @@ spec:
          action>"}`. Name the action exactly. For a refuted finding, cite the
          `path:line` evidence at `source_revision` and name the operator's
          decision: record the evidence in a comment whose first line is
-         `task-pilot-admission: approve-anyway`, then run `orbit task update
-         <task-id> --approve --note "<evidence>"`.
+         `task-pilot-admission: approve-anyway`, then the operator runs
+         `orbit task update <task-id> --approve --note "<evidence>"`.
     5. Never call `orbit.friction` action `add` for a pilot warning.
 
     ## Return

@@ -19,6 +19,24 @@ use crate::mcp::{self, builtin_mcp_toolset, mcp_annotations, mcp_rules};
 use crate::plugin::{PluginToolBinding, PluginValidationPolicy};
 use crate::{Tool, ToolContext, ToolExecutionKind};
 
+/// The built-ins a caller that hands its host-run tools to a host always runs
+/// itself: a sandboxed agent beside its run's broker, and a plugin backend's
+/// descendant beside its host route. `proc.spawn` starts a program, which
+/// must run inside the caller's own sandbox. `orbit.pipeline.wait` blocks for
+/// as long as its caller asks, up to a day, and would hold one of the host's
+/// few call slots for that whole time, so its sleeping loop runs in the
+/// caller and only its status checks reach a host that answers them.
+const CALLER_SIDE_TOOLS: [&str; 2] = ["proc.spawn", PIPELINE_WAIT_TOOL];
+
+/// The built-in whose wait loop runs in the caller.
+pub const PIPELINE_WAIT_TOOL: &str = "orbit.pipeline.wait";
+
+/// The `tool` an invocation report names, on a run's broker and on a plugin
+/// backend's host route. Nothing registers it, so a host that predates
+/// reports, and reads one as a call, refuses it and never runs the reported
+/// tool.
+pub const INVOCATION_REPORT_TOOL: &str = "orbit.invocation.report";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolAvailability {
     Active,
@@ -31,8 +49,22 @@ impl ToolAvailability {
     }
 }
 
+/// What registered a tool, which decides where a call of it may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolRegistration {
+    /// Shipped with Orbit, families included.
+    Builtin,
+    /// Backed by an installed plugin; its backend is spawned under the
+    /// plugin's own sandbox.
+    Plugin,
+    /// A program the operator registered as a tool. It runs with no sandbox
+    /// of its own and relies on the one its caller runs in.
+    External,
+}
+
 struct ToolEntry {
     tool: Arc<dyn Tool>,
+    registration: ToolRegistration,
     availability: ToolAvailability,
     mcp_scope: Option<McpToolScope>,
     /// The `orbit mcp serve` toolset this entry belongs to: a builtin MCP
@@ -109,6 +141,16 @@ impl ToolRegistry {
             .unwrap_or_default()
     }
 
+    /// The kind a call of `name` is audited as ([`Tool::audited_kind`]).
+    pub fn audited_kind(&self, name: &str) -> Option<ToolExecutionKind> {
+        self.tools.get(name).map(|entry| entry.tool.audited_kind())
+    }
+
+    /// What registered the tool `name`, or `None` when nothing did.
+    pub fn registration(&self, name: &str) -> Option<ToolRegistration> {
+        self.tools.get(name).map(|entry| entry.registration)
+    }
+
     pub fn register<T: Tool + 'static>(&mut self, tool: T) {
         self.register_with_availability(tool, ToolAvailability::Active, None);
     }
@@ -123,10 +165,37 @@ impl ToolRegistry {
         let toolset = builtin_mcp_toolset(&name);
         if is_tool_family_operation(&name) {
             self.family_operation_scopes.insert(name, scope);
-            self.register_entry(tool, ToolAvailability::Active, None, toolset, None);
+            self.register_entry(
+                tool,
+                ToolAvailability::Active,
+                None,
+                toolset,
+                None,
+                ToolRegistration::Builtin,
+            );
             return;
         }
-        self.register_entry(tool, ToolAvailability::Active, Some(scope), toolset, None);
+        self.register_entry(
+            tool,
+            ToolAvailability::Active,
+            Some(scope),
+            toolset,
+            None,
+            ToolRegistration::Builtin,
+        );
+    }
+
+    /// Register one operator-registered program as an active tool that MCP
+    /// never advertises.
+    pub fn register_external<T: Tool + 'static>(&mut self, tool: T) {
+        self.register_entry(
+            tool,
+            ToolAvailability::Active,
+            None,
+            Some(McpToolset::Local),
+            None,
+            ToolRegistration::External,
+        );
     }
 
     /// Register every [`TOOL_FAMILIES`] entry whose operations are all
@@ -169,6 +238,7 @@ impl ToolRegistry {
                 Some(scope),
                 toolset,
                 None,
+                ToolRegistration::Builtin,
             );
         }
     }
@@ -237,6 +307,7 @@ impl ToolRegistry {
             mcp_scope,
             Some(McpToolset::Plugins),
             Some(binding),
+            ToolRegistration::Plugin,
         );
     }
 
@@ -253,6 +324,7 @@ impl ToolRegistry {
             None,
             Some(McpToolset::Plugins),
             Some(binding),
+            ToolRegistration::Plugin,
         );
     }
 
@@ -262,7 +334,14 @@ impl ToolRegistry {
         availability: ToolAvailability,
         mcp_scope: Option<McpToolScope>,
     ) {
-        self.register_entry(tool, availability, mcp_scope, Some(McpToolset::Local), None);
+        self.register_entry(
+            tool,
+            availability,
+            mcp_scope,
+            Some(McpToolset::Local),
+            None,
+            ToolRegistration::Builtin,
+        );
     }
 
     fn register_entry<T: Tool + 'static>(
@@ -272,6 +351,7 @@ impl ToolRegistry {
         mcp_scope: Option<McpToolScope>,
         toolset: Option<McpToolset>,
         plugin: Option<Arc<PluginToolBinding>>,
+        registration: ToolRegistration,
     ) {
         let schema = tool.schema();
         let collision = self.tools.get(&schema.name).map(|existing| {
@@ -328,6 +408,7 @@ impl ToolRegistry {
             schema.name,
             ToolEntry {
                 tool: Arc::new(tool),
+                registration,
                 availability,
                 mcp_scope,
                 toolset,
@@ -620,6 +701,48 @@ impl PluginValidationPolicy {
             builtin_tools: builtin_catalog().tool_names.clone(),
             reserved_cli_commands: RESERVED_CLI_COMMANDS,
         }
+    }
+}
+
+/// Whether a call of `tool` runs in the calling process, never on the host
+/// that process hands its other tools to, decided by what registered it in
+/// `registry`. The run broker and the plugin host route share this one split:
+/// the nested caller keeps such a call and the host refuses one.
+///
+/// A built-in runs in the caller when it is one of `CALLER_SIDE_TOOLS`. An
+/// external tool always does: it runs with no sandbox of its own, so only the
+/// caller's applies to it. A plugin tool's backend is spawned under its own
+/// sandbox wherever the call runs. A name nothing registered is answered as
+/// caller-side, so a host never runs it.
+pub fn runs_in_caller(registry: &ToolRegistry, tool: &str) -> bool {
+    match registry.registration(tool) {
+        Some(ToolRegistration::Builtin) => CALLER_SIDE_TOOLS.contains(&tool),
+        Some(ToolRegistration::Plugin) => false,
+        Some(ToolRegistration::External) | None => true,
+    }
+}
+
+/// Refuse a routed call of a tool that belongs to a plugin other than
+/// `plugin`, the one the plugin host route's session was minted for.
+///
+/// A confined backend's own `orbit` registers no other plugin, since it
+/// reads no other plugin's authorization record, so its host runs no other
+/// plugin's tool for it either, whatever its session ceiling names. The
+/// owner is the name `registry` bound the tool to, the same name a session
+/// records. A tool no plugin backs is not decided here.
+pub fn refuse_another_plugins_tool(
+    registry: &ToolRegistry,
+    plugin: &str,
+    tool: &str,
+) -> Result<(), OrbitError> {
+    match registry.plugin_binding(tool) {
+        Some(binding) if binding.provenance.name != plugin => {
+            Err(OrbitError::PolicyDenied(format!(
+                "plugin '{plugin}' may call only its own tools through its host; '{tool}' \
+                 belongs to another plugin"
+            )))
+        }
+        _ => Ok(()),
     }
 }
 

@@ -8,6 +8,22 @@ pub(super) fn block(value: &Value) -> Block {
     Block::table(list_table(value))
 }
 
+/// The `ndjson` records: every mandate, then each seat no mandate record
+/// covers. A failed seat stays even when attached, because only the seat
+/// record carries why it failed.
+pub(super) fn records(value: &Value) -> Vec<Value> {
+    let mandates = value["mandates"].as_array().map_or(&[][..], Vec::as_slice);
+    let seats = value["seats"].as_array().into_iter().flatten();
+    let uncovered = seats.filter(|seat| {
+        seat["status"] == "fill_failed"
+            || seat["task_id"].is_null()
+            || mandates
+                .iter()
+                .all(|mandate| mandate["task_id"] != seat["task_id"])
+    });
+    mandates.iter().chain(uncovered).cloned().collect()
+}
+
 /// TASK, SEAT and STATE are identifiers and statuses, so a narrow terminal drops GOAL and the
 /// other prose columns before it cuts the seat or its `fill failed` flag.
 fn list_table(value: &Value) -> Table {

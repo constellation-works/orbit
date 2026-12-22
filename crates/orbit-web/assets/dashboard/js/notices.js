@@ -179,7 +179,8 @@ function noticeLink(notice, openCount) {
 
 // The Notices tab's state pill. A count only while notices are open, so an
 // empty span drops the pill. An incomplete read with nothing open says
-// "partial" instead of looking like a confirmed empty fleet.
+// "partial" instead of looking like a confirmed empty fleet, and stays a hollow
+// ring where the pill shrinks to a dot. The tab's name spells the state out.
 function setDockNoticeCount(count, reasons = []) {
   const state = $("dock-notices-state");
   if (!state) return;
@@ -188,8 +189,15 @@ function setDockNoticeCount(count, reasons = []) {
   // The count sits inside the dock tab's button: its caveat is the button's
   // description, never a native tooltip on the badge (STD-07 §R41).
   state.removeAttribute("aria-label");
+  state.dataset.coverage = open === 0 && degraded.length ? "partial" : "";
+  const summary = [open > 0 ? `${open} open` : "", degraded.length ? "partial coverage" : ""].filter(Boolean).join(", ");
+  const tab = $("dock-tab-notices");
+  if (tab) {
+    if (summary) tab.setAttribute("aria-label", `Notices: ${summary}`);
+    else tab.removeAttribute("aria-label");
+  }
   if (open > 0) {
-    state.textContent = `${open} open`;
+    state.replaceChildren(String(open), el("span", { class: "dock-count-word", text: " open" }));
     setBadgeDescription(state, degraded.length
       ? `${open} open in the workspaces that were read. Coverage is incomplete: ${degraded.join("; ")}`
       : "");

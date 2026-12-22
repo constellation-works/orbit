@@ -10,9 +10,9 @@
 //!
 //! Non-record notices follow spec §5. Ordinary notices and table trailing
 //! notices go to stderr in every mode. A `TerminalNotice` whose text is
-//! already in the structured document goes to stderr only in table and plain
-//! modes; `json` and `ndjson` carry the text in the document without a
-//! duplicate. Progress follows spec §6.
+//! already in the structured document goes to stderr in table and plain
+//! modes, and in `ndjson` when a record stream replaces that document; a mode
+//! that emits the document does not repeat it. Progress follows spec §6.
 
 use orbit_common::OrbitError;
 use serde_json::Value;
@@ -47,7 +47,7 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
             for notice in table_notices(&view) {
                 eprintln!("{notice}");
             }
-            for notice in block_notices(&view) {
+            for notice in block_notices(&view, false) {
                 eprintln!("{notice}");
             }
             emit_json(&doc, sink.pretty_json())
@@ -56,7 +56,9 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
             for notice in table_notices(&view) {
                 eprintln!("{notice}");
             }
-            for notice in block_notices(&view) {
+            // A record stream replaces the document, so a notice that only
+            // the document carried has to reach stderr instead.
+            for notice in block_notices(&view, records.is_some()) {
                 eprintln!("{notice}");
             }
             emit_ndjson(&records.map_or(doc, Value::Array))
@@ -87,12 +89,12 @@ fn table_notices(view: &View) -> Vec<&str> {
         .collect()
 }
 
-/// The ordinary non-record notices carried as blocks, if the view has any.
-/// Read here rather than inside `emit_human` so a `json`/`ndjson` caller —
-/// which never reaches `emit_human` — still receives them on stderr (spec
-/// §5). `TerminalNotice` is excluded because its text is already in the
-/// document and it is written to stderr only in table and plain modes.
-fn block_notices(view: &View) -> Vec<&str> {
+/// The non-record notices carried as blocks, if the view has any. Read here
+/// rather than inside `emit_human` so a `json`/`ndjson` caller — which never
+/// reaches `emit_human` — still receives them on stderr (spec §5).
+/// `TerminalNotice` is included only when `document_dropped`: otherwise its
+/// text is already in the emitted document.
+fn block_notices(view: &View, document_dropped: bool) -> Vec<&str> {
     let View::Blocks(blocks) = view else {
         return Vec::new();
     };
@@ -100,6 +102,7 @@ fn block_notices(view: &View) -> Vec<&str> {
         .iter()
         .filter_map(|block| match block {
             Block::Notice(text) => Some(text.as_str()),
+            Block::TerminalNotice(text) if document_dropped => Some(text.as_str()),
             Block::Text(_)
             | Block::Prose(_)
             | Block::Table(_)

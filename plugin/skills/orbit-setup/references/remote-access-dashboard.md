@@ -25,9 +25,9 @@ clears it. Only without `--workspace` does the server look for a workspace
 containing its current directory. `connect` forwards the selector when it
 starts a remote server and rejects `--root`.
 
-`orbit web open` enrols a browser to write on this host's `--operator`
-dashboard: it opens, or with `--no-open` prints, a URL whose ticket works once
-within five minutes. `serve` already opens its own browser this way.
+`orbit web open` enrols a browser to write on this host's dashboard: it opens,
+or with `--no-open` prints, a URL whose ticket works once within five minutes.
+`serve` already opens its own browser this way.
 
 `connect` does the same only when its separate ticket request succeeds. After
 the tunnel is up, `connect` asks the remote for a ticket over a second SSH
@@ -48,11 +48,14 @@ the `#press-ticket=` prefix. `connect` prints
 `--host` writes the URL for a name in `machine.web.trusted_hosts`, and
 `--reset` replaces the host's press key, so every browser must enrol again.
 
-An `--operator` server refuses a write from a browser that is not enrolled
-(`403 press_token_required`). Reads, and writes forwarded from another host's
-dashboard, need no enrolment. To enrol a phone, choose **Add a browser** under
-**Fleet › Remote access** in an enrolled browser: a one-use URL for the host's
-trusted name, as text and a code to scan. The desktop app enrols its window.
+Every dashboard, with or without `--operator`, refuses a write from a client
+that is not enrolled (`403 press_token_required`). Reads, and writes forwarded
+from another host's dashboard, need no enrolment. To enrol a script, trade a
+ticket at `POST /api/session` for a token and send it as `X-Orbit-Press-Token`.
+
+To enrol a phone, choose **Add a browser** under **Fleet › Remote access** in an
+enrolled browser: a one-use URL for the host's trusted name, as text and a code
+to scan. The desktop app enrols its window.
 
 `--bind ::1` writes the URL for a dashboard started with `orbit web serve
 --host ::1`; the default is `127.0.0.1`.
@@ -207,8 +210,8 @@ access. When present, `Sec-Fetch-Site` must be `same-origin` or `none`; CLI/curl
 requests without the header still work. Older browsers omitting both Fetch
 Metadata and `Origin` on GETs miss the extra Fetch Metadata protection.
 
-Anyone reaching the forwarded port can read the dashboard; on an `--operator`
-server a write also needs an enrolled browser. Keep access within the intended
+Anyone reaching the forwarded port can read the dashboard; a write also needs
+an enrolled browser. Keep access within the intended
 operator boundary.
 
 To open the dashboard from another tailnet device through Tailscale Serve, see
