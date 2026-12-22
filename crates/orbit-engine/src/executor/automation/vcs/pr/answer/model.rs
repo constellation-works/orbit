@@ -195,7 +195,6 @@ pub(crate) struct StatusCheck {
     /// True for a GitHub CheckRun; false for a legacy commit StatusContext.
     pub(crate) is_check_run: bool,
     check_identity: Option<CheckIdentity>,
-    workflow_run: WorkflowRun,
     /// Branch-protection reading. A completed `SKIPPED` or `NEUTRAL`
     /// conclusion counts as passed. `None` for a value this reader does not
     /// recognize, which can never authorize waiting.
@@ -225,11 +224,6 @@ impl StatusCheck {
             is_check_run: check.get("__typename").and_then(Value::as_str) != Some("StatusContext")
                 && check.get("state").is_none(),
             check_identity: check.get("checkSuite").and_then(CheckIdentity::parse),
-            workflow_run: WorkflowRun(
-                check
-                    .pointer("/checkSuite/workflowRun/databaseId")
-                    .and_then(Value::as_u64),
-            ),
             state,
             owed_state: Self::classify_owed(check, state),
             status_token: check_status_token(check),
@@ -545,6 +539,11 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// Every context on the head in this same observation, required or not,
     /// with its source app. Landing judges branch policy against these.
     pub(in crate::executor::automation::vcs) contexts: Vec<StatusCheck>,
+    /// The workflow runs behind `checks` and `contexts`, each in the same order.
+    /// They stay beside the checks, not in them, because recovery compares the
+    /// checks between two reads.
+    check_workflow_runs: Vec<Option<u64>>,
+    context_workflow_runs: Vec<Option<u64>>,
     /// [ORB-16185] Required check runs no workflow produced, with the check
     /// run and app identities this same head-bound observation reported.
     pub(in crate::executor::automation::vcs) check_runs: Vec<RequiredCheckRun>,
@@ -592,6 +591,8 @@ impl RequiredChecks {
                 reported_base: reported(pull_request.get("baseRefName")),
                 checks: Vec::new(),
                 contexts: Vec::new(),
+                check_workflow_runs: Vec::new(),
+                context_workflow_runs: Vec::new(),
                 check_runs: Vec::new(),
                 // A head with no checks at all reports a null rollup; its
                 // base is still the one the merge must confirm.
@@ -607,6 +608,8 @@ impl RequiredChecks {
         let mut required = Vec::new();
         let mut checks = Vec::new();
         let mut every = Vec::new();
+        let mut check_workflow_runs = Vec::new();
+        let mut context_workflow_runs = Vec::new();
         let mut check_runs = Vec::new();
         for node in contexts["nodes"]
             .as_array()
@@ -621,9 +624,14 @@ impl RequiredChecks {
             let mut check = StatusCheck::parse(node);
             check.workflow_name = workflow.clone();
             every.push(check.clone());
+            let workflow_run = node
+                .pointer("/checkSuite/workflowRun/databaseId")
+                .and_then(Value::as_u64);
+            context_workflow_runs.push(workflow_run);
             match node.get("isRequired").and_then(Value::as_bool) {
                 Some(true) => {
                     checks.push(check);
+                    check_workflow_runs.push(workflow_run);
                     if workflow.is_none() && node.get("__typename") == Some(&json!("CheckRun")) {
                         check_runs.push(RequiredCheckRun {
                             name: name.clone(),
@@ -650,6 +658,8 @@ impl RequiredChecks {
             reported_base: reported(pull_request.get("baseRefName")),
             checks,
             contexts: every,
+            check_workflow_runs,
+            context_workflow_runs,
             check_runs,
             base_failures: base_failures(pull_request),
             base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
@@ -697,14 +707,26 @@ impl RequiredChecks {
             })
     }
 
+    /// The failed ones of `checks`, each with its own run.
+    pub(in crate::executor::automation::vcs) fn failed_checks(
+        &self,
+    ) -> impl Iterator<Item = ReportedCheck<'_>> {
+        reported_checks(&self.checks, &self.check_workflow_runs).filter(ReportedCheck::failed)
+    }
+
+    /// The failed ones of `contexts`, each with its own run.
+    pub(in crate::executor::automation::vcs) fn failed_contexts(
+        &self,
+    ) -> impl Iterator<Item = ReportedCheck<'_>> {
+        reported_checks(&self.contexts, &self.context_workflow_runs).filter(ReportedCheck::failed)
+    }
+
     /// The first of `failures` that also has a separate pass of its own.
     pub(in crate::executor::automation::vcs) fn separate_pass<'a>(
         &self,
-        failures: impl IntoIterator<Item = &'a StatusCheck>,
+        mut failures: impl Iterator<Item = ReportedCheck<'a>>,
     ) -> Option<SeparatePass> {
-        failures
-            .into_iter()
-            .find_map(|failure| self.pass_beside(failure))
+        failures.find_map(|failure| self.pass_beside(failure))
     }
 
     /// Whether this head's complete check history shows no failed run of
@@ -768,35 +790,34 @@ impl RequiredChecks {
             })
     }
 
-    /// The run `failure` reports and the newest separate passed run of exactly
-    /// that check: the same name, app and workflow.
-    fn pass_beside(&self, failure: &StatusCheck) -> Option<SeparatePass> {
-        let failed = failure.workflow_run.0?;
-        self.contexts
-            .iter()
-            .filter(|check| {
-                check.owed_state == Some(CheckState::Passed) && check.is_same_check(failure)
+    /// The run of `failure` and the newest separate passed run of that check.
+    fn pass_beside(&self, failure: ReportedCheck<'_>) -> Option<SeparatePass> {
+        let failed = failure.run?;
+        reported_checks(&self.contexts, &self.context_workflow_runs)
+            .filter(|other| {
+                other.check.owed_state == Some(CheckState::Passed)
+                    && other.check.is_same_check(failure.check)
             })
-            .filter_map(|check| check.workflow_run.0)
+            .filter_map(|other| other.run)
             .filter(|run| *run != failed)
             .max()
             .map(|passed| SeparatePass { failed, passed })
     }
 }
 
-/// The workflow run that reported a check, when known, for a refusal to name.
-/// It never takes part in a comparison: two reads of a check are equal
-/// whichever run reported it, as recovery's repeated read expects.
+/// A check and the workflow run that reported it, when known. The run names a
+/// failure in a refusal and never decides one.
 #[derive(Clone, Copy, Debug)]
-struct WorkflowRun(Option<u64>);
-
-impl PartialEq for WorkflowRun {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
+pub(in crate::executor::automation::vcs) struct ReportedCheck<'a> {
+    pub(in crate::executor::automation::vcs) check: &'a StatusCheck,
+    run: Option<u64>,
 }
 
-impl Eq for WorkflowRun {}
+impl ReportedCheck<'_> {
+    fn failed(&self) -> bool {
+        self.check.state == Some(CheckState::Failed)
+    }
+}
 
 /// The workflow runs of a failed check and of a separate pass of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -893,4 +914,15 @@ pub(in crate::executor::automation::vcs::pr) fn classify_check_fields(
         },
         _ => None,
     }
+}
+
+/// Each of `checks` with its own run from `runs`, which has the same order.
+fn reported_checks<'a>(
+    checks: &'a [StatusCheck],
+    runs: &'a [Option<u64>],
+) -> impl Iterator<Item = ReportedCheck<'a>> {
+    checks
+        .iter()
+        .zip(runs)
+        .map(|(check, run)| ReportedCheck { check, run: *run })
 }

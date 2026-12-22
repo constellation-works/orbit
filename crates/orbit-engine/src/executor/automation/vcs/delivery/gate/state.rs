@@ -624,13 +624,11 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             }
             Some(CheckState::Passed) => {}
             Some(CheckState::Failed) => {
-                // Another failed run of this same check may be the one with a
-                // separate pass.
-                let same_check = required.checks.iter().filter(|other| {
-                    other.state == Some(CheckState::Failed) && other.is_same_check(check)
-                });
-                let separate_pass =
-                    required.separate_pass(std::iter::once(check).chain(same_check));
+                let separate_pass = required.separate_pass(
+                    required
+                        .failed_checks()
+                        .filter(|failure| failure.check.is_same_check(check)),
+                );
                 failed = Some(format!(
                     "required check '{}' {}",
                     check.name.as_deref().unwrap_or_default(),
