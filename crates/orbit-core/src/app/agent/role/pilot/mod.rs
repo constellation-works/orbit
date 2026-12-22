@@ -15,8 +15,8 @@
 //! tasks support calibration; missing tiers, prices, a single recorded
 //! implementing model across all attempts (including cross-model retries), or
 //! within-model distributions are not misses. The term credits only agreement
-//! above chance within each implementing model, and is withheld when no model
-//! carries two or more assessed tiers. Cost is never a term.
+//! above chance within each implementing model, and is withheld when no model's
+//! assessed and observed tiers can pair differently. Cost is never a term.
 //!
 //! The warning terms grade every assessment, held or clean, by how it
 //! settled ([`super::pilot_warnings`]), rated per 100 settled assessments
@@ -75,7 +75,9 @@ const TERMS: &[Term] = &[
             "two priced tasks and a positive median are unmeasured. Equal ratios spanning a tier ",
             "boundary are also unmeasured; below the requested minimum placement support this term ",
             "is provisional and not scored. It is withheld when no implementing model carries two ",
-            "or more assessed tiers among the placed tasks.",
+            "or more assessed tiers and two or more observed tiers, with one tier in both, among the ",
+            "placed tasks: a model whose tiers cannot pair differently agrees exactly as often as ",
+            "chance however its tasks pair.",
         ),
         group: "credit",
     },

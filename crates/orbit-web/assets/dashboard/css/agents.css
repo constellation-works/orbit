@@ -354,11 +354,14 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
   .agents-score-col > .agents-bar { width: 40px; }
   .agents-score-value { min-width: 0; margin-left: var(--space-6); }
   /* All four role tabs fit one line at phone width (STD-07 R39): tighter
-     insets and number-only counts, the word staying in the accessible
-     description. If larger counts ever overflow, router.js scrolls the
-     selected tab into view instead of leaving it under the edge fade. */
-  #agents-roles { overflow-x: auto; scrollbar-width: none; padding-inline: var(--space-10); gap: var(--space-2); }
-  #agents-roles .subtab { padding-inline: var(--space-8); }
+     insets and number-only counts, every word staying in the accessible
+     description, so even two-digit counts on all four tabs fit at 375px.
+     If still larger counts ever overflow, router.js scrolls the selected
+     tab into view instead of leaving it under the edge fade. The container
+     inset itself follows --phone-gutter, so the first tab shares the panel
+     edge below (STD-07 R1) like every other .view-tabs strip. */
+  #agents-roles { overflow-x: auto; scrollbar-width: none; padding-inline: var(--phone-gutter); gap: var(--space-2); }
+  #agents-roles .subtab { padding-inline: var(--space-6); }
   .agents-role-count { margin-left: var(--space-2); }
   .agents-role-count-word { display: none; }
   /* The role window and execution controls need the full row at phone width,

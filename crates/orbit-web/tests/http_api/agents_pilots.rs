@@ -1737,6 +1737,117 @@ pilot_test!(
     }
 );
 
+// A model whose placed tasks all observe one tier shows no ordering: its
+// agreement is exactly chance however its assessed tiers pair, so calibration is
+// withheld while the matrix and chance stay visible. The other pilot's model
+// varies in both margins and keeps its signed agreement above chance [ORB-40581].
+pilot_test!(
+    pilots_withhold_calibration_when_a_models_observed_tier_is_constant,
+    |world| {
+        world.seed(
+            (9, 8),
+            &[
+                ("jrun-pilot-flat", "pilot-flat", "flat-pilot"),
+                ("jrun-pilot-varied", "pilot-varied", "varied-pilot"),
+            ],
+        );
+        for (title, tier, run, model, cost) in [
+            (
+                "flat-low",
+                TaskComplexity::Low,
+                "jrun-pilot-flat",
+                "flat-model",
+                1.0,
+            ),
+            (
+                "flat-medium",
+                TaskComplexity::Medium,
+                "jrun-pilot-flat",
+                "flat-model",
+                1.0,
+            ),
+            (
+                "varied-low",
+                TaskComplexity::Low,
+                "jrun-pilot-varied",
+                "varied-model",
+                1.0,
+            ),
+            (
+                "varied-medium",
+                TaskComplexity::Medium,
+                "jrun-pilot-varied",
+                "varied-model",
+                2.0,
+            ),
+            (
+                "varied-hard-a",
+                TaskComplexity::Hard,
+                "jrun-pilot-varied",
+                "varied-model",
+                3.0,
+            ),
+            (
+                "varied-hard-b",
+                TaskComplexity::Hard,
+                "jrun-pilot-varied",
+                "varied-model",
+                4.0,
+            ),
+        ] {
+            world.cal_m(title, tier, run, Some(model), Some(cost));
+        }
+        let card = world.http_30d();
+        assert_eq!(card["status"], "ok", "{card}");
+        // Both models rank by cost over their median: flat sits at 1.0 twice,
+        // varied at 0.4, 0.8, 1.2 and 1.6, so the two flat tasks take the medium cut.
+        assert_observed_tier(&card, "constant", 6, 0, 2, json!(0.44));
+
+        let flat = row(&card, "pilot-flat", "flat-pilot");
+        assert_cal(flat, "flat", Some(2), Some(0), None);
+        assert_matrix(flat, "flat", 2, 0);
+        assert_eq!(flat["per_100"]["tier_calibration"], Value::Null, "{flat}");
+        assert_provisional(flat, "flat", "tier_calibration");
+        let flat_matrix = stat(flat, "tier_matrix");
+        assert_fields(
+            &flat_matrix,
+            "flat",
+            &[
+                ("on_tier", json!(1)),
+                ("too_easy", json!(1)),
+                ("too_hard", json!(0)),
+                ("on_tier_percent", json!(50)),
+                ("chance_percent", json!(50)),
+            ],
+        );
+        let reason = flat_matrix["withheld"].as_str().unwrap();
+        assert!(reason.contains("not identifiable"), "{reason}");
+        assert_eq!(flat["withheld_terms"]["tier_calibration"], reason);
+
+        let varied = row(&card, "pilot-varied", "varied-pilot");
+        assert_cal(varied, "varied", Some(4), None, None);
+        assert_eq!(varied["counts"]["tier_calibration"], json!(1.5), "{varied}");
+        assert_eq!(
+            varied["per_100"]["tier_calibration"],
+            json!(37.5),
+            "{varied}"
+        );
+        assert_fields(
+            &stat(varied, "tier_matrix"),
+            "varied",
+            &[
+                ("placed", json!(4)),
+                ("on_tier", json!(3)),
+                ("too_easy", json!(0)),
+                ("too_hard", json!(1)),
+                ("on_tier_percent", json!(75)),
+                ("chance_percent", json!(37.5)),
+                ("withheld", Value::Null),
+            ],
+        );
+    }
+);
+
 // Agreement at chance earns nothing, however lopsided the tiers: two thirds of
 // these tasks are low, so 5 of 9 are on tier by chance alone [ORB-40493].
 pilot_test!(pilots_give_no_calibration_credit_at_chance, |world| {
