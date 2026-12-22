@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::physical::resolve_symlinks;
-use orbit_types::policy::{FsOperation, PolicyDef};
+use orbit_types::policy::{FsOperation, PolicyDef, render_glob_path};
 use std::path::Path;
 
 use crate::evaluator;
@@ -86,18 +86,18 @@ impl PolicyEngine {
             return Ok(FsPolicyEvaluation {
                 profile,
                 operation,
-                path: resolved.to_string_lossy().replace('\\', "/"),
+                path: reported_path(&resolved),
                 allowed: false,
                 matched_rule: OUTSIDE_WORKSPACE.to_string(),
             });
         };
 
-        let relative = workspace_relative_string(relative);
-        let result = evaluator::evaluate(&self.def, &profile, operation, &relative)?;
+        let matched = workspace_relative_string(render_glob_path(relative));
+        let result = evaluator::evaluate(&self.def, &profile, operation, &matched)?;
         Ok(FsPolicyEvaluation {
             profile,
             operation,
-            path: relative,
+            path: workspace_relative_string(reported_path(relative)),
             allowed: result.allowed,
             matched_rule: result.matched_rule,
         })
@@ -108,10 +108,21 @@ impl PolicyEngine {
     }
 }
 
-/// Render a workspace-relative path as the `./…` form the rule matcher expects
-/// (mirrors the projection used by callers that pre-relativize).
-fn workspace_relative_string(relative: &Path) -> String {
-    let rendered = relative.to_string_lossy().replace('\\', "/");
+/// `path` as a result names it: the file's own name, with `/` for a separator.
+/// A byte that is not UTF-8 text shows as U+FFFD, as [`Path::display`] has it;
+/// rules are matched against [`render_glob_path`] instead.
+fn reported_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}
+
+/// `rendered` in the `./…` form of a workspace-relative path (mirrors the
+/// projection used by callers that pre-relativize).
+fn workspace_relative_string(rendered: String) -> String {
     if rendered.is_empty() {
         ".".to_string()
     } else {

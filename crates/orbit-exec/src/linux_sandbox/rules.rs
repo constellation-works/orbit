@@ -1,12 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope, render_glob_path};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use super::write_grants::{compile_rule_regex, render_glob_path};
+use super::write_grants::compile_rule_regex;
 
 /// The existing paths each glob rule body matches, keyed by that body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
