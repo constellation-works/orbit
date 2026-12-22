@@ -56,8 +56,9 @@ impl GitAuthor {
 /// configured `commit.committer_email`, or `orbit@orbit.invalid` when unset.
 ///
 /// Callers pass the pair as `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`
-/// on that command only. A rebase keeps the picked commit's author, so
-/// callers do not set `GIT_AUTHOR_*` and do not write repository Git identity.
+/// on that command only. A rebase keeps the picked commit's author, so it
+/// sets no `GIT_AUTHOR_*`; a merge that records a new commit sets
+/// `GIT_AUTHOR_*` to the same pair. Neither writes repository Git identity.
 pub(crate) fn orbit_committer_identity(
     emails: &CommitEmails,
 ) -> Result<(String, String), OrbitError> {

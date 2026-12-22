@@ -286,6 +286,7 @@ struct Host {
     hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
     completed: Mutex<bool>,
     integrator: ScriptedIntegrator,
+    commit_emails: Mutex<orbit_types::workflow::CommitEmails>,
     repo: PathBuf,
     worktree: PathBuf,
 }
@@ -313,6 +314,7 @@ impl Host {
             hold_rules: Mutex::default(),
             completed: Mutex::new(false),
             integrator: ScriptedIntegrator::default(),
+            commit_emails: Mutex::default(),
             repo: repo.to_path_buf(),
             worktree: worktree.to_path_buf(),
         }
@@ -336,6 +338,11 @@ impl Host {
 
     fn completed(&self) -> bool {
         *self.completed.lock().expect("completed")
+    }
+
+    /// Sets `commit.committer_email`, read through the run's `pr_config`.
+    fn set_committer_email(&self, email: &str) {
+        self.commit_emails.lock().expect("commit_emails").committer = Some(email.to_string());
     }
 
     fn script_merge(&self, action: StepAction) {
@@ -430,10 +437,14 @@ impl_test_host! {
 impl_test_host! {
     impl RuntimeHostRunSettings for Host {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            let mut pr_config = orbit_engine::PrConfig::default();
+            pr_config.conventions.commit_emails =
+                self.commit_emails.lock().expect("commit_emails").clone();
             std::sync::Arc::new(orbit_engine::RunSettings {
                 execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: self.hold_rules.lock().expect("hold_rules").clone(),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
+                pr_config,
                 ..orbit_engine::RunSettings::default()
             })
         }
@@ -525,6 +536,74 @@ fn completion_merges_a_moved_remote_without_rewriting_the_landed_commit() {
             assert_ne!(published, fx.task_commit, "the remote's own commit is kept");
             assert_eq!(fx.host.status(), TaskStatus::Done);
             assert!(fx.host.completed());
+        },
+    );
+}
+
+#[test]
+fn completion_merges_a_moved_remote_without_any_git_identity() {
+    git_fixture::isolated(
+        module_path!(),
+        "completion_merges_a_moved_remote_without_any_git_identity",
+        || {
+            let fx = Fixture::new("task.txt", "task\n");
+            let moved = fx.push_from_another_host("other.txt", "other\n");
+            // Neither the repository nor HOME names a Git user, and Git may not
+            // guess one from the host: a publish that needs an identity fails.
+            clear_repository_identity(&fx.repo);
+            append_home_gitconfig("[user]\n\tuseConfigOnly = true\n");
+            let outcome = fx.run("done", false);
+            assert!(outcome.success, "{outcome:?}");
+            let published = fx.remote("main");
+            assert_eq!(fx.local("main"), published);
+            git(
+                &fx.remote_path,
+                &["merge-base", "--is-ancestor", &moved, &published],
+            );
+            assert_merge_identity(
+                &fx,
+                &published,
+                "orbit <orbit@orbit.invalid>|orbit <orbit@orbit.invalid>",
+            );
+            assert_eq!(fx.host.status(), TaskStatus::Done);
+            assert!(fx.host.completed());
+        },
+    );
+}
+
+#[test]
+fn completion_merge_commit_keeps_the_orbit_identity_over_a_different_git_user() {
+    git_fixture::isolated(
+        module_path!(),
+        "completion_merge_commit_keeps_the_orbit_identity_over_a_different_git_user",
+        || {
+            let fx = Fixture::new("task.txt", "task\n");
+            fx.push_from_another_host("other.txt", "other\n");
+            fx.host.set_committer_email("committer@example.org");
+            // The Git user comes from HOME, not the repository, and differs
+            // from Orbit's configured committer.
+            clear_repository_identity(&fx.repo);
+            append_home_gitconfig(
+                "[user]\n\tuseConfigOnly = true\n\tname = Local Operator\n\temail = local.operator@example.com\n",
+            );
+            let outcome = fx.run("done", false);
+            assert!(outcome.success, "{outcome:?}");
+            let published = fx.remote("main");
+            assert_merge_identity(
+                &fx,
+                &published,
+                "orbit <committer@example.org>|orbit <committer@example.org>",
+            );
+            assert_eq!(
+                git(&fx.repo, &["config", "user.name"]),
+                "Local Operator",
+                "the Git user is left unchanged"
+            );
+            assert_eq!(
+                git(&fx.repo, &["config", "user.email"]),
+                "local.operator@example.com",
+                "the Git user is left unchanged"
+            );
         },
     );
 }
@@ -1107,6 +1186,44 @@ fn completion_hold_skips_push_and_leaves_already_contained_candidate_in_review()
                 "the hold is recorded on the task"
             );
         },
+    );
+}
+
+/// Drops the identity `Fixture::new` set to build history, so the run sees
+/// only the Git user the test then provides.
+fn clear_repository_identity(repo: &Path) {
+    git(repo, &["config", "--unset", "user.name"]);
+    git(repo, &["config", "--unset", "user.email"]);
+}
+
+/// Appends to the isolated HOME's Git config, which the fixture child owns.
+fn append_home_gitconfig(contents: &str) {
+    use std::io::Write;
+    let home = std::env::var_os("HOME").expect("isolated fixture HOME");
+    let mut config = fs::OpenOptions::new()
+        .append(true)
+        .open(Path::new(&home).join(".gitconfig"))
+        .expect("isolated fixture gitconfig");
+    config
+        .write_all(contents.as_bytes())
+        .expect("append isolated fixture gitconfig");
+}
+
+/// Checks that `merge` is a two-parent commit whose author and committer
+/// (`name <email>` each) are `expected` as `author|committer`.
+fn assert_merge_identity(fx: &Fixture, merge: &str, expected: &str) {
+    let parents = git(&fx.repo, &["rev-list", "--parents", "-n", "1", merge]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "{merge} merges the moved remote head into the local base"
+    );
+    assert_eq!(
+        git(
+            &fx.repo,
+            &["log", "-1", "--format=%an <%ae>|%cn <%ce>", merge]
+        ),
+        expected
     );
 }
 
