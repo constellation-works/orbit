@@ -2546,7 +2546,43 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         result = self.run_guard("check-dependency-direction.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def stub_host_os(self, host_os):
+        """Stub `uname -s` for check-goldens.sh. None makes uname fail."""
+        if host_os is None:
+            self.write_executable(self.bin / "uname", "#!/bin/sh\nexit 1\n")
+        else:
+            self.write_executable(
+                self.bin / "uname",
+                f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(host_os)}\n")
+
+    def stub_goldens_cargo(self):
+        """Install a cargo stub whose leg outcome env vars select.
+
+        GUARD_TEST_ZERO_LEGS / GUARD_TEST_FAIL_LEGS hold one leg per line as
+        comma-separated argv tokens that must all appear for the leg to match;
+        GUARD_TEST_NO_SUMMARY=1 prints no harness summary."""
+        self.write_executable(self.bin / "cargo", '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["GUARD_TEST_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+def legs(name):
+    return [line.split(",") for line in os.environ.get(name, "").splitlines() if line]
+def matches(spec):
+    return any(all(token in sys.argv for token in leg) for leg in legs(spec))
+if matches("GUARD_TEST_FAIL_LEGS"):
+    print("test golden_case ... FAILED")
+    print("test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; "
+          "0 filtered out; finished in 0.00s")
+    raise SystemExit(101)
+if os.environ.get("GUARD_TEST_NO_SUMMARY") == "1":
+    raise SystemExit(0)
+passed = 0 if matches("GUARD_TEST_ZERO_LEGS") else 1
+print(f"test result: ok. {passed} passed; 0 failed; 0 ignored; "
+      "0 measured; 0 filtered out; finished in 0.00s")
+''')
+
     def test_goldens_runs_mcp_conformance_and_cli_snapshot_tests(self):
+        self.stub_host_os("Linux")
         result = self.run_guard("check-goldens.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -2673,6 +2709,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         )
 
     def test_goldens_update_sets_regeneration_env_vars(self):
+        self.stub_host_os("Linux")
         self.write_executable(
             self.bin / "cargo",
             '''#!/usr/bin/env python3
@@ -2862,6 +2899,7 @@ print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
         invocation still reports a pass, and an invocation whose only non-anchor
         package is the missing one exits the way Cargo does.
         """
+        self.stub_host_os("Linux")
         self.write_executable(
             self.bin / "cargo",
             '''#!/usr/bin/env python3
@@ -2898,6 +2936,114 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
                     "no test target named `sandbox_profile_goldens`",
                     result.stdout + result.stderr,
                 )
+
+    def test_goldens_skips_linux_only_sandbox_target_on_darwin(self):
+        """On Darwin the orbit-core sandbox golden has no tests (F2026-12-477).
+
+        The script must say it skips that one target, still run the same-named
+        orbit-exec target and both store schema goldens after it, and exit 0."""
+        self.stub_host_os("Darwin")
+        result = self.run_guard("check-goldens.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "skipping orbit-core sandbox_profile_goldens on Darwin",
+            result.stdout)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(len(calls), 13)
+        self.assertNotIn(
+            ["test", "-p", "orbit-core", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        self.assertIn(
+            ["test", "-p", "orbit-exec", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        for store_filter in (
+                "driver::sqlite::host::schema::tests::ledger::registry::"
+                "store_schema_prefix_goldens",
+                "driver::sqlite::host::schema::tests::ledger::registry::"
+                "task_registry_schema_prefix_goldens"):
+            self.assertIn(
+                ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
+                 store_filter, "--", "--exact"],
+                calls)
+
+    def test_goldens_linux_only_sandbox_target_zero_tests_fails_on_linux(self):
+        """On Linux a zero-test orbit-core sandbox golden still fails."""
+        self.stub_host_os("Linux")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={
+                "GUARD_TEST_ZERO_LEGS": "orbit-core,sandbox_profile_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn(
+            ["test", "-p", "orbit-core", "-p", "orbit-cli",
+             "--test", "sandbox_profile_goldens"],
+            calls)
+        self.assertNotIn(
+            ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
+             "driver::sqlite::host::schema::tests::ledger::registry::"
+             "store_schema_prefix_goldens", "--", "--exact"],
+            calls)
+
+    def test_goldens_other_target_zero_tests_fails_on_darwin(self):
+        """The Darwin skip covers only orbit-core: a zero-test orbit-exec
+        sandbox golden (same target name, with macOS cases) still fails."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={
+                "GUARD_TEST_ZERO_LEGS": "orbit-exec,sandbox_profile_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        self.assertNotIn("skipping orbit-core", result.stdout)
+
+    def test_goldens_without_summary_fails_on_darwin(self):
+        """A run with no test-result summary still fails on a non-Linux host."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh", env_overrides={"GUARD_TEST_NO_SUMMARY": "1"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no test-result summary", result.stderr)
+
+    def test_goldens_failing_golden_fails_on_darwin(self):
+        """A failing golden still fails the script on a non-Linux host."""
+        self.stub_host_os("Darwin")
+        self.stub_goldens_cargo()
+        result = self.run_guard(
+            "check-goldens.sh",
+            env_overrides={"GUARD_TEST_FAIL_LEGS": "ci_failure_goldens"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FAILED", result.stdout)
+
+    def test_goldens_unknown_host_os_runs_linux_only_target(self):
+        """An unrecognised or unreadable host OS runs the target (fail closed):
+        its zero-test result fails instead of being skipped."""
+        self.stub_goldens_cargo()
+        core_call = ["test", "-p", "orbit-core", "-p", "orbit-cli",
+                     "--test", "sandbox_profile_goldens"]
+        for host_os in ("BogusOS", None):
+            with self.subTest(host_os=host_os):
+                self.stub_host_os(host_os)
+                self.log.write_text("")
+                result = self.run_guard(
+                    "check-goldens.sh",
+                    env_overrides={
+                        "GUARD_TEST_ZERO_LEGS":
+                            "orbit-core,sandbox_profile_goldens"})
+                self.assertNotEqual(result.returncode, 0,
+                                    result.stdout + result.stderr)
+                self.assertIn("matched zero tests", result.stderr)
+                self.assertNotIn("skipping orbit-core",
+                                 result.stdout + result.stderr)
+                calls = [json.loads(line)
+                         for line in self.log.read_text().splitlines()]
+                self.assertIn(core_call, calls)
 
     def use_real_ripgrep(self):
         real_rg = shutil.which("rg")
