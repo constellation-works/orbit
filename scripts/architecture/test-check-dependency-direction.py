@@ -5381,8 +5381,8 @@ def run_cases_concurrently():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        # Named cases or unittest options keep the standard serial runner.
-        unittest.main()
-    else:
+    # The bare class name selects the whole class, so it takes the same concurrent
+    # runner as no argument. A named case or a unittest option keeps the serial runner.
+    if sys.argv[1:] in ([], ["RelativeImportTests"]):
         sys.exit(run_cases_concurrently())
+    unittest.main()

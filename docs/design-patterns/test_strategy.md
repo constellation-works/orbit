@@ -678,7 +678,8 @@ That self-test's 45 cases each build their own fixture tree and spend nearly all
 time in 158 guard runs of about 1.3 s each, mostly about 70 short Python children per
 run. The cases are independent, so the self-test now runs them four at a time on threads,
 one `unittest` result per case. It fails unless every loaded case ran, so no case can be
-lost or selected away. Named cases or unittest options keep the standard serial runner.
+lost or selected away. The bare class name `RelativeImportTests` takes the same concurrent
+runner as no argument; named cases or unittest options keep the standard serial runner.
 The guard, every case and every assertion are unchanged. With `inherent_calls_into`
 neutered, the concurrent and serial runners report the same 85 failures.
 
@@ -826,8 +827,9 @@ proof still derives its set from the actual test listing. No row is retired.
 The guardrail fixture runner executes every case once with at most four
 workers, each with its own root, environment and result. Its five rendezvous,
 relative-timing and lane-ordering controls run serially before those workers.
-Named-case invocations retain unittest's serial runner. Errors, failures,
-unexpected successes and an empty or lost case set determine the exit status;
+Named-case invocations retain unittest's serial runner; the bare class name does
+not. Errors, failures, unexpected successes and an empty or lost case set determine
+the exit status;
 skips remain visible and, as under unittest, do not fail the run.
 
 Task artifacts `ci-budget-timings/before.json`, `after.json` and `report.md`
