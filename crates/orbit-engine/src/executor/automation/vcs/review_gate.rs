@@ -25,12 +25,12 @@ pub use super::commit::handoff::implementer_summary;
 pub use super::commit::{
     commit_reviewer_repairs, commits_between, reviewer_repair_message, uncommitted_paths,
 };
-pub use super::git::revision;
-pub use super::interrupted_review::{
+pub use super::delivery::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
     carry_interrupted_review, preserve_interrupted_review, preserve_rescue_candidate,
     review_in_flight,
 };
+pub use super::git::revision;
 pub use super::review::interruption::ReviewInFlight;
 pub use super::review::landing::LandedFacts;
 pub use super::review::repair::REVIEW_ATTEMPT_TRAILER;

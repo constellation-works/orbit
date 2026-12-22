@@ -10,14 +10,20 @@ use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
-use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::delivery::base::refresh::{
+    self as base_refresh, BaseRefreshOwner, RefreshStep,
+};
 use crate::executor::automation::vcs::delivery::landing::intent::reconcile_intent;
 use crate::executor::automation::vcs::delivery::landing::observe::observe_candidate;
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, complete, record, refuse_pr,
 };
 use crate::executor::automation::vcs::delivery::landing::run::hold_forge_unavailable;
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
+    PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
+    require_bubblewrap_before_merge,
+};
 use crate::executor::automation::vcs::delivery::{
     confirm_merge_base, draft_recovery, resolve_permitted_merge,
 };
@@ -26,9 +32,6 @@ use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, merger, read_view};
-use crate::executor::automation::vcs::unmet_criteria::{
-    PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
-};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     pub(super) fn refresh_base(
@@ -37,9 +40,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
-        crate::executor::automation::vcs::base::refresh::recover(
+        base_refresh::recover(
             self.host,
-            crate::executor::automation::vcs::base::refresh::BaseRefreshOwner {
+            BaseRefreshOwner {
                 workspace: &self.workspace,
                 tasks: std::slice::from_ref(&context.task_id),
                 execution: &context.handoff_id,
@@ -311,7 +314,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             .unwrap_or(&candidate.candidate.commit)
             .to_string();
         let bubblewrap = if !context.operator_approved {
-            crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge(
+            require_bubblewrap_before_merge(
                 host,
                 &read_view(host),
                 &self.workspace,

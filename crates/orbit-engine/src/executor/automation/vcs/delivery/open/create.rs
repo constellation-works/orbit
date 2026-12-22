@@ -11,7 +11,6 @@ use super::{evidence, followup, lookup, superseded, template};
 use crate::context::retry_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
 use crate::executor::automation::vcs::candidate::branch_freshness_against_ref;
 use crate::executor::automation::vcs::candidate::{publication_admission, verify_publication};
 use crate::executor::automation::vcs::commit::forge_text;
@@ -19,6 +18,7 @@ use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, claimed_attempt_summary, ensure_executing_run_not_terminal,
     load_handoff_context, record_failed_handoff,
 };
+use crate::executor::automation::vcs::delivery::base::obsolescence::ensure_base_can_still_land;
 use crate::executor::automation::vcs::delivery::body::{
     BodyInputs, GITHUB_PR_BODY_BYTE_LIMIT, bound_pr_body, bound_pr_body_preserving_tail,
     build_batch_pr_body, pr_title, render_flaky_section, render_known_red_section,

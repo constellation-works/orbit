@@ -9,10 +9,12 @@ use super::context::PollContext;
 use super::state::{DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow};
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{CompletionPollWait, HostEnvironment, Recovery, ReviewGate, RunLifecycle};
-use crate::executor::automation::vcs::base::refresh::{self as base_refresh, RefreshStep};
 use crate::executor::automation::vcs::checks::{self, rerun_diagnostic};
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, hold_auto_fix_stop, owed_read_wait, stopped,
+};
+use crate::executor::automation::vcs::delivery::base::refresh::{
+    self as base_refresh, RefreshStep,
 };
 use crate::executor::automation::vcs::delivery::complete::audited_refresh::adopt_audited_refresh;
 use crate::executor::automation::vcs::delivery::complete::drive::Delivery;

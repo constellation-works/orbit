@@ -11,11 +11,11 @@ use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
-use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{
     CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
     recover_failed_checks,
 };
+use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::landing::observe::landing_tip;
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, describe, refuse_pr,

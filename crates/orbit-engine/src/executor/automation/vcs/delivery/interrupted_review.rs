@@ -16,23 +16,27 @@
 //! of the head, after candidate recovery proves it is that run's
 //! repair on that head.
 //!
-//! [`interrupted_review_ref`]: super::candidate::interrupted_review_ref
+//! [`interrupted_review_ref`]: crate::executor::automation::vcs::candidate::interrupted_review_ref
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::CommitEmails;
 use serde_json::Value;
 use std::path::Path;
 
-use super::candidate::claim::push_candidate_ref;
-use super::candidate::{pin_interrupted_review, plain_interrupted_review_ref};
-use super::commit::partial_repair_message;
-use super::commit::{commit_snapshot_detached, commit_worktree_detached};
-use super::review::interruption::ReviewInFlight;
-use super::worktree::{
+use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::candidate::claim::push_candidate_ref;
+use crate::executor::automation::vcs::candidate::{
+    pin_interrupted_review, plain_interrupted_review_ref,
+};
+use crate::executor::automation::vcs::commit::partial_repair_message;
+use crate::executor::automation::vcs::commit::{
+    commit_snapshot_detached, commit_worktree_detached,
+};
+use crate::executor::automation::vcs::review::interruption::ReviewInFlight;
+use crate::executor::automation::vcs::worktree::{
     commit_at, head_branch, pin_rescue_candidate, refuse_distinct_staged_candidate,
     rescue_candidate_ref, working_tree,
 };
-use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// The pipeline-state key under which the host that stopped a run records
 /// what [`preserve_interrupted_review`] kept: `run_id`, `step_id`, `attempt_id`,
@@ -120,7 +124,7 @@ pub fn review_in_flight(pipeline: &Value) -> Option<ReviewInFlight> {
 /// repair of `review`, detached from the candidate branch, and point
 /// [`interrupted_review_ref`] at it in the local repository.
 ///
-/// [`interrupted_review_ref`]: super::candidate::interrupted_review_ref
+/// [`interrupted_review_ref`]: crate::executor::automation::vcs::candidate::interrupted_review_ref
 pub fn preserve_interrupted_review(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,

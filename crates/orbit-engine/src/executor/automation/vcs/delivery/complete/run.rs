@@ -19,7 +19,7 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
     record_completion_hold,
 };
-use crate::executor::automation::vcs::unmet_criteria::{
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
     completion_preflight_bubblewrap, landed_pull_request_evidence,
 };
 

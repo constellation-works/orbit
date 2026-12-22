@@ -17,9 +17,9 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
+use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
-use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;

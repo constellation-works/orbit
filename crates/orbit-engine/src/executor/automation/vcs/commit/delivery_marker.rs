@@ -8,7 +8,7 @@
 //! and keeps the marker.
 //!
 //! `admission::dependency_delivery` asks the question about a dependency's
-//! commits; `base::obsolescence` asks the same question about the commits a base
+//! commits; `delivery::base::obsolescence` asks the same question about the commits a base
 //! branch carries (ORB-10644). The rule lives here once so the two cannot
 //! drift.
 

@@ -36,11 +36,11 @@ use crate::executor::automation::vcs::candidate::{
 use crate::executor::automation::vcs::commit::handoff::{
     comment_already_recorded, ensure_executing_run_not_terminal, review_repair_comment_key,
 };
+use crate::executor::automation::vcs::delivery::interrupted_review::review_in_flight;
 use crate::executor::automation::vcs::delivery::{
     UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
     open_or_reuse_unchecked, section_gaps,
 };
-use crate::executor::automation::vcs::interrupted_review::review_in_flight;
 use crate::executor::automation::vcs::worktree::{head_branch, rebase_in_progress};
 
 /// Block on a merged pull request whose review repair was preserved.

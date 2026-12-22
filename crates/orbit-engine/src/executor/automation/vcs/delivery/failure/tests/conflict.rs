@@ -1,5 +1,5 @@
-use crate::executor::automation::vcs::failure::PipelineFailure;
-use crate::executor::automation::vcs::failure::conflict::blocked_pr_body;
+use crate::executor::automation::vcs::delivery::failure::PipelineFailure;
+use crate::executor::automation::vcs::delivery::failure::conflict::blocked_pr_body;
 
 fn handoff_body(conflicting_paths: &[String], error_message: &str) -> String {
     blocked_pr_body(
