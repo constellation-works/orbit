@@ -815,6 +815,21 @@ fn clock_tick_loads_only_pass_listed_names_from_an_owner_only_clock_env() {
     );
 }
 
+/// A writable CLI open still reports an operator-repairable `clock.env` and its
+/// fix. Only the sandbox's `/dev/null` mask is silent [ORB-40294].
+#[cfg(unix)]
+#[test]
+fn writable_cli_open_still_reports_a_refused_clock_env_with_its_fix() {
+    let fixture = Fixture::new();
+    fixture.clock_env(&format!("{UNSET}={SECRET}\n"), 0o644);
+    let (started, stderr) = fixture.start(&[(SET, SECRET)], &["run", "job", JOB, "--json"]);
+    assert!(
+        stderr.contains("clock.env was not applied") && stderr.contains("chmod 600"),
+        "a group-readable clock.env is reported with its fix: {stderr}"
+    );
+    assert!(started["run_id"].is_string(), "{started}");
+}
+
 #[cfg(unix)]
 #[test]
 fn clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_nothing() {

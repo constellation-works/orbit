@@ -153,6 +153,36 @@ fn a_file_other_users_can_read_is_refused_and_an_owner_only_one_is_read() {
     );
 }
 
+/// The agent sandbox hides `clock.env` by binding `/dev/null` over it: that
+/// device reads as absent, with no warning. Anything else that is not a regular
+/// file, including a symlink to `/dev/null`, keeps its operator-repairable refusal.
+#[cfg(unix)]
+#[test]
+fn the_null_device_sandbox_mask_reads_as_absent_and_other_refusals_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = pass_names(&["TOKEN"]);
+    assert!(
+        read_env_file(std::path::Path::new("/dev/null"), &pass)
+            .unwrap()
+            .is_none(),
+        "the /dev/null mask is absent"
+    );
+
+    let link = dir.path().join("null-link.env");
+    std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+    for refused in [
+        link.as_path(),
+        std::path::Path::new("/dev/zero"),
+        dir.path(),
+    ] {
+        assert!(
+            read_env_file(refused, &pass).is_err(),
+            "{} stays refused",
+            refused.display()
+        );
+    }
+}
+
 #[cfg(unix)]
 fn secret_file(dir: &std::path::Path, contents: &str, mode: u32) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
