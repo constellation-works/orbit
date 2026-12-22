@@ -175,8 +175,10 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   whose two latest attempts were `skipped` or `partial` is held back and
   reported as needing its own task.
 
-  A completed `doc-duties-escalation` task for that path, created on or after
-  the latest attempt, releases the hold.
+  A completed `doc-duties-escalation` task for that path, created after the
+  latest attempt, releases the hold. A later `skipped` or `partial` attempt,
+  even on the same day, holds it again. A ledger row with no `attempted_at`
+  time is compared by date, so a same-day task releases it.
 
   A batch already accurate is a successful no-diff run with validated no-diff
   evidence.
