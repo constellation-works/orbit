@@ -20,7 +20,7 @@ use crate::bootstrap::init;
 use crate::bootstrap::policy::seed_default_policies;
 use crate::bootstrap::task_migration::apply_configured_id_start;
 use crate::bootstrap::workspace_authority::{
-    admit_workspace_layout_authority,
+    AUTHORITY_RECORD, admit_workspace_layout_authority,
     verify_workspace_layout_authority as verify_bootstrap_workspace_layout_authority,
 };
 #[cfg(target_os = "macos")]
@@ -31,6 +31,24 @@ use crate::runtime::{
     WorkspaceRootHint, WorkspaceRuntimeBinding, resolve_bootstrap_roots_with_hint,
     resolve_global_root, resolve_initialize_roots, resolve_initialize_roots_with_hint,
 };
+use crate::unit::authority_ledger::AUTHORITY_LEDGER;
+
+/// Directories that binaries from before layout versioning kept workspace state
+/// in, relative to the data directory, and later ones moved or dropped. No
+/// setup step creates them, so anything in one is old state.
+///
+/// Records that repositories commit, such as `adrs` and `learnings`, are not
+/// here: a fresh clone has them without orbit ever having run on it.
+const OLDER_STATE_DIRS: [&str; 8] = [
+    "audit",
+    "diagnostics",
+    "graph",
+    "jobs/runs",
+    "knowledge",
+    "runs",
+    "scoreboard",
+    "worktrees",
+];
 
 pub fn initialize(env: &Env) -> Result<Run, OrbitError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -260,7 +278,11 @@ pub(super) fn runtime_config_loader(
 pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
     let shared_root = &roots.shared_root;
     let compiled = compiled_compatibility();
-    if layout::layout_ever_stamped(shared_root)
+    // Look for used state before the stamp. A concurrent first open stamps the
+    // layout before it stores anything else, so the opposite order could take
+    // its new state for an unversioned workspace.
+    let used = holds_used_state(shared_root);
+    if (used || layout::layout_ever_stamped(shared_root))
         && layout::current_layout_version(shared_root)
             .is_ok_and(|current| current < layout::SUPPORTED_LAYOUT_VERSION)
     {
@@ -287,6 +309,50 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
         return Some(pending_warning("host store", "orbit migrate --confirm"));
     }
     None
+}
+
+/// Whether an orbit binary has stored workspace state under `shared_root`, so
+/// a missing layout stamp means a workspace from before layout versioning and
+/// not a root that was never used.
+///
+/// `orbit workspace init` does not stamp the layout. What it leaves in a root
+/// that was never opened does not count: empty directories, and in the three
+/// directories it fills, locks and the names excluded below. A directory that
+/// cannot be read counts as used, so the report then writes nothing.
+fn holds_used_state(shared_root: &Path) -> bool {
+    let holds = |dir: &str, counts: fn(&str) -> bool| holds_entry(&shared_root.join(dir), counts);
+    // Logs and the generation authority can precede the first stamp.
+    let state = holds("state", |name| {
+        !is_lock_or_hidden(name)
+            && name != "logs"
+            && ![AUTHORITY_RECORD, AUTHORITY_LEDGER].contains(&format!("state/{name}").as_str())
+    });
+    // An explicit root keeps the task registry beside its tasks.
+    let tasks = holds("tasks", |name| {
+        !is_lock_or_hidden(name) && !name.starts_with("index.sqlite")
+    });
+    let frictions = holds("frictions", |name| {
+        !is_lock_or_hidden(name) && name != "tags.yaml"
+    });
+    state || tasks || frictions || OLDER_STATE_DIRS.iter().any(|dir| holds(dir, |_| true))
+}
+
+fn is_lock_or_hidden(name: &str) -> bool {
+    name.starts_with('.') || name.ends_with(".lock")
+}
+
+/// Whether `dir` has an entry `counts` accepts that is not an empty directory.
+fn holds_entry(dir: &Path, counts: fn(&str) -> bool) -> bool {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.into_iter().any(|entry| {
+        let Ok(entry) = entry else { return true };
+        counts(&entry.file_name().to_string_lossy())
+            && (!entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || holds_entry(&entry.path(), |_| true))
+    })
 }
 
 fn pending_warning(subject: &str, remedy: &str) -> String {
