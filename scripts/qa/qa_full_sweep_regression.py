@@ -2,6 +2,8 @@
 
 import copy
 import contextlib
+import ctypes
+import errno
 import importlib.util
 import io
 import hashlib
@@ -10,6 +12,7 @@ import os
 from pathlib import Path
 import runpy
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -490,29 +493,277 @@ def discovery_cleanup_self_test(harness, scratch):
             assert list(Path(tmp).glob("orbit-qa-*" if target != "help" else "qa-control-*")), target
             assert "selected_tests" not in output.getvalue(), (target, output.getvalue())
 
+        # A refused probe lets metadata be judged on its output when unreadable
+        # observation is its only cleanup defect. The scratch is still kept.
+        unobserved = {"exit_code": 0, "stderr": "", "cleanup_verified": False, "observation_complete": False,
+                      "open_descendants": 0, "detached_workers": [],
+                      "stdout": json.dumps({"packages": [{"name": "fixture", "targets": [
+                          {"name": "boundary", "kind": ["test"]}]}]})}
+        for change, refused, accepted in [
+            ({}, True, True), ({}, False, False), ({"exit_code": 1}, True, False),
+            ({"observation_complete": True}, True, False), ({"observation_complete": None}, True, False),
+            ({"open_descendants": 1}, True, False), ({"detached_workers": [{"exited": False}]}, True, False),
+            ({"stdout": ""}, True, False), ({"output_truncated": True}, True, False),
+        ]:
+            qa._LOCAL_COMMAND_CLEANUP.clear()
+            diagnostics = io.StringIO()
+            with mock.patch.object(qa, "run", lambda argv, **kwargs: {**unobserved, **change, "command": argv}), \
+                 mock.patch.object(tempfile, "tempdir", tmp), contextlib.redirect_stderr(diagnostics):
+                errors = qa.cargo_inventory_errors(Path(tmp), inventory, observation_refused=refused)
+            assert (not errors) is accepted, (change, refused, errors)
+            assert "retained" in diagnostics.getvalue(), (change, diagnostics.getvalue())
 
-def self_test():
+
+FIXTURE_PID = 10_000_001  # Above every host's process ID range.
+
+
+def fake_darwin_proc(source, processes, listing="complete"):
+    """The harness's own libproc table source over a scripted libproc.
+
+    `processes` maps a PID to its ppid, uid, cwd and the proc_pidinfo flavors
+    it refuses (3 full info, 9 working directory, 13 short info)."""
+    namespace = {}
+    exec(source, namespace)  # noqa: S102 - the harness's constant source
+
+    class Libproc:
+        def proc_listpids(self, _kind, _info, buffer, size):
+            if buffer is None:
+                return -1 if listing == "failed" else 4 * len(processes)
+            if listing == "empty":
+                return 0
+            for index, pid in enumerate(processes):
+                buffer[index] = pid
+            return size if listing == "truncated" else 4 * len(processes)
+
+        def proc_pidinfo(self, pid, flavor, _argument, buffer, size):
+            process = processes.get(pid)
+            if process is None or flavor in process.get("refuse", ()):
+                ctypes.set_errno(errno.ESRCH if process is None else errno.EPERM)
+                return 0
+            if flavor == 13:
+                struct.pack_into("=IIII", buffer, 0, pid, process["ppid"], pid, 2)
+                struct.pack_into("=I", buffer, 36, process["uid"])
+            elif flavor == 3:
+                struct.pack_into("=I", buffer, 4, 2)
+                struct.pack_into("=II", buffer, 16, process["ppid"], process["uid"])
+                struct.pack_into("=I", buffer, 100, pid)
+                struct.pack_into("=QQ", buffer, 120, 1, 0)
+            else:
+                cwd = process["cwd"].encode() + b"\0"
+                struct.pack_into(f"{len(cwd)}s", buffer, 152, cwd)
+            return size
+
+    library = Libproc()
+    namespace.update(_libproc_handle=lambda: library, darwin_cmdline=lambda _pid: "fixture",
+                     DARWIN_REFUSAL_RETRY_SECONDS=0)
+    return namespace
+
+
+def fixture_process(ppid=1, uid=None, cwd="/", refuse=()):
+    return {"ppid": ppid, "uid": os.geteuid() if uid is None else uid, "cwd": cwd, "refuse": set(refuse)}
+
+
+def load_harness(harness):
+    spec = importlib.util.spec_from_file_location("qa_observation_control", harness)
+    qa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(qa)
+    return qa
+
+
+@contextlib.contextmanager
+def scripted_table(qa, namespace):
+    """Read identities from a scripted libproc, on any host."""
+    isdir = os.path.isdir
+    with mock.patch.object(qa, "_DARWIN_PROC", namespace), \
+         mock.patch("os.path.isdir", lambda path: path != "/proc" and isdir(path)):
+        yield
+
+
+def planted_probe(harness, scenario):
+    """Run the harness's real probe entrypoint against a scripted process table."""
+    qa = load_harness(harness)
+    processes = {os.getpid(): fixture_process()}
+    if scenario == "refused":
+        processes[FIXTURE_PID] = fixture_process(refuse={9})
+    listing = scenario if scenario in ("failed", "empty", "truncated") else "complete"
+    with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes, listing)):
+        qa.main()
+
+
+def observation_rejection_self_test(harness, scratch):
+    """A refused, failed or lost process read stays unknown and signals nothing."""
+    qa = load_harness(harness)
+    with tempfile.TemporaryDirectory(prefix="qa-observation-rejection-", dir=scratch) as tmp:
+        root = Path(tmp).resolve()
+        stranger = os.geteuid() + 1
+        cases = {
+            "unrelated": (fixture_process(uid=stranger, refuse={3}), "complete", 0),
+            "descendant": (fixture_process(ppid=os.getpid(), uid=stranger, refuse={3}), "complete", 77),
+            "own-user-worker": (fixture_process(refuse={3}), "complete", 77),
+            "owned-root-cwd": (fixture_process(cwd=str(root), refuse={9}), "complete", 77),
+            "failed-listing": (fixture_process(), "failed", 1),
+            "empty-listing": (fixture_process(), "empty", 1),
+            "truncated-listing": (fixture_process(), "truncated", 1),
+        }
+        for name, (process, listing, probe_status) in cases.items():
+            processes = {os.getpid(): fixture_process(), FIXTURE_PID: process}
+            with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes, listing)), \
+                 contextlib.redirect_stderr(io.StringIO()), mock.patch.object(os, "kill") as kill:
+                assert qa.probe_process_observation() == probe_status, name
+                settlement = qa.settle_detached_workers_under(root, deadline_s=0, kill_grace_s=0)
+            clean = probe_status == 0
+            assert settlement["observation_complete"] is clean, (name, settlement)
+            assert (qa.settlement_unverified_reason(settlement) is None) is clean, (name, settlement)
+            assert not kill.called and settlement["workers"] == [], (name, settlement)
+
+        # A worker seen once and then unreadable has not exited.
+        processes = {os.getpid(): fixture_process(), FIXTURE_PID: fixture_process(cwd=str(root))}
+        real_snapshot = qa._proc_snapshot
+
+        def seen_then_refused():
+            table = real_snapshot()
+            processes[FIXTURE_PID]["refuse"].add(3)
+            return table
+
+        with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes)), \
+             mock.patch.object(qa, "_proc_snapshot", seen_then_refused), \
+             mock.patch.object(qa, "_pidfd_supported", lambda: True), \
+             mock.patch.object(os, "pidfd_open", create=True) as pidfd, \
+             mock.patch.object(os, "kill") as kill:
+            settlement = qa.settle_detached_workers_under(root, deadline_s=0, kill_grace_s=0)
+        assert [worker["exited"] for worker in settlement["workers"]] == [False], settlement
+        assert settlement["observation_complete"] is False, settlement
+        assert not kill.called and not pidfd.called, settlement
+
+
+# The public --check over two planted cases, so its exit status shows what a
+# probe result lets it skip.
+GAP_CHECK_DRIVER = '''
+import runpy, sys
+from pathlib import Path
+qa = runpy.run_path(sys.argv[1])["load_harness"](sys.argv[2])
+probe, planted = Path(sys.argv[3]), sys.argv[4]
+
+def observing():
+    print("observing case ran")
+    if planted == "later-refusal":
+        raise qa.ProcessObservationUnavailable("later read refused: Operation not permitted")
+
+def other():
+    print("other case ran")
+    if planted == "other-failure":
+        raise AssertionError("planted failure")
+
+qa.platform.system = lambda: "Darwin"
+qa._HARNESS_PATH = probe
+qa.validate_inventory = lambda *_: ([], {"cli": []})
+qa.cargo_inventory_errors = lambda *_, **__: []
+qa.self_test_cases = lambda: [("observing_case", True, observing), ("other_case", False, other)]
+sys.argv = [sys.argv[2], "--repo-root", str(Path.cwd()), "--check"]
+qa.main()
+'''
+
+
+def observation_gap_self_test(harness, scratch):
+    """Only a refused probe skips observation cases, and only --check passes with it."""
+    with tempfile.TemporaryDirectory(prefix="qa-observation-gap-", dir=scratch) as tmp:
+        repo = Path(tmp).resolve()
+        (repo / "scripts/qa").mkdir(parents=True)
+        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text('{"scenarios": []}')
+        driver = repo / "gap-driver.py"
+        driver.write_text(GAP_CHECK_DRIVER)
+        probes = {}
+        for scenario in ("healthy", "refused", "failed", "empty", "truncated"):
+            probes[scenario] = repo / f"probe-{scenario}.py"
+            probes[scenario].write_text(
+                "import runpy\n"
+                f"runpy.run_path({str(Path(__file__).resolve())!r})['planted_probe']"
+                f"({str(harness)!r}, {scenario!r})\n")
+
+        def check(scenario, planted="none"):
+            return subprocess.run(
+                [sys.executable, str(driver), str(Path(__file__).resolve()), str(harness),
+                 str(probes[scenario]), planted], cwd=repo, capture_output=True, text=True, timeout=60)
+
+        child = check("refused")
+        assert child.returncode == 0, (child.stdout, child.stderr)
+        for expected in ("NOT_RUN observing_case", "NOT_RUN process observation probe",
+                         f"{probes['refused']} --probe-process-observation",
+                         f"working directory for process {FIXTURE_PID} failed: Operation not permitted",
+                         "other case ran", "1 process-observation cases NOT_RUN"):
+            assert expected in child.stdout, (expected, child.stdout)
+        assert "observing case ran" not in child.stdout, child.stdout
+        assert check("refused", "other-failure").returncode == 1
+        for scenario in ("healthy", "failed", "empty", "truncated"):
+            child = check(scenario)
+            assert child.returncode == 0 and "observing case ran" in child.stdout, (scenario, child.stdout)
+            assert "NOT_RUN" not in child.stdout, (scenario, child.stdout)
+        assert check("healthy", "later-refusal").returncode == 1
+
+        # A sweep never passes with the gap, even with nothing else missing.
+        entrypoint = sweep_entrypoint(repo, harness)
+        entrypoint.write_text(entrypoint.read_text().replace(
+            "qa.main()", "qa.platform.system = lambda: 'Darwin'\n"
+            "qa._HARNESS_PATH = Path(__import__('os').environ['QA_PLANTED_PROBE'])\nqa.main()"))
+        binary = repo / "orbit"
+        binary.write_text("#!/bin/sh\necho 'fixture orbit'\n")
+        binary.chmod(0o755)
+        for scenario in ("healthy", "refused", "empty"):
+            output = repo / f".orbit/tmp/{scenario}.json"
+            child = subprocess.run(
+                [sys.executable, str(entrypoint), "--orbit-bin", str(binary), "--output", str(output)],
+                cwd=repo, env={**os.environ, "QA_PLANTED_PROBE": str(probes[scenario])},
+                capture_output=True, text=True, timeout=60)
+            assert child.returncode == 0, (scenario, child.stdout, child.stderr)
+            report = json.loads(output.read_text())
+            gaps = [gap for gap in report["capability_gaps"] if gap["scenario"] == "process-observation"]
+            if scenario == "healthy":
+                assert report["decision"] == "PASS" and not gaps, report
+                continue
+            assert report["decision"] == "INCOMPLETE" and len(gaps) == 1, report
+            assert gaps[0]["capability_probe"]["command"][-1] == "--probe-process-observation", gaps
+            assert gaps[0]["missing_capabilities"][0] in report["findings"], report
+
+
+def self_test_cases():
+    """Every regression as (name, needs process observation, case).
+
+    A case needs observation when it asserts verified cleanup of a real
+    supervised command, or reads the live process table."""
     harness = Path(os.environ.get("QA_SWEEP_HARNESS_UNDER_TEST", Path(__file__).with_name("test-qa-full-sweep.py"))).resolve()
     scratch = Path(__file__).resolve().parents[2] / ".orbit/tmp"
     scratch.mkdir(parents=True, exist_ok=True)
-    discovery_cleanup_self_test(harness, scratch)
-    builtin_readback_self_test(harness, scratch)
-    report_output_self_test(harness, scratch)
-    managed_asset_manifest_self_test(harness, scratch)
-    candidate_build_report_self_test(harness, scratch)
-    native_emitter_cleanup_self_test(harness, scratch)
-    native_recorder_prefix_self_test(harness, scratch)
-    process_observation_denial_self_test(harness, scratch)
-    darwin_process_observation_self_test(harness, scratch)
-    dashboard_builtin_self_test(harness, scratch)
-    website_install_redaction_self_test(harness, scratch)
-    retired_cases_orphan_proof_self_test(harness, scratch)
-    source_identity_self_test(harness, scratch)
-    scratch_cleanup_race_self_test(harness, scratch)
-    auxiliary_cleanup_self_test(harness, scratch)
-    builtin_refusal_self_test(harness, scratch)
-    builtin_refusal_self_test(harness, scratch, wire=True)
-    builtin_refusal_self_test(harness, scratch, nested=True)
+    def case(function, needs_observation, **options):
+        name = "_".join([function.__name__, *options])
+        return name, needs_observation, lambda: function(harness, scratch, **options)
+
+    return [
+        case(discovery_cleanup_self_test, False),
+        case(builtin_readback_self_test, False),
+        case(observation_rejection_self_test, False),
+        case(observation_gap_self_test, False),
+        case(report_output_self_test, False),
+        case(managed_asset_manifest_self_test, False),
+        case(candidate_build_report_self_test, True),
+        case(native_emitter_cleanup_self_test, False),
+        case(native_recorder_prefix_self_test, True),
+        case(process_observation_denial_self_test, True),
+        case(darwin_process_observation_self_test, True),
+        case(dashboard_builtin_self_test, True),
+        case(website_install_redaction_self_test, True),
+        case(retired_cases_orphan_proof_self_test, True),
+        case(source_identity_self_test, True),
+        case(scratch_cleanup_race_self_test, True),
+        case(auxiliary_cleanup_self_test, True),
+        case(builtin_refusal_self_test, True),
+        case(builtin_refusal_self_test, True, wire=True),
+        case(builtin_refusal_self_test, True, nested=True),
+        case(evidence_regression_self_test, True),
+    ]
+
+
+def evidence_regression_self_test(harness, scratch):
+    """Drive the public sweep and recorder through every evidence outcome."""
     with tempfile.TemporaryDirectory(prefix="qa-evidence-regression-", dir=scratch) as tmp:
         repo = Path(tmp)
         for directory in ["bin", "scripts/qa", "scripts/ci", ".orbit/tmp", "browsers"]:
