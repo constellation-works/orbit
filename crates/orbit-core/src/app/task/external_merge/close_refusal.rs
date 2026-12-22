@@ -1,0 +1,230 @@
+//! Why a task whose execution claim another machine holds cannot close yet.
+//!
+//! Closing never settles or cancels such a claim. This module names the
+//! blocker the owner recorded (the claim, its handoff, its landing and the
+//! task's history) with its supported next step. The closer asks the forge
+//! once, before it takes the task's write lock, whether a handed-off pull
+//! request merged: the owner cannot record that on a task whose claim is still
+//! open. Nothing here is a guess: a claim bound to a run is not proof that the
+//! run is alive, and a merge the forge did not report is not called one.
+
+use orbit_common::OrbitError;
+use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::UnmetCriteriaReport;
+
+use super::candidate::{self, RevokedHandoff};
+use crate::app::task::{self, execution_claim_phase_label};
+use crate::runtime::task_pr_forge::MergedPullRequest;
+use crate::runtime::{Run, Stored};
+
+/// What the forge said about a handed-off pull request before the closer took
+/// the task's write lock.
+pub(crate) struct ObservedHandoffMerge {
+    pull_request: u64,
+    merged: Result<Option<MergedPullRequest>, OrbitError>,
+}
+
+/// Ask the forge about the pull request of task `id`'s stopped or revoked
+/// handoff, or `None` when no other machine holds such a claim. Only a close
+/// that will be refused asks, so an ordinary close makes no forge call.
+pub(crate) fn observe_foreign_handoff_merge(
+    rt: &Run,
+    id: &str,
+) -> Result<Option<ObservedHandoffMerge>, OrbitError> {
+    let task = task::get_task(rt.stored(), id)?;
+    let claims = task::inspect_task_execution_claims(rt.stored(), id)?;
+    let held_here = |claim: &ClaimInspection| {
+        claim.bound_run.as_ref().is_some_and(|run| {
+            rt.stored().automation_machine_identity() == Some(run.machine_id.as_str())
+        })
+    };
+    if claims
+        .iter()
+        .any(|claim| claim.claim.phase.is_unsettled() && held_here(claim))
+    {
+        return Ok(None);
+    }
+    let Ok(Some(handoff)) =
+        candidate::revoked_handoff_with_claims(rt.stored(), &task, Some(&claims))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(ObservedHandoffMerge {
+        pull_request: handoff.pull_request,
+        merged: rt
+            .host()
+            .task_pr_forge()
+            .merged_pull_request(&rt.base().paths().repo_root, handoff.pull_request),
+    }))
+}
+
+/// The refusal of closing `task` as `target` while `claim`, which this machine
+/// does not hold, is unsettled. `observed` is what the forge said before the
+/// caller took the task's write lock; the claim is read again here.
+pub(crate) fn foreign_claim_close_refusal(
+    rt: &Stored,
+    task: &Task,
+    claim: &ClaimInspection,
+    target: TaskStatus,
+    observed: Option<&ObservedHandoffMerge>,
+) -> OrbitError {
+    let claims = std::slice::from_ref(claim);
+    let changed = || "its claim changed while it was read; refresh and try again".to_string();
+    let detail = if claim.claim.phase != ExecutionClaimPhase::HandedOff {
+        unfinished_claim(claim)
+    } else {
+        match candidate::revoked_handoff_with_claims(rt, task, Some(claims)) {
+            Ok(Some(handoff)) => match observed {
+                Some(observed) if observed.pull_request == handoff.pull_request => {
+                    ended_handoff(rt, task, claim, &handoff, target, &observed.merged)
+                }
+                _ => changed(),
+            },
+            Ok(None) => changed(),
+            Err(reason) => reason,
+        }
+    };
+    OrbitError::InvalidInput(format!("Task {} cannot close yet: {detail}.", task.id))
+}
+
+/// The machine that holds `claim`: its recorded name, else its ID.
+fn holder(claim: &ClaimInspection) -> &str {
+    let location = &claim.claim.executed_on;
+    location
+        .machine_name
+        .as_deref()
+        .unwrap_or(&location.machine_id)
+}
+
+/// A claim with no accepted handoff. The owner cannot see whether its run is
+/// alive, so the message says what is recorded and where to look.
+fn unfinished_claim(claim: &ClaimInspection) -> String {
+    let phase = execution_claim_phase_label(claim.claim.phase);
+    let held = match (&claim.claim.phase, &claim.bound_run) {
+        (ExecutionClaimPhase::RepairPending, _) => {
+            "its landing stopped and its claim waits for a repair run".to_string()
+        }
+        (_, Some(run)) => format!(
+            "run {} on {} holds its claim (phase {phase}, last updated {}), and this machine \
+             cannot see whether that run is still working. Check it there: let it finish, or \
+             cancel it on that machine",
+            run.run_id,
+            holder(claim),
+            claim.updated_at,
+        ),
+        (_, None) => format!(
+            "{} holds its claim (phase {phase}, last updated {}) and has bound no run to it, so \
+             whether work started is unknown. Check that machine",
+            holder(claim),
+            claim.updated_at,
+        ),
+    };
+    format!(
+        "{held}. If the attempt is over, recover the claim with {}, then close the task",
+        recover_command(claim, TaskStatus::Blocked),
+    )
+}
+
+/// A handoff whose owner landing stopped, or whose completion authority was
+/// revoked. The follower's work is over, so nothing there is left to stop.
+fn ended_handoff(
+    rt: &Stored,
+    task: &Task,
+    claim: &ClaimInspection,
+    handoff: &RevokedHandoff,
+    target: TaskStatus,
+    merged: &Result<Option<MergedPullRequest>, OrbitError>,
+) -> String {
+    let number = handoff.pull_request;
+    let delivered = format!(
+        "{} already handed off pull request #{number}, so there is no run to stop",
+        holder(claim)
+    );
+    let landing = match merged {
+        Ok(Some(merged)) => format!(
+            "#{number} merged into {} as {}",
+            merged.base_branch, merged.merge_commit
+        ),
+        Ok(None) => format!("#{number} has not merged"),
+        Err(error) => format!("Orbit could not check whether #{number} merged ({error})"),
+    };
+    if target != TaskStatus::Done {
+        return format!(
+            "{delivered}. {landing}. Its claim is still open: {}. To close the task as {target}, \
+             recover the claim on this owner with {}",
+            handoff.handoff_landing_refusal(),
+            recover_command(claim, target),
+        );
+    }
+    let history = match task::get_task_history(rt, &task.id) {
+        Ok(history) => history,
+        Err(error) => {
+            return format!("{delivered}. {landing}. Its history cannot be read: {error}");
+        }
+    };
+    let owed = owed_criteria(&history);
+    let hold = candidate::handed_off_criteria_hold(&history, task, handoff);
+    // The merge decides first: accepting a shortfall completes the task, which
+    // only a delivered one may do.
+    let next = match (merged, hold) {
+        (Ok(Some(merged)), _) if merged.base_branch != handoff.landing_branch => format!(
+            "That is not its landing branch {}, so the merge does not deliver the task. Recover \
+             the claim with {}",
+            handoff.landing_branch,
+            recover_command(claim, TaskStatus::Blocked),
+        ),
+        (Ok(Some(_)), Some(hold)) => format!("The task is {hold}{owed}"),
+        (Ok(Some(_)), None) => format!(
+            "Run `orbit task settle-merged {}` on this owner: it checks that merge and completes \
+             the task, or says why not",
+            task.id
+        ),
+        (Ok(None), _) => format!(
+            "The task waits because {}{owed}",
+            handoff.handoff_landing_refusal()
+        ),
+        (Err(_), _) => format!(
+            "If it has, `orbit task settle-merged {}` on this owner completes the task or says \
+             why not. If it has not, {}{owed}",
+            task.id,
+            handoff.handoff_landing_refusal()
+        ),
+    };
+    format!("{delivered}. {landing}. {next}")
+}
+
+/// The proof each unmet or partial criterion still lacks, as the implementer
+/// reported it; empty when the report names none or cannot be read.
+fn owed_criteria(history: &[TaskHistoryEntry]) -> String {
+    let Ok(Some(report)) = UnmetCriteriaReport::current_unmet(history) else {
+        return String::new();
+    };
+    let missing = report
+        .criteria
+        .iter()
+        .map(|entry| {
+            let owed = entry
+                .owed_to
+                .map(|owed| format!(", owed to {}", owed.as_str()))
+                .unwrap_or_default();
+            format!(
+                "criterion {} ({}{owed}): {}",
+                entry.criterion,
+                entry.status.as_str(),
+                entry.reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!(". Still missing: {missing}")
+}
+
+fn recover_command(claim: &ClaimInspection, target: TaskStatus) -> String {
+    format!(
+        "`orbit task recover-claim {} --phase {} --status {target} --reason <reason> --request \
+         <key>`",
+        claim.claim.claim_id,
+        execution_claim_phase_label(claim.claim.phase),
+    )
+}

@@ -4,6 +4,7 @@
 //! the store's guards decide.
 
 mod auto_landing;
+mod close_refusal;
 mod landing_stop;
 mod manual_link;
 mod owed_evidence;
