@@ -88,8 +88,10 @@
 # - `starvation_check`, `dispatch_child` and `require_child_success` carry no
 #   `when:`: each always runs, so `release_reservation` may safely read
 #   `steps.starvation_check.output` and `steps.dispatch_child.output` — a
-#   condition may only read the output of a step that always runs, because a
-#   step that can be skipped may produce no output for the condition to read.
+#   condition may read only a step that cannot be skipped independently of
+#   the reader: it always runs, or every skip guard on it also guards the
+#   reader, because a step skipped independently of it may produce no
+#   output for the condition to read.
 #   A deferred gate holds no reservation, so `release_reservation` skips it.
 
 schemaVersion: 2
