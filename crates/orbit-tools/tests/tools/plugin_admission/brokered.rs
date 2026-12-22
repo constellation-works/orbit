@@ -295,7 +295,7 @@ fn a_non_utf8_root_is_matched_only_by_a_wildcard() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut fixture = Fixture::new(&[], &["{{workspace}}/gen"]);
+    let fixture = Fixture::new(&[], &["{{workspace}}/gen"]);
     let target = fixture.worktree.join(OsStr::from_bytes(b"caf\xe9"));
     std::fs::create_dir(&target).expect("target");
     // The granted root is a link, so its real name is the one that is matched.
