@@ -363,10 +363,13 @@ authorization. Suspicion alone never records `pr_auto_fix_base_red`.
 Every mergeable head is checked against its latest head-bound required-check results
 before merge.
 
-- A red required result stays blocking, whatever its attribution. Only a later passing run
-  on that same head, or on the repaired head, clears it.
+- A red required result stays blocking, whatever its attribution. Only a passing rerun of
+  that run, or a pass on the repaired head, clears it.
 - Skipped or neutral reruns do not clear a required check that failed on that head.
   Neither does a skip when the head's check history is unreadable.
+- A pass from a separate workflow run on the same head does not clear a failed required
+  check either. GitHub does not report which pull request and base that run tested, so the
+  refusal names both runs. Push a new commit to run the check again.
 - A required check that concluded skipped or neutral without ever failing on the head,
   such as on a docs-only change, is satisfied, as branch protection reads it.
 

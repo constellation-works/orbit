@@ -3,6 +3,7 @@
 //! check required, every check on the head is required. A head with no checks
 //! still lands. These cases drive `pr_complete` through the substitute forge.
 
+use super::accepted_landing::accepted_landing;
 use super::*;
 
 const PROTECTION_WITHOUT_CHECKS: &str = r#"{
@@ -920,6 +921,205 @@ fn unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head() {
                 !calls.iter().any(|call| call.starts_with("pr merge")),
                 "unpinned ungated pr_complete must not merge past unreported classic check: {calls:?}"
             );
+        },
+    );
+}
+
+/// A required `evidence` job of the Actions app's workflow 7, in workflow run
+/// `run_id`.
+fn evidence(run_id: u64, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": "evidence",
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "isRequired": true,
+        "checkSuite": {
+            "app": {"databaseId": ACTIONS},
+            "workflowRun": {
+                "databaseId": run_id,
+                "workflow": {"databaseId": 7, "name": "Test evidence"},
+            },
+        },
+    })
+}
+
+/// `check` as a run of another workflow.
+fn from_workflow(mut check: Value, workflow: u64) -> Value {
+    check["checkSuite"]["workflowRun"]["workflow"]["databaseId"] = json!(workflow);
+    check
+}
+
+/// `check` without the workflow run that reported it.
+fn without_run(mut check: Value) -> Value {
+    check["checkSuite"]["workflowRun"]["databaseId"] = Value::Null;
+    check
+}
+
+/// `check` as one GitHub does not flag required for the pull request.
+fn named_by_policy(mut check: Value) -> Value {
+    check["isRequired"] = json!(false);
+    check
+}
+
+/// A job of the same name in optional workflow 8.
+fn optional_twin(run_id: u64, conclusion: &str) -> Value {
+    named_by_policy(from_workflow(evidence(run_id, conclusion), 8))
+}
+
+/// A failed required check refuses on both routes whatever another run says.
+/// The refusal explains a separate pass, and otherwise reads as before.
+#[test]
+fn a_failed_required_check_refuses_and_names_a_separate_pass() {
+    isolated(
+        "configured_gate::a_failed_required_check_refuses_and_names_a_separate_pass",
+        |sandbox| {
+            // The failed run and the separate pass the refusal names.
+            let named = Some((501, 502));
+            let failed = || evidence(501, "FAILURE");
+            for (case, runs, explains) in [
+                (
+                    "a separate run passed",
+                    vec![failed(), evidence(502, "SUCCESS")],
+                    named,
+                ),
+                (
+                    "only branch policy names the check",
+                    vec![
+                        named_by_policy(failed()),
+                        named_by_policy(evidence(502, "SUCCESS")),
+                    ],
+                    named,
+                ),
+                (
+                    "the pass is reported first",
+                    vec![evidence(502, "SUCCESS"), failed()],
+                    named,
+                ),
+                (
+                    "it failed twice and passed on a rerun of the first run",
+                    vec![failed(), evidence(503, "FAILURE"), evidence(501, "SUCCESS")],
+                    Some((503, 501)),
+                ),
+                (
+                    "the failure with a separate pass is reported first",
+                    vec![evidence(503, "FAILURE"), failed(), evidence(501, "SUCCESS")],
+                    Some((503, 501)),
+                ),
+                (
+                    "another failure of it names no run",
+                    vec![without_run(failed()), failed(), evidence(502, "SUCCESS")],
+                    named,
+                ),
+                (
+                    "its failed run is unknown",
+                    vec![without_run(failed()), evidence(502, "SUCCESS")],
+                    None,
+                ),
+                ("no other run", vec![failed()], None),
+                (
+                    "a job of the same run passed",
+                    vec![failed(), evidence(501, "SUCCESS")],
+                    None,
+                ),
+                (
+                    "the separate run was skipped",
+                    vec![failed(), evidence(502, "SKIPPED")],
+                    None,
+                ),
+                (
+                    "an optional workflow failed and passed the same job",
+                    vec![
+                        failed(),
+                        optional_twin(503, "FAILURE"),
+                        optional_twin(502, "SUCCESS"),
+                    ],
+                    None,
+                ),
+                (
+                    "the optional workflow's runs are reported first",
+                    vec![
+                        optional_twin(502, "SUCCESS"),
+                        optional_twin(503, "FAILURE"),
+                        failed(),
+                    ],
+                    None,
+                ),
+                (
+                    "policy names two workflows' checks and only one also passed",
+                    vec![
+                        optional_twin(503, "FAILURE"),
+                        named_by_policy(failed()),
+                        named_by_policy(evidence(502, "SUCCESS")),
+                    ],
+                    named,
+                ),
+                (
+                    "a separate pass beside an optional workflow's runs",
+                    vec![
+                        optional_twin(503, "FAILURE"),
+                        optional_twin(504, "SUCCESS"),
+                        failed(),
+                        evidence(502, "SUCCESS"),
+                    ],
+                    named,
+                ),
+                (
+                    "another workflow passed",
+                    vec![failed(), from_workflow(evidence(502, "SUCCESS"), 8)],
+                    None,
+                ),
+            ] {
+                for route in ["pr_complete", "handoff_land"] {
+                    let case = format!("{case} through {route}");
+                    in_fresh_row(sandbox, |row| {
+                        let (fx, host) = opened(row);
+                        plant(&fx, &[rollup(&runs)], None, Some(&classic(&["evidence"])));
+                        let error = with_completion_clock(|| {
+                            if route == "pr_complete" {
+                                return finish(&fx, &host, 60);
+                            }
+                            let mut owner = accepted_landing(&fx, host);
+                            owner.context.owed_hosted_checks.clear();
+                            execute_deterministic_action(
+                                &owner,
+                                route,
+                                &json!({}),
+                                &json!({
+                                    "handoff_id": "accepted-fixture",
+                                    "run_id": RUN_ID,
+                                    "max_wait_seconds": 60,
+                                }),
+                                false,
+                                &HashMap::new(),
+                                None,
+                            )
+                        })
+                        .expect_err(&case)
+                        .to_string();
+                        assert!(fx.merge_requests().is_empty(), "{case}: {error}");
+                        assert!(
+                            error.contains("required check 'evidence' failed"),
+                            "{case}: {error}"
+                        );
+                        assert!(
+                            explains.is_some() || !error.contains("workflow run"),
+                            "{case}: {error}"
+                        );
+                        let Some((failed, passed)) = explains else {
+                            return;
+                        };
+                        for part in [
+                            format!("required check 'evidence' failed in workflow run {failed} "),
+                            format!("workflow run {passed} passed it on the same head"),
+                            "cannot tell which pull request and base that run tested".to_string(),
+                            "push a new commit".to_string(),
+                        ] {
+                            assert!(error.contains(&part), "{case}: {part:?} in {error}");
+                        }
+                    });
+                }
+            }
         },
     );
 }
