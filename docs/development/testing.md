@@ -420,10 +420,15 @@ Inside an agent-executor or job-run worktree, live `bwrap` fails with a namespac
 
 That is the environment, not a defect. Replay the live spawn checks (`spawn_under_linux_bwrap`, `--run-ignored`) on the owning Linux host. Never disable `linux-bwrap` or try to make it nest ([runbook](../runbooks/RB-11-linux-sandbox.md#verify-the-bubblewrap-boundary-natively)).
 
-The native plugin-build tests print a `DEFERRED:` notice only for a nested namespace refusal from the failed capability probe, and only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. These fail the test instead:
+The native plugin-build tests print a `DEFERRED:` notice only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset, and only for:
+
+- a nested namespace refusal from the failed capability probe
+- the probe's host root refusal (`sandbox host root must be root-owned …`), where the outer sandbox maps `/` to the worker's user
+
+These fail the test instead:
 
 - a missing or unsuitable Bubblewrap
-- a probe that could not execute
+- any other probe that could not execute
 - any other probe failure
 
 The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1`, so every unavailable probe fails there.

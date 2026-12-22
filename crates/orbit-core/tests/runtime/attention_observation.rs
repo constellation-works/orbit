@@ -15,8 +15,8 @@ use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
-    ExecutionLocation, FrictionAddParams, JobRunStepParams, LocalPullAdmission, LocalPullPhase,
-    PullDestination,
+    ExecutionLocation, FrictionAddParams, JobRunStepParams, LeafObservation, LocalPullAdmission,
+    LocalPullPhase, PullDestination,
 };
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
@@ -582,6 +582,7 @@ pub(crate) fn seed_bound_claim(
         leaf_run_evidence: None,
         late_leaf_effort: None,
         late_leaf_model: None,
+        leaf_observation: None,
     };
     let (conn, ws_id) = (open_db(rt), rt.base().workspace_id().unwrap());
     let sql = "INSERT INTO task_coordination_rows (workspace_id, kind, row_id, payload_json, \
@@ -1333,6 +1334,183 @@ fn claim_stale_attention_suggests_a_bounded_claims_listing() {
     assert!(command.contains("\"state\":\"active\""), "{item}");
 }
 
+fn run_stuck_names_memory_for_a_run_its_worker_records_as_stalled() {
+    let (_root, rt) = attention_runtime();
+    let task_id = add_named_task(&rt, "Stalled on memory", TaskStatus::InProgress);
+    // Far inside the wall-clock bound, so only the stall can raise it.
+    let started = Utc::now() - Duration::minutes(40);
+    let run_id = seed_job_run(
+        &rt,
+        "memory-job",
+        started,
+        Some(json!({"task_id": task_id})),
+        None,
+    );
+    let ws = rt.base().workspace_id().unwrap();
+    let observe = |since: Option<DateTime<Utc>>, observed: DateTime<Utc>| {
+        rt.stored()
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                tx.run_memory_pressure()
+                    .observe(&ws, &run_id, since, observed)
+            })
+            .unwrap();
+    };
+    empty(&op_kind(&rt, "run_stuck")["items"], "no pressure recorded");
+
+    let since = Utc::now() - Duration::minutes(25);
+    observe(Some(since), Utc::now());
+    let response = op_kind(&rt, "run_stuck");
+    let item = one_item(&response, "stalled run");
+    assert_eq!(item["detail"]["cause"], "memory_pressure", "{item}");
+    assert_eq!(item["refs"]["run_id"], run_id, "{item}");
+    assert_eq!(item["host"]["machine_id"], ATTENTION_HOST, "{item}");
+    has(&item["reason"], "memory limit for 25 minutes");
+    assert_eq!(item["next"]["input"]["action"], "show", "{item}");
+    let age = item["age_seconds"].as_u64().unwrap();
+    assert!((1500..1560).contains(&age), "{item}");
+
+    // A worker that died without clearing its record stops counting.
+    observe(Some(since), Utc::now() - Duration::minutes(16));
+    empty(&op_kind(&rt, "run_stuck")["items"], "stale record");
+    observe(None, Utc::now());
+    empty(&op_kind(&rt, "run_stuck")["items"], "pressure ended");
+    observe(Some(since), Utc::now());
+    rt.stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run_id, JobRunState::Success, Utc::now(), None)
+        .unwrap();
+    empty(&op_kind(&rt, "run_stuck")["items"], "finished run");
+}
+
+fn an_expired_claim_with_a_live_local_run_suggests_inspecting_the_run_first() {
+    let (_root, rt) = attention_runtime();
+    let task_id = add_named_task(&rt, "Outlived its reservation", TaskStatus::InProgress);
+    // `seed_job_run` records this test process as the worker, so it is alive.
+    let run_id = seed_job_run(&rt, "leaf-job", Utc::now(), None, None);
+    seed_bound_claim(
+        &rt,
+        &task_id,
+        &run_id,
+        ExecutionClaimPhase::Running,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, &format!("claim-{run_id}"));
+
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "expired claim, live run");
+    assert_eq!(item["next"]["tool"], "orbit.run", "{item}");
+    assert_eq!(item["next"]["input"]["id"], run_id, "{item}");
+    assert_eq!(item["detail"]["run_alive"], true, "{item}");
+    assert!(
+        !item["next"].to_string().contains("recover"),
+        "recovery is not offered while the run works: {item}"
+    );
+
+    rt.stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run_id, JobRunState::Failed, Utc::now(), None)
+        .unwrap();
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "expired claim, ended run");
+    assert_eq!(item["next"]["tool"], "orbit.task.recover", "{item}");
+}
+
+/// The inspection command is copied into a shell, so it must read back as the
+/// arguments it was built from even when an ID holds spaces or an apostrophe.
+fn the_run_inspection_command_survives_shell_parsing() {
+    const RUN: &str = "leaf o'clock run";
+    let words = |item: &Value| {
+        let command = item["next"]["command"].as_str().unwrap();
+        orbit_config::read_shell_words(command).unwrap_or_else(|e| panic!("{e:?}: {command}"))
+    };
+    let (_root, rt) = attention_runtime();
+    let ws = rt.base().workspace_id().unwrap();
+
+    // A live run on this host.
+    let task_id = add_named_task(&rt, "Local leaf", TaskStatus::InProgress);
+    let seeded = seed_job_run(&rt, "leaf-job", Utc::now(), None, None);
+    open_db(&rt)
+        .execute(
+            "UPDATE job_runs SET run_id = ?1 WHERE run_id = ?2",
+            [RUN, &seeded],
+        )
+        .unwrap();
+    seed_bound_claim(
+        &rt,
+        &task_id,
+        RUN,
+        ExecutionClaimPhase::Running,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, &format!("claim-{RUN}"));
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "live local run");
+    assert_eq!(
+        words(item),
+        ["orbit", "--workspace", &ws, "run", "show", RUN],
+        "{item}"
+    );
+
+    // The same run ID on another machine, whose own ID needs quoting too.
+    let (_root, rt) = attention_runtime();
+    let ws = rt.base().workspace_id().unwrap();
+    let machine = "dan's build host";
+    let task_id = add_named_task(&rt, "Remote leaf", TaskStatus::InProgress);
+    seed_bound_claim(&rt, &task_id, RUN, ExecutionClaimPhase::Running, machine);
+    rt.stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &format!("claim-{RUN}"),
+            &LeafObservation {
+                machine_id: machine.into(),
+                run_id: RUN.into(),
+                received_at: Utc::now(),
+                memory_stalled_since: Some(Utc::now() - Duration::minutes(25)),
+            },
+        )
+        .unwrap();
+    let response = op_kind(&rt, "run_stuck");
+    let item = one_item(&response, "stalled remote run");
+    let words = words(item);
+    assert_eq!(
+        words[..words.len() - 1],
+        [
+            "orbit",
+            "--workspace",
+            &format!("{machine}/{ws}"),
+            "tool",
+            "run",
+            "orbit.run",
+            "--input"
+        ],
+        "{item}"
+    );
+    let input: Value = serde_json::from_str(words.last().unwrap()).unwrap();
+    assert_eq!(input, json!({"action": "show", "id": RUN}), "{item}");
+}
+
+/// Put a seeded claim's reservation in the past.
+pub(crate) fn expire_claim(rt: &Run, claim_id: &str) {
+    let changed = open_db(rt)
+        .execute(
+            "UPDATE task_coordination_rows
+             SET payload_json = CASE kind
+                 WHEN 'distributed-execution-claim-v1'
+                     THEN json_set(payload_json, '$.reservation_expires_at', ?2)
+                 ELSE json_set(payload_json, '$.claim.reservation_expires_at', ?2) END
+             WHERE row_id = ?1
+               AND kind IN ('distributed-execution-claim-v1', 'distributed-claim-lifecycle-v1')",
+            rusqlite::params![claim_id, (Utc::now() - Duration::minutes(5)).to_rfc3339()],
+        )
+        .unwrap();
+    assert!(changed > 0, "claim {claim_id} has rows");
+}
+
 fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     use ExecutionClaimPhase::{Failed, Landed, Revoked, Running};
     let (_root, runtime) = attention_runtime();
@@ -1883,6 +2061,9 @@ crate::scenario_table!(
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,
     watcher_supersession_requires_a_newer_verified_delivery,
     claim_stale_attention_suggests_a_bounded_claims_listing,
+    run_stuck_names_memory_for_a_run_its_worker_records_as_stalled,
+    an_expired_claim_with_a_live_local_run_suggests_inspecting_the_run_first,
+    the_run_inspection_command_survives_shell_parsing,
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,

@@ -11,7 +11,7 @@ use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::vcs::candidate::claim::carry_to_durable_ref;
-use crate::executor::automation::vcs::commit::commit_failure_candidate;
+use crate::executor::automation::vcs::candidate::commit_failure_candidate;
 use crate::executor::automation::vcs::git::git_output;
 
 /// Read the branch and committed head kept by a failure handoff.

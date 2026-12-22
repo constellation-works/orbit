@@ -626,6 +626,34 @@ pub struct ClaimInspection {
     /// projected from its immutable row like [`Self::late_leaf_effort`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late_leaf_model: Option<LateLeafModel>,
+    /// The executing machine's newest report of the live leaf, projected from
+    /// its own row. Never part of the lifecycle state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_observation: Option<LeafObservation>,
+}
+
+/// What the machine executing a claimed leaf last reported about it: that the
+/// run's worker is alive, and whether it is stalled on its own memory limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeafObservation {
+    /// The reporting machine, from the trusted session, never from the report.
+    pub machine_id: String,
+    /// The leaf run the claim is bound to.
+    pub run_id: String,
+    /// When the owner received the report, on the owner's clock.
+    pub received_at: chrono::DateTime<chrono::Utc>,
+    /// When the run's sustained memory stall began; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_stalled_since: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl LeafObservation {
+    /// Whether the report still speaks for the run at `now`.
+    #[must_use]
+    pub fn fresh(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        now - self.received_at
+            < chrono::TimeDelta::minutes(crate::contract::RUN_OBSERVATION_TTL_MINUTES)
+    }
 }
 
 /// What a claimed leaf's task-context prompt carried, as the leaf records it

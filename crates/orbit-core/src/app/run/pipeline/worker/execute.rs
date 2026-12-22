@@ -188,6 +188,9 @@ pub(super) fn execute_started_pipeline_run(
     // outcome. Stopped before the run is finalized, so its last minute
     // is recorded first.
     let sampler = super::usage::sampler::start_resource_sampler(rt.stored(), run, !announce_start);
+    // Reports a run stalled on its own memory limit; it never touches the
+    // run either, and clears its report when stopped.
+    let memory_stall = super::usage::stall::start_memory_stall_monitor(rt.stored(), run);
     // Once Start succeeds, every later error belongs to this run. Keep the
     // whole setup path inside the outcome finalized below so crew
     // validation, event persistence, and resume-state reads cannot escape
@@ -217,6 +220,7 @@ pub(super) fn execute_started_pipeline_run(
         exec::execute_started_job(rt, &target, yaml_path)
     })();
     drop(sampler);
+    drop(memory_stall);
     // A parked run stays live with its park recorded; nothing finishes.
     if let Ok(result) = &outcome
         && result.parked.is_some()

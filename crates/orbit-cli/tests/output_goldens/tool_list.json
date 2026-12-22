@@ -1280,6 +1280,35 @@
     "mcp_toolset": "local"
   },
   {
+    "name": "orbit.drain.claim.observe",
+    "description": "Report that a claimed leaf is still running on this machine, and whether it is stalled on its own memory limit (diagnostic only). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "claim_id",
+        "description": "The claimed or running claim whose leaf runs on this machine.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "run_id",
+        "description": "The leaf run bound to that claim.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "memory_stalled_since",
+        "description": "RFC 3339 time the run's sustained stall on its own memory limit began, read from this machine's own records. Omitted when the run is not stalled, which clears an earlier report.",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
     "name": "orbit.drain.claim.settle",
     "description": "Settle an execution claim on the owner (accept handoff to review, record failure to blocked, or release to backlog). Rules and replay: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,

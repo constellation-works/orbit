@@ -528,7 +528,7 @@ fn sqlite_denial_diagnostics(
     // denials; a refused authorized settlement is a protocol outcome.
     if matches!(
         event.tool_name.as_deref(),
-        Some("orbit.drain.claim.settle" | "orbit.drain.claim.effort")
+        Some("orbit.drain.claim.settle" | "orbit.drain.claim.effort" | "orbit.drain.claim.observe")
     ) && !is_capability_denial_evidence(event)
     {
         return DenialDiagnostics::new(

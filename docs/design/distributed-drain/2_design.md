@@ -1503,18 +1503,18 @@ the probe reports the first refusal admission would raise by running the same or
   names both fingerprints.
   Matching crate versions alone are insufficient on development branches. This is not the
   scoreboard's `ORCHESTRATION_SCHEMA_VERSION`, and MCP initialization metadata is insufficient.
-- The six distributed-drain protocol operations are `orbit.drain.probe`,
+- The seven distributed-drain protocol operations are `orbit.drain.probe`,
   `orbit.drain.receipt.lookup`, `orbit.task.pull`, `orbit.drain.claim.bind`,
-  `orbit.drain.claim.settle` ([ORB-12495], [ORB-13625]) and `orbit.drain.claim.effort`
-  ([ORB-24115]). The owner serves them over its
+  `orbit.drain.claim.settle` ([ORB-12495], [ORB-13625]), `orbit.drain.claim.effort`
+  ([ORB-24115]) and `orbit.drain.claim.observe` ([ORB-40378]). The owner serves them over its
   deterministic internal runtime route; a follower uses that route, with no public MCP
-  fallback. The MCP adapter omits all six from ordinary discovery and refuses public calls
+  fallback. The MCP adapter omits all seven from ordinary discovery and refuses public calls
   under both their dotted names and underscore aliases, including in an operator session.
   Their handlers remain active in the CLI/runtime tool registry. Owner-side diagnostic calls
   use `orbit tool run`: probe and receipt lookup are read-only, while the separate
   `orbit.drain.claims` listing is operator-only ([§3.1](#31-attempt-ownership-and-recovery)),
   except for a live resident cycle holding `recover`
-  and is not a public MCP tool or one of the six protocol operations. `orbit run settlements`
+  and is not a public MCP tool or one of the seven protocol operations. `orbit run settlements`
   lists only settled claims' failure and release settlements and needs no operator capability
   ([ORB-14439]). Handoff approval is dashboard-only; operators can also recover claims and
   revoke handoffs through the `orbit task recover-claim` and `orbit task revoke-handoff` CLI
@@ -1564,6 +1564,16 @@ the probe reports the first refusal admission would raise by running the same or
   predates `crew_model` ignores the field with a warning and records the effort; it changes no
   claim, task, run or settlement outcome. A settlement's existing crew remains authoritative;
   otherwise the later report can supply crew even when its effort was already held.
+  The live-leaf report `orbit.drain.claim.observe` (`claim_id`, `run_id`, optional
+  `memory_stalled_since`) is sent by the follower's clock sweep ([ORB-40378]), which runs
+  outside the leaf's own throttled scope. It covers a running leaf that is stalled on its memory
+  limit, was last reported stalled, or whose reservation has expired or is about to, at most
+  every 5 minutes. The owner accepts it only from the machine running the claim's bound leaf
+  while the claim is `claimed` or `running`, and keeps the newest one in a
+  `distributed-leaf-observation-v1` row that lifecycle readers never touch. It is a diagnostic
+  for attention: it renews no reservation and changes no claim, task or run. Attention ignores
+  it after 15 minutes. An owner that predates the operation refuses it; the follower retries at
+  the same interval and its leaf is unaffected.
   Handoff settlements are stored separately as immutable
   `distributed-handoff-settlement-v1` rows, committed with handoff authority and projected
   into inspection results. The lifecycle row keeps its released `fail` / `release`
