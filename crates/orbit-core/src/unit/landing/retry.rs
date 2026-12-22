@@ -115,8 +115,14 @@ pub(super) fn reserve_landing_retry(
     }
     let prior = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
+    // A request that names an attempt which is no longer the latest is stale;
+    // the store refuses it as stale below. A live job of the newer attempt
+    // must not shadow that answer, so liveness guards only the latest attempt.
+    let is_latest_attempt = prior.attempt == request.expected_latest_attempt
+        && prior.state == request.expected_latest_state;
     // Reconcile the prior owner-local job, never the immutable foreign leaf.
-    if receipt.is_none() && dispatch::landing_job_is_live(rt.stored(), &prior)? {
+    if receipt.is_none() && is_latest_attempt && dispatch::landing_job_is_live(rt.stored(), &prior)?
+    {
         // A same-key caller may have reserved and attached between our
         // receipt peek and this job read. Resolve that receipt; an
         // independent request still receives the live-job refusal.
