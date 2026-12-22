@@ -1901,6 +1901,39 @@ fn run_show_prints_each_exclusions_recorded_detail() {
         );
     }
 
+    // The readiness command names only a well-formed task ID.
+    state.pipeline["list_backlog"] = json!({
+        "excluded": [
+            {"id": "UXS-1 extra words", "reason": "pr_forge_remote_missing"},
+            {"id": "UXS-00003", "reason": "pr_forge_remote_missing"},
+            {
+                "id": "UXS-00004",
+                "reason": "pr\u{1b}[2Kforge",
+                "detail": "first\u{1b}[31m line\nsecond\u{7} line",
+            },
+        ],
+    });
+    fixture.store(&rt, id, &state);
+    let text = fixture.text(&["run", "show", id, "--no-reconcile"]);
+    assert!(text.contains("Excluded backlog tasks (3):"), "{text}");
+    assert_eq!(text.matches("orbit run readiness").count(), 1, "{text}");
+    assert!(
+        text.contains("orbit run readiness UXS-00003 --json"),
+        "{text}"
+    );
+    // Stored text cannot drive the terminal, and its line breaks are kept.
+    for expected in [
+        "Excluded task UXS-00004: pr\\u{1b}[2Kforge",
+        "detail: first\\u{1b}[31m line\n",
+        "second\\u{7} line",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    assert!(
+        !text.contains("\u{1b}[31m") && !text.contains('\u{7}'),
+        "{text:?}"
+    );
+
     seed_run_with_state(&fixture, "jrun-no-exclusions", "success");
     let plain = fixture.text(&["run", "show", "jrun-no-exclusions", "--no-reconcile"]);
     assert!(!plain.contains("Excluded backlog tasks"), "{plain}");
