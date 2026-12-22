@@ -455,6 +455,13 @@ reclaims the partition only when the checkout is absent beneath a populated,
 readable immediate parent that has no checkout entry. Restore any offline
 volume first.
 
+An incomplete bundle inventory overrides checkout evidence. A partition whose
+bundles cannot be read completely stays put, with its binding, even when its
+checkout is confirmed gone: `remove` reports it as `task bundle count unknown`,
+and doctor lists it as a partition that could not be read completely. Restore
+read access to the partition, then run doctor again. The checkout-parent rule below applies only to a partition
+whose inventory reads completely.
+
 If the parent is empty, missing or unreadable, or absence cannot otherwise be
 confirmed, doctor reports the partition as unreachable and preserves it and its
 binding. Restore access and run doctor again. If the checkout is genuinely gone
