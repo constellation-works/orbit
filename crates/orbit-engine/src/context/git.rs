@@ -8,10 +8,28 @@ use std::path::Path;
 /// The namespace a carried candidate ref lives under on `origin`.
 pub(crate) const CANDIDATE_REF_PREFIX: &str = "refs/orbit/candidates/";
 
-/// Local repository facts. Status preserves NULs and non-UTF-8 path bytes.
+/// Repository facts. Status preserves NULs and non-UTF-8 path bytes.
 pub trait Reader: Send + Sync {
     fn revision(&self, workspace: &Path, reference: &str) -> Result<String, OrbitError>;
     fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError>;
+
+    /// The paths `head` changes since it forked from `base`. A rename lists
+    /// both its paths.
+    fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError>;
+
+    /// The commit `origin` reports for exactly `reference`, or `None` when it
+    /// has no such ref. `purpose` names the caller in a failure.
+    fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError>;
 }
 
 /// A lease can require that the remote ref is absent.

@@ -85,7 +85,10 @@ impl<'a> ReadView<'a> {
         MergeCapabilities::from_response(&response)
     }
 
-    pub(super) fn wait_identity(
+    /// The check-wait fast path needs current PR identity and state even
+    /// while commit check runs stay pending. It already has check-run
+    /// evidence, so this read skips the separate full rollup request.
+    pub(in crate::executor::automation::vcs) fn wait_identity(
         &self,
         workspace: &Path,
         number: &str,
@@ -104,6 +107,14 @@ impl<'a> ReadView<'a> {
         input: Value,
     ) -> Result<Value, OrbitError> {
         self.read(Query::RequiredChecks(input))
+    }
+
+    pub(super) fn commit_check_runs(&self, input: Value) -> Result<Value, OrbitError> {
+        self.read(Query::CommitCheckRuns(input))
+    }
+
+    pub(super) fn current_gates(&self, input: Value) -> Result<Value, OrbitError> {
+        self.read(Query::CurrentGates(input))
     }
 
     fn read(&self, query: Query<'_>) -> Result<Value, OrbitError> {
@@ -205,6 +216,8 @@ impl Query<'_> {
                 }),
             ),
             Self::RequiredChecks(input) => (operations::PR_REQUIRED_CHECKS, input),
+            Self::CommitCheckRuns(input) => (operations::CI_COMMIT_CHECK_RUNS, input),
+            Self::CurrentGates(input) => (operations::CI_CURRENT_GATES, input),
         }
     }
 }

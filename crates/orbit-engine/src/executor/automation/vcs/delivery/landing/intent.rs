@@ -13,7 +13,9 @@ use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
-use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, diagnostics};
+use crate::executor::automation::vcs::pr::{
+    PrMergeState, classify_pr_state, diagnostics, read_view,
+};
 use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,
 };
@@ -137,6 +139,7 @@ pub(super) fn reconcile_intent<H: RunLifecycle + ReviewGate + HostEnvironment + 
                                 "delivery": delivered.as_json(),
                                 (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
                                     host,
+                                    &read_view(host),
                                     &context.workspace_path,
                                     &delivered,
                                     std::slice::from_ref(&context.task_id),

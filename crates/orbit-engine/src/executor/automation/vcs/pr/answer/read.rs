@@ -12,7 +12,7 @@ use super::model::{
 use crate::context::HostEnvironment;
 use crate::context::pr_observation::StatusQuery;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr::read_view;
+use crate::executor::automation::vcs::pr::{ReadView, read_view};
 
 /// Read pull request `pr_number`'s merge-relevant state.
 pub(in crate::executor::automation::vcs) fn read_pr_status<H: HostEnvironment + ?Sized>(
@@ -31,18 +31,6 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnviron
     deadline_ms: u64,
 ) -> Result<PullRequestStatus, OrbitError> {
     read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), false)
-}
-
-/// The check-wait fast path needs current PR identity and state even while
-/// commit check runs stay pending. It already has check-run evidence, so
-/// this read skips the separate full rollup request.
-pub(in crate::executor::automation::vcs) fn read_pr_wait_identity<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_view(host).wait_identity(workspace_path, pr_number, deadline_ms)
 }
 
 /// [`read_pr_status`] for the read that confirms an accepted merge with no
@@ -117,10 +105,8 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
 /// `pr_number`'s head alongside the base branch's configured required-check
 /// policy (classic branch protection and active rulesets), spending the quota
 /// class `quota` names.
-pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy(
+    view: &ReadView<'_>,
     workspace_path: &Path,
     pr_number: &str,
     quota: RequiredChecksQuota,
@@ -140,7 +126,7 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
             input[operations::FINAL_PASS_FIELD] = json!(true);
         }
     }
-    let response = read_view(host).required_checks(input)?;
+    let response = view.required_checks(input)?;
     RequiredChecks::from_response(&response)
 }
 

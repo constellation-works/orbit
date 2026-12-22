@@ -12,7 +12,7 @@ use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
 };
-use crate::executor::automation::vcs::completion_hold::{
+use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;

@@ -16,13 +16,12 @@ use std::path::Path;
 
 use super::base_guard::MergeBaseEvidence;
 use super::state::{CheckWaitRefusal, UnreportedChecks};
-use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::PrMergeState;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
 };
-use crate::executor::automation::vcs::pr::read_view;
 
 /// Sentence naming that `base` requires no status checks.
 pub(super) fn base_requires_none(base: &str) -> String {
@@ -33,8 +32,8 @@ pub(super) fn base_requires_none(base: &str) -> String {
 }
 
 /// Hold a mergeable head to the union of rulesets and classic protection.
-pub(super) fn enforce<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(super) fn enforce(
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     status: &PullRequestStatus,
@@ -68,7 +67,7 @@ pub(super) fn enforce<H: HostEnvironment + ?Sized>(
     if let Some(deadline_ms) = deadline_ms {
         input["deadline_ms"] = json!(deadline_ms);
     }
-    let response = read_view(host).required_checks(input);
+    let response = view.required_checks(input);
     let document = match response {
         Err(error) if matches!(error, OrbitError::DeliveryRefused { .. }) => {
             return Err(CheckWaitRefusal::from_cause(error));

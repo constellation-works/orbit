@@ -6,6 +6,7 @@ mod attribution;
 mod auto_fix;
 mod body;
 mod complete;
+mod completion_hold;
 pub(in crate::executor::automation::vcs) mod draft_recovery;
 mod gate;
 mod head_lag;
@@ -28,6 +29,8 @@ pub(crate) use auto_fix::{
 };
 pub(crate) use complete::forge_observation_hold_message;
 pub(in crate::executor::automation) use complete::pr_complete;
+pub(crate) use completion_hold::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
+pub use completion_hold::{candidate_commit_completion_hold, candidate_completion_hold};
 pub(in crate::executor::automation::vcs) use gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
