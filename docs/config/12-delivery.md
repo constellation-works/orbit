@@ -53,7 +53,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). A PR you opened yourself never counts as Orbit-authored. It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand).
+`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). Authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand).
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -268,7 +268,7 @@ A `body` input supplied to `pr_open` is published with account-mention protectio
 
 ## Find out which pull requests Orbit closes
 
-Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human PRs, other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
+Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human-opened PRs are not exempt: authorship is decided by login alone, so a PR opened by hand under a delivery login (by default your own `gh` login) counts as Orbit-authored and may be closed when it passes the [three tests](#which-prs-orbit-may-close). Other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
 
 ### Which PRs Orbit may close
 
