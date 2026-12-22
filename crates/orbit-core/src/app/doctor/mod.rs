@@ -102,7 +102,7 @@ pub use command::{
 };
 pub use host::{
     BrowserKit, CrewSourceWarnings, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
-    UnreachableTaskStorePartition,
+    UnreachableTaskStorePartition, UnreadableTaskStorePartition,
 };
 pub use permission::repair_state_directory_permissions;
 pub use provider_telemetry::{ToolTelemetry, ToolTelemetryStatus};

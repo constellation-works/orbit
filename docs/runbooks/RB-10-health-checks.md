@@ -106,7 +106,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `validation-env` | Required-validation PATH source, login-shell probe/fallback, `python3`/`git`/`make` shadowing, and agent-lane differences (including `cargo`) | `skipped` when `workflow.required_validation_commands` is empty; `warning` on probe/preflight/fallback, shadowing or lane mismatch; `ok` otherwise. Fix shell startup or `workflow.validation_env` ([details](#validation-env)). |
 | `mid-run-steering` | Resolved `workflow.mid_run_steering.enabled` and `max_rounds` ([mid-run steering](../config/24-workflow-budgets-and-pilot.md#deliver-operator-comments-mid-run)) | Always `ok`, reporting the current values (including default off). Enable with `orbit config set workflow.mid_run_steering.enabled true`. |
 | `pilot-notes` | `[workflow.pilot_notes]` instruction files readable at the workspace base revision | `skipped` when no pilot notes are configured; `warning` when the base branch or revision cannot resolve, or a mapped file is unusable at that revision; `ok` otherwise. Commit a usable file at the named path or switch off the affected entry |
-| `orphan-task-stores` | Host-global task-store partitions and their live, missing, unreachable or absent checkout claims | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
+| `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
@@ -428,7 +428,8 @@ Ownership is always resolved through the task registry. A catalog checkout suppl
 | Partition class | Reported as and filesystem evidence | What `--fix-orphan-task-stores` does |
 |---|---|---|
 | Live claim | Bound `repo_root` exists on disk, checkoutless catalog entry, or synthetic `ws_unbound-data-dir` for `--root <data-dir>` | Preserves the partition and registry binding |
-| Empty unclaimed | No live claim and zero task bundles | Deletes the empty directory and retires stale registry rows |
+| Unreadable | No live claim, and the partition listing, an entry or a task-named entry cannot be read; reported without a bundle count | Preserves partition, bundles and binding, whatever the checkout evidence says |
+| Empty unclaimed | No live claim and a complete scan finds zero task bundles | Deletes the empty directory and retires stale registry rows |
 | Confirmed stale (populated) | Reported as stale: `repo_root` returns `ENOENT`, and its immediate parent exists, lists cleanly, holds another entry, and lacks the checkout | **Deletes the partition and its task bundles**, and retires stale registry rows |
 | Unreachable (populated) | Reported as unreachable: empty or missing parent (unmounted volume or removed mount point), still-listed/dangling entry, non-directory parent, or `EACCES`/`EIO`/`ENOTCONN` | Preserves partition, bundles and binding (doctor never walks higher ancestors) |
 | Unowned (populated) | Holds task bundles with no checkout binding (indistinguishable from a lost or recreated empty `~/.orbit/tasks/index.sqlite`) | Preserves partition and bundles; rebind with `orbit task reindex` |
@@ -446,6 +447,7 @@ Ownership is always resolved through the task registry. A catalog checkout suppl
   orbit task reindex
   ```
 
+- **Unreadable partition:** restore read access to the partition (fix permissions or the failing storage) and rerun `orbit doctor`, which then classifies it from a complete scan.
 - **Unreachable populated partition:** restore access first (remount the volume or fix permissions) and rerun `orbit doctor`. A reachable checkout becomes a live claim, while a missing one beneath a populated, readable parent becomes confirmed stale.
 - **Deleted parent or mount point:** if the checkout's immediate parent is also empty or gone, doctor keeps the partition unreachable. Reclaim it manually, or run `orbit workspace teardown` before deleting checkouts.
 - **Confirmed-stale or empty partition:** doctor classifies a deleted checkout as stale even while the catalog still lists it. You may repair immediately, or deregister the catalog entry first:
