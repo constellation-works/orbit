@@ -54,9 +54,8 @@ pub(crate) use recovery::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
 };
 pub(super) use regression::resolve_regression_landed_commits;
-pub(super) use repair::{
-    commit_reviewer_repairs_in, reviewer_repair_identities, stage_everything, staged_paths,
-};
+pub(super) use repair::reviewer_repair_identities;
+pub use repair::{commit_reviewer_repairs, commits_between, uncommitted_paths};
 pub use scope::validate_claim_new_paths;
 pub(super) use scope::{
     NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,

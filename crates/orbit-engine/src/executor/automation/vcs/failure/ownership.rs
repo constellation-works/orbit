@@ -25,12 +25,13 @@ use crate::executor::automation::vcs::candidate::{
     rebase_belongs_to_attempt, rebase_provenance_summary,
 };
 use crate::executor::automation::vcs::commit::retry_lineage::ensure_retry_descends_from;
-use crate::executor::automation::vcs::commit::{capture_uncommitted_diff, partial_repair_message};
+use crate::executor::automation::vcs::commit::{
+    capture_uncommitted_diff, commit_reviewer_repairs, partial_repair_message, uncommitted_paths,
+};
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths,
 };
-use crate::executor::automation::vcs::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 
 /// The settlement step of the before-landing review.
 const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";
