@@ -14,6 +14,7 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::retry_lineage::retry_chain_to;
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
 ///
@@ -364,12 +365,7 @@ pub(super) fn head_matches_final_recovery<H: RunLifecycle + RuntimeHostRunSettin
     if active_run_id == checkpoint_owner {
         return Ok(true);
     }
-    let Some(chain) = crate::executor::automation::vcs::resume::retry_chain_to(
-        host,
-        &active_run_id,
-        checkpoint_owner,
-    )?
-    else {
+    let Some(chain) = retry_chain_to(host, &active_run_id, checkpoint_owner)? else {
         return Ok(false);
     };
     Ok(chain.contains(&checkpoint.key.run_id)

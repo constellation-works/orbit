@@ -8,6 +8,7 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::retry_lineage::ensure_retry_descends_from;
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {
@@ -112,7 +113,7 @@ pub(super) fn recovery_checkpoint_lookup<
                 .ok_or_else(|| {
                     OrbitError::Execution("recovered rebase has no task identity".to_string())
                 })?;
-            crate::executor::automation::vcs::resume::ensure_retry_descends_from(
+            ensure_retry_descends_from(
                 host,
                 "rebase recovery",
                 "recovery run",
