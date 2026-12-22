@@ -790,6 +790,7 @@ stable toolchain aliases too, and the audited argv is the same plan. The plan re
 when a tree is reachable through a second path: one of its own alias binds (a tree under the
 managed worktree would reappear under `/tmp/orbit-workspace`), or another host mount of the
 tree's filesystem listed in `/proc/self/mountinfo` whose path is confirmed by device and inode.
+It refuses as well when something mounted beneath a tree is reachable through a path outside it.
 Sandbox `off` and a bare fallback carry no mask.
 
 ### 6.3 Nested `orbit` behaviour inside a masked sandbox
