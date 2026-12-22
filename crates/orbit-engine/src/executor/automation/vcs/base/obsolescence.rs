@@ -54,15 +54,13 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::candidate::remote_branch_sha;
+use crate::executor::automation::vcs::candidate::{
+    BaseTip, base_branch_name, base_sync, refreshed_base_tip, remote_branch_sha,
+};
 use crate::executor::automation::vcs::commit::delivery_marker::{
     delivery_markers, marker_reachable,
 };
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::git::{
-    BaseSyncMode, base_sync_mode_from_input, git_command_success, git_output_raw,
-    normalize_base_branch, resolve_worktree_start_point,
-};
+use crate::executor::automation::vcs::worktree::{commit_messages, find_origin, is_contained_in};
 
 /// How much unique base history the squash-landing test will read. A stacked
 /// base carries a handful of commits; anything longer is a long-lived
@@ -126,13 +124,15 @@ pub(in crate::executor::automation) fn ensure_base_can_still_land(
     let landing = input_string_field(input, "landing_branch")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    // An invalid sync mode is refused even when no fetch turns out to be needed.
+    base_sync(input)?;
     let status = classify_base(
         process_env,
         repo_root,
         base,
         base_sha,
         landing.as_deref(),
-        base_sync_mode_from_input(input)?,
+        input,
     )?;
     match status {
         BaseStatus::Live => Ok(()),
@@ -157,10 +157,10 @@ fn classify_base(
     base: &str,
     base_sha: &str,
     landing_branch: Option<&str>,
-    sync_mode: BaseSyncMode,
+    input: &Value,
 ) -> Result<BaseStatus, OrbitError> {
-    let base = normalize_base_branch(base)?;
-    if has_origin_remote(process_env, repo_root)?
+    let base = base_branch_name(base)?;
+    if find_origin(process_env, repo_root)?
         && remote_branch_sha(process_env, repo_root, &base)?.is_none()
     {
         return Ok(BaseStatus::Deleted);
@@ -169,22 +169,19 @@ fn classify_base(
     let Some(landing_branch) = landing_branch else {
         return Ok(BaseStatus::Live);
     };
-    let landing = normalize_base_branch(landing_branch)?;
+    let landing = base_branch_name(landing_branch)?;
     if landing == base {
         return Ok(BaseStatus::Live);
     }
 
-    let landing_ref = resolve_worktree_start_point(process_env, repo_root, &landing, sync_mode)?;
-    let landing_sha = commit_sha(process_env, repo_root, &landing_ref)?;
+    let BaseTip {
+        reference: landing_ref,
+        commit: landing_sha,
+    } = refreshed_base_tip(process_env, repo_root, input, &landing)?;
     if base_sha == landing_sha {
         return Ok(BaseStatus::Live);
     }
-    if crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        repo_root,
-        base_sha,
-        &landing_sha,
-    )? {
+    if is_contained_in(process_env, repo_root, base_sha, &landing_sha)? {
         return Ok(BaseStatus::Landed(format!(
             "its tip '{base_sha}' is already an ancestor of '{landing_ref}' ('{landing_sha}')"
         )));
@@ -214,22 +211,13 @@ fn squash_landed_markers(
     base_sha: &str,
     landing_sha: &str,
 ) -> Result<Option<Vec<String>>, OrbitError> {
-    let raw = git_output_raw(
+    let messages = commit_messages(
         process_env,
         repo_root,
-        &[
-            "log",
-            "--no-color",
-            "--format=%B%x00",
-            &format!("--max-count={}", MAX_INSPECTED_BASE_COMMITS + 1),
-            &format!("{landing_sha}..{base_sha}"),
-        ],
+        landing_sha,
+        base_sha,
+        MAX_INSPECTED_BASE_COMMITS + 1,
     )?;
-    let messages = raw
-        .split('\0')
-        .map(str::trim)
-        .filter(|message| !message.is_empty())
-        .collect::<Vec<_>>();
     if messages.is_empty() || messages.len() > MAX_INSPECTED_BASE_COMMITS {
         return Ok(None);
     }
@@ -238,7 +226,7 @@ fn squash_landed_markers(
     let mut landed = Vec::new();
     for message in messages {
         let mut delivered = None;
-        for marker in delivery_markers(message) {
+        for marker in delivery_markers(&message) {
             let is_reachable = match reachable.get(&marker) {
                 Some(known) => *known,
                 None => {
@@ -262,13 +250,6 @@ fn squash_landed_markers(
         }
     }
     Ok(Some(landed))
-}
-
-fn has_origin_remote(
-    process_env: &dyn VcsEnvironment,
-    repo_root: &Path,
-) -> Result<bool, OrbitError> {
-    git_command_success(process_env, repo_root, &["remote", "get-url", "origin"])
 }
 
 fn obsolete_base_error(

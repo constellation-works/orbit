@@ -12,25 +12,15 @@ use crate::context::{
 };
 use crate::executor::automation::vcs::candidate::claim::carry_to_durable_ref;
 use crate::executor::automation::vcs::candidate::commit_failure_candidate;
-use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::worktree::{commit_at, head_branch};
 
 /// Read the branch and committed head kept by a failure handoff.
 pub(super) fn candidate_head(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(String, String), OrbitError> {
-    let branch = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
-    let head_sha = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    )?;
+    let branch = head_branch(process_env, workspace_path)?;
+    let head_sha = commit_at(process_env, workspace_path, "HEAD")?;
     Ok((branch, head_sha))
 }
 
@@ -251,13 +241,7 @@ pub(super) fn preserve_owner_signoff_candidate<
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     let held = carry_held_candidate(
         host,
         task,
@@ -416,13 +400,7 @@ pub(super) fn hold_provider_failure_candidate<
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     let class = orbit_types::workflow::ProviderFailureClass::of(None, Some(error_message))
         .map_or("provider_failure", |class| class.as_str());
     let held = carry_held_candidate(
@@ -498,13 +476,7 @@ pub(super) fn hold_upgrade_pending_candidate<
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     let kind = orbit_types::workflow::upgrade_pending_kind(error_message)
         .unwrap_or(orbit_types::workflow::UPGRADE_PENDING_ERROR_CODE)
         .to_string();
@@ -581,22 +553,16 @@ pub(super) fn hold_child_timeout_candidate<
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
     let (head_sha, committed_files) = if review_stopped {
-        let head = git_output(
+        let head = commit_at(
             &host.run_settings().execution.delivery,
             workspace_path,
-            &["rev-parse", "--verify", "HEAD^{commit}"],
+            "HEAD",
         )?;
-        (head.trim().to_string(), Vec::new())
+        (head, Vec::new())
     } else {
         commit_failure_candidate(host, run_id, workspace_path, task)?
     };
-    let branch = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     let held = carry_held_candidate(
         host,
         task,

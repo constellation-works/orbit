@@ -28,9 +28,8 @@ use crate::executor::automation::vcs::commit::retry_lineage::ensure_retry_descen
 use crate::executor::automation::vcs::commit::{
     capture_uncommitted_diff, commit_reviewer_repairs, partial_repair_message, uncommitted_paths,
 };
-use crate::executor::automation::vcs::git::commit_sha;
-use crate::executor::automation::vcs::git::{
-    BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths,
+use crate::executor::automation::vcs::worktree::{
+    binary_patch, commit_at, current_branch, paths_between,
 };
 
 /// The settlement step of the before-landing review.
@@ -133,7 +132,7 @@ fn push_landing_reviewer_commit<H: RunLifecycle + ReviewGate + HostEnvironment +
         .ok_or_else(|| missing("sync_base", "head"))?;
     let published = pipeline_checkpoint_string(input, "push", "local_sha")
         .ok_or_else(|| missing("push", "local_sha"))?;
-    if commit_sha(
+    if commit_at(
         &host.run_settings().execution.delivery,
         &workspace_path,
         &branch,
@@ -200,13 +199,9 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
         }
     };
     let branch = pipeline_checkpoint_string(input, "sync_base", "head").or_else(|| {
-        git_output(
-            &host.run_settings().execution.delivery,
-            &worktree,
-            &["branch", "--show-current"],
-        )
-        .ok()
-        .filter(|name| !name.is_empty())
+        current_branch(&host.run_settings().execution.delivery, &worktree)
+            .ok()
+            .filter(|name| !name.is_empty())
     });
     let admission = pipeline_step(input, "landing_review_gate_admit")
         .ok()
@@ -294,23 +289,13 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
     }
 
     let head_sha = match branch.as_deref() {
-        Some(branch_name) => commit_sha(
+        Some(branch_name) => commit_at(
             &host.run_settings().execution.delivery,
             &worktree,
             branch_name,
         )
-        .or_else(|_| {
-            git_output(
-                &host.run_settings().execution.delivery,
-                &worktree,
-                &["rev-parse", "--verify", "HEAD^{commit}"],
-            )
-        }),
-        None => git_output(
-            &host.run_settings().execution.delivery,
-            &worktree,
-            &["rev-parse", "--verify", "HEAD^{commit}"],
-        ),
+        .or_else(|_| commit_at(&host.run_settings().execution.delivery, &worktree, "HEAD")),
+        None => commit_at(&host.run_settings().execution.delivery, &worktree, "HEAD"),
     };
     let head_sha = match head_sha {
         Ok(sha) => sha,
@@ -356,17 +341,11 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
         Err(error) => {
             // Disable rename detection for both the inventory and patch: each
             // endpoint must pass the path guard independently, including deletions.
-            let patch = git_output_paths(
+            let patch = paths_between(
                 &host.run_settings().execution.delivery,
                 &worktree,
-                &[
-                    "diff",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    &published,
-                    &head_sha,
-                ],
+                &published,
+                &head_sha,
             )
             .ok()
             .and_then(|paths| {
@@ -388,11 +367,14 @@ fn preserve_landing_reviewer_repair_inner<H: HostEnvironment + ?Sized>(
                             .map(|path| format!(":(exclude,literal){path}")),
                     )
                     .collect::<Vec<_>>();
-                let mut args = vec!["diff"];
-                args.extend_from_slice(BINARY_PATCH_DIFF_ARGS);
-                args.extend([published.as_str(), head_sha.as_str(), "--"]);
-                args.extend(pathspecs.iter().map(String::as_str));
-                git_output_bytes(&host.run_settings().execution.delivery, &worktree, &args).ok()
+                binary_patch(
+                    &host.run_settings().execution.delivery,
+                    &worktree,
+                    &published,
+                    &head_sha,
+                    &pathspecs,
+                )
+                .ok()
             })
             .filter(|diff| !diff.iter().all(u8::is_ascii_whitespace))
             .map(|diff| orbit_common::security::redaction::redact_all_bytes(&diff));

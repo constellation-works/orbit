@@ -33,7 +33,9 @@ use crate::executor::automation::input::{
 };
 use crate::executor::automation::vcs::candidate::commit_failure_candidate;
 use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
-use crate::executor::automation::vcs::candidate::{original_base_sha, unmerged_paths};
+use crate::executor::automation::vcs::candidate::{
+    original_base_sha, refreshed_base_tip, unmerged_paths,
+};
 use crate::executor::automation::vcs::commit::handoff::{
     comment_already_recorded, ensure_executing_run_not_terminal, executing_git_run,
     review_repair_comment_key,
@@ -42,12 +44,9 @@ use crate::executor::automation::vcs::delivery::{
     UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
     open_or_reuse_unchecked, section_gaps,
 };
-use crate::executor::automation::vcs::git::{
-    Rewrite, base_sync_mode_from_input, git_output, git_timeout_error,
-    resolve_worktree_start_point, rewrite,
-};
-use crate::executor::automation::vcs::git::{commit_sha, rebase_in_progress};
+use crate::executor::automation::vcs::git::{Rewrite, git_timeout_error, rewrite};
 use crate::executor::automation::vcs::interrupted_review::review_in_flight;
+use crate::executor::automation::vcs::worktree::{head_branch, rebase_in_progress};
 
 /// Block on a merged pull request whose review repair was preserved.
 ///
@@ -478,13 +477,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
 
     let (head_sha, committed_files) =
         commit_failure_candidate(host, run_id, &workspace_path, &task)?;
-    let head = git_output(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let head = head_branch(&host.run_settings().execution.delivery, &workspace_path)?;
     if head == "HEAD" {
         return Err(OrbitError::Execution(
             "pr_failure_handoff: recovery candidate is detached".to_string(),
@@ -504,18 +497,13 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     {
         Some(base_sha) => base_sha,
         None => {
-            let sync_mode = base_sync_mode_from_input(job_input)?;
-            let target_base_ref = resolve_worktree_start_point(
+            refreshed_base_tip(
                 &host.run_settings().execution.delivery,
                 &workspace_path,
+                job_input,
                 &base,
-                sync_mode,
-            )?;
-            commit_sha(
-                &host.run_settings().execution.delivery,
-                &workspace_path,
-                &target_base_ref,
             )?
+            .commit
         }
     };
     let original_base_sha = original_base_sha(

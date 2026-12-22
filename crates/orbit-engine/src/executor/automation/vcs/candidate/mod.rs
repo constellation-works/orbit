@@ -23,7 +23,7 @@ pub use commit_action::git_commit;
 pub(crate) use failure_handoff::reconcile_resumed_failure_handoff;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{
-    BaseMerge, BaseTip, BranchFreshness, PrBase, PrBaseError, base_sync,
+    BaseMerge, BaseTip, BranchFreshness, PrBase, PrBaseError, base_branch_name, base_sync,
     branch_freshness_against_ref, ensure_branch_fresh_against_base, fork_point, original_base_sha,
     rebase_belongs_to_attempt, rebase_provenance_summary, recorded_workspace_matches,
     recovered_head_checkpoint, recovery_pinned_base, refreshed_base_ref, refreshed_base_tip,

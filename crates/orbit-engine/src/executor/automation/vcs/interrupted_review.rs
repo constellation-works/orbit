@@ -24,9 +24,12 @@ use std::path::Path;
 use super::candidate::claim::push_candidate_ref;
 use super::commit::partial_repair_message;
 use super::commit::{commit_snapshot_detached, commit_worktree_detached};
-use super::git::{git_output, working_tree_snapshot};
+use super::git::git_output;
 use super::operations::{CANDIDATE_REF_PREFIX, valid_candidate_ref};
 use super::review::interruption::ReviewInFlight;
+use super::worktree::{
+    commit_at, head_branch, index_changed_paths, snapshot_drops_staged, working_tree,
+};
 use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// The pipeline-state key under which the host that stopped a run records
@@ -98,13 +101,9 @@ pub fn preserve_rescue_candidate(
     commit_emails: &CommitEmails,
 ) -> Result<PreservedRescueCandidate, OrbitError> {
     let rescue_ref = rescue_candidate_ref(run_id)?;
-    let head = git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    )?;
+    let head = commit_at(process_env, workspace_path, "HEAD")?;
     // One snapshot serves both the staged-path check and the commit.
-    let tree = working_tree_snapshot(process_env, workspace_path, None)?;
+    let tree = working_tree(process_env, workspace_path)?;
     refuse_distinct_staged_candidate(process_env, workspace_path, &head, &tree)?;
     let message = format!(
         "rescue: candidate preserved when its worker stopped\n\nOrbit-Rescue-Run: {run_id}"
@@ -142,10 +141,8 @@ fn refuse_distinct_staged_candidate(
 ) -> Result<(), OrbitError> {
     // The same comparison worktree GC uses. An index that matches HEAD has no
     // unique staged state: an ordinary unstaged edit.
-    let staged = super::worktree::index_changed_paths(process_env, workspace_path, head)?;
-    if staged.is_empty()
-        || !super::worktree::snapshot_drops_staged(process_env, workspace_path, &staged, tree)?
-    {
+    let staged = index_changed_paths(process_env, workspace_path, head)?;
+    if staged.is_empty() || !snapshot_drops_staged(process_env, workspace_path, &staged, tree)? {
         return Ok(());
     }
     Err(OrbitError::Execution(
@@ -220,11 +217,7 @@ pub fn carry_interrupted_review<H: HostEnvironment + ?Sized>(
     let Some(commit) = &preserved.commit else {
         return Ok(());
     };
-    let branch = git_output(
-        &host.run_settings().execution.delivery,
-        workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )
-    .map_err(|error| error.to_string())?;
+    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)
+        .map_err(|error| error.to_string())?;
     push_candidate_ref(host, workspace_path, &branch, commit, &preserved.repair_ref)
 }

@@ -21,9 +21,7 @@ use super::preserve::{candidate_head, recorded_spec_digest};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::commit::persist_uncommitted_diff_artifact;
-use crate::executor::automation::vcs::git::{
-    git_command_success, git_output_bytes, rebase_in_progress,
-};
+use crate::executor::automation::vcs::worktree::{committed_file, rebase_in_progress};
 
 /// Narrowest conflict marker run Git writes.
 const MIN_MARKER_WIDTH: usize = 7;
@@ -133,17 +131,8 @@ fn path_has_unresolved_conflict(
     if current == 0 {
         return Ok(false);
     }
-    let spec = format!("HEAD:{path}");
-    let committed = if git_command_success(process_env, workspace_path, &["cat-file", "-e", &spec])?
-    {
-        conflict_blocks(&git_output_bytes(
-            process_env,
-            workspace_path,
-            &["cat-file", "blob", &spec],
-        )?)
-    } else {
-        0
-    };
+    let committed = committed_file(process_env, workspace_path, path)?
+        .map_or(0, |bytes| conflict_blocks(&bytes));
     Ok(current > committed)
 }
 
