@@ -112,8 +112,9 @@ It is deliberately not in either of the obvious places:
 
 - **Not the workspace's `.orbit/config.toml`.** That file is versioned and workers may edit it, so a
   worker could propose its own access.
-- **Not `orbit.db`.** Nested Orbit tools write there from inside the sandbox. Script grants keep their
-  authoritative half outside it for the same reason.
+- **Not `orbit.db`.** Every host process writes there, on behalf of sandboxed callers too, and a
+  plugin backend granted `unsandboxed` writes it directly. Script grants keep their authoritative
+  half outside it for the same reason.
 
 No worker profile grants writes to `~/.orbit/access/`.
 

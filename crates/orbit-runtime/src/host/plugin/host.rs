@@ -318,10 +318,11 @@ pub fn load_workspace_plugins(
 /// Load plugins while deliberately avoiding refusal-audit writes.
 ///
 /// CLI and MCP discovery and workspace preflight open their store read-only
-/// before the runtime has selected its writable handle. They still report
-/// refused rows, but the writable runtime load records the refusal audit event.
+/// before the runtime has selected its writable handle, and a write-free
+/// runtime never has one. They still report refused rows, but the writable
+/// runtime load records the refusal audit event.
 /// Workspace toggles apply before contribution collisions, as in that load.
-pub(super) fn load_workspace_plugins_without_refusal_audit(
+pub(in crate::host) fn load_workspace_plugins_without_refusal_audit(
     global_root: &Path,
     orbit_dir: &Path,
     store: &Store,

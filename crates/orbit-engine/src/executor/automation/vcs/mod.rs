@@ -1,4 +1,3 @@
-pub(crate) mod absorbed;
 mod admission;
 mod attribution;
 mod base;
@@ -20,7 +19,6 @@ mod light_delivery;
 mod operations;
 mod owed_criteria;
 pub mod pr;
-mod resume;
 mod retry_lineage;
 mod review;
 pub mod review_gate;
@@ -36,13 +34,13 @@ pub use admission::{
 pub(super) use candidate::candidate_resume;
 pub(super) use candidate::candidate_validate;
 pub(super) use candidate::claim::{claim_candidate_carry, claim_handoff, claim_validate};
-pub use candidate::push_batch_changes;
+pub(crate) use candidate::reconcile_resumed_failure_handoff;
 pub(crate) use candidate::refreshed_input;
+pub use candidate::{git_commit, push_batch_changes};
 pub(super) use candidate::{prepare_pr_handoff, rebase_pr_branch};
 pub use checks::verify_refreshed_head_from_base;
 pub use checks::{MergedBaseRefresh, verify_merged_base_refresh};
 pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
-pub use commit::git_commit;
 pub(crate) use commit::{
     PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
 };
@@ -80,7 +78,6 @@ pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub use pr::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
-pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub use review_skip::{review_skip_decision, run_review_skip_guard};
 pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
 pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};

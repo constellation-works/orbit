@@ -184,17 +184,13 @@ pub fn connect(
         }
     }
 
-    // The remote's operator dashboard takes writes from an enrolled browser.
-    // An older remote, or one without a press key, sends no ticket.
-    let ticket_url = if args.no_operator {
-        None
-    } else {
-        match fetch_remote_ticket(&args.ssh_host, args.remote_port) {
-            Ok(ticket) => Some(browser_launch::ticket_url(&url, &ticket)),
-            Err(error) => {
-                tracing::debug!(%error, "no press ticket from the remote dashboard host");
-                None
-            }
+    // The remote dashboard takes writes from an enrolled browser. An older
+    // remote, or one without a press key, sends no ticket.
+    let ticket_url = match fetch_remote_ticket(&args.ssh_host, args.remote_port) {
+        Ok(ticket) => Some(browser_launch::ticket_url(&url, &ticket)),
+        Err(error) => {
+            tracing::debug!(%error, "no press ticket from the remote dashboard host");
+            None
         }
     };
     match ticket_url {

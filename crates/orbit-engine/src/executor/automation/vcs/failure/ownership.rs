@@ -29,7 +29,7 @@ use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths,
 };
-use crate::executor::automation::vcs::resume::ensure_retry_descends_from;
+use crate::executor::automation::vcs::retry_lineage::ensure_retry_descends_from;
 use crate::executor::automation::vcs::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 
 /// The settlement step of the before-landing review.

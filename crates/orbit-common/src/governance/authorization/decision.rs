@@ -34,8 +34,9 @@ impl AuthorizationDenial {
     /// The one documented way for this caller, on this surface, to proceed.
     ///
     /// The remedy is surface-specific because [`OPERATOR_OVERRIDE_ENV`] is
-    /// deliberately ignored under [`CapabilityResolution::SessionOnly`] and
-    /// [`CapabilityResolution::DashboardSession`];
+    /// deliberately ignored under [`CapabilityResolution::SessionOnly`],
+    /// [`CapabilityResolution::DashboardSession`] and
+    /// [`CapabilityResolution::RoutedPluginCallback`];
     /// advising it there would send an operator in a circle.
     ///
     /// Under [`CapabilityResolution::ProcessEnvelope`] the remedy also depends on
@@ -205,6 +206,12 @@ impl AuthorizationDenial {
                  deliberately ignored. To perform this as an operator, restart it with \
                  `orbit web serve --operator` (or `orbit web connect`, which does that by \
                  default) and reload the page, or run the operation from the CLI."
+            ),
+            CapabilityResolution::RoutedPluginCallback => format!(
+                "A plugin backend made this call and its host decided it as the backend's: \
+                 the terminal, agent envelope and {OPERATOR_OVERRIDE_ENV} of the process that \
+                 started the backend are deliberately ignored. Operator actions belong to a \
+                 person: leave it to the operator, who runs it from their own shell."
             ),
         }
     }

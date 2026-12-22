@@ -1,10 +1,12 @@
 //! Bounded Git invocation, branch and ref discovery, and locks shared across worktrees.
 
+mod checkout;
 mod command;
 mod fetch_lock;
 mod reference;
 mod worktree;
 
+pub use checkout::CheckoutGit;
 pub use command::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT,
     GIT_REMOTE_TIMEOUT, GitCommandEnvironment, GitCommandOutput, git_command, git_stderr_detail,

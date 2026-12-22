@@ -398,63 +398,66 @@ fn operator_server_booted_without_a_readable_press_key_says_restart_not_retry() 
 }
 
 #[test]
-fn operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file() {
+fn a_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file() {
     isolated(
-        "press_binding::operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file",
+        "press_binding::a_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file",
         || {
-            let fixture = Fixture::new();
-            let bin_temp = executable_stub_dir();
-            let bin = bin_temp.path().to_path_buf();
-            assert!(!bin.starts_with(fixture.path("")));
-            if !fixture.has_forward_socket() {
-                return;
-            }
-            let opener = bin.join(opener_name());
-            let opened = bin.join("opened");
-            fs::write(
+            for operator in [true, false] {
+                let fixture = Fixture::new();
+                let bin_temp = executable_stub_dir();
+                let bin = bin_temp.path().to_path_buf();
+                assert!(!bin.starts_with(fixture.path("")));
+                if operator && !fixture.has_forward_socket() {
+                    continue;
+                }
+                let opener = bin.join(opener_name());
+                let opened = bin.join("opened");
+                fs::write(
                 &opener,
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.tmp\" && mv \"$0.tmp\" \"$(dirname \"$0\")/opened\"\n",
             )
             .unwrap();
-            fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
-            let server = fixture.server_with_path_envs(
-                true,
-                &bin,
-                &[("ORBIT_HTTP_OPEN", std::ffi::OsStr::new("1"))],
-            );
+                fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+                let server = fixture.server_with_path_envs(
+                    operator,
+                    &bin,
+                    &[("ORBIT_HTTP_OPEN", std::ffi::OsStr::new("1"))],
+                );
 
-            // A server started with `--operator` refuses a write with no
-            // token, or one that is not this host's.
-            refused(write(&server, None));
-            refused(write(&server, Some("not-a-token")));
+                // With or without `--operator`, a server refuses a write with no
+                // token, or one that is not this host's.
+                refused(write(&server, None));
+                refused(write(&server, Some("not-a-token")));
 
-            let run = fixture.path(".orbit/run");
-            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(&run), 0o700, "press key directory");
-            assert_eq!(mode(&run.join("press.key")), 0o600, "press key");
-            let socket = advertised_write_socket(&server);
-            assert_socket_in_run_dir(&fixture, &socket);
+                let run = fixture.path(".orbit/run");
+                let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&run), 0o700, "press key directory");
+                assert_eq!(mode(&run.join("press.key")), 0o600, "press key");
+                if operator {
+                    assert_socket_in_run_dir(&fixture, &advertised_write_socket(&server));
+                }
 
-            // The launcher's arguments are visible to every process on the
-            // host, so they carry a private file and never the ticket.
-            let deadline = Instant::now() + orbit_common::test_env::FIXTURE_STEP_DEADLINE;
-            while !opened.exists() {
-                assert!(Instant::now() < deadline, "the browser launcher never ran");
-                thread::sleep(Duration::from_millis(20));
+                // The launcher's arguments are visible to every process on the
+                // host, so they carry a private file and never the ticket.
+                let deadline = Instant::now() + orbit_common::test_env::FIXTURE_STEP_DEADLINE;
+                while !opened.exists() {
+                    assert!(Instant::now() < deadline, "the browser launcher never ran");
+                    thread::sleep(Duration::from_millis(20));
+                }
+                let arguments = fs::read_to_string(&opened).unwrap();
+                let launch = Path::new(arguments.trim_end());
+                assert_eq!(launch.parent(), Some(run.as_path()), "{arguments}");
+                assert_eq!(mode(launch), 0o600, "launch file");
+                let ticket = ticket_in(&fs::read_to_string(launch).unwrap());
+                assert!(
+                    !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
+                    "a ticket in the launcher's arguments is readable by other processes: {arguments}"
+                );
+                // The file leads to this server with a ticket that enrols, and
+                // the browser it enrols presses.
+                let token = enrol(&server, &ticket);
+                json_ok(write(&server, Some(&token)));
             }
-            let arguments = fs::read_to_string(&opened).unwrap();
-            let launch = Path::new(arguments.trim_end());
-            assert_eq!(launch.parent(), Some(run.as_path()), "{arguments}");
-            assert_eq!(mode(launch), 0o600, "launch file");
-            let ticket = ticket_in(&fs::read_to_string(launch).unwrap());
-            assert!(
-                !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
-                "a ticket in the launcher's arguments is readable by other processes: {arguments}"
-            );
-            // The file leads to this server with a ticket that enrols, and
-            // the browser it enrols presses.
-            let token = enrol(&server, &ticket);
-            json_ok(write(&server, Some(&token)));
         },
     );
 }
@@ -958,12 +961,13 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
             );
             let b_token = enrol(&b_server, &ticket_in(url));
             json_ok(write(&b_server, Some(&b_token)));
-            // A dashboard without `--operator` takes no tokens to mint for.
-            error_code(
-                c_server.send("POST", "/api/session/ticket", json!({})),
-                404,
-                "press_unavailable",
+            // A dashboard without `--operator` enrols browsers for itself.
+            let c_ticket = ticket_in(
+                add_a_browser(&c_server, "/api/session/ticket")["url"]
+                    .as_str()
+                    .unwrap(),
             );
+            json_ok(write(&c_server, Some(&enrol(&c_server, &c_ticket))));
         },
     );
 }

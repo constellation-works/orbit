@@ -299,7 +299,7 @@ timeout_seconds = 1800
 |---|---|---|---|
 | `line` | required | A pattern (below) | The line it approves |
 | `cwd` | required | An absolute path with no `.` or `..` | The directory the line runs in, compared with the act's directory exactly |
-| `branch` | unset | A branch name | The branch the checkout must be on, clean |
+| `branch` | unset | A branch name | The branch the checkout must be on, clean: no tracked change and no untracked, non-ignored file. Orbit reads this in process and starts no program, so a checkout with submodules always waits, and so does one with a file marked assume-unchanged or skip-worktree, or where a changed or just-written file uses an external `filter` driver |
 | `by` | `resident` | `resident`, `any` | `resident`: a caller holding a resident mandate in the checkout's workspace. `any`: any caller that may raise an act there |
 | `approval` | `none` | `none`, `single`, `quorum`, `all` | `none`: the entry is your standing consent. Otherwise the raise waits for your press; no council approves a pre-approved line yet |
 | `timeout_seconds` | unset | 1 to 3600 | Seconds a matched line may run |

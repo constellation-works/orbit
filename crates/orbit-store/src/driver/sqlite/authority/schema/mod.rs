@@ -6,11 +6,13 @@
 //! a new migration for later shapes. The additive baseline preserves every
 //! table a pre-ledger binary creates or reads, including the legacy certificate.
 
+mod audit_step;
 mod baseline;
 mod completion_core_quota_hold;
 
 use orbit_common::storage::sqlite::ledger::Migration;
 
+use self::audit_step::apply_authority_audit_steps;
 use self::completion_core_quota_hold::completion_core_quota_holds;
 use crate::contract::MigrationCompatibility;
 
@@ -28,6 +30,13 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "completion_core_quota_holds",
         compat: MigrationCompatibility::Additive,
         apply: completion_core_quota_holds,
+    },
+    // The steps reserved tool calls commit here, kept beside those commits.
+    Migration {
+        version: 3,
+        name: "audit_steps",
+        compat: MigrationCompatibility::Additive,
+        apply: apply_authority_audit_steps,
     },
 ];
 

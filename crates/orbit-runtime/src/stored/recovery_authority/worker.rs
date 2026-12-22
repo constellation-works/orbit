@@ -13,10 +13,7 @@ use std::path::Path;
 
 use super::certificate::RecoveryAuthority;
 #[cfg(unix)]
-use super::root::{
-    AUTHORITY_DB, AUTHORITY_DIR, refuse_symlinked, refuse_symlinked_authority_files,
-    validated_authority_global_root,
-};
+use super::root::existing_authority_db;
 
 /// The kernel process table every binding probe reads.
 #[cfg(target_os = "linux")]
@@ -161,21 +158,9 @@ fn resolve_worker_binding(
     namespace_key_probe: &dyn Fn() -> Option<String>,
     parent_of: &dyn Fn(u32) -> Result<Option<u32>, OrbitError>,
 ) -> Result<Option<orbit_types::tool::WorkerInvocation>, OrbitError> {
-    if !global_root.try_exists()? {
+    let Some(path) = existing_authority_db(global_root)? else {
         return Ok(None);
-    }
-    let root = validated_authority_global_root(global_root)?.join(AUTHORITY_DIR);
-    if !root.try_exists()? {
-        return Ok(None);
-    }
-    if std::fs::symlink_metadata(&root)?.file_type().is_symlink() {
-        return Err(refuse_symlinked(&root));
-    }
-    refuse_symlinked_authority_files(&root)?;
-    let path = root.join(AUTHORITY_DB);
-    if !path.try_exists()? {
-        return Ok(None);
-    }
+    };
     let reader = RecoveryAuthorityReadOnly::open(&path)?;
     if reader.has_worker_namespace_table()?
         && let Some(key) = namespace_key_probe()

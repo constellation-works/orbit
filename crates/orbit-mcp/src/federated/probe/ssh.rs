@@ -545,7 +545,12 @@ impl RoutedSession for SshRoutedSession {
         // the SSH setup, handshake, discovery, and `tools/list` round trips
         // that chose this destination must not shorten it.
         session.restart_budget(delivery_timeout);
-        let outcome = session.call_tool(name, arguments);
+        let call_key = session_context
+            .worker_invocation
+            .is_some()
+            .then_some(session_context.call_key.as_deref())
+            .flatten();
+        let outcome = session.call_tool(name, arguments, call_key);
         self.settle_dispatch(outcome)
     }
 }

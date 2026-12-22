@@ -13,15 +13,15 @@ use orbit_types::workflow::{
     COMMIT_SUBJECT_BUDGET, CommitType, ConventionTemplate, Placeholder, shorten_at_word,
 };
 
-use super::candidate::BranchFreshness;
 use crate::context::PrConfig;
 
-/// The values one task supplies to a text template. `freshness` is known
-/// only when a pull request is opened; elsewhere `{{freshness}}` is empty.
+/// The values one task supplies to a text template. `freshness` is the
+/// finished list, known only when a pull request is opened; elsewhere
+/// `{{freshness}}` is empty.
 pub(super) struct TaskValues<'a> {
     pub(super) task: &'a Task,
     pub(super) pr_config: &'a PrConfig,
-    pub(super) freshness: Option<&'a BranchFreshness>,
+    pub(super) freshness: Option<&'a str>,
 }
 
 impl TaskValues<'_> {
@@ -42,8 +42,8 @@ impl TaskValues<'_> {
             Placeholder::Freshness => self
                 .freshness
                 .filter(|_| self.pr_config.conventions.freshness_section)
-                .map(render_freshness_list)
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .to_string(),
             Placeholder::TaskUrl => task_url(task, self.pr_config).unwrap_or_default(),
             Placeholder::ExternalRef(system) => task
                 .external_refs
@@ -113,13 +113,6 @@ pub(super) fn conventional_commit_type(task_type: TaskType) -> &'static str {
 
 pub(super) fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub(super) fn render_freshness_list(freshness: &BranchFreshness) -> String {
-    format!(
-        "- Base ref: `{}`\n- Head ref: `{}`\n- Behind base: {}\n- Ahead of base: {}",
-        freshness.base_ref, freshness.head_ref, freshness.commits_behind, freshness.commits_ahead
-    )
 }
 
 pub(in crate::executor::automation::vcs) fn render_acceptance_criteria(

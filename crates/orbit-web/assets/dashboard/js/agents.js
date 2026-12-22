@@ -438,10 +438,10 @@ export function fetchAndRenderAgents() {
       window: activeWindow,
       execution: activeExecution,
       live: activeLive,
-      onCount: (text, title) => {
+      onCount: (value, word, title) => {
         const node = $("agents-count-rank");
         if (!node) return;
-        node.textContent = text;
+        setRoleCountText(node, value, word);
         setBadgeDescription(node, title || "");
       },
     });
@@ -508,29 +508,30 @@ function setRoleCount(forRole, payload) {
     return;
   }
   if (payload.status === "not_computed") {
-    setRoleCountText(node, "—", false);
+    setRoleCountText(node, "—", null);
     setBadgeDescription(node, "Not computed yet");
     return;
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
   const ranked = rows.filter((row) => row.rank != null).length;
-  setRoleCountText(node, `${ranked}`, true);
+  setRoleCountText(node, `${ranked}`, " ranked");
   const unjudged = rows.filter((row) => row.unjudged).length;
   setBadgeDescription(node, `${plural(ranked, "ranked row")}; ${rows.length - ranked - unjudged} below ${payload.min_support} ${payload.unit}`
     + (unjudged ? `; ${unjudged} unjudged` : ""));
 }
 
 // The count keeps its value and word apart so phone widths can show the
-// number alone (agents.css) while the full wording stays on screen above
-// 640px and in the button's accessible description. An unchanged count
-// leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
-function setRoleCountText(node, value, withWord) {
-  const current = node.querySelector(".agents-role-count-value")?.textContent;
-  const hasWord = Boolean(node.querySelector(".agents-role-count-word"));
-  if (current === value && hasWord === withWord) return;
+// value alone (agents.css) while the full wording stays on screen above
+// 640px and in the button's accessible description. Either part may be
+// empty: Rank's unqualified state is a word with no number. An unchanged
+// count leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
+function setRoleCountText(node, value, word) {
+  const currentValue = node.querySelector(".agents-role-count-value")?.textContent ?? "";
+  const currentWord = node.querySelector(".agents-role-count-word")?.textContent ?? "";
+  if (currentValue === (value ?? "") && currentWord === (word ?? "")) return;
   node.replaceChildren(
-    el("span", { class: "agents-role-count-value", text: value }),
-    ...(withWord ? [el("span", { class: "agents-role-count-word", text: " ranked" })] : []),
+    ...(value ? [el("span", { class: "agents-role-count-value", text: value })] : []),
+    ...(word ? [el("span", { class: "agents-role-count-word", text: word })] : []),
   );
 }
 
@@ -815,6 +816,12 @@ function termUnit(term) {
 // left out of the score.
 function provisionalTerm(term, row) {
   return Array.isArray(row.provisional_terms) && row.provisional_terms.includes(term.key);
+}
+
+// Why the server left a term out of the row's score altogether: its evidence
+// cannot measure it, so the term has no rate either.
+function withheldReason(term, row) {
+  return (row.withheld_terms && row.withheld_terms[term.key]) || null;
 }
 
 function contribution(term, row) {
@@ -1118,14 +1125,18 @@ function rankingNode(ranking) {
     const cells = columns.shown.map((term) => {
       const provisional = provisionalTerm(term, row);
       const noReviews = noReviewedDeliveries(term, row);
+      const withheld = withheldReason(term, row);
       const td = el("td", {
         class: provisional ? "agents-num agents-term-provisional" : "agents-num",
-        text: noReviews ? "—" : number(row.per_100 && row.per_100[term.key]),
-        title: noReviews ? `${term.label}: no reviewed deliveries; not scored` : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
-          + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
+        text: noReviews || withheld ? "—" : number(row.per_100 && row.per_100[term.key]),
+        title: noReviews ? `${term.label}: no reviewed deliveries; not scored`
+          : withheld ? `${term.label}: not scored. ${withheld}`
+            : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
+              + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
       });
       td.dataset.term = term.key;
       if (noReviews) td.setAttribute("aria-label", `${term.label}: no reviewed deliveries`);
+      if (withheld) td.setAttribute("aria-label", `${term.label}: not scored. ${withheld}`);
       return td;
     });
     const score = el("td", { class: "agents-score-col" }, row.unjudged
@@ -1270,6 +1281,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
+    if (withheldReason(axis, each)) return "withheld";
     if (provisionalTerm(axis, each)) return "provisional";
     if (axis.key === "missed_scope_blocks" && scorecard.sources?.missed_scope_blocks?.available === false) return "unmeasured";
     if (!(units(axis, each) > 0)) return "no units";
@@ -1504,10 +1516,14 @@ function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {})
     const ownUnits = row.term_units && typeof row.term_units[term.key] === "number" ? row.term_units[term.key] : null;
     if (ownUnits != null) {
       const provisional = provisionalTerm(term, row);
+      const withheld = withheldReason(term, row);
       const context = el("small", {
         class: provisional ? "agents-term-context agents-term-provisional" : "agents-term-context",
-        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored" : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
+        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored"
+          : withheld ? "withheld · not scored"
+            : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
       });
+      if (withheld) context.title = withheld;
       label.append(context);
     }
     const item = el("li", {}, [

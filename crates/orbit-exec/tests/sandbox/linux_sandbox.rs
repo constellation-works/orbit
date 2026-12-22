@@ -2334,3 +2334,270 @@ fn an_ordered_write_exception_tells_a_non_utf8_name_from_its_sibling() {
         "{refusal}"
     );
 }
+
+/// A `dir/*` rule names the directory's children, and an exact rule written
+/// through a link names the file it reaches.
+#[test]
+fn child_rules_mount_the_children_and_not_the_directory() {
+    let (_temp, workspace) = fresh_workspace();
+    let sub = workspace.join("sub");
+    fs::create_dir(&sub).expect("sub");
+    let first = sub.join("first.txt");
+    let second = sub.join("second.txt");
+    fs::write(&first, "1").expect("first");
+    fs::write(&second, "2").expect("second");
+    let children = format!("{}/*", sub.display());
+
+    let granted = compile_true(&profile(vec![children.clone()]), &workspace, false)
+        .expect("compile a child grant");
+    for child in [&first, &second] {
+        assert_contains(&granted.args.join(" "), &bind(child), "child grant");
+    }
+    assert_lacks(
+        &format!("{} ", granted.args.join(" ")),
+        &format!("{} ", bind(&sub)),
+        "child grant",
+    );
+
+    let denied = compile_true(
+        &profile(vec![subtree(&workspace), deny(children)]),
+        &workspace,
+        true,
+    )
+    .expect("compile a child deny");
+    for child in [&first, &second] {
+        assert_contains(&denied.args.join(" "), &ro_bind(child), "child deny");
+    }
+    assert_lacks(
+        &format!("{} ", denied.args.join(" ")),
+        &format!("{} ", ro_bind(&sub)),
+        "child deny",
+    );
+
+    let link = workspace.join("link");
+    symlink(&sub, &link).expect("link");
+    let matches = existing_glob_matches(&[exact(&link.join("first.txt"))]).expect("exact rule");
+    assert_eq!(matches.into_iter().collect::<Vec<_>>(), vec![first]);
+}
+
+/// Mounts repeated at the stable paths are written in one spelling, so the
+/// build cache stays descriptor backed there.
+#[test]
+fn stable_path_mounts_keep_one_spelling() {
+    let (_temp, workspace) = fresh_workspace();
+    fs::create_dir(workspace.join("target")).expect("build directory");
+    let plan = compile_true(
+        &profile(vec![
+            subtree(&workspace),
+            subtree(&workspace.join("target")),
+        ]),
+        &workspace,
+        true,
+    )
+    .expect("compile a managed plan");
+
+    let build_root = format!("{LINUX_STABLE_BUILD_MOUNT}/");
+    let workspace_root = format!("{LINUX_STABLE_WORKSPACE_MOUNT}/");
+    assert!(
+        !plan.args.contains(&build_root) && !plan.args.contains(&workspace_root),
+        "a stable path has no trailing separator: {:?}",
+        plan.args
+    );
+    for args in plan.args.windows(3) {
+        assert!(
+            !(matches!(args[0].as_str(), "--bind" | "--ro-bind")
+                && args[2] == LINUX_STABLE_BUILD_MOUNT),
+            "every build cache mount uses its descriptor: {:?}",
+            plan.args
+        );
+    }
+}
+
+/// A directory granted by descriptor is mounted by descriptor wherever the
+/// plan repeats it, and the plan still runs.
+#[test]
+fn a_granted_directory_is_mounted_by_descriptor_at_every_path() {
+    let (_temp, workspace) = fresh_workspace();
+    let source = fs::File::open(&workspace).expect("open the granted directory");
+    let script = format!(
+        "printf written > '{0}/result.txt' && cat '{LINUX_STABLE_WORKSPACE_MOUNT}/result.txt'",
+        workspace.display()
+    );
+    let plan = compile_linux_bwrap_argv_with_authority(
+        &orbit_common::Env::capture(),
+        &profile(vec![subtree(&workspace)]),
+        &LinuxBwrapCommand {
+            program: "/bin/sh",
+            args: &["-c".to_string(), script],
+            cwd: Some(&workspace),
+            managed_worktree: true,
+        },
+        vec![LinuxBwrapMountAuthority {
+            destination: workspace.clone(),
+            source: std::sync::Arc::new(source),
+        }],
+        None,
+    )
+    .expect("compile a descriptor plan");
+
+    let granted = workspace.display().to_string();
+    for args in plan.args.windows(3) {
+        assert!(
+            !(matches!(args[0].as_str(), "--bind" | "--ro-bind") && args[1] == granted),
+            "the granted directory is never mounted by name: {:?}",
+            plan.args
+        );
+    }
+    if probe_or_defer("a_granted_directory_is_mounted_by_descriptor_at_every_path").is_some() {
+        let output = run_captured(&plan, &child_env(&[("PATH", PATH)]), Some(&workspace));
+        assert_output_success(&output);
+        assert_eq!(output.stdout, b"written");
+    }
+}
+
+/// Descriptor substitution rewrites Bubblewrap's own options and leaves the
+/// command's arguments as the caller wrote them.
+#[test]
+fn descriptor_mounts_keep_the_command_arguments() {
+    let (_temp, workspace) = fresh_workspace();
+    let granted = workspace.display().to_string();
+    let args: Vec<String> = [
+        "-c",
+        "true",
+        "--bind",
+        &granted,
+        "/first",
+        "--ro-bind",
+        &granted,
+        "/second",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let plan = compile_with_granted_directory(
+        &profile(vec![subtree(&workspace)]),
+        &workspace,
+        &workspace,
+        &args,
+    )
+    .expect("compile a descriptor plan");
+
+    let options_end = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--")
+        .expect("command separator");
+    assert_eq!(plan.args[options_end + 1], "/bin/sh");
+    assert_eq!(plan.args[options_end + 2..], args);
+}
+
+/// A granted directory that the plan also mounts read-only over itself is
+/// mounted by descriptor both times, and only its writable mount satisfies the
+/// grant.
+#[test]
+fn a_read_only_mount_of_a_granted_directory_uses_its_descriptor() {
+    let (_temp, workspace) = fresh_workspace();
+    let kept = workspace.join("kept");
+    fs::create_dir(&kept).expect("kept directory");
+    let granted = kept.display().to_string();
+    let deny = format!("!{}", subtree(&kept));
+    let command = ["-c".to_string(), "true".to_string()];
+
+    let plan = compile_with_granted_directory(
+        &profile(vec![subtree(&workspace), subtree(&kept), deny.clone()]),
+        &workspace,
+        &kept,
+        &command,
+    )
+    .expect("compile a descriptor plan");
+    for option in ["--bind-fd", "--ro-bind-fd"] {
+        assert!(
+            plan.args
+                .windows(3)
+                .any(|args| args[0] == option && args[2] == granted),
+            "{option} mounts the granted directory: {:?}",
+            plan.args
+        );
+    }
+    assert!(
+        !plan.args.windows(3).any(|args| {
+            matches!(args[0].as_str(), "--bind" | "--ro-bind") && args[1] == granted
+        }),
+        "the granted directory is never mounted by name: {:?}",
+        plan.args
+    );
+
+    let error = compile_with_granted_directory(
+        &profile(vec![subtree(&workspace), deny]),
+        &workspace,
+        &kept,
+        &command,
+    )
+    .map(|plan| plan.args)
+    .expect_err("a read-only mount does not satisfy a writable grant");
+    assert!(matches!(error, OrbitError::PolicyDenied(_)), "{error:?}");
+}
+
+/// A managed `/bin/sh` plan in `workspace` that holds `directory` by descriptor.
+fn compile_with_granted_directory(
+    resolved: &ResolvedFsProfile,
+    workspace: &Path,
+    directory: &Path,
+    args: &[String],
+) -> Result<LinuxBwrapPlan, OrbitError> {
+    let source = fs::File::open(directory).expect("open the granted directory");
+    compile_linux_bwrap_argv_with_authority(
+        &orbit_common::Env::capture(),
+        resolved,
+        &LinuxBwrapCommand {
+            program: "/bin/sh",
+            args,
+            cwd: Some(workspace),
+            managed_worktree: true,
+        },
+        vec![LinuxBwrapMountAuthority {
+            destination: directory.to_path_buf(),
+            source: std::sync::Arc::new(source),
+        }],
+        None,
+    )
+}
+
+/// A linked checkout's metadata pointer is a small regular file that names a
+/// Git directory.
+#[test]
+fn git_metadata_mounts_read_a_well_formed_pointer() {
+    let temp = tempfile::tempdir_in("/tmp").expect("fixture under /tmp");
+    let root = temp.path().canonicalize().expect("canonical root");
+    let (_primary, workspace) = linked_worktree(&root);
+    let pointer = workspace.join(".git");
+    let text = fs::read_to_string(&pointer).expect("pointer");
+    let resolved = profile(vec![subtree(&workspace)]);
+    let refused = |case: &str| {
+        let error = compile_true(&resolved, &workspace, false)
+            .map(|plan| plan.args)
+            .expect_err(case);
+        assert!(
+            matches!(
+                error,
+                OrbitError::PolicyDenied(_) | OrbitError::Execution(_)
+            ),
+            "{case}: {error:?}"
+        );
+    };
+    compile_true(&resolved, &workspace, false).expect("a linked checkout compiles");
+
+    fs::write(&pointer, format!("{text}{}", " ".repeat(64 * 1024))).expect("long pointer");
+    refused("an oversized pointer");
+
+    let copy = root.join("pointer-copy");
+    fs::write(&copy, &text).expect("copy");
+    fs::remove_file(&pointer).expect("remove pointer");
+    symlink(&copy, &pointer).expect("linked pointer");
+    refused("a pointer that is a link");
+
+    let empty = root.join("not-a-git-directory");
+    fs::create_dir(&empty).expect("empty directory");
+    fs::remove_file(&pointer).expect("remove link");
+    fs::write(&pointer, format!("gitdir: {}\n", empty.display())).expect("pointer");
+    refused("a target that is not a Git directory");
+}

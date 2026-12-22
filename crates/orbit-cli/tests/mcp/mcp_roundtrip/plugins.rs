@@ -184,8 +184,8 @@ fn bind_socket_in(dir: &Path, name: &str) -> UnixListener {
 }
 
 #[cfg(unix)]
-fn brokered_plugin_calls_audit_only_caller_owned_failures() {
-    require_plugin_sandbox!(brokered_plugin_calls_audit_only_caller_owned_failures);
+fn brokered_plugin_calls_report_only_caller_owned_failures() {
+    require_plugin_sandbox!(brokered_plugin_calls_report_only_caller_owned_failures);
     for scope in ["workspace", "global"] {
         check_brokered_plugin_audit(scope);
     }
@@ -225,6 +225,7 @@ fn check_brokered_plugin_audit(scope: &str) {
             "successful MCP call",
             "MCP bad-plan failure",
             "MCP busy failure",
+            "report of the busy failure",
             "tool run bad-plan failure",
             "explicit-workspace tool run",
         ];
@@ -261,11 +262,13 @@ fn check_brokered_plugin_audit(scope: &str) {
                 json!({"schema_version":1,"ok":false,"error":{
                     "code":"plugin_broker_busy","message":"queue full","retryable":true,
                     "detail":null}})
-            } else if index == 3 || index == 5 {
+            } else if index == 5 {
+                json!({"schema_version":1,"ok":true,"output":{"execution_id":"report-1"}})
+            } else if index == 3 || index == 6 {
                 json!({"schema_version":1,"ok":false,"error":{
                     "code":"bad_plan","message":"invalid post","retryable":false,
                     "detail":{"at":"posts[0]"}}})
-            } else if index == 6 {
+            } else if index == 7 {
                 json!({"schema_version":1,"ok":true,"output":{"value":8}})
             } else {
                 json!({"schema_version":1,"ok":true,"output":{"value":7}})
@@ -317,7 +320,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let busy = client.call_tool_err("brokerfixture_echo", json!({}));
     assert_eq!(busy["code"], "plugin_broker_busy");
     assert_eq!(busy["retryable"], true);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 1);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
 
     let cli_failed = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .args([
@@ -337,7 +340,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let cli_failed_error: Value =
         serde_json::from_slice(&cli_failed.stderr).expect("CLI writes structured error to stderr");
     assert_eq!(cli_failed_error, error);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 1);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
     let explicit_input = json!({"workspace": workspace.work}).to_string();
     let explicit = run_orbit_with_env(
         &workspace,
@@ -355,8 +358,32 @@ fn check_brokered_plugin_audit(scope: &str) {
         json!({"value": 8}),
         "explicit-workspace call must return the distinct fake-broker reply"
     );
-    let requests = server.join().expect("fixture broker thread");
-    assert_eq!(requests.len(), 7);
+    let mut requests = server.join().expect("fixture broker thread");
+    assert_eq!(requests.len(), 8);
+    // The busy failure is the caller's own, so it reaches the host as a
+    // report of what the caller observed, with no identity of its own.
+    let report = requests.remove(5);
+    assert_eq!(report["kind"], "invocation_report", "{report}");
+    assert_eq!(report["tool"], "orbit.invocation.report");
+    let observed = report["input"].as_object().expect("report fields");
+    assert_eq!(observed["tool_name"], "brokerfixture.echo");
+    assert_eq!(observed["status"], "failure");
+    assert!(
+        observed["error_message"]
+            .as_str()
+            .is_some_and(|message| message.contains("queue full")),
+        "{report}"
+    );
+    for identity in [
+        "task_id",
+        "job_run_id",
+        "workspace_id",
+        "pid",
+        "role",
+        "host",
+    ] {
+        assert!(!observed.contains_key(identity), "{report}");
+    }
     for (index, request) in requests.iter().enumerate() {
         assert_eq!(request["tool"], "brokerfixture.echo");
         if index == 6 {
@@ -387,7 +414,7 @@ fn check_brokered_plugin_audit(scope: &str) {
     let unreachable = client.call_tool_err("brokerfixture_echo", json!({}));
     assert_eq!(unreachable["code"], "plugin_broker_unavailable");
     assert_eq!(unreachable["retryable"], false);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 2);
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
     let cli_unreachable = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .args([
             "tool",
@@ -403,27 +430,55 @@ fn check_brokered_plugin_audit(scope: &str) {
         .expect("run unreachable CLI call");
     assert!(!cli_unreachable.status.success());
     assert!(cli_unreachable.stdout.is_empty());
-    let cli_error: Value = serde_json::from_slice(&cli_unreachable.stderr)
-        .expect("CLI writes structured broker error to stderr");
+    let cli_error = last_json_line(&cli_unreachable.stderr);
     assert_eq!(cli_error["code"], "plugin_broker_unavailable");
     assert_eq!(cli_error["retryable"], false);
-    assert_caller_failure_rows(&workspace, "brokerfixture.echo", audit_before, 3);
-    let built_in = run_orbit_with_env(
-        &workspace,
-        &[
+    assert!(
+        String::from_utf8_lossy(&cli_unreachable.stderr).contains("audit"),
+        "an undelivered report is warned about: {}",
+        String::from_utf8_lossy(&cli_unreachable.stderr)
+    );
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
+    // An ordinary built-in goes to the same broker, and an unreachable broker
+    // fails it too rather than running it here.
+    let built_in = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+        .args([
             "tool",
             "run",
             "orbit.search",
             "--input",
             "{\"query\":\"brokerfixture\"}",
-        ],
-        &[("ORBIT_PLUGIN_BROKER", socket)],
-    );
-    let _: Value = serde_json::from_slice(&built_in.stdout).expect("built-in tool output");
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_PLUGIN_BROKER", socket)
+        .output()
+        .expect("run unreachable built-in call");
+    assert!(!built_in.status.success());
+    let built_in_error = last_json_line(&built_in.stderr);
+    assert_eq!(built_in_error["code"], "plugin_broker_unavailable");
+    assert_no_caller_rows(&workspace, "brokerfixture.echo", audit_before);
+}
+
+/// The structured error a failed `--format json` call ends its stderr with,
+/// after any warning that its audit report was not delivered.
+#[cfg(unix)]
+fn last_json_line(stderr: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(stderr);
+    text.lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_else(|| panic!("no structured error on stderr: {text}"))
+}
+
+/// Beside a run's broker the caller's stores are the host's: none of its
+/// calls adds a row to them, whatever the outcome.
+#[cfg(unix)]
+fn assert_no_caller_rows(workspace: &McpWorkspace, tool: &str, before: i64) {
     assert_eq!(
-        audit_count_for_tool(&workspace, "brokerfixture.echo"),
-        audit_before + 3,
-        "{scope}: only BUSY and the two unreachable calls add caller audit rows"
+        audit_count_for_tool(workspace, tool),
+        before,
+        "the caller writes no audit row of its own for {tool}"
     );
 }
 
@@ -548,7 +603,7 @@ fn managed_global_plugin_tool_refusals_are_audited() {
 }
 
 #[cfg(unix)]
-fn unreachable_host_read_is_audited_once_by_cli() {
+fn unreachable_host_read_is_warned_and_not_recorded_by_the_caller() {
     let workspace = McpWorkspace::init();
     // The audit schema is opened lazily. Exercise an audited built-in before
     // reading the baseline, without running a host-credentialed command.
@@ -571,9 +626,13 @@ fn unreachable_host_read_is_audited_once_by_cli() {
         .output()
         .expect("CLI host read against unreachable broker");
     assert!(!output.status.success());
-    let error: Value = serde_json::from_slice(&output.stderr).expect("structured CLI error");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error = last_json_line(&output.stderr);
     assert_eq!(error["code"], "plugin_broker_unavailable");
-    assert_caller_failure_rows(&workspace, tool, before, 1);
+    // The caller's report of its failure goes to the same broker, so it is
+    // not delivered either: a warning, and no row in the caller's stores.
+    assert!(stderr.contains("audit"), "{stderr}");
+    assert_no_caller_rows(&workspace, tool, before);
 }
 
 #[cfg(unix)]
@@ -2252,9 +2311,9 @@ fn run_plugin_scenarios(cases: &[(&str, fn())]) {
 #[test]
 fn plugin_failure_auditing() {
     run_plugin_scenarios(scenario_rows![
-        brokered_plugin_calls_audit_only_caller_owned_failures,
+        brokered_plugin_calls_report_only_caller_owned_failures,
         managed_global_plugin_tool_refusals_are_audited,
-        unreachable_host_read_is_audited_once_by_cli,
+        unreachable_host_read_is_warned_and_not_recorded_by_the_caller,
     ]);
 }
 

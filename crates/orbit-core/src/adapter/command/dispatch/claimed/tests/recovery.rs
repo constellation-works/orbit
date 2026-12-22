@@ -298,6 +298,7 @@ impl Leaf {
     /// The broker run the step runner builds for `activity` of the leaf.
     pub(super) fn run(&self, activity: &str) -> PluginBrokerRun {
         PluginBrokerRun {
+            envelope: orbit_engine::test_support::managed_run_envelope(&self.leaf, Some(TASK)),
             run_id: format!("{}-{activity}", self.leaf),
             job_run_id: Some(self.leaf.clone()),
             task_id: Some(TASK.into()),
@@ -645,6 +646,7 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(AtomicBool::new(false)),

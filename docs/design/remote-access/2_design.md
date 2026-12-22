@@ -100,10 +100,10 @@ connect's --workspace is POSIX-quoted and forwarded to the remote serve as --wor
 a separate `ssh <host> orbit web open --no-open`. [ORB-22808] removed browser
 sessions and `orbit web open`; connect then always opened the plain local URL.
 [ORB-34960] restored `orbit web open` as press enrollment: it mints a
-single-use ticket for this host's `--operator` dashboard, and connect fetches
+single-use ticket for this host's dashboard, and connect fetches
 that ticket from the remote host over SSH — opening the ticket URL, or printing
-it with `--no-open` — falling back to the plain local URL for an older remote,
-a host with no press key, or `--no-operator`.
+it with `--no-open` — falling back to the plain local URL for an older remote
+or a host with no press key.
 
 ## 3a. Host forward
 

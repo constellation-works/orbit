@@ -424,6 +424,14 @@ pub(crate) fn member_broker(
             .any(|tool| tool == "orbit.decision.answer")
     );
     let broker_run = PluginBrokerRun {
+        // A member's inspection invocation carries the managed marker and
+        // its session, never a job run.
+        envelope: [
+            (orbit_common::env_vars::ORBIT_MANAGED_RUN_CONTEXT, "1"),
+            (orbit_common::env_vars::ORBIT_SESSION_ID, run),
+        ]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .to_vec(),
         run_id: run.into(),
         job_run_id: None,
         task_id: None,

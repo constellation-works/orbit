@@ -18,6 +18,16 @@ pub(in crate::executor::automation::vcs) struct BranchFreshness {
     pub(in crate::executor::automation::vcs) commits_ahead: u64,
 }
 
+/// The freshness list a pull request body shows.
+pub(in crate::executor::automation::vcs) fn render_freshness_list(
+    freshness: &BranchFreshness,
+) -> String {
+    format!(
+        "- Base ref: `{}`\n- Head ref: `{}`\n- Behind base: {}\n- Ahead of base: {}",
+        freshness.base_ref, freshness.head_ref, freshness.commits_behind, freshness.commits_ahead
+    )
+}
+
 pub(in crate::executor::automation::vcs) fn original_base_sha(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,

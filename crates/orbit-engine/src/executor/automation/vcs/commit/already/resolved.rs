@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::candidate::claim::implementer_summary;
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::implementer_summary;
 use crate::executor::automation::vcs::handoff::reports_failure;
 
 /// Checkpoint decision for an already-resolved clean base.

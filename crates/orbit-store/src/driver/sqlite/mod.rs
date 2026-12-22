@@ -1,4 +1,5 @@
 pub(crate) mod authority;
+pub(crate) mod commit_step;
 pub mod host;
 pub(crate) mod task_index;
 

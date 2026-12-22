@@ -180,15 +180,20 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         let mut input = raise_input(&task, "Which price do we ship?");
         input["action"] = json!("raise");
         input["model"] = json!("claude");
-        let raised =
+        // No Orbit store is granted to the sandbox: a raise made here, not
+        // through the run's broker, cannot create its request.
+        let unwritable =
             orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.decision", input)
-                .expect("a granted raise must create its request under the managed write policy");
-        assert_eq!(raised["state"], "open");
+                .expect_err("a sandboxed raise must not write the task store directly");
+        assert!(
+            matches!(&unwritable, OrbitError::StorageAccessDenied { .. }),
+            "{unwritable:?}"
+        );
         let refused = orbit_core::adapter::tool_execution::run_tool(
             &runtime,
             "orbit.decision",
             json!({
-                "action": "answer", "model": "claude", "id": raised["id"],
+                "action": "answer", "model": "claude", "id": "decision-fixture",
                 "channel": "fixture", "answer": "1", "token": "fixture"
             }),
         )
@@ -198,9 +203,11 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
                 if message.contains("unknown `orbit.decision` action `answer`")),
             "{refused:?}"
         );
-        assert_eq!(
-            task::get_task_decision_requests(&runtime, &task).unwrap()[0].state,
-            DecisionRequestState::Open
+        assert!(
+            task::get_task_decision_requests(&runtime, &task)
+                .unwrap()
+                .is_empty(),
+            "the refused raise must leave no request"
         );
         return crate::scenarios::Outcome::Passed;
     }
@@ -303,9 +310,9 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         })
         .unwrap()
     } else {
-        // Exercise the same resolved runtime-store roots even on hosts that
-        // cannot nest mount namespaces. This proves the lock's write authority,
-        // not Bubblewrap mount enforcement (reported separately).
+        // Exercise the same resolved runtime write roots even on hosts that
+        // cannot nest mount namespaces. This proves the write boundary, not
+        // Bubblewrap mount enforcement (reported separately).
         orbit_exec::report_bwrap_deferral(
             "managed_raise_keeps_shared_root_read_only",
             &probe.detail,
@@ -343,11 +350,11 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
     if let Some(guard) = guard {
         guard.verify(None).unwrap();
     }
-    assert_eq!(
+    assert!(
         task::get_task_decision_requests(&fx.runtime, &task)
             .unwrap()
-            .len(),
-        1
+            .is_empty(),
+        "a sandboxed raise that bypasses the run's broker must leave no request on the host"
     );
     assert!(!fx.repo.join(".orbit/unlisted-file").exists());
     crate::scenarios::Outcome::Passed

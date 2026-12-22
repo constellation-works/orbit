@@ -358,7 +358,7 @@ A claimed executor exports `ORBIT_WORKER_CONTEXT_REQUIRED`, so Orbit commands it
 
 ### Focused `cargo test` in a managed run
 
-Every test binary of `orbit-common` and `orbit-core`, and the CLI MCP integration target, calls `orbit_common::isolate_test_process!()`. It clears `INHERITED_AUTHORITY_ENV` before `main`. Re-executed children keep what their parent set.
+Every test binary of `orbit-common` and `orbit-core`, and every `orbit-cli` integration target, calls `orbit_common::isolate_test_process!()`. It clears `INHERITED_AUTHORITY_ENV` before `main`. Re-executed children keep what their parent set.
 
 Add the macro to any other crate whose tests build a runtime: under `#[cfg(test)]` in the lib, and at the top of each integration target. The scrub does not isolate process-wide changes a test makes later. Those complete bodies still belong in exact-test children.
 

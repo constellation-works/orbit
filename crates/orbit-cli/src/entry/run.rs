@@ -6,6 +6,7 @@ use super::classify::report_refused_clock_tick;
 use super::discover::{explicit_root_source, parse_cli};
 use super::finish::{finish_command, print_error, refuse_plugin_child_cli};
 use super::resolved::Resolved;
+use super::run_broker::{self, refuse_beside_run_broker};
 use crate::command;
 use crate::command::operation::{CommandDispatch, CommandOperation, DispatchContext, RuntimeNeed};
 use crate::output;
@@ -21,16 +22,39 @@ pub(crate) fn run(env: orbit_common::Env) {
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
     // feed, and a machine-mode error must remain one JSON object on stderr
     // (STD-01 R19). An explicit RUST_LOG still overrides both defaults.
-    orbit_common::observability::logging::init_subscriber_with_file_filter(
+    //
+    // A confined plugin backend's child keeps stderr only: the host that
+    // spawned the backend owns the feed, and nothing here opens it. This is
+    // decided from the environment's root, before the command line is read,
+    // so the first event already has its subscriber.
+    let host_owns_feed = below_confined_plugin_backend(
         &env,
-        "warn,orbit.core.actor=off",
-        "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
+        orbit_core::app::workspace::resolve_generation_root(&env, None)
+            .as_deref()
+            .ok(),
     );
+    if host_owns_feed {
+        orbit_common::observability::logging::init_stderr_subscriber(
+            &env,
+            "warn,orbit.core.actor=off",
+        );
+    } else {
+        orbit_common::observability::logging::init_subscriber_with_file_filter(
+            &env,
+            "warn,orbit.core.actor=off",
+            "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
+        );
+    }
     output::common::pipe::install_handler();
 
     let (mut cli, requested_format, legacy_json, header) = parse_cli(&env);
+    if run_broker::present(&env)
+        && let command::Commands::Run(run) = &mut cli.command
+    {
+        run.observe_only();
+    }
     let mut operation = cli.command.operation(&env);
-    if operation.rotates_jsonl_on_start {
+    if operation.rotates_jsonl_on_start && !host_owns_feed {
         orbit_common::observability::logging::rotate_global_jsonl_best_effort(&env);
     }
     // Resolved once per invocation, before dispatch, and passed to the one
@@ -62,7 +86,8 @@ pub(crate) fn run(env: orbit_common::Env) {
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
     operation = operation.attribute_to(actor);
-    guard_invocation(&operation, &resolved, &env, &sink);
+    guard_invocation(&operation, &resolved, cli.root.as_deref(), &env, &sink);
+    let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
     // A task id another host's prefix names, a selector another host lists,
     // or `--host` naming one: deliver there and open nothing here. `--host`
     // naming this machine rewrites the selector and runs on [ORB-14449].
@@ -112,6 +137,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         json_error_preference,
         dispatch,
         plugin_callback_entry_point: _,
+        beside_run_broker: _,
         rotates_jsonl_on_start: _,
         participant_role: _,
         handover_capability: _,
@@ -205,8 +231,10 @@ pub(crate) fn run(env: orbit_common::Env) {
                 resolved
                     .generation_root()
                     .or_else(|_| resolved.global_root()),
-            ) {
-                orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err);
+            ) && let Err(failure) =
+                orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err)
+            {
+                eprintln!("{failure}");
             }
             print_error(&err, &sink, json_error_preference);
             orbit_common::observability::logging::exit(1);
@@ -289,18 +317,23 @@ fn pin_generation(
             print_error(&error, sink, None);
             orbit_common::observability::logging::exit(1);
         }
+        // A confined plugin backend's child joins as a reader whatever it
+        // runs: the host that spawned the backend owns the root and runs the
+        // child's writes. Where joining would need a write, it is refused.
+        let read_only = operation.generation_pin_read_only
+            || matches!(
+                runtime_need,
+                RuntimeNeed::ReadOnly
+                    | RuntimeNeed::Report
+                    | RuntimeNeed::Inspection
+                    | RuntimeNeed::PluginReadOnly
+                    | RuntimeNeed::HostReadOnly
+            )
+            || below_confined_plugin_backend(env, resolved.generation_root().ok());
         match pin_executable_generation_as(
             env,
             root,
-            operation.generation_pin_read_only
-                || matches!(
-                    runtime_need,
-                    RuntimeNeed::ReadOnly
-                        | RuntimeNeed::Report
-                        | RuntimeNeed::Inspection
-                        | RuntimeNeed::PluginReadOnly
-                        | RuntimeNeed::HostReadOnly
-                ),
+            read_only,
             participant_role,
             handover_capability,
         ) {
@@ -350,15 +383,47 @@ fn pin_generation(
 fn guard_invocation(
     operation: &CommandOperation,
     resolved: &Resolved,
+    root_override: Option<&std::path::Path>,
     env: &orbit_common::Env,
     sink: &OutputSink,
 ) {
-    if !operation.plugin_callback_entry_point
-        && let Err(error) = refuse_plugin_child_cli(&operation.audit_meta, resolved, env)
-    {
+    let refusal = if operation.plugin_callback_entry_point {
+        Ok(())
+    } else {
+        refuse_plugin_child_cli(&operation.audit_meta, resolved, env)
+    }
+    .and_then(|()| {
+        refuse_beside_run_broker(
+            &operation.beside_run_broker,
+            operation.audit_meta.as_ref(),
+            resolved,
+            root_override,
+            env,
+        )
+    });
+    if let Err(error) = refusal {
+        // A refusal beside a run's broker is reported to the run's host, as
+        // the row this process cannot write; outside a run nothing is sent.
+        if let Err(failure) = orbit_core::app::report_refused_invocation(
+            env,
+            resolved.generation_root().ok(),
+            operation.audit_meta.as_ref(),
+            &error,
+        ) {
+            eprintln!("{failure}");
+        }
         print_error(&error, sink, operation.json_error_preference);
         orbit_common::observability::logging::exit(1);
     }
+}
+
+/// Whether this process descends from a confined plugin backend whose host
+/// owns the stores under `root`.
+fn below_confined_plugin_backend(env: &orbit_common::Env, root: Option<&std::path::Path>) -> bool {
+    root.is_some_and(|root| {
+        orbit_core::app::workspace::StoreHost::of(env, root)
+            == Some(orbit_core::app::workspace::StoreHost::PluginHost)
+    })
 }
 
 fn bootstrap(

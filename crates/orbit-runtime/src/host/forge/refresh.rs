@@ -323,7 +323,7 @@ fn refreshed_head(
     match entry.get("state").and_then(Value::as_str) {
         Some("OPEN") => {}
         Some(state @ ("CLOSED" | "MERGED")) => {
-            return Ok(Some(PullRequestRefreshOutcome::Refused {
+            return Ok(Some(PullRequestRefreshOutcome::ClosedAfterRequest {
                 reason: format!(
                     "pull request #{number} became {state} while waiting for its refreshed head"
                 ),

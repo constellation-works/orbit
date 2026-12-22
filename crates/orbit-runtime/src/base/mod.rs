@@ -18,6 +18,7 @@ mod open;
 pub mod path;
 pub mod policy;
 pub mod role;
+mod store_host;
 mod validation_warning;
 
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
@@ -35,6 +36,7 @@ use self::policy::OrbitPolicyContext;
 
 pub use environment::BaseEnvironment;
 pub use open::OrbitRuntimeRoots;
+pub use store_host::StoreHost;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,10 @@ pub struct Base {
     pub(crate) settings: OrbitRuntimeSettings,
     env: orbit_common::Env,
     environment: Arc<BaseEnvironment>,
+    /// The process that owns this runtime's stores when this one does not,
+    /// decided once at open: a session that ends later does not hand the
+    /// stores back to this process.
+    store_host: Option<StoreHost>,
     pub(crate) plugins: Arc<std::collections::BTreeMap<String, serde_json::Value>>,
     pub(crate) plugin_enablement: Arc<std::collections::BTreeMap<String, bool>>,
     pub(crate) config_loader: RuntimeConfigLoader,
@@ -98,6 +104,11 @@ pub struct Base {
     /// The observation clock for deterministic CI-failure filing. `None` is
     /// the current UTC time.
     pub(crate) ci_failure_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// The directory of the caller this runtime serves one call for, when
+    /// that caller is another, confined process. `None` is this process's own.
+    caller_working_directory: Option<std::path::PathBuf>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fixture_confinement: Option<bool>,
     /// The repository this checkout delivers to, or why it could not be
     /// read, remembered after the first read. Clones of one runtime share it.
     delivery_repository: Arc<std::sync::OnceLock<Result<String, String>>>,
@@ -118,6 +129,21 @@ impl Base {
     pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
         self.ci_failure_time = Some(now);
         self
+    }
+
+    /// Whether the decision is made for a confined caller. A base serving a
+    /// brokered caller ([`Base::serving_caller`]) always is, though the host
+    /// process running the call is not. Only standalone test fixtures supply
+    /// a confinement observation.
+    pub fn decision_process_confined(&self) -> bool {
+        if self.caller_working_directory.is_some() {
+            return true;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(value) = self.fixture_confinement {
+            return value;
+        }
+        orbit_common::governance::authorization::process_is_confined()
     }
 
     /// The repository this checkout delivers to, read with `read` the first

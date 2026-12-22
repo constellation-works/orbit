@@ -53,8 +53,8 @@ impl Display for CallerProvenance {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CapabilityResolution {
     /// The hosting process's environment counts, so [`super::env::OPERATOR_OVERRIDE_ENV`]
-    /// and the agent envelope contribute. This is every surface except MCP
-    /// and the dashboard.
+    /// and the agent envelope contribute. This is every surface except MCP,
+    /// the dashboard and a plugin backend's routed call.
     #[default]
     ProcessEnvelope,
     /// Only grants asserted by the trusted session count. The MCP surface
@@ -68,6 +68,13 @@ pub enum CapabilityResolution {
     /// that terminal's operator authority to whatever reaches its loopback
     /// port.
     DashboardSession,
+    /// Only grants asserted by the trusted session count, and a session
+    /// that asserts none is the unmanaged local CLI. A host decides a plugin
+    /// backend's routed call this way: nothing of the deciding process
+    /// counts, the routed session carries no grant, and the caller is the
+    /// `orbit` the backend ran, so plugin tool authorization names it an
+    /// agent and every other governed operation refuses it.
+    RoutedPluginCallback,
 }
 
 /// The raw signals a chokepoint observed about its caller.
@@ -140,6 +147,21 @@ impl CallerEnvelope {
             ..Self::mcp_session(session)
         }
     }
+
+    /// The caller of a call a host answers for a plugin backend.
+    ///
+    /// The backend's nested `orbit` was an unmanaged local CLI call, and the
+    /// host decides it as one. The answering process's operator override,
+    /// terminal and agent envelope are its own caller's, so none is read.
+    /// The routed session carries no grant; one a trusted seam asserts on a
+    /// session inside that call still counts, as under [`Self::mcp_session`].
+    pub fn routed_plugin_callback(session: &ToolSessionContext) -> Self {
+        Self {
+            resolution: CapabilityResolution::RoutedPluginCallback,
+            local_cli: true,
+            ..Self::mcp_session(session)
+        }
+    }
 }
 
 /// A caller's resolved capabilities and how Orbit arrived at them.
@@ -194,7 +216,8 @@ impl CallerCapabilities {
     /// identifies), so it can raise the grant request for the human. The
     /// identity is only a floor: core applies a widening for a positively
     /// identified operator alone, so this caller's widening is a request and
-    /// its narrowing is the ordinary task write. An MCP session never gains it.
+    /// its narrowing is the ordinary task write. An MCP session never gains
+    /// it, and neither does a plugin backend's routed call.
     pub fn resolve_for_operation(envelope: &CallerEnvelope, operation: &GovernedOperation) -> Self {
         let mut caller = Self::resolve(envelope);
         let plugin_tool = operation.id == PLUGIN_TOOL_READ_ONLY.id
@@ -238,7 +261,14 @@ impl CallerCapabilities {
                 CallerProvenance::InteractiveTerminal,
             );
         }
-        if envelope.local_cli && envelope.resolution == CapabilityResolution::ProcessEnvelope {
+        // A session-only surface never names its caller the local CLI,
+        // whatever its envelope claims.
+        if envelope.local_cli
+            && matches!(
+                envelope.resolution,
+                CapabilityResolution::ProcessEnvelope | CapabilityResolution::RoutedPluginCallback
+            )
+        {
             return (BTreeSet::new(), CallerProvenance::LocalCli);
         }
         (BTreeSet::new(), CallerProvenance::Unknown)

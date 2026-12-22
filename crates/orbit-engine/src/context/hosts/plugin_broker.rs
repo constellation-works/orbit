@@ -40,6 +40,12 @@ pub struct PluginBrokerRun {
     /// under; a brokered backend is confined to them as well as to its own
     /// profile (design §5).
     pub caller: BrokeredCaller,
+    /// The Orbit run envelope the agent was started with — managed-run
+    /// context, run, task and agent identity, activity tool policy and
+    /// filesystem profile — without the broker's own locator. A built-in the
+    /// broker runs on the host reads these values in place of the host
+    /// process's own.
+    pub envelope: Vec<(String, String)>,
 }
 
 /// A per-run plugin broker a host started for one sandboxed provider launch

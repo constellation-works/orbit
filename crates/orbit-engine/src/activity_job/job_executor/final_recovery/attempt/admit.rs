@@ -16,7 +16,9 @@ use crate::activity_job::job_executor::{
 use crate::context::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
 };
-use crate::executor::automation::vcs::absorbed::{AbsorbedRefusal, verify_absorbed_candidate};
+use crate::executor::automation::vcs::candidate::absorbed::{
+    AbsorbedRefusal, verify_absorbed_candidate,
+};
 use crate::executor::automation::vcs::git::git_output;
 
 /// A failure admitted for final recovery: what the phases below read.

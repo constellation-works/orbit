@@ -6,10 +6,13 @@ use orbit_common::storage::sqlite::{
 };
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 
+use super::ledger::SUPPORTED_REGISTRY_VERSION;
 use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
+use crate::driver::sqlite::commit_step::{self, REGISTRY_COMMIT_STEP};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 
 /// Task index database handle: one writer connection behind a mutex plus a
@@ -32,9 +35,10 @@ pub(crate) struct TaskIndexDb {
     /// (see [`crate::driver::sqlite::host::read_pool`]).
     readers: Option<Arc<ReadPool>>,
     workspaces_dir: PathBuf,
-    /// Opened read-only before the registry adopted its ledger, so tables
-    /// the registry baseline creates may be missing.
-    pre_ledger: bool,
+    /// The registry's ledger version when it was opened, 0 before it adopted
+    /// the ledger. Only a read-only open leaves it below the supported one, and
+    /// then what later migrations add may be missing.
+    ledger_version: u32,
 }
 
 impl TaskIndexDb {
@@ -80,9 +84,9 @@ impl TaskIndexDb {
         // opened for observation is either already readable as-is or reported
         // as needing writable storage. Attempting them here is how a read-only
         // mount produced `attempt to write a readonly database`.
-        let mut pre_ledger = false;
+        let mut ledger_version = SUPPORTED_REGISTRY_VERSION;
         if read_only {
-            pre_ledger = assert_readable_schema(&conn, path)?.pre_ledger;
+            ledger_version = assert_readable_schema(&conn, path)?;
         } else if migrate_writable(&conn, path, &workspaces_dir)?
             .is_some_and(|forward| !forward.writable)
         {
@@ -103,7 +107,7 @@ impl TaskIndexDb {
             conn: Arc::new(Mutex::new(conn)),
             readers: (!read_only).then(|| ReadPool::shared(path)),
             workspaces_dir,
-            pre_ledger,
+            ledger_version,
         })
     }
 
@@ -124,13 +128,13 @@ impl TaskIndexDb {
         refuse_lost_registry(path, &workspaces_dir)?;
         let conn =
             orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?;
-        let readable = assert_readable_schema(&conn, path)?;
+        let ledger_version = assert_readable_schema(&conn, path)?;
         Ok(Self {
             path: path.to_path_buf(),
             conn: Arc::new(Mutex::new(conn)),
             readers: None,
             workspaces_dir,
-            pre_ledger: readable.pre_ledger,
+            ledger_version,
         })
     }
 
@@ -159,10 +163,15 @@ impl TaskIndexDb {
         &self.workspaces_dir
     }
 
-    /// Opened read-only before the registry adopted its ledger, so tables
-    /// the registry baseline creates may be missing.
-    pub(crate) fn pre_ledger(&self) -> bool {
-        self.pre_ledger
+    /// The registry's ledger version when it was opened, 0 before it adopted
+    /// the ledger. A reader of what a migration adds checks it first.
+    pub(crate) fn ledger_version(&self) -> u32 {
+        self.ledger_version
+    }
+
+    /// Whether the next writable open migrates this registry.
+    pub(crate) fn owes_migration(&self) -> bool {
+        self.ledger_version < SUPPORTED_REGISTRY_VERSION
     }
 
     /// Open a dedicated read-only connection for a caller that compares
@@ -177,16 +186,23 @@ impl TaskIndexDb {
 
     /// Run `write` in one `BEGIN IMMEDIATE` transaction on the writer
     /// connection, committing when it returns `Ok` and rolling back otherwise.
+    /// When a reserved tool call records steps on this thread and `write`
+    /// changed a row, the call's step is inserted in the same transaction,
+    /// naming the writer that called in.
+    #[track_caller]
     pub(crate) fn write<T>(
         &self,
         write: impl FnOnce(&Transaction<'_>) -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
+        let writer = Location::caller();
         let mut conn = orbit_common::fs::lock_wait::mutex(&self.conn)
             .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sqlite_store_error)?;
+        let changes_before = tx.total_changes();
         let value = write(&tx)?;
+        commit_step::record_store_step(&tx, changes_before, REGISTRY_COMMIT_STEP, writer)?;
         tx.commit().map_err(sqlite_store_error)?;
         Ok(value)
     }

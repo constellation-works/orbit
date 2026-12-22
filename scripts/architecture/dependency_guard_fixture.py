@@ -158,7 +158,7 @@ SCAN_FILES = (
     f"{VCS}/delivery_marker.rs",
     # Distinguish a sibling from the local worktree::cleanup module.
     f"{VCS}/cleanup.rs",
-    f"{VCS}/commit/actions.rs",
+    f"{VCS}/candidate/commit_action.rs",
     f"{VCS}/commit/summary.rs",
     f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/candidate/publication.rs",
