@@ -8,9 +8,12 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
+use crate::contract::{
+    AuditCallKey, AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
+};
 use crate::driver::sqlite::host::ledger::{SUPPORTED_SCHEMA_VERSION, current_schema_version};
 use crate::now_string;
+use crate::repository::audit::{call_key, reservation};
 
 /// Append an audit row at `path` without opening the full store for writes.
 ///
@@ -26,9 +29,49 @@ pub(crate) fn append_at_path(
     params: &AuditEventInsertParams,
     invocation: AuditInvocationFields<'_>,
 ) -> Result<(), OrbitError> {
+    with_append_transaction(path, |conn| insert_on_connection(conn, params, invocation))
+}
+
+/// Record a mutating call's audit reservation at `path` through the same
+/// narrow connection as [`append_at_path`].
+pub(crate) fn reserve_at_path(
+    path: &Path,
+    reservation: &AuditReservationParams,
+    call_key: Option<&AuditCallKey>,
+) -> Result<(), OrbitError> {
+    with_append_transaction(path, |conn| {
+        reservation::insert_on_connection(conn, reservation)?;
+        match call_key {
+            Some(key) => call_key::claim_on_connection(conn, key, &reservation.execution_id),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Append a reserved call's audit row and delete its reservation at `path`,
+/// in one transaction on the narrow connection of [`append_at_path`].
+pub(crate) fn complete_reserved_at_path(
+    path: &Path,
+    params: &AuditEventInsertParams,
+    invocation: AuditInvocationFields<'_>,
+) -> Result<(), OrbitError> {
+    with_append_transaction(path, |conn| {
+        insert_on_connection(conn, params, invocation)?;
+        reservation::consume_on_connection(conn, &params.execution_id)
+    })
+}
+
+fn with_append_transaction(
+    path: &Path,
+    write: impl FnOnce(&Connection) -> Result<(), OrbitError>,
+) -> Result<(), OrbitError> {
     let path = validated_audit_append_path(path)?;
     if std::fs::metadata(&path)?.permissions().readonly() {
-        return Err(OrbitError::Store("audit database is read-only".into()));
+        return Err(OrbitError::storage(
+            orbit_common::StorageLayer::Store,
+            true,
+            format!("audit database '{}' is read-only", path.display()),
+        ));
     }
     let mut conn = Connection::open_with_flags(
         &path,
@@ -41,7 +84,7 @@ pub(crate) fn append_at_path(
         orbit_common::storage::sqlite::sqlite_busy_timeout_ms(),
     )))
     .map_err(sqlite_store_error)?;
-    // Hold the writer lock across the schema check and insert so another
+    // Hold the writer lock across the schema check and the write so another
     // process cannot migrate the database between them.
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -52,7 +95,7 @@ pub(crate) fn append_at_path(
             "cannot append audit event: store schema {version} differs from supported schema {SUPPORTED_SCHEMA_VERSION}"
         )));
     }
-    insert_on_connection(&tx, params, invocation)?;
+    write(&tx)?;
     tx.commit().map_err(sqlite_store_error)
 }
 
@@ -118,7 +161,7 @@ fn validated_audit_append_path(path: &Path) -> Result<PathBuf, OrbitError> {
     Ok(canonical_path)
 }
 
-pub(super) fn insert_on_connection(
+pub(crate) fn insert_on_connection(
     conn: &Connection,
     params: &AuditEventInsertParams,
     invocation: AuditInvocationFields<'_>,
@@ -151,7 +194,7 @@ pub(super) fn insert_on_connection(
     // claim cannot reach any column an authorization or trust decision reads.
     let actor = canonical_actor_for_role_label(&params.role);
 
-    conn.execute(
+    let inserted = conn.execute(
         r#"INSERT INTO audit_events(
             execution_id, timestamp, command, subcommand, tool_name,
             target_type, target_id, role, status, exit_code,
@@ -234,6 +277,5 @@ pub(super) fn insert_on_connection(
         ],
     )
         .map_err(sqlite_store_error)?;
-
-    Ok(())
+    reservation::exactly_one(inserted, "insert the audit row", &params.execution_id)
 }

@@ -709,7 +709,7 @@ is off on the Mac by design.
 ## No-diff-expected work does not hold context locks
 
 **Recorded:** 2026-10-06 · [ORB-14247]
-**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/commit/actions.rs`
+**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/candidate/commit_action.rs`
 
 ### Context
 

@@ -213,10 +213,19 @@ History records `external_merge_settled` with a landing note naming the PR and
 merge commit
 ([settle merged delivery PRs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit)).
 
-Settling to `done` also closes the task's other open Orbit-authored delivery and
-preservation PRs, each with a `superseded by #N` comment naming the landing PR
-and a `pull_request_closed` history entry. Branches are kept; human PRs and other
-tasks' PRs stay open. Closure is best effort: if the forge fails, settlement
+Settling to `done` also closes the task's other open delivery and preservation PRs,
+each with a `superseded by #N` comment naming the landing PR and a
+`pull_request_closed` history entry. Closure keys on the author login, not on who
+opened the PR. A PR closes when all of these hold:
+
+- the task has a recorded delivery;
+- its head branch is `orbit/<TASK-ID>-…` and its body names the task;
+- its author is a delivery login (`pr.delivery_authors`, else the login this
+  machine's forge credentials act as), or it is an accepted follower handoff's PR.
+
+So a PR opened by hand under the delivery login closes too. The landing PR
+(`pull request #N` in its landing note), PRs under other logins and other tasks' PRs
+stay open. Branches are kept. Closure is best effort: if the forge fails, settlement
 stands and a warning is recorded. Check task history and closure warnings before
 closing a remaining stale PR by hand.
 

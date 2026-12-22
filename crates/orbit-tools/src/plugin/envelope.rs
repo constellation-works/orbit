@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use super::backend::{DeliveredPluginSecret, PluginBackendSpec, PluginSecretRotation};
 use super::schema::CompiledSchema;
-use crate::ToolContext;
+use crate::{PluginCallReceipt, ToolContext};
 
 /// The stdin envelope version the backend receives.
 const PLUGIN_ENVELOPE_SCHEMA_VERSION: u32 = 1;
@@ -196,6 +196,36 @@ impl<'a> PluginSecretUpdateEntry<'a> {
         }
     }
 }
+
+/// One call of a plugin tool, as its host records it.
+#[derive(Clone, Copy)]
+pub(crate) struct PluginCallRecord<'a> {
+    pub(crate) tool: &'a str,
+    /// The tool only reads: the one change a call can make here is a secret
+    /// its backend rotated.
+    pub(crate) reads: bool,
+    /// The call can change something, so it is recorded before it is sent. A
+    /// call that cannot is no step of a call it is nested in.
+    pub(crate) recorded: bool,
+}
+
+/// How a backend took one call.
+pub(crate) enum BackendReply {
+    /// It answered, or its process ended by itself.
+    Answered(String),
+    /// It never got the call.
+    NotStarted(String),
+    /// It was stopped, or its connection failed, before it answered.
+    Lost,
+}
+
+/// What a call hands back to [`run_recorded`]: its result, how the backend
+/// took it, and what became of the secrets the backend reported.
+pub(crate) type RecordedCall<T> = (
+    Result<T, OrbitError>,
+    BackendReply,
+    BTreeMap<String, PluginSecretUpdateStatus>,
+);
 
 /// What a backend is told about the call it is serving.
 ///
@@ -485,6 +515,65 @@ pub(crate) fn apply_secret_updates(
     }
     SECRET_UPDATES.with(|cell| *cell.borrow_mut() = outcomes.clone());
     outcomes
+}
+
+/// Run `call` through the host's record ([`crate::OrbitToolHost::run_plugin_call`]).
+/// A recorded call is not run when its record cannot be made.
+pub(crate) fn run_recorded<T>(
+    ctx: &ToolContext,
+    record: PluginCallRecord<'_>,
+    call: impl FnOnce() -> RecordedCall<T>,
+) -> Result<T, OrbitError> {
+    let host = match &ctx.orbit_host {
+        Some(host) if record.recorded => host,
+        _ => return call().0,
+    };
+    let mut call = Some(call);
+    let mut result = None;
+    host.run_plugin_call(record.tool, &mut || match call.take() {
+        Some(call) => {
+            let (outcome, reply, updates) = call();
+            result = Some(outcome);
+            receipt(record, reply, &updates)
+        }
+        None => PluginCallReceipt::Unknown,
+    })?;
+    result.unwrap_or_else(|| {
+        Err(OrbitError::Execution(format!(
+            "plugin tool '{}' was not run by its host",
+            record.tool
+        )))
+    })
+}
+
+/// What `reply` proves. A lost answer leaves a change unknown. A tool that
+/// only reads can have changed only what the host stored, which is known.
+fn receipt(
+    record: PluginCallRecord<'_>,
+    reply: BackendReply,
+    updates: &BTreeMap<String, PluginSecretUpdateStatus>,
+) -> PluginCallReceipt {
+    let stored: Vec<_> = updates
+        .iter()
+        .filter(|(_, status)| **status == PluginSecretUpdateStatus::Applied)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let answer = match reply {
+        BackendReply::Answered(answer) => answer,
+        BackendReply::NotStarted(why) => {
+            return PluginCallReceipt::NotMade(format!("not started: {why}"));
+        }
+        BackendReply::Lost if !record.reads => return PluginCallReceipt::Unknown,
+        BackendReply::Lost if stored.is_empty() => {
+            return PluginCallReceipt::NotMade("no answer to a read; no secret stored".to_owned());
+        }
+        BackendReply::Lost => "no answer to a read".to_owned(),
+    };
+    PluginCallReceipt::Made(if stored.is_empty() {
+        answer
+    } else {
+        format!("{answer}; stored secret {}", stored.join(", "))
+    })
 }
 
 /// One entry: the new version when applied, or why it was refused.

@@ -209,8 +209,8 @@ Admission runs before the capability chokepoint, in `admit_registered_tool`
 (`crates/orbit-core/src/adapter/tool_execution.rs:122-135`) and on every plugin callback
 (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs:513-520`).
 App-bound completion callbacks are sent to the host, because the witness is hidden from
-plugin sandboxes. `routes_on_host` in
-`crates/orbit-tools/src/plugin/callback/host_route.rs` routes every application callback
+plugin sandboxes. The plugin host route
+(`crates/orbit-tools/src/plugin/callback/host_route/mod.rs`) carries every application callback
 listed by `application_callback_tool` in the ceiling table: task updates, exact decision
 answers, constrained task/artifact reads and payload-bound auto-task add/update calls.
 A plugin child's session record carries the bound invocation (`bind_application`,

@@ -151,11 +151,16 @@ function seriesDrainCounts(calibration) {
       }
     }
   }
+  // The API returns a rejected series' quantiles for history, so count only the
+  // series a row lists as scorable. An older response carries no list.
+  const drain = (series, field) => rows
+    .filter((row) => !row.scorable_series || row.scorable_series.includes(series))
+    .map((row) => row[field]?.time_to_drain_hours);
   const drains = {
-    adjusted: rows.map((row) => row.forecast?.time_to_drain_hours),
-    baseline: rows.map((row) => row.pre_regression_baseline?.time_to_drain_hours),
-    subset: rows.map((row) => row.schedulable_subset?.time_to_drain_hours),
-    baselineSubset: rows.map((row) => row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours),
+    adjusted: drain("adjusted", "forecast"),
+    baseline: drain("pre_regression_baseline", "pre_regression_baseline"),
+    subset: drain("schedulable_subset", "schedulable_subset"),
+    baselineSubset: drain("pre_regression_baseline_schedulable_subset", "pre_regression_baseline_schedulable_subset"),
   };
   const scorable = {};
   const p50Only = {};

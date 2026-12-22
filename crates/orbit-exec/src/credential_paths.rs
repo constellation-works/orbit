@@ -111,7 +111,8 @@ const CONFIG_PROFILES: &[&str] = &[
 ];
 
 /// System-wide keychain trees (macOS).
-const SYSTEM_CREDENTIAL_SUBPATHS: &[&str] = &["/Library/Keychains", "/System/Library/Keychains"];
+pub(crate) const SYSTEM_CREDENTIAL_SUBPATHS: &[&str] =
+    &["/Library/Keychains", "/System/Library/Keychains"];
 
 /// Cargo credential file names, both spellings, denied for read.
 const CARGO_CREDENTIAL_FILE_NAMES: &[&str] = &["credentials", "credentials.toml"];

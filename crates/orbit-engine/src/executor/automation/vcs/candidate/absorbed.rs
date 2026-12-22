@@ -28,11 +28,12 @@ use serde_json::{Value, json};
 use std::fmt;
 use std::path::Path;
 
-use super::candidate::recorded_workspace_matches;
-use super::git::{git_command_success, git_output, git_output_paths, git_output_raw};
-use super::handoff::rebase_in_progress;
+use super::recorded_workspace_matches;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{Recovery, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::git::{
+    git_command_success, git_output, git_output_paths, git_output_raw, rebase_in_progress,
+};
 
 /// The only step whose conflict recovery may end absorbed: the
 /// pre-publication base synchronization. A completion step has already

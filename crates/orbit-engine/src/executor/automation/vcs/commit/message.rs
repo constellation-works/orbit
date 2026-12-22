@@ -24,7 +24,7 @@ const PARTIAL_REPAIR_SUMMARY: &str = "partial reviewer repairs preserved";
 /// commit id; composition abbreviates it. Absent from the map when no landed
 /// commit could be resolved, which omits only the `Fixes:` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RegressionLandedCommit {
+pub(in crate::executor::automation::vcs) struct RegressionLandedCommit {
     pub sha: String,
     pub subject: String,
 }
@@ -47,7 +47,7 @@ fn commit_type_for(tasks: &[Task]) -> CommitType {
 
 /// The message of a commit delivering `tasks`: one task's work, or a bundle
 /// (finalize) committing several. `co_authors` become `Co-authored-by`.
-pub(super) fn delivery_commit_message(
+pub(in crate::executor::automation::vcs) fn delivery_commit_message(
     tasks: &[Task],
     pr_config: &PrConfig,
     landed: &RegressionLandedCommits,

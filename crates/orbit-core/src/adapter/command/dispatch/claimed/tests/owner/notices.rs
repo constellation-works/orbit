@@ -244,6 +244,7 @@ fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_b
             workspace: None,
             entry_point: EntryPoint::Cli,
             dry_run: false,
+            call_key: None,
         },
         std::process::id(),
         Arc::new(std::sync::atomic::AtomicBool::new(false)),

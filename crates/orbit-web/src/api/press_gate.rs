@@ -1,10 +1,11 @@
 //! The press gate, the ticket exchange and "Add a browser".
 //!
-//! On a dashboard started with `--operator`, the gate refuses every request
-//! with an unsafe method that carries no valid press token. It sits beside the
-//! origin guard, in front of every route but the exchange itself. A write that
-//! arrived on the owner-only forward socket (`AuthenticatedForward`) passes
-//! with no token.
+//! The gate refuses every request with an unsafe method that carries no valid
+//! press token, on every dashboard: `--operator` decides what an enrolled
+//! browser may do, never whether it must enrol. The gate sits beside the origin
+//! guard, in front of every route but the exchange itself. A write that arrived
+//! on the owner-only forward socket (`AuthenticatedForward`) passes with no
+//! token.
 //!
 //! An enrolled browser mints a ticket for another one at
 //! `POST /api/session/ticket`, behind the gate: a URL and the code a phone
@@ -63,14 +64,13 @@ impl Unpressed {
     }
 }
 
-/// Check an unsafe request to an operator dashboard for a press token.
+/// Check an unsafe request for a press token.
 pub(super) async fn require_press_token(
     State(state): State<DashboardState>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if !state.operator_session()
-        || !is_unsafe(request.method())
+    if !is_unsafe(request.method())
         || request
             .extensions()
             .get::<super::write_caller::AuthenticatedForward>()
@@ -275,9 +275,11 @@ fn press_unavailable() -> Response {
     (
         StatusCode::NOT_FOUND,
         Json(json!({
-            "error": "this dashboard takes no press tokens",
+            "error": "this dashboard cannot enrol a browser: it started without a readable \
+                      press key",
             "code": "press_unavailable",
-            "remedy": "Start the dashboard with `orbit web serve --operator`.",
+            "remedy": "Repair the press key under .orbit/run on the dashboard's host, or replace \
+                       it with `orbit web open --reset` there, then restart the dashboard.",
         })),
     )
         .into_response()
@@ -327,7 +329,7 @@ fn press_key_unreadable_at_start() -> Response {
             "code": "press_verification_unavailable",
             "remedy": "Repair the press key under .orbit/run on the dashboard's host, or replace \
                        it with `orbit web open --reset` there (this signs every browser out), \
-                       then restart the dashboard with `orbit web serve --operator`.",
+                       then restart the dashboard.",
         })),
     )
         .into_response()

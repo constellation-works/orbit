@@ -210,7 +210,7 @@ pub(crate) use pipeline_action::{
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
-pub(crate) use pipeline_command::validate_resident_job_call;
+pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -269,15 +269,16 @@ pub(crate) use record::{
     observe_codebase_task_delivery, observe_run_delivery_for_task, pipeline_audit,
     pipeline_worker_file_name, provider_evidence_allows_orphan_finalization, pull_window_closed,
     read_job_run_list_states, read_run_definition_snapshot, read_run_pull_drain_evidence,
-    read_run_state_json, read_run_state_jsons, reconcile_stale_job_run, reconcile_stale_job_runs,
-    reconcile_stale_job_runs_on_open, record_drain_start_intent, record_held_deferral,
-    record_pipeline_audit, record_pipeline_diagnostic_step, record_run_deferral,
-    record_run_root_cause, record_worker_reap, record_workspace_pipeline_audit,
-    recovery_run_descends_from, resolve_run_definition, run_definition_snapshot_path,
-    run_execution_progress_to_json, run_failure_cause, run_failure_context, run_outcome_reason,
-    run_owner_liveness, run_root_cause, running_run_has_verified_owner, running_run_owner_is_stale,
-    show_job_run_without_drain_leaf_settlement, stat_value, terminal_run_error,
-    trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
+    read_run_state_json, read_run_state_jsons, reconcile_stale_job_run,
+    reconcile_stale_job_run_by_id, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
+    record_drain_start_intent, record_held_deferral, record_pipeline_audit,
+    record_pipeline_diagnostic_step, record_run_deferral, record_run_root_cause,
+    record_worker_reap, record_workspace_pipeline_audit, recovery_run_descends_from,
+    resolve_run_definition, run_definition_snapshot_path, run_execution_progress_to_json,
+    run_failure_cause, run_failure_context, run_outcome_reason, run_owner_liveness, run_root_cause,
+    running_run_has_verified_owner, running_run_owner_is_stale,
+    show_job_run_without_drain_leaf_settlement, stale_job_run_candidates, stat_value,
+    terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
 // Linux sender capture only; unix tests read these at `record::worker_exit`.
 #[cfg(target_os = "linux")]
@@ -318,9 +319,10 @@ pub use script::DashboardScriptGrant;
 pub use script_step::ScriptGrantOverview;
 pub(crate) use script_step::{
     apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
-    free_form_act_card, free_form_cwd_in_own_checkout, load_script_act, prepare_free_form_act,
-    prepare_script_act, raise_script_grant_request, record_script_act, run_script_line,
-    run_script_step, script_act_card, script_sandbox_report, verify_script_output_set,
+    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
+    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
+    run_script_line, run_script_step, script_act_card, script_sandbox_report,
+    verify_script_output_set,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};

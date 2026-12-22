@@ -12,8 +12,9 @@ use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::handoff::reports_failure;
+use crate::executor::automation::vcs::handoff::{
+    implementation_output, implementer_summary, reports_failure, trimmed_text,
+};
 use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 
 /// The claimed-task artifact carrying findings the claimed worker could not
@@ -411,7 +412,7 @@ fn handoff_execution_summary(
         ));
     }
     let mut composed = bounded_summary(&summary);
-    if let Some(comment) = text(implementation.and_then(|output| output.get("comment"))) {
+    if let Some(comment) = trimmed_text(implementation.and_then(|output| output.get("comment"))) {
         composed.push_str("\n\nImplementer comment:\n");
         composed.push_str(&bounded_summary(&comment));
     }
@@ -440,39 +441,6 @@ fn handoff_execution_summary(
     composed.push_str("\n\n");
     composed.push_str(&delivered);
     Ok(composed)
-}
-
-/// The implement step's output, when the pipeline passed it as `implementation`.
-fn implementation_output(input: &Value) -> Option<&Value> {
-    input
-        .get("implementation")
-        .filter(|value| value.is_object())
-}
-
-fn text(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-/// Whether this step was handed this run's implementer output at all: an
-/// explicit `execution_summary` or the implement step's `implementation`.
-pub(in crate::executor::automation::vcs) fn carries_implementer_output(input: &Value) -> bool {
-    input_string_field(input, "execution_summary").is_some()
-        || implementation_output(input).is_some()
-}
-
-/// This run's implementer summary, trimmed, in the precedence
-/// handoff uses: an explicit `execution_summary`, then
-/// `implementation.execution_summary`, then `implementation.summary`.
-/// The claimed delivery and review gates read the same text [ORB-13755].
-pub fn implementer_summary(input: &Value) -> Option<String> {
-    let implementation = implementation_output(input);
-    input_string_field(input, "execution_summary")
-        .or_else(|| text(implementation.and_then(|output| output.get("execution_summary"))))
-        .or_else(|| text(implementation.and_then(|output| output.get("summary"))))
 }
 
 /// `text`, cut to [`MAX_HANDOFF_SUMMARY_BYTES`] with the cut reported.

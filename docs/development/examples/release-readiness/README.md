@@ -114,6 +114,8 @@ Scribe and Formation adopt the exact same `release-readiness/v1` `security-revie
 
 The canonical `Prepare v<X.Y.Z> release` task is read back with the commit survey. Its tag, commit range and breaking classification must equal the owner's independently verified pinned survey (Git at the pinned revision plus owner task records in the trusted input). The version must derive from that survey.
 
+Only open tasks titled `Prepare v<X.Y.Z> release` for that derived version are eligible, and the numerically smallest task ID among them is canonical. An open task for another version is neither selected nor updated.
+
 The task must also carry the `release` and `no-diff-expected` tags and all fourteen release runbook selectors from [RELEASING.md section 6](../../../../RELEASING.md#6-create-the-orbit-task); the adapter's `PREP_CONTEXT` and the example's instructions name the same set. A reused task that still has an earlier, smaller footprint is `unavailable` (`handoff-mismatch`) until the probe adds the missing selectors and keeps the task's own tags and selectors.
 
 A probe that found a busy board or nothing to release is still a successful task, not accepted preparation. It holds the step and adds nothing to accepted-result history. It keeps its `auto-task:release-prep` exemption and single canonical task, and sets no version, tag or release.

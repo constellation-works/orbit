@@ -444,9 +444,10 @@ fn ensure_checkout_evidence(
 }
 
 /// Resolve every partition claim, classifying each task-registry binding by
-/// what the filesystem says about the checkout it names.
+/// what the filesystem says about the checkout it names. The registry opens
+/// read-only: `orbit doctor` asks too, and a report migrates nothing.
 fn partition_claims(global_root: &Path) -> Result<PartitionClaims, OrbitError> {
-    let tasks = open_task_registry(global_root)?;
+    let tasks = TaskRegistryStore::open_read_only(&existing_task_registry(global_root)?)?;
     let mut claims = PartitionClaims {
         claimed: BTreeSet::new(),
         checkout_bound: BTreeSet::new(),
@@ -629,6 +630,10 @@ fn filesystem_failure(path: &Path, error: &std::io::Error) -> String {
 /// to delete populated partitions is what protects that case
 /// ([`remove_unclaimed_task_stores`]) [ORB-12131].
 fn open_task_registry(global_root: &Path) -> Result<TaskRegistryStore, OrbitError> {
+    TaskRegistryStore::open(&existing_task_registry(global_root)?)
+}
+
+fn existing_task_registry(global_root: &Path) -> Result<PathBuf, OrbitError> {
     let path = task_registry_path(global_root);
     if !path.exists() {
         return Err(OrbitError::Io(format!(
@@ -636,7 +641,7 @@ fn open_task_registry(global_root: &Path) -> Result<TaskRegistryStore, OrbitErro
             path.display()
         )));
     }
-    TaskRegistryStore::open(&path)
+    Ok(path)
 }
 
 /// Immediate subdirectories of `<global_root>/tasks/workspaces/`, one per

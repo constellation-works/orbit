@@ -738,6 +738,7 @@ fn row_input<'a>(
                     } else {
                         0
                     },
+                    withheld: None,
                 },
             )
         })

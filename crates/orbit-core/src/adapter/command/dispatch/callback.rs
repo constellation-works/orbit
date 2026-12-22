@@ -118,7 +118,9 @@ pub(super) fn enforce_plugin_callback_allowlist_from_root(
         process_env,
         &orbit_config::ConfigRoots::global_only(global_root),
     )?;
-    let store = opener.open(&db)?;
+    // Only the plugin's row is read, so nothing here needs, or in a
+    // confined plugin backend's child could have, the database to write.
+    let store = opener.open_read_only(&db)?;
     apply_callback_resolution(
         resolution,
         global_root,

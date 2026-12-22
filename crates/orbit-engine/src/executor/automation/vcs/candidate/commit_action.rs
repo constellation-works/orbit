@@ -8,35 +8,28 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::author::{GitAuthor, commit_author_for_tasks};
-use super::checkpoint::{
-    PinnedHead, head_descends_from_pin, head_matches_final_recovery, head_matches_settled_review,
-    validate_pinned_head, verify_clean_tree,
-};
-use super::diagnostics::{changed_head_error, empty_stage_error};
-use super::finding_invalid;
-use super::git_ops::{Index, ensure_named_branch, staged_changed_files};
-use super::message::delivery_commit_message;
-use super::published_replay::final_recovery_published_candidate;
-use super::recovery::{RecoveryCommit, RecoveryCommitRequest, commit_recovery_repair_with_writer};
-use super::regression::resolve_regression_landed_commits;
-use super::scope::{
-    NewPathPolicy, WideningProvenance, attribute_candidate_paths, task_candidate_paths,
-};
-use super::summary::ensure_durable_execution_summary;
-use super::tagged_no_diff;
+use super::claim::{carries_no_diff_artifacts, import_implementation_evidence};
+use super::failure_handoff::commit_head_matches_failure_handoff;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
-use crate::executor::automation::vcs::candidate::claim::carries_no_diff_artifacts;
-use crate::executor::automation::vcs::candidate::claim::import_implementation_evidence;
+use crate::executor::automation::vcs::commit::{
+    GitAuthor, Index, NewPathPolicy, PinnedHead, RecoveryCommit, RecoveryCommitRequest,
+    WideningProvenance, attribute_candidate_paths, changed_head_error, check_conflicts,
+    commit_author_for_tasks, commit_recovery_repair_with_writer, delivery_commit_message,
+    empty_stage_error, ensure_durable_execution_summary, ensure_named_branch,
+    final_recovery_published_candidate, finding_invalid, head_descends_from_pin,
+    head_matches_final_recovery, head_matches_settled_review, resolve_regression_landed_commits,
+    staged_changed_files, tagged_no_diff, task_candidate_paths, validate_pinned_head,
+    verify_clean_tree,
+};
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
 use crate::executor::automation::vcs::handoff::{
     claimed_attempt_summary, executing_git_run, reject_failed_attempt, reject_failed_delivery,
 };
-use crate::executor::automation::vcs::resume::commit_head_matches_failure_handoff;
+use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
 
 /// Commit the candidate or its task artifacts according to the requested scope.
 pub fn git_commit<H>(host: &H, input: &Value) -> Result<Value, OrbitError>
@@ -670,7 +663,7 @@ fn ensure_resolved_index<H: HostEnvironment + ?Sized>(
     let settings = host.run_settings();
     let fallback = LocalReader::for_run(&settings);
     let view = ReadView::new(host.git_reader().unwrap_or(&fallback));
-    super::git_ops::check_conflicts(&view, workspace)
+    check_conflicts(&view, workspace)
 }
 
 fn skipped_no_diff_expected_result(task_id: &str) -> Value {
@@ -707,7 +700,7 @@ fn resolve_workspace_path<H: HostEnvironment + ?Sized>(
         None => {
             let repo_root_str = host.run_settings().repo_root()?.to_owned();
             let repo_root = Path::new(&repo_root_str);
-            crate::executor::automation::vcs::worktree::resolve_shared_worktree_path(
+            resolve_shared_worktree_path(
                 &host.run_settings().execution.delivery,
                 repo_root,
                 batch_id,

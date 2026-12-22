@@ -12,12 +12,13 @@ use orbit_exec::{StdinMode, spawn_owned_supervised_cancellable};
 use orbit_types::plugin::{PluginExecutionKind, PluginProvenance};
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
+use std::cell::Cell;
 use std::sync::Arc;
 
 use super::backend::PluginBackendSpec;
 use super::envelope::{
-    CallSecrets, apply_secret_updates, exec_envelope, parse_response_json, response_output,
-    validate_output,
+    BackendReply, CallSecrets, PluginCallRecord, apply_secret_updates, exec_envelope,
+    parse_response_json, response_output, run_recorded, validate_output,
 };
 use super::lifecycle::broker_backend;
 use super::mcp::McpBackend;
@@ -89,11 +90,16 @@ impl PluginTool {
                         "brokered MCP calls require a host-owned session lifetime".to_string(),
                     )
                 })?;
-                broker_backend(&call.sessions, backend)
-                    .call_with_secrets(ctx, &self.name, &self.verb, input, secrets)?
+                broker_backend(&call.sessions, backend).call_with_secrets(
+                    ctx,
+                    self.record(),
+                    &self.verb,
+                    input,
+                    secrets,
+                )?
             }
             PluginBackend::Mcp(backend) => {
-                backend.call_with_secrets(ctx, &self.name, &self.verb, input, secrets)?
+                backend.call_with_secrets(ctx, self.record(), &self.verb, input, secrets)?
             }
         };
         validate_output(&self.name, self.output_schema.as_ref(), &output)?;
@@ -102,6 +108,14 @@ impl PluginTool {
 }
 
 impl PluginTool {
+    fn record(&self) -> PluginCallRecord<'_> {
+        PluginCallRecord {
+            tool: &self.name,
+            reads: self.execution_kind() == ToolExecutionKind::ReadOnly,
+            recorded: self.audited_kind() == ToolExecutionKind::Mutating,
+        }
+    }
+
     fn execute_process(
         &self,
         spec: &PluginBackendSpec,
@@ -130,25 +144,52 @@ impl PluginTool {
             StdinMode::Bytes(stdin.clone()),
         )?;
         secrets.record_delivery();
-        // Signals are intercepted before the spawn and stay pending through
-        // `bind_pid`: a SIGTERM there would otherwise exit the host on its
-        // default disposition and orphan the backend's process group.
-        let output = spawn_owned_supervised_cancellable(
-            &ctx.env,
-            || launch.spawn_bound(),
-            Some(timeout_ms),
-            Some(stdin),
-            ctx.broker_call.as_ref().map(|call| call.cancelled.as_ref()),
-        )?
-        .result;
-
-        // A backend may report a rotation and then remain alive until a
-        // disconnect cancels it. Apply a complete reply even when supervision
-        // ended the process; a service-side rotation cannot be rolled back.
-        let response = parse_response_json(&self.name, &output.stdout);
-        if let Ok(response) = &response {
-            apply_secret_updates(spec, &self.name, secrets, response.get("secret_updates"));
-        }
+        let (output, response) = run_recorded(ctx, self.record(), || {
+            let started = Cell::new(false);
+            // Signals are intercepted before the spawn and stay pending through
+            // `bind_pid`: a SIGTERM there would otherwise exit the host on its
+            // default disposition and orphan the backend's process group.
+            let (output, stop_cause) = match spawn_owned_supervised_cancellable(
+                &ctx.env,
+                || {
+                    let child = launch.spawn_bound()?;
+                    started.set(true);
+                    Ok(child)
+                },
+                Some(timeout_ms),
+                Some(stdin),
+                ctx.broker_call.as_ref().map(|call| call.cancelled.as_ref()),
+            ) {
+                Ok(outcome) => (outcome.result, outcome.stop_cause),
+                Err(error) => {
+                    let reply = if started.get() {
+                        BackendReply::Lost
+                    } else {
+                        BackendReply::NotStarted(error.to_string())
+                    };
+                    return (Err(error), reply, Default::default());
+                }
+            };
+            // A backend may report a rotation and then remain alive until a
+            // disconnect cancels it. Apply a complete reply even when supervision
+            // ended the process; a service-side rotation cannot be rolled back.
+            let response = parse_response_json(&self.name, &output.stdout);
+            let stored = match &response {
+                Ok(response) => {
+                    apply_secret_updates(spec, &self.name, secrets, response.get("secret_updates"))
+                }
+                Err(_) => Default::default(),
+            };
+            // A stopped backend has no code of its own: a timeout or a cancel
+            // reports none, and a signal to this process reports the signal's.
+            let reply = match output.exit_code {
+                Some(code) if stop_cause.is_none() => {
+                    BackendReply::Answered(format!("the backend exited with code {code}"))
+                }
+                _ => BackendReply::Lost,
+            };
+            (Ok((output, response)), reply, stored)
+        })?;
 
         // Typed, so a caller that must not read an outcome into a timeout
         // (a decision apply step) tells it apart without parsing the text.
@@ -192,6 +233,14 @@ impl Tool for PluginTool {
         match self.execution_kind {
             PluginExecutionKind::ReadOnly => ToolExecutionKind::ReadOnly,
             PluginExecutionKind::Mutating => ToolExecutionKind::Mutating,
+        }
+    }
+
+    fn audited_kind(&self) -> ToolExecutionKind {
+        if self.backend.spec().secrets.any_rotatable() {
+            ToolExecutionKind::Mutating
+        } else {
+            self.execution_kind()
         }
     }
 

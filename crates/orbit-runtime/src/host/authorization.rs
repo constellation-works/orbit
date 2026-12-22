@@ -41,12 +41,7 @@ impl Stored {
         session: &ToolSessionContext,
         enforcement: CapabilityEnforcement,
     ) {
-        let envelope = match enforcement {
-            CapabilityEnforcement::Enforce if session.worker_invocation.is_none() => {
-                CallerEnvelope::from_process_env(self.base().env(), session)
-            }
-            _ => CallerEnvelope::mcp_session(session),
-        };
+        let envelope = self.tool_caller_envelope(session, enforcement);
         self.record_authorization_event(
             name,
             OperationSurface::Tool,
@@ -55,6 +50,33 @@ impl Stored {
             Some(reason.to_string()),
             session.trace_id.as_deref(),
         );
+    }
+
+    /// The signals that decide a tool call made under `session`.
+    ///
+    /// A worker's session is the run dispatcher's and counts alone. A call
+    /// this host answers for a plugin backend's child is the child's: this
+    /// process's operator override, terminal and agent envelope are the
+    /// spawning caller's and never decide it, and the routed session
+    /// carries no grant, so plugin tool authorization alone names its
+    /// caller an agent.
+    fn tool_caller_envelope(
+        &self,
+        session: &ToolSessionContext,
+        enforcement: CapabilityEnforcement,
+    ) -> CallerEnvelope {
+        if session.worker_invocation.is_some() {
+            return CallerEnvelope::mcp_session(session);
+        }
+        if orbit_tools::plugin::answering_host_routed_callback() {
+            return CallerEnvelope::routed_plugin_callback(session);
+        }
+        match enforcement {
+            CapabilityEnforcement::Enforce => {
+                CallerEnvelope::from_process_env(self.base().env(), session)
+            }
+            CapabilityEnforcement::McpSessionOnly => CallerEnvelope::mcp_session(session),
+        }
     }
 }
 
@@ -131,17 +153,9 @@ impl Host {
         {
             return Ok(());
         }
-        let capability_enforcement = if session_context.worker_invocation.is_some() {
-            CapabilityEnforcement::McpSessionOnly
-        } else {
-            capability_enforcement
-        };
-        let envelope = match capability_enforcement {
-            CapabilityEnforcement::Enforce => {
-                CallerEnvelope::from_process_env(self.base().env(), session_context)
-            }
-            CapabilityEnforcement::McpSessionOnly => CallerEnvelope::mcp_session(session_context),
-        };
+        let envelope = self
+            .stored()
+            .tool_caller_envelope(session_context, capability_enforcement);
         self.stored()
             .decide_recording(operation, envelope, record_success, act_target)
     }

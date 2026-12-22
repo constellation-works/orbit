@@ -198,8 +198,8 @@ record carries:
 | `expires_at` | Optional; none by default |
 
 The loader refuses a row whose witness integrity value doesn't match, as the plugin
-loader does. `orbit_tools` makes `orbit.db` writable but never `scripts/.grants/`, so a
-forged row has no matching witness.
+loader does. No sandbox grant makes `scripts/.grants/` writable, so a row forged by
+whatever can write `orbit.db` has no matching witness.
 
 **Who can grant.** Only a human, through three routes:
 
@@ -249,7 +249,7 @@ Both are refused from an agent envelope and from a plugin callback session.
   digest, finds no match and refuses with `grant_stale`, naming the granted and
   current digests. Nothing runs until an operator re-grants after seeing the diff.
 - **Grants are out of reach.** The grant store and witness sit under the global root,
-  where no agent fs profile and no plugin `orbit_tools` inventory grants writes. The
+  where no agent fs profile and no plugin sandbox grants writes. The
   grant tools are operator-only, and a decision answer needs a human.
 - **No time-of-check gap.** Before checking the grant, Orbit copies the manifest and
   entry into the step's private scratch directory. It digests and executes that copy,
@@ -344,7 +344,7 @@ the profile uses `(deny network*)`.
   cannot replace the fixed launcher values at execution.
 
 No Orbit credential, claim token or provider key is passed. The script can't call
-`orbit` tools, because no `orbit_tools` inventory is mounted. Writes back to Orbit
+`orbit` tools, because it is given no callback session. Writes back to Orbit
 happen in a later deterministic step that reads the script's output.
 
 **Secrets.** They reach a script only through the grant's `env_pass` list, read from
@@ -687,8 +687,8 @@ this tool", and a script step answers "run this chore here".
 
 - **`target: script:<name>` on routines.** It is sugar for a one-step job, and it would
   reopen the catalog-only decision for a convenience. Open question 1 tracks it.
-- **Scripts calling `orbit`.** That would need an `orbit_tools` inventory and callback
-  authority inside a sandbox meant to hold nothing.
+- **Scripts calling `orbit`.** That would need a callback session and a host to run its
+  calls, for a sandbox meant to hold nothing.
 
 ### 7. Placement
 
