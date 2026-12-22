@@ -20,11 +20,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "corpus injection was removed; only legacy pilot corpus audits still read this key",
     ),
     (
-        // compat-until: 2026-12-21 (3919b9564, ORB-26501)
-        "crew_memory.enabled",
-        "ignored: crew memory has been retired. Remove this key",
-    ),
-    (
         "consensus",
         "ignored: resident consensus has been removed. Remove this table",
     ),
