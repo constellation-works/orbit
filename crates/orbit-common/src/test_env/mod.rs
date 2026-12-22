@@ -27,6 +27,8 @@
 //! it clears [`INHERITED_AUTHORITY_ENV`] before `main`, so a bare `cargo test`
 //! from an agent shell behaves like one from a clean shell (ORB-14926).
 //!
+//! Scoped environment guards report to the count in [`crate::env`].
+//!
 //! Always available so integration tests and sibling crates share one
 //! implementation without changing `orbit-common`'s feature set. Child-test
 //! guards reject successful libtest exits that never executed the exact filter.
@@ -49,7 +51,6 @@ pub use child::{
     assert_child_test_passed_filtering, assert_step_finished, record_scenario_pass, run_child_test,
     run_child_test_within,
 };
-pub(crate) use env::scoped_env_active;
 pub use env::{
     DurableSyncs, INHERITED_AUTHORITY_ENV, MANAGED_RUN_ENV, ScopedEnv, clear_inherited_authority,
     require_durable_syncs, scoped, unset,

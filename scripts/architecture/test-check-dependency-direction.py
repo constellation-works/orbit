@@ -4649,6 +4649,48 @@ class RelativeImportTests(unittest.TestCase):
             for relative in ("../app/run/tests/worker.rs", "../app/run/tests.rs")
         }, rejected=False)
 
+    def test_common_error_cannot_name_fs(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "pub use crate::fs::file_lock::FileLockHolderInfo;"),
+            ("error/probe.rs", "use crate::{env::Env, fs::{io::is_readonly_or_access_error}};"),
+            ("error/probe.rs", "use crate::fs as filesystem;"),
+            ("error/kind/probe.rs", "use super::super::super::fs::io::FileLockTimeout;"),
+            ("error/probe.rs", "fn probe() { crate::fs::io::is_readonly_or_access_error; }"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("error/probe.rs", "use crate::error::FileLockTimeout;"),
+            ("error/probe.rs", "use std::fs;"),
+            ("error/probe.rs", "// use crate::fs::io::FileLockTimeout;"),
+        )], rejected=False, base=src)
+
+    def test_common_security_cannot_name_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::test_env::scoped_env_active(); }"),
+            ("security/probe.rs", "pub(crate) use crate::test_env::scoped_env_active;"),
+            ("security/probe.rs", "use crate::{env::Env, test_env::{scoped}};"),
+            ("security/redaction/probe.rs", "use super::super::super::test_env::scoped;"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("security/probe.rs", "fn probe() { crate::env::scoped_env_active(); }"),
+            ("security/probe.rs", "// crate::test_env was the old owner."),
+        )], rejected=False, base=src)
+
+    def test_common_root_cannot_reexport_fs_or_test_env(self):
+        src = self.root / "crates/orbit-common/src"
+        for source in (
+            "pub use fs::io::FileLockTimeout;\n",
+            "pub(crate) use crate::test_env::scoped;\n",
+            "pub use {\n    env::Env,\n    fs::io::FileLockTimeout,\n};\n",
+        ):
+            with self.subTest(source=source):
+                self.check_files({"lib.rs": source}, rejected=True, base=src)
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\npub use env::Env;\n"},
+            rejected=False, base=src)
+
     def test_config_registry_cannot_name_resolved(self):
         snapshot = "registry/settings/snapshot.rs"
         self.check_rows([(snapshot, source + "\n") for source in (

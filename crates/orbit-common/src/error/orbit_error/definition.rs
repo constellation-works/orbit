@@ -4,12 +4,12 @@ use thiserror::Error;
 use super::serde::*;
 use crate::error::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
-    DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, RecoverableVcsConflict,
-    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    DependencyNotDelivered, FileLockTimeout, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
+    RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
+    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 use crate::governance::authorization::AuthorizationDenial;
 
@@ -474,7 +474,7 @@ pub enum OrbitError {
     /// Structured lock and holder fields let callers diagnose contention
     /// without parsing the display message.
     #[error("{0}")]
-    FileLockTimeout(Box<crate::fs::io::FileLockTimeout>),
+    FileLockTimeout(Box<FileLockTimeout>),
     /// A persistence operation failed without a narrower typed storage cause.
     #[error("store error: {0}")]
     Store(String),

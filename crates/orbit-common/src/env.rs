@@ -5,6 +5,9 @@
 //! declares every fixed name and gives each a typed accessor on [`Env`];
 //! [`Env::var`] and [`Env::vars`] serve a name known only at run time and a
 //! child process's environment.
+//!
+//! It also counts the live scoped test environments, so readers of the
+//! environment can tell when it changes between calls.
 
 #![expect(
     clippy::disallowed_methods,
@@ -15,11 +18,15 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Prefix of the test hooks. [`Env::var`] suppresses these names outside
 /// tests and `test-support` builds, while `#[debug_hook]` typed accessors
 /// also read them in debug builds.
 const TEST_HOOK_PREFIX: &str = "ORBIT_TEST_";
+
+/// Scoped test environments alive in this process.
+static ACTIVE_SCOPED_ENVS: AtomicUsize = AtomicUsize::new(0);
 
 /// Host-owned GitHub App settings. Never serialized into a child environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,4 +193,19 @@ pub(crate) unsafe fn set_process_var(name: &str, value: &str) {
 pub(crate) unsafe fn remove_process_var(name: &str) {
     // SAFETY: the caller upholds the process-environment synchronization contract.
     unsafe { std::env::remove_var(name) }
+}
+
+/// Record that a scoped test environment has applied its variables.
+pub(crate) fn enter_scoped_env() {
+    ACTIVE_SCOPED_ENVS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Record that a scoped test environment has restored its variables.
+pub(crate) fn leave_scoped_env() {
+    ACTIVE_SCOPED_ENVS.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Whether a scoped test environment is changing variables between calls.
+pub(crate) fn scoped_env_active() -> bool {
+    ACTIVE_SCOPED_ENVS.load(Ordering::SeqCst) != 0
 }

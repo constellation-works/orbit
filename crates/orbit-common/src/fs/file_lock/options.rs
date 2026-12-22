@@ -1,8 +1,4 @@
-use serde::Serialize;
-use std::path::PathBuf;
 use std::time::Duration;
-
-use super::holders::{FileLockHolderInfo, describe_shared_holders};
 
 /// Default upper bound for an advisory file-lock acquisition.
 pub const DEFAULT_FILE_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -52,48 +48,3 @@ impl Default for FileLockOptions {
         }
     }
 }
-
-/// Structured details for an advisory lock acquisition that exceeded its deadline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FileLockTimeout {
-    /// Exact, stable lock file that could not be acquired.
-    pub lock_path: PathBuf,
-    /// Human-readable label of the waiting operation.
-    pub label: String,
-    /// Injected acquisition deadline in milliseconds.
-    pub timeout_ms: u64,
-    /// Advisory exclusive-holder metadata, when a complete record was readable.
-    pub holder: Option<FileLockHolderInfo>,
-    /// Live shared holders, for a lock whose readers record themselves
-    /// ([`FileLockOptions::record_shared_holders`]).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub shared_holders: Vec<FileLockHolderInfo>,
-}
-
-impl std::fmt::Display for FileLockTimeout {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "timed out after {}ms acquiring {} lock '{}'",
-            self.timeout_ms,
-            self.label,
-            self.lock_path.display()
-        )?;
-        if let Some(holder) = &self.holder {
-            write!(
-                formatter,
-                " (held by pid {} since {}, op: {})",
-                holder.pid, holder.acquired_at, holder.label
-            )?;
-        } else if !self.shared_holders.is_empty() {
-            write!(
-                formatter,
-                " (held shared by {})",
-                describe_shared_holders(&self.shared_holders)
-            )?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for FileLockTimeout {}

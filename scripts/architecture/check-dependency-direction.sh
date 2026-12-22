@@ -3475,6 +3475,26 @@ for layer in base stored host; do
   fi
 done
 
+# orbit-common: `error` sits below `fs`, and `security` below the test helpers.
+# Lock-timeout evidence and access classification live in `error`, and the
+# scoped-environment counter in `env`. A `crate::` path, grouped tree, alias,
+# re-export or `super::` chain into the forbidden module restores the edge.
+common_src="$repo_root/crates/orbit-common/src"
+if ! super_chains_into "$common_src" error 'crate::fs' named-path; then
+  echo "orbit-common error must not name fs"
+  fail=1
+fi
+if ! super_chains_into "$common_src" security 'crate::test_env' named-path; then
+  echo "orbit-common security must not name test_env"
+  fail=1
+fi
+# A crate-root re-export would give either module's items a `crate::Name`
+# spelling that the two checks above cannot trace back to it.
+if dependency_matches -nU '^\s*(pub(\([^)]*\))?\s+)?use\s[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
+  echo "orbit-common lib.rs must not re-export fs or test_env at the crate root"
+  fail=1
+fi
+
 # orbit-mcp keeps tool-name translation below both the adapter and error
 # renderer. Neither shared leaf may reach back into its consumers.
 mcp_src="$repo_root/crates/orbit-mcp/src"

@@ -34,6 +34,9 @@ VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
 # Directories the architecture scan walks, even in a small manifest fixture.
 SCAN_DIRECTORIES = (
+    # The orbit-common error-to-fs and security-to-test_env guards.
+    "crates/orbit-common/src/error",
+    "crates/orbit-common/src/security",
     "crates/orbit-core/src/app/agent",
     "crates/orbit-core/src/app/experiment",
     "crates/orbit-core/src/app/review/gate",
@@ -130,6 +133,8 @@ SCAN_DIRECTORIES = (
 # Single-file modules scanned directly. tag_instruction is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
+    # The orbit-common crate-root re-export check reads this file.
+    "crates/orbit-common/src/lib.rs",
     "crates/orbit-core/src/app/task/add.rs",
     "crates/orbit-core/src/app/task/mutation_audit.rs",
     "crates/orbit-core/src/app/task/mutation_proposal.rs",
