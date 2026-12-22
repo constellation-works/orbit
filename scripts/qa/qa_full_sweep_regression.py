@@ -701,6 +701,9 @@ def observation_gap_self_test(harness, scratch):
         assert check("healthy", "later-refusal").returncode == 1
 
         # A sweep never passes with the gap, even with nothing else missing.
+        # A refused probe is a capability gap; a failed probe is not: it
+        # stays INCOMPLETE with its evidence in process_observation_probe
+        # and findings, naming no missing capability.
         entrypoint = sweep_entrypoint(repo, harness)
         entrypoint.write_text(entrypoint.read_text().replace(
             "qa.main()", "qa.platform.system = lambda: 'Darwin'\n"
@@ -708,7 +711,7 @@ def observation_gap_self_test(harness, scratch):
         binary = repo / "orbit"
         binary.write_text("#!/bin/sh\necho 'fixture orbit'\n")
         binary.chmod(0o755)
-        for scenario in ("healthy", "refused", "empty"):
+        for scenario in ("healthy", "refused", "failed", "empty", "truncated"):
             output = repo / f".orbit/tmp/{scenario}.json"
             child = subprocess.run(
                 [sys.executable, str(entrypoint), "--orbit-bin", str(binary), "--output", str(output)],
@@ -717,12 +720,27 @@ def observation_gap_self_test(harness, scratch):
             assert child.returncode == 0, (scenario, child.stdout, child.stderr)
             report = json.loads(output.read_text())
             gaps = [gap for gap in report["capability_gaps"] if gap["scenario"] == "process-observation"]
+            probe = report["process_observation_probe"]
+            findings = [finding for finding in report["findings"]
+                        if finding.startswith("process-observation: preflight")]
             if scenario == "healthy":
-                assert report["decision"] == "PASS" and not gaps, report
+                assert report["decision"] == "PASS" and not gaps and probe is None, report
+                assert not findings, report
                 continue
-            assert report["decision"] == "INCOMPLETE" and len(gaps) == 1, report
-            assert gaps[0]["capability_probe"]["command"][-1] == "--probe-process-observation", gaps
-            assert gaps[0]["missing_capabilities"][0] in report["findings"], report
+            assert report["decision"] == "INCOMPLETE" and len(findings) == 1, report
+            assert probe["command"][-1] == "--probe-process-observation", probe
+            assert probe["stderr"].strip() and probe["stderr"].strip() in findings[0], report
+            if scenario == "refused":
+                assert len(gaps) == 1, report
+                assert gaps[0]["capability_probe"] == probe, gaps
+                assert probe["outcome"] == "NOT_RUN" and probe["exit_code"] == 77, probe
+                assert "Operation not permitted" in probe["stderr"], probe
+                assert gaps[0]["missing_capabilities"][0] in report["findings"], report
+                assert findings[0].startswith("process-observation: preflight NOT_RUN:"), report
+            else:
+                assert not gaps, report
+                assert probe["outcome"] == "FAIL" and probe["exit_code"] == 1, probe
+                assert findings[0].startswith("process-observation: preflight FAIL:"), report
 
 
 def self_test_cases():

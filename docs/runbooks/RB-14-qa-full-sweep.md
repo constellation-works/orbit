@@ -584,6 +584,8 @@ A macOS agent sandbox can refuse reads of a process outside the sweep, such as t
 | `--self-test` | Runs every case, so the observation cases fail. |
 | Sweep | Records `process-observation` in `capability_gaps` and `findings`; `decision` is `INCOMPLETE`. |
 
+A failed probe (`FAIL`: failed, empty or truncated listing, or a timeout) is not a capability gap. A sweep records it in `findings` and retains its exact command, exit and error in the report's `process_observation_probe`, ends `INCOMPLETE`, and names no missing capability. A passing probe produces neither kind of finding.
+
 Under `--check` the read-only `cargo metadata` query is judged on its output when unreadable observation is its only cleanup defect. Its cleanup stays unverified and its scratch directory is kept. `--check --check-cargo-selections` runs build tools and still fails.
 
 A pass with `NOT_RUN` cases does not cover them. Run `--check` on Linux or an unsandboxed macOS host before relying on them. After a successful probe, a later refusal is a failure.
