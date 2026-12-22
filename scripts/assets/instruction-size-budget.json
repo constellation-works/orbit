@@ -1,13 +1,13 @@
 {
   "default": 3000,
   "files": {
-    "crates/orbit-core/assets/activities/agent_implement.yaml": 3012,
+    "crates/orbit-core/assets/activities/agent_implement.yaml": 3029,
     "crates/orbit-core/assets/activities/agent_review_repair.yaml": 3215,
-    "crates/orbit-core/assets/activities/final_recovery.yaml": 2617,
+    "crates/orbit-core/assets/activities/final_recovery.yaml": 2634,
     "crates/orbit-core/assets/activities/pr_conflict_recovery.yaml": 1264,
     "crates/orbit-core/assets/activities/resident_cycle.yaml": 1429,
     "crates/orbit-core/assets/activities/review_reconciliation_review.yaml": 355,
-    "crates/orbit-core/assets/activities/step_failure_recovery.yaml": 2304,
+    "crates/orbit-core/assets/activities/step_failure_recovery.yaml": 2321,
     "crates/orbit-core/assets/activities/task_pilot.yaml": 9211,
     "crates/orbit-core/assets/activities/triage_escalation.yaml": 731,
     "crates/orbit-core/assets/auto_tasks/agent-guidance-audit.yaml": 1637,
