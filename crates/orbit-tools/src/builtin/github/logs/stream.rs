@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::selection::*;
 use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
 use crate::builtin::github::throttle::{check_read_result, throttle_of};
+use crate::builtin::github::without_attempt_suffix;
 use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
 
 /// Why one fallback job read produced no log.
@@ -54,6 +55,14 @@ pub(super) struct GitHubCompletedJobMetadata {
     /// The conclusion GitHub reports; `null` when it reports none.
     #[serde(default)]
     pub(super) conclusion: Value,
+}
+
+/// Which run and attempt one job belongs to, whatever its status.
+#[derive(Deserialize)]
+struct GitHubJobAttemptMetadata {
+    id: u64,
+    run_id: u64,
+    run_attempt: u64,
 }
 
 #[derive(Deserialize)]
@@ -307,7 +316,7 @@ pub(super) fn run_scoped_log(
         let Some(source) = completed_job_source(env, requests, job, guard) else {
             return read(false).map(|(log, _)| log);
         };
-        let key = LogCacheKey::job(&source, &requests.run_id, job, scope);
+        let key = LogCacheKey::job(&source, &requests.run_id, job, scope, requests.attempt);
         if let Some(cached) = cache.get(&key) {
             return Ok(replay(&cached));
         }
@@ -315,7 +324,8 @@ pub(super) fn run_scoped_log(
     }
 
     // A rerun keeps the run id and puts the run back in progress, so each read
-    // first asks which attempt the run is at and whether it has completed.
+    // first asks which attempt it is reading (the run's current one unless the
+    // caller chose) and whether that attempt has completed.
     let Some((source, attempt)) = completed_run_attempt(env, requests, guard) else {
         return read(false).map(|(log, _)| log);
     };
@@ -326,7 +336,11 @@ pub(super) fn run_scoped_log(
     // Bind the download to `attempt` and re-verify the completed attempt
     // afterwards before caching, so a rerun between metadata and download
     // never writes another attempt's bytes under `key`.
-    let attempt_request = attempt_bound_run_log_request(&requests.run_log, attempt);
+    // A chosen attempt is already part of the request.
+    let attempt_request = match requests.attempt {
+        Some(_) => requests.run_log.clone(),
+        None => attempt_bound_run_log_request(&requests.run_log, attempt),
+    };
     let (log, downloaded) = read_from(&attempt_request, true)?;
     if downloaded.is_empty()
         || completed_run_attempt(env, requests, guard).as_ref() != Some(&(source, attempt))
@@ -378,23 +392,63 @@ pub(super) fn completed_job_source(
     resolved_source(&view.url, &format!("/actions/jobs/{job}"))
 }
 
-/// The resolved source and attempt number of this run when GitHub reports it
-/// completed.
+/// Refuse a `job` that is not part of the chosen `attempt` of this run.
+///
+/// A job id belongs to one attempt, while `gh run view --job --attempt` picks
+/// that attempt's log archive by job name, so a mismatched pair would return
+/// another job's log. An unreadable job status is refused too.
+pub(super) fn require_job_in_attempt(
+    env: &orbit_common::Env,
+    requests: &RunLogRequests,
+    job: &str,
+    attempt: u64,
+    guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
+) -> Result<(), OrbitError> {
+    let run = &requests.run_id;
+    let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
+    let view: GitHubJobAttemptMetadata =
+        read_api_json(env, request, guard)?.ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "could not verify that job {job} belongs to attempt {attempt} of run {run}: reading the job's metadata failed; no log bytes returned"
+            ))
+        })?;
+    if view.id.to_string() != job || view.run_id.to_string() != *run || view.run_attempt != attempt
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "job {job} is not a job of attempt {attempt} of run {run}; list that attempt's jobs with `github.run.view` and the same `attempt`"
+        )));
+    }
+    Ok(())
+}
+
+/// The resolved source and attempt number of the run attempt being read (the
+/// chosen one, else the current one) when GitHub reports it completed.
 fn completed_run_attempt(
     env: &orbit_common::Env,
     requests: &RunLogRequests,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Option<(String, u64)> {
-    let request = requests.api_request(format!(
+    let mut endpoint = format!(
         "repos/{}/actions/runs/{}",
         requests.repository, requests.run_id
-    ));
+    );
+    if let Some(attempt) = requests.attempt {
+        endpoint.push_str(&format!("/attempts/{attempt}"));
+    }
+    let request = requests.api_request(endpoint);
     let view: GitHubCompletedRunMetadata = read_api_json(env, request, guard).ok().flatten()?;
     let CompletedStatus::Completed = view.status;
-    if view.id.to_string() != requests.run_id {
+    if view.id.to_string() != requests.run_id
+        || requests
+            .attempt
+            .is_some_and(|attempt| attempt != view.run_attempt)
+    {
         return None;
     }
-    let source = resolved_source(&view.url, &format!("/actions/runs/{}", requests.run_id))?;
+    let source = resolved_source(
+        without_attempt_suffix(&view.url),
+        &format!("/actions/runs/{}", requests.run_id),
+    )?;
     Some((source, view.run_attempt))
 }
 

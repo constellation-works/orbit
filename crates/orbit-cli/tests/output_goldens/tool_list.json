@@ -127,7 +127,7 @@
   },
   {
     "name": "github.run.list",
-    "description": "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, and event.",
+    "description": "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, event, creation date (`created`), and head commit (`commit`).",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -158,6 +158,18 @@
         "required": false
       },
       {
+        "name": "created",
+        "description": "Restrict to runs created on a date or within a range, in GitHub search syntax (for example 2026-01-31, >=2026-01-01 or 2026-01-01..2026-01-07)",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "commit",
+        "description": "Restrict to runs for one head commit, given as its full SHA",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "limit",
         "description": "Maximum runs to return (default 20, capped at 100)",
         "param_type": "integer",
@@ -174,7 +186,7 @@
   },
   {
     "name": "github.run.logs",
-    "description": "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
+    "description": "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log; latest attempt or `attempt` — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -190,6 +202,12 @@
         "name": "job",
         "description": "Numeric job ID to narrow the log to one job",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "attempt",
+        "description": "Run attempt to read, a positive integer; omit for the latest attempt. With `job`, the job must belong to that attempt",
+        "param_type": "integer",
         "required": false
       },
       {
@@ -245,7 +263,7 @@
   },
   {
     "name": "github.run.view",
-    "description": "Inspect one GitHub Actions workflow run: its reported head SHA, event, branch, and every job with its URL, steps, and conclusions. Unsuccessful jobs and steps are also collected separately.",
+    "description": "Inspect one GitHub Actions workflow run: its reported head SHA, event, branch, and every job with its URL, steps, and conclusions. Unsuccessful jobs and steps are also collected separately. Reads the latest attempt unless `attempt` names another.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -256,6 +274,12 @@
         "description": "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
         "param_type": "string",
         "required": true
+      },
+      {
+        "name": "attempt",
+        "description": "Run attempt to read, a positive integer; omit for the latest attempt",
+        "param_type": "integer",
+        "required": false
       },
       {
         "name": "repo",

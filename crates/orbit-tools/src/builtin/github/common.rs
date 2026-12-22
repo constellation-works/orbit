@@ -237,6 +237,58 @@ fn optional_gh_value(input: &Value, key: &str) -> Result<Option<String>, OrbitEr
     Ok(Some(value.to_string()))
 }
 
+/// Refuse a present `key` that is neither a string nor null.
+///
+/// [`push_optional_flag`] treats any other JSON type as absent, which would turn
+/// a narrowed query into an unfiltered one.
+pub(super) fn require_string_if_present(
+    input: &Value,
+    key: &str,
+    example: &str,
+) -> Result<(), OrbitError> {
+    match input.get(key) {
+        None | Some(Value::Null | Value::String(_)) => Ok(()),
+        Some(_) => Err(OrbitError::InvalidInput(format!(
+            "invalid `{key}`: pass a string, for example {example}; a JSON number or other type is not accepted"
+        ))),
+    }
+}
+
+/// The optional run `attempt`, a positive integer. `None` means the latest.
+pub(super) fn optional_attempt(input: &Value) -> Result<Option<u64>, OrbitError> {
+    let attempt = match input.get("attempt") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::String(text)) => text.trim().parse::<u64>().ok(),
+        Some(_) => None,
+    };
+    attempt
+        .filter(|attempt| *attempt > 0)
+        .map(Some)
+        .ok_or_else(|| OrbitError::InvalidInput("`attempt` must be a positive integer".to_string()))
+}
+
+/// Append `--attempt <n>` when the caller chose a run attempt.
+pub(super) fn push_attempt_flag(args: &mut Vec<String>, input: &Value) -> Result<(), OrbitError> {
+    if let Some(attempt) = optional_attempt(input)? {
+        args.push("--attempt".to_string());
+        args.push(attempt.to_string());
+    }
+    Ok(())
+}
+
+/// A run URL without the trailing `/attempts/<n>` GitHub adds for one attempt.
+pub(super) fn without_attempt_suffix(url: &str) -> &str {
+    match url.rsplit_once("/attempts/") {
+        Some((run, attempt))
+            if !attempt.is_empty() && attempt.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            run
+        }
+        _ => url,
+    }
+}
+
 /// The `owner/name` path segment for a `gh api repos/...` endpoint.
 ///
 /// Without an explicit `repo`, `gh` resolves its own `{owner}/{repo}`

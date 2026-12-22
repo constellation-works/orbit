@@ -77,6 +77,9 @@ pub fn read_run_log_guarded(
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Result<RunLogRead, OrbitError> {
+    if let (Some(job), Some(attempt)) = (&requests.job, requests.attempt) {
+        require_job_in_attempt(env, requests, job, attempt, guard)?;
+    }
     let log = match run_scoped_log(env, requests, bounds, guard) {
         Ok(log) => log,
         Err(error) if is_recoverable_run_log_error(&error, &requests.run_id) => {

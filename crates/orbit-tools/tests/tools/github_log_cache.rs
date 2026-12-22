@@ -25,6 +25,31 @@ const STALLED_LOCK_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_STALLED_LOCK_CHIL
 const STALLED_LOCK_TEST: &str =
     "github_log_cache::a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read";
 
+const ATTEMPT_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_ATTEMPT_CHILD";
+
+const ATTEMPT_TEST: &str = "github_log_cache::each_chosen_attempt_reads_its_own_log";
+
+/// Run 123 is at attempt 2, with job 91 in attempt 1. Run 125 writes no
+/// run-scoped log for attempt 1, whose failed job 92 serves its own.
+const GH_ATTEMPT_STUB: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$*" >> "$dir/calls"
+api=https://api.github.com/repos/acme/orbit/actions
+case "$*" in
+  *actions/runs/123/attempts/1*) printf '{"id":123,"status":"completed","run_attempt":1,"url":"%s/runs/123/attempts/1"}\n' "$api" ;;
+  *actions/runs/123/attempts/2*) printf '{"id":123,"status":"completed","run_attempt":2,"url":"%s/runs/123"}\n' "$api" ;;
+  *actions/runs/123*) printf '{"id":123,"status":"completed","run_attempt":2,"url":"%s/runs/123"}\n' "$api" ;;
+  *actions/jobs/91*) printf '{"id":91,"run_id":123,"run_attempt":1,"status":"completed","url":"%s/jobs/91"}\n' "$api" ;;
+  *actions/jobs/92/logs*) printf 'job 92 of attempt 1\n' ;;
+  *actions/jobs/92*) printf '{"id":92,"run_id":125,"run_attempt":1,"status":"completed","url":"%s/jobs/92"}\n' "$api" ;;
+  "run view 123 "*"--attempt 1 "*) printf 'run 123 attempt 1\n' ;;
+  "run view 123 "*) printf 'run 123 attempt 2\n' ;;
+  "run view 125 "*"--attempt 1 "*"--json"*) printf '{"databaseId":125,"jobs":[{"databaseId":92,"name":"test","status":"completed","conclusion":"failure"}]}\n' ;;
+  "run view 125 "*"--attempt 1 "*) exit 0 ;;
+  *) exit 1 ;;
+esac
+"#;
+
 const GH_STUB: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\n' "$*" >> "$dir/calls"
@@ -314,6 +339,65 @@ fn a_rerun_between_metadata_and_download_never_crosses_attempt_keys() {
     assert_eq!(calls_124.len(), 2, "{calls_124:?}");
     assert!(calls_124[0].contains("--attempt 1"), "{calls_124:?}");
     assert!(calls_124[1].contains("--attempt 2"), "{calls_124:?}");
+}
+
+#[test]
+fn each_chosen_attempt_reads_its_own_log() {
+    if std::env::var_os(ATTEMPT_MARKER).is_none() {
+        run_isolated(ATTEMPT_MARKER, ATTEMPT_TEST, GH_ATTEMPT_STUB);
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let calls = home.join("bin/calls");
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let read = |mut input: serde_json::Value| {
+        input["repo"] = json!("acme/orbit");
+        registry.execute(
+            "github.run.logs",
+            &ToolContext {
+                env: orbit_common::Env::capture(),
+                ..ToolContext::default()
+            },
+            input,
+        )
+    };
+    let text = |input: serde_json::Value| read(input).unwrap()["log"].clone();
+    let downloads = || {
+        std::fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("run view "))
+            .count()
+    };
+
+    // Each order: cold, then again after the other attempt was read.
+    for attempt in [2, 1, 2, 1] {
+        assert_eq!(
+            text(json!({"run": "123", "attempt": attempt})),
+            format!("run 123 attempt {attempt}\n")
+        );
+    }
+    assert_eq!(text(json!({"run": "123"})), "run 123 attempt 2\n");
+    assert_eq!(downloads(), 2, "each attempt is downloaded once");
+
+    assert_eq!(
+        text(json!({"run": "123", "job": "91", "attempt": 1})),
+        "run 123 attempt 1\n"
+    );
+    let before = downloads();
+    let refused = read(json!({"run": "123", "job": "91", "attempt": 2})).unwrap_err();
+    assert!(
+        matches!(refused, orbit_common::OrbitError::InvalidInput(_)),
+        "{refused}"
+    );
+    assert_eq!(downloads(), before, "a mismatched job downloads nothing");
+
+    // The job-log recovery takes its jobs from the chosen attempt.
+    let recovered = read(json!({"run": "125", "attempt": 1})).unwrap();
+    assert_eq!(recovered["log"], "job 92 of attempt 1\n");
+    assert_eq!(recovered["source"], "job_api_log");
 }
 
 #[test]
