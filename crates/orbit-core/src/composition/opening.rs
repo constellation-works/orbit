@@ -92,12 +92,16 @@ impl Opening {
         Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
+    /// A write-free open for an inspection report, whose core carries the
+    /// warning that names a pending migration.
     pub fn initialize_observational(
         env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)
+        let pending = super::runtime::pending_migration(&roots);
+        let opening = super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)?;
+        Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
     pub fn unbound(
