@@ -5,16 +5,11 @@ use orbit_common::process::exponential_backoff_u64;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::git::{
+use super::{
     direct_remote_target, git_failure_error, git_run, timeout_recovery_error,
     verify_direct_remote_target,
 };
 use crate::context::VcsEnvironment;
-
-pub(crate) use crate::context::retry_wait::fixed_wait;
-
-#[cfg(feature = "test-support")]
-pub use crate::context::retry_wait::with_vcs_retry_wait;
 
 const PROBE_ATTEMPTS: u32 = 3;
 
@@ -25,18 +20,18 @@ thread_local! {
     static BACKOFF_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(INITIAL_BACKOFF_MS) };
 }
 
-pub(super) struct RemoteBranchProbe {
-    pub(super) sha: Option<String>,
-    pub(super) attempts: u32,
-    pub(super) elapsed_ms: u64,
-    pub(super) waited_ms: u64,
+pub(in crate::executor::automation::vcs) struct RemoteBranchProbe {
+    pub(in crate::executor::automation::vcs) sha: Option<String>,
+    pub(in crate::executor::automation::vcs) attempts: u32,
+    pub(in crate::executor::automation::vcs) elapsed_ms: u64,
+    pub(in crate::executor::automation::vcs) waited_ms: u64,
 }
 
-pub(super) struct RemoteRefProbe {
-    pub(super) stdout: String,
-    pub(super) attempts: u32,
-    pub(super) elapsed_ms: u64,
-    pub(super) waited_ms: u64,
+pub(in crate::executor::automation::vcs) struct RemoteRefProbe {
+    pub(in crate::executor::automation::vcs) stdout: String,
+    pub(in crate::executor::automation::vcs) attempts: u32,
+    pub(in crate::executor::automation::vcs) elapsed_ms: u64,
+    pub(in crate::executor::automation::vcs) waited_ms: u64,
 }
 
 /// Scale retry waits in fixtures without changing attempt counts or production defaults.
@@ -71,7 +66,7 @@ fn initial_backoff_ms() -> u64 {
 /// repository than the push URL [ORB-17671]. The URL is probed through
 /// a direct remote target so `insteadOf` is not applied to the
 /// already-resolved URL a second time [ORB-17686].
-pub(super) fn pre_push_remote_branch(
+pub(in crate::executor::automation::vcs) fn pre_push_remote_branch(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
@@ -102,7 +97,10 @@ pub(super) fn pre_push_remote_branch(
 /// `refs/heads/aaa/<full_ref tail>` line must not stand in for it.
 /// `ls-remote` separates the SHA from the ref with a tab, which a
 /// whitespace split also matches.
-pub(super) fn exact_remote_ref_sha(stdout: &str, full_ref: &str) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn exact_remote_ref_sha(
+    stdout: &str,
+    full_ref: &str,
+) -> Option<String> {
     stdout.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let sha = fields.next()?;
@@ -112,7 +110,10 @@ pub(super) fn exact_remote_ref_sha(stdout: &str, full_ref: &str) -> Option<Strin
 
 /// The SHA named by the exact `refs/heads/<branch>` line in `ls-remote`
 /// output; see [`exact_remote_ref_sha`] for the tail-match invariant.
-pub(super) fn exact_remote_branch_sha(stdout: &str, branch: &str) -> Option<String> {
+pub(in crate::executor::automation::vcs) fn exact_remote_branch_sha(
+    stdout: &str,
+    branch: &str,
+) -> Option<String> {
     exact_remote_ref_sha(stdout, &format!("refs/heads/{branch}"))
 }
 
@@ -121,7 +122,7 @@ pub(super) fn exact_remote_branch_sha(stdout: &str, branch: &str) -> Option<Stri
 /// to 250 ms then 500 ms. The probe acquires no Orbit repository lock. Callers
 /// supply only read-only `ls-remote` arguments and parse refs through
 /// [`exact_remote_ref_sha`].
-pub(super) fn remote_ref_output(
+pub(in crate::executor::automation::vcs) fn remote_ref_output(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     args: &[&str],

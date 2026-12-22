@@ -178,7 +178,7 @@ fn conclude_completion_observation(
             .completion_observation_admission(&ctx.run_id, &attempt.task_id, &step.id);
     let refusal = match authentication {
         Ok(CompletionObservationAdmission::Retry) => {
-            crate::executor::automation::vcs::fixed_wait(COMPLETION_OBSERVATION_RETRY_BACKOFF);
+            crate::context::retry_wait::fixed_wait(COMPLETION_OBSERVATION_RETRY_BACKOFF);
             let rationale =
                 "transient-observation: authenticated unchanged publication; retry current completion observation"
                     .to_string();

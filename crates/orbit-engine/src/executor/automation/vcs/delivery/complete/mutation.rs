@@ -64,7 +64,7 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     error: OrbitError,
 ) -> OrbitError {
     let within_budget = deadline_ms.is_none_or(|deadline| {
-        crate::executor::automation::vcs::completion_deadline::now_ms()
+        crate::executor::automation::vcs::operations::completion_deadline::now_ms()
             .is_ok_and(|now| now < deadline)
     });
     let Some(failure) = error.private_vcs_failure() else {

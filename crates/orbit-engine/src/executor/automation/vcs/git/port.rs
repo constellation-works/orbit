@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{
-    Lease, Push, PushResult, Reader, Writer, commit_sha, git_output_paths, git_status_porcelain_z,
+    Lease, Push, PushResult, Reader, Writer, commit_sha, exact_remote_ref_sha, git_output_paths,
+    git_status_porcelain_z, remote_ref_output,
 };
 use crate::context::{HostEnvironment, RunSettings, VcsEnvironment};
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::remote_probe::{exact_remote_ref_sha, remote_ref_output};
 
 /// A view of the local checkout without a publication capability.
 pub struct ReadView<'a> {

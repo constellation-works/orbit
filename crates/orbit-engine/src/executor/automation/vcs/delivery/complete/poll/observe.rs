@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::context::PollContext;
 use super::state::{DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow};
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{CompletionPollWait, HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::base::refresh::{self as base_refresh, RefreshStep};
 use crate::executor::automation::vcs::checks::{self, rerun_diagnostic};
@@ -29,7 +30,6 @@ use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// The read-only view of this poll its steps share.

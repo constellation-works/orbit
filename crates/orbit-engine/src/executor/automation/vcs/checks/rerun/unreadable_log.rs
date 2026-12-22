@@ -137,7 +137,7 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     if plan.run_attempt != run_attempt {
         return Ok(None);
     }
-    let now_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+    let now_ms = crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
     match host.admit_ci_rerun(tasks, None, &plan, now_ms)? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? =>

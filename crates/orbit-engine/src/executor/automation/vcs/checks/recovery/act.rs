@@ -357,7 +357,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             match host.admit_handoff_base_update(&context.handoff_id, &request)? {
                 orbit_types::workflow::PrBaseUpdateAdmission::Reserved => {}
                 orbit_types::workflow::PrBaseUpdateAdmission::Observe(previous) => {
-                    crate::executor::automation::vcs::completion_deadline::Deadline(
+                    crate::executor::automation::vcs::operations::completion_deadline::Deadline(
                         previous.deadline_ms,
                     )
                     .remaining()?;

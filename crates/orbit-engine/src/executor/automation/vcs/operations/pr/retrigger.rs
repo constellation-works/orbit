@@ -166,9 +166,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
             Err(error) => {
                 reopened = Some(error);
                 if attempt < GITHUB_TRANSIENT_ATTEMPTS {
-                    crate::executor::automation::vcs::remote_probe::fixed_wait(
-                        GITHUB_TRANSIENT_RETRY_DELAY,
-                    );
+                    crate::context::retry_wait::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
                 }
             }
         }

@@ -81,9 +81,7 @@ pub(super) fn execute_with_transient_retry_accepting(
                     attempt,
                     "retrying private automation VCS operation after a transient GitHub failure"
                 );
-                crate::executor::automation::vcs::remote_probe::fixed_wait(
-                    GITHUB_TRANSIENT_RETRY_DELAY,
-                );
+                crate::context::retry_wait::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
                 attempt += 1;
             }
             Err(error) => return Err(error),

@@ -11,8 +11,8 @@ use std::path::Path;
 use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::remote_branch_sha_within;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, RequiredChecks};
 

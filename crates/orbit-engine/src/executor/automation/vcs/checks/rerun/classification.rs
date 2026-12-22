@@ -96,7 +96,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
         tasks,
         handoff,
         &plan,
-        crate::executor::automation::vcs::completion_deadline::now_ms()?,
+        crate::executor::automation::vcs::operations::completion_deadline::now_ms()?,
     )? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? =>

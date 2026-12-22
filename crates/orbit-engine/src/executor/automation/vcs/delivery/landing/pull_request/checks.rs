@@ -7,6 +7,7 @@ use serde_json::json;
 use std::time::Duration;
 
 use super::poll::{LandingPoll, Step};
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
@@ -25,7 +26,6 @@ use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus
 use crate::executor::automation::vcs::pr::current_gate::read_current_gates;
 use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::review::OwedHostedChecks;
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
@@ -224,7 +224,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             CheckRecoveryStep::Stop(evidence) => return Err(self.stop(false, &evidence)?),
             CheckRecoveryStep::LogsUnavailable(reason) => {
                 self.diagnostic["log_read_gap"] = json!({"reason": reason});
-                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+                let now =
+                    crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
                 let deadline_ms = if self.max_wait_seconds == 0 {
                     now
                 } else {
@@ -255,7 +256,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 }
             }
             CheckRecoveryStep::ReadDeferred(read) => {
-                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+                let now =
+                    crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
                 match landing_read_wait(
                     &read,
                     &mut self.recovery.throttled_read_waits,

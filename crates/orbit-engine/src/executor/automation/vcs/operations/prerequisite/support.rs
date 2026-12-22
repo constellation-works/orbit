@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 pub(in crate::executor::automation::vcs::operations) fn unreadable(reason: &str) -> OrbitError {
     OrbitError::workflow_evidence_unavailable(reason)

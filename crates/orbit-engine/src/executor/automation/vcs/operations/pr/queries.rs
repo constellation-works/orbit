@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
 use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::{
@@ -660,7 +660,7 @@ fn execute_gh_json(
             attempt,
             "retrying PR required-checks read after an unavailable response"
         );
-        crate::executor::automation::vcs::remote_probe::fixed_wait(
+        crate::context::retry_wait::fixed_wait(
             crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_RETRY_DELAY,
         );
         attempt += 1;

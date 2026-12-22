@@ -5,6 +5,7 @@ mod fetch;
 mod integration;
 mod local;
 mod port;
+mod remote_probe;
 mod scratch;
 mod status;
 mod timeout;
@@ -43,6 +44,10 @@ pub(in crate::executor::automation::vcs) use orbit_exec::git::{IndexChange, Rewr
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub use port::{HostWriter, LocalReader, ReadView, publish_with};
+pub(in crate::executor::automation::vcs) use remote_probe::{
+    RemoteBranchProbe, exact_remote_branch_sha, exact_remote_ref_sha, pre_push_remote_branch,
+    remote_ref_output,
+};
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(in crate::executor::automation::vcs) use scratch::{merge_in_progress, rebase_in_progress};
 pub(crate) use status::{
@@ -56,3 +61,5 @@ pub(crate) use timeout::{
 
 #[cfg(feature = "test-support")]
 pub use fetch::with_worktree_setup_fetch_limits;
+#[cfg(feature = "test-support")]
+pub use remote_probe::with_remote_probe_backoff;

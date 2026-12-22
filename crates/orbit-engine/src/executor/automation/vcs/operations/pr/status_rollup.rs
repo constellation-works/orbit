@@ -482,13 +482,10 @@ fn run_gh(
     args: Vec<String>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?.execute(
-            process_env,
-            "gh",
-            args,
-            workspace,
-            ROLLUP_LABEL,
-        )
+        crate::executor::automation::vcs::operations::completion_deadline::Deadline::from_input(
+            input,
+        )?
+        .execute(process_env, "gh", args, workspace, ROLLUP_LABEL)
     } else {
         execute_with_transient_retry(
             process_env,

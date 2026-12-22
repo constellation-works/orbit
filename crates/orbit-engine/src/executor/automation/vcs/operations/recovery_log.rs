@@ -11,7 +11,7 @@ use super::input::{number, text};
 use super::prerequisite::unreadable;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 pub(super) struct RetryJobLog {
     pub(super) text: String,

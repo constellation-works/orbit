@@ -175,7 +175,11 @@ pub(super) fn ci_check_annotations(
     let pr_number: u64 = pr.parse().map_err(|_| refused("PR number"))?;
     let deadline = input
         .get("deadline_ms")
-        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
+        .map(|_| {
+            crate::executor::automation::vcs::operations::completion_deadline::Deadline::from_input(
+                input,
+            )
+        })
         .transpose()?;
     let read = |endpoint: String| -> Result<Value, OrbitError> {
         let args = vec!["api".to_string(), endpoint];

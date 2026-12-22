@@ -1,6 +1,7 @@
 mod attribution;
 mod check_annotations;
 mod ci;
+pub(super) mod completion_deadline;
 mod dependency_record;
 mod dispatch;
 mod emission;
