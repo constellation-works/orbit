@@ -83,6 +83,19 @@ pub(super) fn doctor_check_orphan_task_stores(
                 .to_string(),
         );
     }
+    if !partitions.unreadable.is_empty() {
+        clauses.push(format!(
+            "{} task-store partition(s) could not be read completely, so their task bundle \
+             count is unknown: {}",
+            partitions.unreadable.len(),
+            describe_unreadable_partitions(&partitions.unreadable)
+        ));
+        steps.push(
+            "Restore read access to the unreadable partitions (repair directory permissions or \
+             the failing storage) and re-run `orbit doctor`; repair keeps them and their bindings."
+                .to_string(),
+        );
+    }
     if !partitions.stale.is_empty() {
         clauses.push(format!(
             "{} stale task-store partition(s) point at missing checkout directories: {}",
@@ -125,7 +138,7 @@ pub(super) fn doctor_check_orphan_task_stores(
         } else {
             format!(
                 "Then run `orbit doctor --fix-orphan-task-stores --confirm`, which removes only \
-                 the empty partitions and the partitions whose checkout is confirmed \
+                 the proven-empty partitions and the partitions whose checkout is confirmed \
                  gone.{bundle_note}"
             )
         });
@@ -295,6 +308,27 @@ pub(super) fn describe_unreachable_partitions(
                 "{} [{}]",
                 describe_partitions(std::slice::from_ref(&unreachable.partition)),
                 unreachable.reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Render partitions whose inventory failed. No bundle count is shown, because
+/// none was established.
+fn describe_unreadable_partitions(partitions: &[UnreadableTaskStorePartition]) -> String {
+    partitions
+        .iter()
+        .map(|partition| {
+            format!(
+                "{} ({}) [{}]",
+                partition
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("<unnamed>"),
+                partition.path.display(),
+                partition.reason
             )
         })
         .collect::<Vec<_>>()
