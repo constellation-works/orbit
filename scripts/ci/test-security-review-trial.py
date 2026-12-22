@@ -191,21 +191,29 @@ class SecurityReviewTrialTests(unittest.TestCase):
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 raise
             self.skipTest("PyYAML is not installed")
-        text = (ROOT / ".github/workflows/security-review-trial.yml").read_text()
+        text = (ROOT / ".github/workflows/security-review-record.yml").read_text()
         workflow = yaml.safe_load(text)
+        # PyYAML reads the key `on` as true.
+        self.assertEqual(list(workflow[True]), ["pull_request"])
         self.assertEqual(workflow["permissions"], {})
-        self.assertEqual(list(workflow["jobs"]), ["record"])
+        self.assertEqual(list(workflow["jobs"]), ["pr-state", "record"])
+        steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+        self.assertTrue(all(step["continue-on-error"] is True for step in steps))
+        for job in workflow["jobs"].values():
+            # Each step gives up before its job's limit would cancel the job.
+            self.assertLess(sum(step["timeout-minutes"] for step in job["steps"]),
+                            job["timeout-minutes"])
         job = workflow["jobs"]["record"]
         self.assertEqual(job["permissions"],
                          {"contents": "read", "pull-requests": "read", "statuses": "write"})
         self.assertNotIn(job["name"], ("Security review", CONTEXT))
         self.assertEqual((job["concurrency"]["cancel-in-progress"], job["concurrency"]["queue"]),
                          (False, "max"))
-        self.assertTrue(all(step["continue-on-error"] is True for step in job["steps"]))
         checkout = next(step for step in job["steps"] if "uses" in step)["with"]
         self.assertEqual(checkout["ref"], "${{ github.event.repository.default_branch }}")
         self.assertIs(checkout["persist-credentials"], False)
-        self.assertNotIn("pull_request.head", text)
+        self.assertNotIn("pull_request.head.sha", text)
+        self.assertNotIn("pull_request.head.ref", text)
 
 
 if __name__ == "__main__":

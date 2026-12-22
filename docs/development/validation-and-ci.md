@@ -351,7 +351,7 @@ Four workflows run outside the required PR checks. None of their checks is requi
 | macOS (`ci-macos.yml`) | `agent-main` and `main` pushes | `macOS Clippy (informational)` and `macOS Sandbox` |
 | CodeQL (`codeql.yml`) | `main` pushes, and daily on `agent-main` | `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)` |
 | Website | Pull requests that change `website/**`, `CHANGELOG.md` or the website workflow, and `main` pushes with the same paths | `Check and build` |
-| Security review trial (`security-review-trial.yml`) | Pull request events on `agent-main` and `main`; [it blocks nothing](hosted-ci.md#read-the-security-review-trial) | `Record trial decision`, and the status `Security review (trial)` |
+| Security review trial (`security-review-record.yml`) | Pull request events on `agent-main` and `main`; [it blocks nothing](hosted-ci.md#read-the-security-review-trial) | `Record trial decision`, and the status `Security review (trial)` |
 
 The macOS and CodeQL workflows do not run on pull requests. GitHub's hosted-runner concurrency was the merge bottleneck. A failure there becomes a repair task, as a CodeQL alert does.
 

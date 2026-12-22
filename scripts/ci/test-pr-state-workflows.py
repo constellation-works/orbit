@@ -77,7 +77,7 @@ def scope_admits(name, job, mode):
 
 
 DISPATCH_ONLY = "github.event_name == 'workflow_dispatch'"
-FAIL_SOFT_WORKFLOWS = {"ci.yml", "desktop.yml", "website-check.yml"}
+FAIL_SOFT_WORKFLOWS = {"ci.yml", "desktop.yml", "security-review-record.yml", "website-check.yml"}
 
 
 def event_admits(job, event):
