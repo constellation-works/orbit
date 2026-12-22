@@ -373,11 +373,12 @@ pub(crate) fn finalize_v2_pipeline_run(
         TaskReservationReleaseReason::RunTerminal,
         None,
     )?;
-    // Another writer finished the run after the summary above, perhaps with
-    // the same state. What follows belongs to whoever made the transition: a
-    // late worker must not reclaim the worktree a cancel preserves, nor report
-    // a completion of its own. A differing outcome is recorded as a conflict.
-    if matches!(transition, JobRunFinalization::AlreadyTerminal(_)) {
+    // What follows belongs to whoever made the transition. Another writer may
+    // have finished the run after the summary above, perhaps with the same
+    // state, or deleted it: a late worker must not reclaim the worktree a
+    // cancel preserves, nor report a completion of its own. A differing outcome
+    // is recorded as a conflict.
+    if transition != JobRunFinalization::Finalized {
         return Ok(());
     }
     if let Some((held, message)) = deferral {

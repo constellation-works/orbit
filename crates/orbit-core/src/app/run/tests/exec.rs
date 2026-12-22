@@ -799,7 +799,7 @@ fn seeding_keeps_controls_written_while_it_runs() {
 /// A control written while a run finishes survives. A run cancelled in that
 /// window stays cancelled: the late worker adds no step, cleans nothing up and
 /// reports no completion, wherever the cancel lands. The same holds when
-/// another writer finished the run with the same outcome.
+/// another writer finished the run with the same outcome or deleted it.
 #[test]
 fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
@@ -813,6 +813,7 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
         "cancelled after the summary",
         "cancelled after the step",
         "succeeded elsewhere",
+        "deleted",
     ] {
         // This job owns a worktree, so a successful finish cleans it up.
         let (_root, runtime, run) = interleaving_fixture("task_pr_pipeline");
@@ -832,8 +833,10 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
             "cancelled after the step" => Some(("AFTER INSERT ON job_run_steps", "cancelled")),
             "succeeded elsewhere" => Some((summary, "success")),
             _ => None,
-        };
-        if let Some((point, state)) = ended_elsewhere {
+        }
+        .map(|(point, state)| (point, format!("UPDATE job_runs SET state = '{state}'")))
+        .or_else(|| (case == "deleted").then(|| (summary, "DELETE FROM job_runs".to_string())));
+        if let Some((point, change)) = ended_elsewhere {
             runtime
                 .stored()
                 .sqlite_store()
@@ -843,7 +846,7 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
                 .unwrap()
                 .execute_batch(&format!(
                     "CREATE TRIGGER ended_elsewhere {point} \
-                     BEGIN UPDATE job_runs SET state = '{state}' \
+                     BEGIN {change} \
                      WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;"
                 ))
                 .unwrap();
@@ -886,6 +889,13 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
         )
         .unwrap();
 
+        let completions = completion_events(&runtime, &run.run_id);
+        if case == "deleted" {
+            let row = get_job_run_backend(runtime.stored(), &run.run_id).unwrap();
+            assert!(row.is_none(), "{case}");
+            assert_eq!(completions, Vec::<String>::new(), "{case}");
+            continue;
+        }
         let stored = app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
@@ -893,7 +903,6 @@ fn finishing_keeps_controls_and_a_cancel_written_while_it_runs() {
         let recorded = get_job_run_backend(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
-        let completions = completion_events(&runtime, &run.run_id);
         let cleaned = stored.pipeline.get("worktree_cleanup").is_some();
         if case == "not cancelled" {
             assert_eq!(recorded.state, JobRunState::Success, "{case}");
