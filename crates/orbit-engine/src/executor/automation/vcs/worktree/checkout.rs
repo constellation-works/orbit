@@ -11,11 +11,6 @@ pub(in crate::executor::automation::vcs) struct Checkout<'a> {
     path: &'a Path,
 }
 
-enum Source<'a> {
-    Bound(&'a dyn git::Reader),
-    Local(git::LocalReader<'a>),
-}
-
 impl<'a> Checkout<'a> {
     pub(in crate::executor::automation::vcs) fn new(
         reader: &'a dyn git::Reader,
@@ -51,13 +46,6 @@ impl<'a> Checkout<'a> {
         )
     }
 
-    fn reader(&self) -> git::ReadView<'_> {
-        git::ReadView::new(match &self.source {
-            Source::Bound(reader) => *reader,
-            Source::Local(reader) => reader,
-        })
-    }
-
     pub(in crate::executor::automation::vcs) fn status(&self) -> Result<Vec<u8>, OrbitError> {
         self.reader().status(self.path)
     }
@@ -86,4 +74,16 @@ impl<'a> Checkout<'a> {
     ) -> Result<Option<String>, OrbitError> {
         self.reader().remote_ref(self.path, reference, purpose)
     }
+
+    fn reader(&self) -> git::ReadView<'_> {
+        git::ReadView::new(match &self.source {
+            Source::Bound(reader) => *reader,
+            Source::Local(reader) => reader,
+        })
+    }
+}
+
+enum Source<'a> {
+    Bound(&'a dyn git::Reader),
+    Local(git::LocalReader<'a>),
 }

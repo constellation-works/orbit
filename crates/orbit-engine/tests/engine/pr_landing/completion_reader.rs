@@ -139,7 +139,7 @@ fn complete_with_fakes(
 #[test]
 fn completion_observes_through_two_fake_readers_and_authorizes_nothing_without_them() {
     isolated(
-        "completion_readers::completion_observes_through_two_fake_readers_and_authorizes_nothing_without_them",
+        "completion_reader::completion_observes_through_two_fake_readers_and_authorizes_nothing_without_them",
         |sandbox| {
             // The held path and the unread diff both come from the Git reader.
             for (changed, matched) in [
