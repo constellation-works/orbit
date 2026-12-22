@@ -18,7 +18,7 @@ use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
     ExecutorSandboxKind, HeldFailure, IMPLEMENT_ONE_STEP_ID, JobRunState,
-    MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess, PipelineState, ProviderFailureClass,
+    PROVIDER_MODEL_ACCESS_OUTPUT_KEY, PipelineState, ProviderFailureClass, ProviderModelAccess,
     TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::json;
@@ -679,17 +679,18 @@ model = "muse-spark-1.3"
             .unwrap();
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id, input);
         state.pipeline = json!({
-            IMPLEMENT_ONE_STEP_ID: {
-                MUSE_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(MuseModelAccess {
-                    model: "muse-wonder-full-1.0".into(),
-                    crew_account: None,
-                    started_at: at,
-                    finished_at: at,
-                    refused: true,
-                })
-                .unwrap(),
-            },
-        });
+                   IMPLEMENT_ONE_STEP_ID: {
+                       PROVIDER_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(ProviderModelAccess {
+        provider: Provider::Muse,
+                           model: "muse-wonder-full-1.0".into(),
+                           crew_account: None,
+                           started_at: at,
+                           finished_at: at,
+                           refused: true,
+                       })
+                       .unwrap(),
+                   },
+               });
         orbit_core::app::run::write_run_state(expiry_fx.runtime.stored(), &run.run_id, &state)
             .unwrap();
         orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)

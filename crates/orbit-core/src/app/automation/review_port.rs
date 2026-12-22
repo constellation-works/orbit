@@ -50,7 +50,7 @@ pub(crate) trait AutomationReviewPort {
         tags: &[String],
     ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<OsExcludedCrew>), OrbitError>;
 
-    /// The members of `pool` whose Muse model this host's provider account
+    /// The members of `pool` whose model this host's provider account
     /// was not verified to refuse recently, and the members that were.
     fn review_pool_without_refused_models(
         &self,

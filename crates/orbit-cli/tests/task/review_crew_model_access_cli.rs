@@ -10,8 +10,8 @@ use orbit_core::app::task;
 use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::{
-    IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess,
-    PipelineState, TASK_LOCAL_PIPELINE_JOB,
+    IMPLEMENT_ONE_STEP_ID, JobRunState, PROVIDER_MODEL_ACCESS_OUTPUT_KEY, PipelineState,
+    ProviderModelAccess, TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -86,17 +86,18 @@ fn seed_access(
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
     state.pipeline = json!({
-        IMPLEMENT_ONE_STEP_ID: {
-            MUSE_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(MuseModelAccess {
-                model: access.0.clone(),
-                crew_account: access.1.clone(),
-                started_at: at,
-                finished_at: at,
-                refused,
-            })
-            .unwrap(),
-        },
-    });
+           IMPLEMENT_ONE_STEP_ID: {
+               PROVIDER_MODEL_ACCESS_OUTPUT_KEY: serde_json::to_value(ProviderModelAccess {
+    provider: orbit_types::workflow::activity_job::Provider::Muse,
+                   model: access.0.clone(),
+                   crew_account: access.1.clone(),
+                   started_at: at,
+                   finished_at: at,
+                   refused,
+               })
+               .unwrap(),
+           },
+       });
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())

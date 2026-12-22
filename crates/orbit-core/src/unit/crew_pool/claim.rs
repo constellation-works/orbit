@@ -429,7 +429,7 @@ fn agreed_task_crew(
         let crew = match claimed.filter(|snapshot| snapshot.id == task_id) {
             // [ORB-17773] An automatic assignment is re-drawn under
             // this follower's own usage pressure, and [ORB-25663] around
-            // a Muse model this follower was verified to be refused;
+            // a model this follower was verified to be refused;
             // `None` keeps the owner's crew exactly as the snapshot
             // carries it. A refusal that leaves no crew is a typed hold.
             Some(snapshot) => claimed_leaf_redrawn_crew(

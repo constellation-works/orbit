@@ -101,6 +101,35 @@ pub fn antigravity_terminal_error_diagnostic(provider: Provider, stdout: &[u8]) 
     Some(format!("Antigravity terminal error: {error}"))
 }
 
+/// Whether Antigravity's failed terminal refuses to select `model`, the model
+/// it was invoked with.
+///
+/// `agy` reports every rejected `--model`/`--effort` pair as `invalid model
+/// selection (--model "<model>" --effort "<effort>"): <reason>`. Two reasons
+/// refuse the model: it is not a known model, and, when an effort was passed,
+/// `--effort is not supported` for it, which is all `agy` says about a retired
+/// model invoked with an effort. An effort that conflicts with the model or is
+/// itself invalid says nothing about the model.
+pub fn antigravity_terminal_rejects_model(stdout: &[u8], model: &str) -> bool {
+    let Some(result) = terminal_result(stdout) else {
+        return false;
+    };
+    if result.get("status").and_then(Value::as_str) != Some("ERROR") {
+        return false;
+    }
+    let error = terminal_error_text(result.get("error"));
+    let Some((_, reason)) = error
+        .strip_prefix(&format!(
+            "invalid model selection (--model \"{model}\" --effort \""
+        ))
+        .and_then(|rest| rest.split_once("\"): "))
+    else {
+        return false;
+    };
+    reason == format!("--effort is not supported for model \"{model}\"")
+        || reason.starts_with(&format!("model {model} is not recognized as a known model"))
+}
+
 /// Tool calls on an Antigravity (`agy`) or legacy Gemini CLI stream.
 ///
 /// `agy --output-format stream-json` reports each tool step twice as

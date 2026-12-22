@@ -28,8 +28,8 @@ use crate::unit::crew_pool::draw::{
     weighted_candidates, weighted_draw,
 };
 use crate::unit::crew_pool::model_refusal::{
-    MuseModelRefusals, claimed_leaf_muse_model_refusals, is_muse_crew, model_access_hold,
-    pass_workspace_muse_model_refusals,
+    ModelRefusals, claimed_leaf_model_refusals, model_access_hold, pass_workspace_model_refusals,
+    reports_model_access,
 };
 use crate::unit::crew_pool::pool::{CapturedCrewPools, POOLS_KEY, PoolHost};
 use crate::unit::crew_pool::purpose::{
@@ -69,7 +69,7 @@ pub(crate) fn auto_task_crew_candidates(
     if explicit.is_some()
         || !candidates
             .iter()
-            .any(|c| drawable(c) && is_muse_crew(&c.crew))
+            .any(|c| drawable(c) && reports_model_access(&c.crew))
     {
         return Ok((candidates, source, reason));
     }
@@ -82,7 +82,7 @@ pub(crate) fn auto_task_crew_candidates(
     if assigned && !crew_source.as_ref().is_some_and(CrewSource::is_automatic) {
         return Ok((candidates, source, reason));
     }
-    let refusals = pass_workspace_muse_model_refusals(rt.stored())?;
+    let refusals = pass_workspace_model_refusals(rt.stored())?;
     let mut excluded = BTreeSet::new();
     let mut keep = |candidate: &CrewCandidate| {
         if !refusals.rejects_crew_model(&candidate.crew) {
@@ -113,7 +113,7 @@ pub(crate) fn auto_task_crew_candidates(
     let models = excluded.into_iter().collect::<Vec<_>>().join(", ");
     Ok((
         candidates,
-        format!("{source}; Muse refused access to {models}"),
+        format!("{source}; provider refused access to {models}"),
         reason,
     ))
 }
@@ -249,9 +249,9 @@ pub(crate) fn usage_pressure_redraw_view(
 ///
 /// - [ORB-17773] this follower's own usage pressure, under
 ///   `usage_pressure` policy;
-/// - [ORB-25663] a Muse model this follower's own claimed leaves of the
+/// - [ORB-25663] a model this follower's own claimed leaves of the
 ///   task were verified to be refused on the crew's provider account
-///   ([`claimed_leaf_muse_model_refusals`]), under any policy.
+///   ([`claimed_leaf_model_refusals`]), under any policy.
 ///   Every member on a refused model and account leaves the draw; when
 ///   no drawable member remains, the leaf ends on the typed
 ///   `provider_model_access_hold` error before any provider runs.
@@ -295,14 +295,14 @@ pub(crate) fn claimed_leaf_redrawn_crew(
     {
         return Ok(None);
     }
-    let refusals = claimed_leaf_muse_model_refusals(rt.stored(), task_id, chrono::Utc::now())
+    let refusals = claimed_leaf_model_refusals(rt.stored(), task_id, chrono::Utc::now())
         .unwrap_or_else(|error| {
             tracing::warn!(
                 task_id,
-                "could not read this host's Muse model-access evidence for the claimed \
+                "could not read this host's model-access evidence for the claimed \
                  task; drawing without it: {error}"
             );
-            MuseModelRefusals::default()
+            ModelRefusals::default()
         });
     match claimed_leaf_redraw(rt, input, task_id, original, source, complexity, &refusals) {
         Ok(drawn) => Ok(drawn),
@@ -325,7 +325,7 @@ fn claimed_leaf_redraw(
     original: &str,
     source: &CrewSource,
     complexity: Option<TaskComplexity>,
-    refusals: &MuseModelRefusals,
+    refusals: &ModelRefusals,
 ) -> Result<Option<String>, OrbitError> {
     let pressure = rt.host().provider_limit_policy().usage_pressure.applies();
     let refused = rt
@@ -451,7 +451,7 @@ fn claimed_leaf_redraw(
         draw_source
     } else {
         let models = excluded.into_iter().collect::<Vec<_>>().join(", ");
-        format!("{draw_source}; Muse refused access to {models}")
+        format!("{draw_source}; provider refused access to {models}")
     };
     let candidates = permitted_candidates(crews, &draw_source, allowlist.as_ref())?;
     let mut ticket = seeded_crew_ticket(format!("claimed:{task_id}:{source}:{original}"));

@@ -242,7 +242,7 @@ pub struct AutomationStall {
 /// Why a claimed batch's action cannot be minted under the current
 /// configuration: every crew of the pool its task would carry either has an
 /// executor whose declared `host_os` shares no OS with the task's `os:` tags,
-/// so no host could run the task, or names a Muse model this host's provider
+/// so no host could run the task, or names a model this host's provider
 /// account was recently verified to be refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -310,7 +310,7 @@ impl CrewOsHold {
             )
         };
         format!(
-            "no crew of {} can run `{}` review tasks; Muse refused access on this host and \
+            "no crew of {} can run `{}` review tasks; the provider refused access on this host and \
              account to {refused}{os}. A verified successful use of the model in this context, \
              the refusal's expiry, or an eligible crew clears it",
             self.pool_key, self.definition

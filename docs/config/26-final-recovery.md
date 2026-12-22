@@ -42,12 +42,15 @@ final_recovery = ["sol:100", "opus:20"]
 ### Which members the draw skips
 
 1. The activity filters out disabled crews and applies the run's crew allowlist.
-2. While another member is left, it skips crews at one of this host's
+2. It drops crews whose exact model
+   [the provider refused](07-crew-recovery.md#in-the-final-recovery-draw) on this host and
+   account in the last 12 hours. With none left, the draw fails and names the models.
+3. While another member is left, it skips crews at one of this host's
    [provider limits](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit),
    and crews under a [provider failure hold](07-crew-recovery.md#provider-failure-holds), as the other purpose draws do.
-3. When every member is limited or held, it draws from all of them. The draw's source
+4. When every member is limited or held, it draws from all of them. The draw's source
    names the limit or hold.
-4. With usage pressure enabled, the members it keeps weigh by
+5. With usage pressure enabled, the members it keeps weigh by
    [usage pressure](20-provider-limits.md#usage-pressure-draws).
 
 ## What a final-recovery resume carries

@@ -1,0 +1,11 @@
+{
+  "exit_code": 1,
+  "muse_model_access": {
+    "model": "muse-wonder-full-1.0",
+    "crew_account": null,
+    "started_at": "2026-12-21T22:05:00Z",
+    "finished_at": "2026-12-21T22:05:04Z",
+    "refused": true
+  },
+  "provider": "muse"
+}

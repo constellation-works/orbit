@@ -17,8 +17,8 @@ pub(in crate::activity_job::job_executor) enum UnrepairableFailure {
     ProviderLimit,
     /// The provider could not be used on this host.
     ProviderUnavailable,
-    /// Muse refused access to the selected model.
-    MuseModelAccessRefused,
+    /// The provider refused access to the selected model.
+    ModelAccessRefused,
     /// The provider's content policy refused the turn.
     ProviderRefusal,
     /// Required validation could not run in the lane that tried it.
@@ -67,8 +67,8 @@ pub(in crate::activity_job::job_executor) fn unrepairable_failure(
         Some(UnrepairableFailure::BlockedByAgent)
     } else if orbit_types::workflow::is_upgrade_pending(error_code, message) {
         Some(UnrepairableFailure::UpgradePending)
-    } else if code == Some(&StepFailureCode::MuseModelAccessRefused) {
-        Some(UnrepairableFailure::MuseModelAccessRefused)
+    } else if code.is_some_and(StepFailureCode::is_model_access_refused) {
+        Some(UnrepairableFailure::ModelAccessRefused)
     } else if orbit_types::workflow::is_provider_capacity_exhausted(error_code, message) {
         Some(UnrepairableFailure::ProviderCapacityExhausted)
     } else if orbit_types::workflow::is_provider_limit(error_code, message) {
