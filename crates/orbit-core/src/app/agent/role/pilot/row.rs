@@ -22,7 +22,7 @@ use crate::unit::statistics;
 /// Why a row's tier calibration is withheld.
 const NOT_IDENTIFIABLE: &str = concat!(
     "Tier skill is not identifiable: no implementing model carries two or more assessed tiers ",
-    "among this row's placed tasks.",
+    "and two or more observed tiers, with one tier in both, among this row's placed tasks.",
 );
 
 type Key = ModelEffortKey;

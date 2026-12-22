@@ -204,12 +204,15 @@ pub(super) struct PlacedTier<'a> {
 ///
 /// Comparing within a model keeps the model's mix of tiers, and how widely its
 /// relative costs spread, out of the credit. A model whose tasks all carry one
-/// assessed tier agrees exactly as often as chance, so it adds nothing.
+/// assessed tier, or one observed tier, or whose assessed and observed tiers
+/// share none, agrees exactly as often as chance, so it adds nothing.
 pub(super) struct ChanceAgreement {
     /// Tasks on tier minus the chance-expected number: the sum of `tasks`.
     pub(super) excess: f64,
-    /// Whether any implementing model carries two or more assessed tiers.
-    /// Without one, tier skill cannot be told from chance.
+    /// Whether any implementing model's assessed and observed tiers can pair
+    /// differently: each spans two or more tiers and one tier is in both.
+    /// Without one, every pairing of its tasks agrees alike, so tier skill
+    /// cannot be told from chance.
     pub(super) identifiable: bool,
     /// Each task's part of `excess`: its match, less its share of the chance
     /// level of its assessed and observed tiers.
@@ -457,6 +460,11 @@ fn model_explained_rank_variance(entries: &[(&str, f64)]) -> Option<f64> {
     Some((between_ss / total_ss).clamp(0.0, 1.0))
 }
 
+/// Whether a model's tier counts span two or more tiers.
+fn varies(counts: &[i64]) -> bool {
+    counts.iter().filter(|count| **count > 0).count() > 1
+}
+
 /// Grade `placed` tasks against chance; `tasks` is keyed by index into
 /// `placed`.
 pub(super) fn chance_agreement(placed: &[&PlacedTier<'_>]) -> ChanceAgreement {
@@ -479,7 +487,14 @@ pub(super) fn chance_agreement(placed: &[&PlacedTier<'_>]) -> ChanceAgreement {
             observed[task.observed] += 1;
             on_tier += i64::from(task.assessed == task.observed);
         }
-        agreement.identifiable |= assessed.iter().filter(|count| **count > 0).count() > 1;
+        // Agreement changes with the pairing only when both margins span two or
+        // more tiers and one tier appears on both sides: a constant margin, or
+        // tiers that share none, fixes the agreement at chance.
+        let shared_tier = assessed
+            .iter()
+            .zip(&observed)
+            .any(|(a, o)| *a > 0 && *o > 0);
+        agreement.identifiable |= varies(&assessed) && varies(&observed) && shared_tier;
         // Integer numerators, so agreement exactly at chance is exactly zero.
         let tasks = indexes.len() as i64;
         let chance: i64 = assessed.iter().zip(&observed).map(|(a, o)| a * o).sum();
