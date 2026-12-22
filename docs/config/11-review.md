@@ -432,7 +432,7 @@ Under `before_landing` the leaf reviews its own PR after `pr_open`, merges nothi
 
 | Key | Default | Description |
 |---|---|---|
-| `completion.hold` | `[]` | Ordered `[[completion.hold]]` tables. Each sets at least one of the fields below, plus an optional `name` that labels the rule in the hold record. |
+| `completion.hold` | `[]` | Ordered `[[completion.hold]]` tables. Each sets at least one of the fields below, plus an optional `name` that labels the rule in the hold record. A workspace list replaces the global one. |
 
 | Field | Matches |
 |---|---|
@@ -483,7 +483,7 @@ Only errors found after a rule decodes name the rule by its 1-based position, su
 
 ### Example rules
 
-The built-in default is no rules (`completion.hold = []`), so a workspace holds nothing until its config sets some. The rules below are an example to adapt; no workspace receives them by default. Their paths name Orbit's own repository, so point them at your layout before you use them. To use a rule, copy it into `<workspace>/.orbit/config.toml`.
+The built-in default is no rules (`completion.hold = []`). A workspace that sets no rules inherits the global list; a workspace list replaces the global list, so restate any global rules you want to keep when you add workspace rules. The rules below are an example to adapt; no workspace receives them by default. Their paths name Orbit's own repository, so point them at your layout before you use them. To use a rule, copy it into `<workspace>/.orbit/config.toml`.
 
 To check the rules in effect, run `orbit config show` and read the `completion.hold` row in the Review section. Its state is `default` when no layer sets rules, or names the layer that does.
 
