@@ -515,7 +515,6 @@ STD-12 §R13	3	crates/orbit-engine/src/executor/automation/ci/history.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/ci/pending.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/ci/tests/history.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/dependabot/collect.rs
-STD-12 §R13	3	crates/orbit-engine/src/executor/automation/vcs/base/refresh.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/base/tests/claim.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/baseline/compare.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/baseline/diagnostic.rs
@@ -535,10 +534,11 @@ STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/mod.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/claim/observe.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/validation.rs
 STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/commit/already/landed/scope.rs
+STD-12 §R13	3	crates/orbit-engine/src/executor/automation/vcs/delivery/base/refresh.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/failure/handoff.rs
+STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/failure/review_gate.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/landing/intent.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/delivery/landing/local.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs
-STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/review_gate.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/freshness/preparation.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/freshness/rebase.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/freshness/rebase_recovery.rs

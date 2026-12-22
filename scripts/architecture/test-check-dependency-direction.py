@@ -1841,7 +1841,7 @@ class RelativeImportTests(unittest.TestCase):
         ])
         consumers = (
             ("delivery", "super::super::"),
-            ("base", "super::super::"),
+            ("delivery/base", "super::super::super::"),
             ("candidate/claim", "super::super::super::"),
         )
         self.check_rows([
@@ -1865,8 +1865,6 @@ class RelativeImportTests(unittest.TestCase):
              'const EVIDENCE: &str = "the landing waits";\n'),
             ("delivery/probe.rs", "use super::super::checks::Probe;\n"
              "use super::super::delivery::landing as l;\nuse l::Probe as Other;\n"),
-            # Base sits below delivery, so it cannot import landing either.
-            ("base/probe.rs", "use super::super::checks::Probe;\n"),
             # Candidate cannot import landing, even under an alias.
             ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
              "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
@@ -1958,14 +1956,14 @@ class RelativeImportTests(unittest.TestCase):
                for layer in ("evidence", "command", "baseline")
                for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
-               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
+               for consumer in ("checks/probe.rs", "candidate/resume/probe.rs")
                for source in named_delivery]
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
                ("candidate/validate.rs", "use super::super::delivery::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
                ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
                ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),
-               ("candidate/checkout.rs", "use super::super::base::chase;\n"),
+               ("candidate/checkout.rs", "use super::super::delivery::base::chase;\n"),
                ("candidate/checkout.rs", "use super::super::*;\n"),
                ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
                ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")]
@@ -1974,6 +1972,8 @@ class RelativeImportTests(unittest.TestCase):
                ("delivery/probe.rs", "use crate::git::Reader;\n"),
                ("delivery/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::git::Probe;\n"),
                ("delivery/probe.rs", "fn probe() { crate::executor::automation::vcs::git::read(); }\n"),
+               ("delivery/base/probe.rs", "use super::super::super::git::Probe;\n"),
+               ("delivery/failure/probe.rs", "use super::super::super::git::Probe;\n"),
                ("delivery/complete/probe.rs", "use super::super::super::validation::Probe;\n"),
                ("delivery/probe.rs", "use crate::validation::CommandPort;\n")],
             rejected=True, base=vcs, shared={
@@ -2028,7 +2028,6 @@ class RelativeImportTests(unittest.TestCase):
              "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
-            ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
             ("delivery/probe.rs",
              "use super::super::{candidate::BaseMerge, worktree::head_commit};\n"
              "// crate::executor::automation::vcs::git::read\n"
