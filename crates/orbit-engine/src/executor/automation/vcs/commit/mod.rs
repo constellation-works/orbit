@@ -39,6 +39,10 @@ pub use message::reviewer_repair_message;
 pub(super) use message::{
     delivery_commit_message, is_partial_repair_message, partial_repair_message,
 };
+pub(crate) use published_replay::{PUBLISHED_REPLAY_STEPS, published_candidate_matches};
+pub(super) use published_replay::{
+    final_recovery_publication_lease, final_recovery_published_candidate,
+};
 pub(super) use recovery::commit_recovery_repair_with_writer;
 pub(crate) use recovery::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
@@ -58,8 +62,3 @@ pub(super) use tagged_no_diff::DECISION as NO_DIFF_EXPECTED_SKIP;
 
 #[cfg(test)]
 mod tests;
-
-pub(crate) use published_replay::{PUBLISHED_REPLAY_STEPS, published_candidate_matches};
-pub(super) use published_replay::{
-    final_recovery_publication_lease, final_recovery_published_candidate,
-};
