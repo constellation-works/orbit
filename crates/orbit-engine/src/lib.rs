@@ -87,7 +87,6 @@ pub use executor::automation::vcs::candidate::claim::{
     observe_accepted_published_handoff, observe_candidate, observe_no_diff_candidate,
     observe_published_candidate, verify_handoff_pull_request_head,
 };
-pub use executor::automation::vcs::git;
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::landing_wait_gate_cleared;
@@ -114,6 +113,12 @@ pub use executor::automation::vcs::{
 };
 pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
 pub use orbit_agent::provider_supports_continuity;
+
+/// Git ports and helpers, with the branch writer that publishes through them.
+pub mod git {
+    pub use crate::executor::automation::vcs::git::*;
+    pub use crate::executor::automation::vcs::{HostWriter, publish_with};
+}
 
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]
