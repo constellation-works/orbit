@@ -16,6 +16,7 @@
 mod bundled_bwrap;
 #[cfg(unix)]
 mod flow;
+mod image;
 #[cfg(unix)]
 mod integrity;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -30,6 +31,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
+
+use image::Image;
 
 // Integration-test crate roots resolve modules beside `tests/`, not in a
 // directory named after the test file, so the path is explicit.
@@ -340,7 +343,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     let digest = executable_generation(executable).expect("installed digest");
     let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &scratch, &digest)
         .expect("live pin on override");
-    let before = fs::read(executable).expect("installed bytes");
+    let before = Image::of(executable);
     let scratch_arg = scratch.to_string_lossy();
 
     let preflight = output_of(
@@ -370,7 +373,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     .expect("update against overridden root");
     assert_admission_refused(&update, "update --root");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "overridden-root update replaced the binary under a live pin"
     );
@@ -391,7 +394,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     .expect("update against ORBIT_ROOT");
     assert_admission_refused(&env_update, "update ORBIT_ROOT");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "ORBIT_ROOT update replaced the binary under a live pin"
     );
@@ -475,7 +478,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     let digest = executable_generation(executable).expect("installed digest");
     let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &host_global, &digest)
         .expect("live host-global pin");
-    let before = fs::read(executable).expect("installed bytes");
+    let before = Image::of(executable);
 
     // Request the installed version: the update downloads nothing and goes
     // straight to the admission it takes before converging.
@@ -492,7 +495,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     .expect("update against overridden root");
     assert_admission_refused(&root_update, "update --root under a host-global pin");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "--root update replaced the binary under a live host-global pin"
     );
@@ -505,7 +508,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     .expect("update against ORBIT_ROOT");
     assert_admission_refused(&env_update, "update ORBIT_ROOT under a host-global pin");
     assert_eq!(
-        fs::read(executable).expect("installed bytes"),
+        Image::of(executable),
         before,
         "ORBIT_ROOT update replaced the binary under a live host-global pin"
     );
@@ -831,7 +834,7 @@ fn update_command_contracts_0() {
     // HOME, configuration, workspace and generation state.
     let image = tempdir().expect("read-only updater image fixture");
     let executable = install_test_binary(&image.path().join("managed-bin"));
-    let before = fs::read(&executable).expect("read-only updater image");
+    let before = Image::of(&executable);
     for (name, check) in [
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         (
@@ -859,7 +862,7 @@ fn update_command_contracts_0() {
         check(&executable);
         orbit_common::test_env::record_scenario_pass(name);
         assert_eq!(
-            fs::read(&executable).expect("read-only updater image after row"),
+            Image::of(&executable),
             before,
             "no-swap row {name} changed the shared executable",
         );

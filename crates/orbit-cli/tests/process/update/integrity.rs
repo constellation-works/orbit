@@ -30,6 +30,7 @@ use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use super::image::{Image, holds};
 use super::output_of;
 
 const WAIT_SLICE: Duration = Duration::from_millis(20);
@@ -52,7 +53,7 @@ struct Install {
     private_key: PathBuf,
     trust_file: PathBuf,
     generation: PathBuf,
-    before: Vec<u8>,
+    before: Image,
     generation_before: Vec<u8>,
 }
 
@@ -68,7 +69,7 @@ impl Install {
         }
         crate::git_repo::seal_lookup_boundary(&cwd);
         let executable = super::install_test_binary(&bin);
-        let before = fs::read(&executable).expect("installed bytes");
+        let before = Image::of(&executable);
         let (private_key, public_key) = super::release_fixture::write_signing_keypair(root.path());
         let trust_file = root.path().join("trusted-release-keys.txt");
         write_trust(&trust_file, &public_key, revoked_at);
@@ -151,7 +152,7 @@ impl Install {
 
     fn assert_untouched(&self, label: &str) {
         assert_eq!(
-            fs::read(&self.executable).expect("installed bytes"),
+            Image::of(&self.executable),
             self.before,
             "{label} replaced the installed binary"
         );
@@ -408,8 +409,8 @@ fn a_downgrade_is_refused_unless_explicitly_requested() {
     assert_eq!(report["replaced"], true);
     assert_eq!(report["target_version"], "0.0.1");
     assert_eq!(
-        fs::read(&install.executable).expect("downgraded bytes"),
-        script,
+        Image::of(&install.executable),
+        Image::of_bytes(&script),
         "explicit downgrade did not install the requested release"
     );
 }
@@ -447,10 +448,7 @@ fn a_second_concurrent_update_is_refused() {
     );
     let report: Value = serde_json::from_slice(&retried.stdout).expect("retry report");
     assert_eq!(report["outcome"], "updated");
-    assert_eq!(
-        fs::read(&install.executable).expect("updated bytes"),
-        script
-    );
+    assert_eq!(Image::of(&install.executable), Image::of_bytes(&script));
 }
 
 /// The running binary discovered `1.0.0` while blocked on the mirror. The
@@ -523,8 +521,8 @@ fn a_stale_writer_and_an_older_binary_never_displace_a_newer_install() {
     );
     assert!(stdout.is_empty(), "stale writer wrote a payload: {stdout}");
     assert_eq!(
-        fs::read(&install.executable).expect("live install"),
-        newer,
+        Image::of(&install.executable),
+        Image::of_bytes(&newer),
         "stale writer displaced the newer install"
     );
     assert_eq!(
@@ -587,10 +585,7 @@ fn an_update_waits_for_an_in_flight_clock_tick_then_installs() {
             assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock, "{error}");
             true
         });
-        assert_eq!(
-            fs::read(&install.executable).expect("installed"),
-            install.before
-        );
+        assert_eq!(Image::of(&install.executable), install.before);
         assert_eq!(fs::read(&install.generation).expect("record"), record);
         drop(tick);
     });
@@ -603,10 +598,7 @@ fn an_update_waits_for_an_in_flight_clock_tick_then_installs() {
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("update report");
     assert_eq!(report["outcome"], "updated");
-    assert_eq!(
-        fs::read(&install.executable).expect("updated bytes"),
-        script
-    );
+    assert_eq!(Image::of(&install.executable), Image::of_bytes(&script));
 }
 
 fn an_update_refuses_a_clock_tick_that_outlasts_the_quiesce_bound() {
@@ -632,7 +624,7 @@ fn an_update_refuses_a_clock_tick_that_outlasts_the_quiesce_bound() {
         "the update refused before its bound"
     );
     assert_eq!(
-        fs::read(&install.executable).expect("installed bytes"),
+        Image::of(&install.executable),
         install.before,
         "a refused update replaced the binary"
     );
@@ -678,10 +670,7 @@ fn a_release_update_admits_a_session_that_hands_over_and_pins_after_it_does() {
         "a release that cannot resume the session",
         &format!("does not report the {RESUME_MCP_STDIO} resume capability"),
     );
-    assert_eq!(
-        fs::read(&install.executable).expect("installed"),
-        install.before
-    );
+    assert_eq!(Image::of(&install.executable), install.before);
     assert_eq!(fs::read(&install.generation).expect("record"), record);
     assert!(!staging_remains(
         install.executable.parent().expect("install dir")
@@ -696,7 +685,7 @@ fn a_release_update_admits_a_session_that_hands_over_and_pins_after_it_does() {
         |child| {
             test_env::wait_until("the release to be installed", || {
                 assert!(child.try_wait().expect("poll update").is_none());
-                fs::read(&install.executable).ok().as_deref() == Some(script.as_slice())
+                holds(&install.executable, &script)
             });
             // The session still holds the replaced generation after the rename:
             // it must not be pinned until that participant releases its lock.
@@ -719,7 +708,7 @@ fn a_release_update_admits_a_session_that_hands_over_and_pins_after_it_does() {
     assert_eq!(handover[0]["pid"], std::process::id(), "{report}");
     assert_eq!(handover[0]["role"], "mcp_serve", "{report}");
     assert_eq!(handover[0]["resume"], RESUME_MCP_STDIO, "{report}");
-    assert_eq!(fs::read(&install.executable).expect("installed"), script);
+    assert_eq!(Image::of(&install.executable), Image::of_bytes(&script));
     assert_eq!(
         fs::read_to_string(&install.generation).expect("generation record"),
         format!(
