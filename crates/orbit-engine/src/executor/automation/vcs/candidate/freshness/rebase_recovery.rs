@@ -10,7 +10,7 @@ use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostRunSettings, VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_input_string};
-use crate::executor::automation::vcs::absorbed::{
+use crate::executor::automation::vcs::candidate::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
 };
 use crate::executor::automation::vcs::git::{

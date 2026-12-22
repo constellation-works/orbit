@@ -1,8 +1,11 @@
 //! Candidate identity, validation, recovery and publication for one checkout.
 //! Claim authority comes from the bound runtime. Delivery retains settlement.
 
+pub(crate) mod absorbed;
 mod checkout;
 pub(crate) mod claim;
+mod commit_action;
+mod failure_handoff;
 mod freshness;
 mod identity;
 mod publication;
@@ -14,6 +17,9 @@ mod validate;
 use identity::{Identity, Summary};
 
 pub(super) use checkout::require_clean_checkout;
+pub(super) use commit_action::commit_failure_candidate;
+pub use commit_action::git_commit;
+pub(crate) use failure_handoff::reconcile_resumed_failure_handoff;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{
     BaseMerge, BaseTip, BranchFreshness, PrBase, PrBaseError, base_sync,

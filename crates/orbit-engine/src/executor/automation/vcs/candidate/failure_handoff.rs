@@ -7,14 +7,16 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::candidate::{recovered_head_checkpoint, recovery_pinned_base};
-use super::git::commit_sha;
-use super::retry_lineage::{LineageStep, LineageStop, RetryLineage, ensure_retry_descends_from};
+use super::{recovered_head_checkpoint, recovery_pinned_base};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
+};
+use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::retry_lineage::{
+    LineageStep, LineageStop, RetryLineage, ensure_retry_descends_from,
 };
 
 const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;

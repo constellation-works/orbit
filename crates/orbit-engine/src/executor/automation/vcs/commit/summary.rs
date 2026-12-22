@@ -85,7 +85,7 @@ pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
 /// from here on: unchanged when a meaningful summary is already persisted or
 /// none can be recovered, otherwise carrying the returned or derived summary
 /// just written to the record.
-pub(super) fn ensure_durable_execution_summary<
+pub(in crate::executor::automation::vcs) fn ensure_durable_execution_summary<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
