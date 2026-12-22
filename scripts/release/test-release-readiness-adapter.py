@@ -1516,6 +1516,23 @@ class PrepReadinessRegression(unittest.TestCase):
         self.assertEqual(verdict["status"], "unavailable", verdict)
         self.assertEqual(verdict["reasons"][0]["code"], "handoff-mismatch", verdict)
 
+    def test_older_task_for_another_version_is_not_canonical(self):
+        request = self.request()
+        pinned = {**request["tasks"]["tagged"][0], "id": "ORB-2"}
+        stale = {**pinned, "id": "ORB-1", "title": "Prepare v0.1.0 release", "status": "proposed"}
+        request["tasks"]["tagged"] = [stale, pinned]
+        report = request["evidence"]["artifacts"]["release-prep-evidence.json"]["json"]
+        report["canonical_task_id"] = "ORB-2"
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["status"], "passed", verdict)
+        report["canonical_task_id"] = "ORB-1"
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["reasons"][0]["code"], "handoff-mismatch", verdict)
+        # With only the other version's task open, there is no canonical task.
+        request["tasks"]["tagged"] = [stale]
+        verdict = self.verdict(request)
+        self.assertEqual(verdict["reasons"][0]["code"], "handoff-missing", verdict)
+
     def test_busy_board_and_empty_range_probes_stay_blocked(self):
         for scenario, code in (("blocked", "prep-board-busy"),
                                ("no_release", "prep-nothing-to-release")):

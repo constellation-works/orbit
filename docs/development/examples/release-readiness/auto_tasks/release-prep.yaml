@@ -54,11 +54,13 @@ template:
     Apply Orbit's pre-1.0 policy from `RELEASING.md`: a candidate patch bump
     for non-breaking work and a candidate minor bump for breaking candidates.
     Then locate the canonical open release-preparation task by the exact
-    title pattern `Prepare v<X.Y.Z> release` and the `release` tag. Search
-    deterministically and select the numerically smallest matching task ID if
-    more than one already exists: compare the number after the prefix as an
-    integer, so `ORB-99999` precedes `ORB-100000`. Never create a second
-    canonical task.
+    title `Prepare v<X.Y.Z> release`, where `<X.Y.Z>` is the candidate version
+    just derived, and the `release` tag. A release task titled for any other
+    version is not a match, whatever its ID or status: never select or update
+    it. Search deterministically and select the numerically smallest matching
+    task ID if more than one already exists: compare the number after the
+    prefix as an integer, so `ORB-99999` precedes `ORB-100000`. Never create a
+    second canonical task for the candidate version.
     If none exists, create exactly one task with that title, the tags
     `release` and `no-diff-expected`, type `chore`, and the candidate version
     and evidence in its description. The canonical task may finish on a clean
