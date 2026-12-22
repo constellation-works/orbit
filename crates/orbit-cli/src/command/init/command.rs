@@ -24,7 +24,7 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
 
 #[derive(Args)]
 #[command(
-    about = "Initialize the global Orbit root (~/.orbit)",
+    about = "Set up Orbit: create its root directory (~/.orbit)",
     after_help = "On Linux, sandbox preparation failures warn and initialization continues. \
                   linux-bwrap dispatch stays blocked until `orbit doctor providers` reports \
                   the sandbox ready. Fix the cause named in the warning, then retry with \
