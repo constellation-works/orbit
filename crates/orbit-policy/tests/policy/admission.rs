@@ -741,6 +741,114 @@ fn a_nul_in_a_rule_matches_nothing() {
     ]);
 }
 
+/// A backslash and a leading or trailing space are ordinary characters of a
+/// name on Linux and macOS.
+#[cfg(not(windows))]
+#[test]
+fn a_path_is_matched_by_its_real_name() {
+    run_read_cases(&[
+        Case {
+            rules: &["**", "!*.env"],
+            path: "a\\b.env",
+            allowed: false,
+            note: "a deny rule covers a name holding a backslash",
+        },
+        Case {
+            rules: &["**", "!**/*.env", "a?b.env"],
+            path: "a\\b.env",
+            allowed: true,
+            note: "an exception to a deny rule covers it too",
+        },
+        Case {
+            rules: &["**", "!a/b.env"],
+            path: "a\\b.env",
+            allowed: true,
+            note: "a rule for another file does not",
+        },
+        Case {
+            rules: &["**", "!?key"],
+            path: " key",
+            allowed: false,
+            note: "a leading space is part of the name",
+        },
+        Case {
+            rules: &["**", "!key"],
+            path: "key ",
+            allowed: true,
+            note: "a trailing space tells two files apart",
+        },
+        Case {
+            rules: &["a?b/key"],
+            path: "./a\\b/.//key",
+            allowed: true,
+            note: "redundant separators and `.` segments still collapse",
+        },
+    ]);
+
+    let modify = engine(&[], &["src/*.lock"], &["**"], &["src/*"])
+        .check("p", FsOperation::Modify, "src/a\\b.rs")
+        .expect("modify check");
+    assert!(modify.allowed, "{modify:?}");
+    assert_eq!(modify.path, "src/a\\b.rs", "the result names the real file");
+    let denied = engine(&[], &["src/*.lock"], &["**"], &["src/**"])
+        .check("p", FsOperation::Modify, "src/a\\b.lock")
+        .expect("modify check");
+    assert!(!denied.allowed, "{denied:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resolved_path_is_matched_by_its_real_name() {
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let name = "a\\b.env";
+    std::fs::write(root.path().join(name), b"x").expect("file");
+    let read = |rules: &[&str]| {
+        engine(&[], &[], rules, &[])
+            .check_resolved(root.path(), "p", FsOperation::Read, &root.path().join(name))
+            .expect("check")
+    };
+
+    let denied = read(&["**", "!*.env"]);
+    assert!(!denied.allowed, "{denied:?}");
+    assert_eq!(denied.path, "./a\\b.env", "the result names the real file");
+    assert!(read(&["**", "!a/b.env"]).allowed);
+
+    let outside = tempfile::TempDir::new().expect("tempdir");
+    let escaped = engine(&[], &[], &["**"], &[])
+        .check_resolved(
+            root.path(),
+            "p",
+            FsOperation::Read,
+            &outside.path().join(name),
+        )
+        .expect("check");
+    assert!(!escaped.allowed);
+    assert!(escaped.path.ends_with(name), "{escaped:?}");
+}
+
+/// Linux only: macOS refuses to create a name that is not UTF-8 text.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resolved_non_utf8_name_is_matched_only_by_a_wildcard() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tempfile::TempDir::new().expect("tempdir");
+    let file = root.path().join(OsStr::from_bytes(b"caf\xe9.env"));
+    std::fs::write(&file, b"x").expect("file");
+    for (rule, allowed) in [
+        ("!caf?.env", false),
+        ("!*.env", false),
+        ("!**", false),
+        ("!caf\u{fffd}.env", true),
+    ] {
+        let result = engine(&[], &[], &["**", rule], &[])
+            .check_resolved(root.path(), "p", FsOperation::Read, &file)
+            .expect("check");
+        assert_eq!(result.allowed, allowed, "{rule}: {result:?}");
+    }
+}
+
 #[test]
 fn precedence_matrix() {
     // Within a profile, evaluation is last-match-wins over the rule list:

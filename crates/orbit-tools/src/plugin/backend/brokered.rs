@@ -10,6 +10,7 @@
 //! run with no confinement to carry the caller's restrictions. The
 //! non-brokered profile is untouched.
 
+use orbit_types::policy::render_glob_path;
 use regex::Regex;
 
 use super::*;
@@ -170,7 +171,16 @@ impl CallerRules {
     /// Anchor `rules` at `worktree`. An absolute rule — a runtime root the
     /// host appended — is kept as written.
     fn anchor(worktree: &Path, rules: &[String]) -> Result<Self, OrbitError> {
-        let worktree = worktree.to_string_lossy().replace('\\', "/");
+        // A rule cannot spell a name that is not UTF-8 text, so an exclusion
+        // anchored at such a worktree would name nothing.
+        if worktree.to_str().is_none() {
+            return Err(OrbitError::PolicyDenied(format!(
+                "the worktree `{}` has a name that is not UTF-8 text, so the calling agent's \
+                 filesystem rules cannot be anchored at it",
+                worktree.display()
+            )));
+        }
+        let worktree = render_glob_path(worktree);
         let worktree = worktree.trim_end_matches('/');
         let rules = rules
             .iter()
@@ -206,7 +216,7 @@ impl CallerRules {
 
     /// Last matching rule wins; a path no rule matches is not allowed.
     fn allows(&self, path: &Path) -> bool {
-        let path = path.to_string_lossy().replace('\\', "/");
+        let path = render_glob_path(path);
         self.rules
             .iter()
             .rev()
@@ -254,10 +264,7 @@ impl CallerRules {
             }
             for file in files {
                 let file = physical_with_missing_tail(file);
-                if rule
-                    .matcher
-                    .is_match(&file.to_string_lossy().replace('\\', "/"))
-                {
+                if rule.matcher.is_match(&render_glob_path(&file)) {
                     out.push(file.to_string_lossy().into_owned());
                 }
             }
@@ -275,7 +282,7 @@ impl CallerRules {
     /// root there would hand the backend what the agent may not read.
     fn excludes_at_or_above(&self, path: &Path) -> bool {
         path.ancestors().any(|ancestor| {
-            let ancestor = ancestor.to_string_lossy().replace('\\', "/");
+            let ancestor = render_glob_path(ancestor);
             self.exclusions()
                 .any(|rule| rule.matcher.is_match(&ancestor))
         })
