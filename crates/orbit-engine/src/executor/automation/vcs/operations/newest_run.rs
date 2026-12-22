@@ -29,18 +29,12 @@ impl CheckIdentity {
     }
 }
 
-/// What makes two check runs on one head runs of the same check. The
-/// `isRequired` answer is part of it, so a run the forge does not require
-/// never replaces one it does.
-#[derive(PartialEq, Eq)]
-struct SameCheck<'a> {
+/// One reported check run. An unread field stays `None`, and replaces nothing.
+struct CheckRun<'a> {
     name: &'a str,
     required: Option<bool>,
-    identity: CheckIdentity,
-}
-
-struct CheckRun<'a> {
-    check: SameCheck<'a>,
+    identity: Option<CheckIdentity>,
+    event: Option<&'a str>,
     suite: Option<u64>,
     started_at: Option<DateTime<FixedOffset>>,
     completed: bool,
@@ -49,71 +43,84 @@ struct CheckRun<'a> {
 
 impl<'a> CheckRun<'a> {
     fn parse(context: &'a Value) -> Option<Self> {
-        let field = |name: &str| context.get(name).and_then(Value::as_str);
-        let suite = context.get("checkSuite")?;
-        let completed = field("status") == Some("COMPLETED") && field("conclusion").is_some();
+        let suite = &context["checkSuite"];
+        let conclusion = context["conclusion"].as_str();
+        let completed = context["status"] == "COMPLETED" && conclusion.is_some();
         Some(Self {
-            check: SameCheck {
-                name: field("name")
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())?,
-                required: context.get("isRequired").and_then(Value::as_bool),
-                identity: CheckIdentity::parse(suite)?,
-            },
-            suite: suite.get("databaseId").and_then(Value::as_u64),
-            started_at: field("startedAt").and_then(start_time),
+            name: reported(&context["name"])?,
+            required: context["isRequired"].as_bool(),
+            identity: CheckIdentity::parse(suite),
+            event: reported(&suite["workflowRun"]["event"]),
+            suite: suite["databaseId"].as_u64(),
+            started_at: start_time(&context["startedAt"]),
             completed,
-            succeeded: completed && field("conclusion") == Some("SUCCESS"),
+            succeeded: completed && conclusion == Some("SUCCESS"),
         })
     }
 
-    /// Read a REST check run. It names no workflow, so `workflow_runs`, the
-    /// head's Actions run listing, supplies the one behind its suite.
-    fn parse_rest(check: &'a Value, workflow_runs: &[Value]) -> Option<Self> {
-        let field = |name: &str| check.get(name).and_then(Value::as_str);
-        let suite = check.pointer("/check_suite/id").and_then(Value::as_u64)?;
-        let workflow = workflow_runs
+    /// Read a REST check run. It names no workflow or event, so
+    /// `workflow_runs`, the head's Actions run listing, supplies the run
+    /// behind its suite.
+    fn parse_rest(check: &'a Value, workflow_runs: &'a [Value]) -> Option<Self> {
+        let suite = check["check_suite"]["id"].as_u64();
+        let workflow_run = workflow_runs
             .iter()
-            .find(|run| run.get("check_suite_id").and_then(Value::as_u64) == Some(suite))?
-            .get("workflow_id")?
-            .as_u64()?;
-        let completed = field("status") == Some("completed") && field("conclusion").is_some();
+            .find(|run| suite.is_some() && run["check_suite_id"].as_u64() == suite);
+        let conclusion = check["conclusion"].as_str();
+        let completed = check["status"] == "completed" && conclusion.is_some();
         Some(Self {
-            check: SameCheck {
-                name: field("name")
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())?,
-                required: None,
-                identity: CheckIdentity {
+            name: reported(&check["name"])?,
+            required: None,
+            identity: workflow_run
+                .and_then(|run| run["workflow_id"].as_u64())
+                .zip(check["app"]["id"].as_u64())
+                .map(|(workflow, app_id)| CheckIdentity {
                     workflow: Some(workflow),
-                    app_id: check.pointer("/app/id")?.as_u64()?,
-                },
-            },
-            suite: Some(suite),
-            started_at: field("started_at").and_then(start_time),
+                    app_id,
+                }),
+            event: workflow_run.and_then(|run| reported(&run["event"])),
+            suite,
+            started_at: start_time(&check["started_at"]),
             completed,
-            succeeded: completed && field("conclusion") == Some("success"),
+            succeeded: completed && conclusion == Some("success"),
         })
     }
 }
 
-fn start_time(started_at: &str) -> Option<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(started_at).ok()
+fn reported(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn start_time(started_at: &Value) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(started_at.as_str()?).ok()
 }
 
 /// The contexts of one head commit's rollup that still stand, in order.
 ///
 /// A completed check run is dropped only when a later run of the same check
-/// (same name, app and workflow) in another check suite is the newest one and
-/// concluded `SUCCESS`. Every run of that check must carry a suite and a start
-/// time, and the newest must start strictly after each run of the other
-/// suites; otherwise the runs are not ordered and all of them stand. A newest
-/// run that is pending, failed, skipped, neutral or cancelled replaces
-/// nothing. Jobs that share a name inside one suite are siblings, not reruns,
-/// and never replace each other.
+/// in another check suite is the newest one and concluded `SUCCESS`. Runs are
+/// the same check when name, app, workflow, `isRequired` answer and the event
+/// that triggered the workflow all match: a pass for a `push` says nothing
+/// about a failure for a `pull_request`.
+///
+/// Nothing is dropped unless every run of that name has a known app and
+/// workflow, and every run of that check has an event, a suite and a start
+/// time. The newest must also start strictly after each run of the other
+/// suites. A newest run that is pending, failed, skipped, neutral or cancelled
+/// replaces nothing. Jobs that share a name inside one suite are siblings, not
+/// reruns, and never replace each other.
+///
+/// GitHub does not say which merge commit a run tested, so this cannot compare
+/// tested revisions. A later `pull_request` run on the same head normally
+/// tested the same base or a newer one. It may have tested another base when
+/// two pull requests share the head, or when the base branch was changed.
 ///
 /// `contexts` are GraphQL rollup nodes with `startedAt` and `checkSuite`
-/// (`databaseId`, `app`, `workflowRun`). One without them always stands.
+/// (`databaseId`, `app`, `workflowRun` with its `event` and `workflow`). One
+/// without them always stands.
 pub fn newest_check_runs(contexts: &[Value]) -> Vec<&Value> {
     standing(
         contexts,
@@ -122,8 +129,8 @@ pub fn newest_check_runs(contexts: &[Value]) -> Vec<&Value> {
 }
 
 /// [`newest_check_runs`] over a commit's REST check runs, with the workflow
-/// identities its `workflow_runs` listing reports. A check whose suite the
-/// listing does not name always stands.
+/// and event its complete `workflow_runs` listing reports. When the listing
+/// does not name a check's suite, every run of that name stands.
 pub(super) fn newest_rest_check_runs<'a>(
     checks: &'a [Value],
     workflow_runs: &[Value],
@@ -146,15 +153,21 @@ fn standing<'a>(reported: &'a [Value], runs: &[Option<CheckRun<'_>>]) -> Vec<&'a
 
 fn superseded(run: &CheckRun<'_>, runs: &[Option<CheckRun<'_>>]) -> bool {
     let mut same_check = Vec::new();
-    for other in runs
-        .iter()
-        .flatten()
-        .filter(|other| other.check == run.check)
-    {
-        let (Some(suite), Some(started_at)) = (other.suite, other.started_at) else {
+    for other in runs.iter().flatten().filter(|other| other.name == run.name) {
+        if other.identity.is_none() {
+            return false;
+        }
+        if other.identity != run.identity || other.required != run.required {
+            continue;
+        }
+        let (Some(event), Some(suite), Some(started_at)) =
+            (other.event, other.suite, other.started_at)
+        else {
             return false;
         };
-        same_check.push((suite, started_at, other.succeeded));
+        if Some(event) == run.event {
+            same_check.push((suite, started_at, other.succeeded));
+        }
     }
     let Some(&(newest_suite, newest_start, succeeded)) = same_check
         .iter()

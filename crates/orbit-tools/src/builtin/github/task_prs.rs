@@ -112,7 +112,7 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{name status conclusion startedAt isRequired(pullRequestNumber:$pr) \
-        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId}}}} \
+        checkSuite{databaseId app{databaseId} workflowRun{event workflow{databaseId}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![
@@ -206,7 +206,7 @@ pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
         pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{name status conclusion startedAt completedAt \
         isRequired(pullRequestNumber:$pr) \
-        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId}}}} \
+        checkSuite{databaseId app{databaseId} workflowRun{event workflow{databaseId}}}} \
         ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![

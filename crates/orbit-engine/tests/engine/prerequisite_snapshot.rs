@@ -222,8 +222,8 @@ fn deadline_ending_a_transient_wait_returns_the_last_unreadable_cause() {
     );
 }
 
-/// The REST listing names no workflow, so the head's run listing supplies it
-/// before a newer pass replaces a failure of the same required check.
+/// The REST listing names no workflow or event, so the head's run listing
+/// supplies them before a newer pass replaces a failure of the same required check.
 #[test]
 fn current_gates_judge_the_newest_run_of_a_required_check() {
     git_fixture::isolated(
@@ -238,40 +238,68 @@ fn current_gates_judge_the_newest_run_of_a_required_check() {
             };
             let early = || json!("2026-12-19T05:13:00Z");
             let late = || json!("2026-12-19T05:19:00Z");
-            for (case, first, second, second_workflow, passes) in [
+            let named = |workflow: u64, event: Value| {
+                json!({"id":12,"check_suite_id":2,"workflow_id":workflow,"event":event,
+                    "status":"completed"})
+            };
+            let same = || named(7, json!("pull_request"));
+            let mut unlisted = same();
+            unlisted["check_suite_id"] = json!(3);
+            for (case, first, second, second_run, passes) in [
                 (
                     "newer pass",
                     ("failure", early()),
                     ("success", late()),
-                    7,
+                    same(),
                     true,
                 ),
                 (
                     "newer failure",
                     ("success", early()),
                     ("failure", late()),
-                    7,
+                    same(),
                     false,
                 ),
                 (
                     "newer skip",
                     ("failure", early()),
                     ("skipped", late()),
-                    7,
+                    same(),
                     false,
                 ),
                 (
                     "another workflow",
                     ("failure", early()),
                     ("success", late()),
-                    8,
+                    named(8, json!("pull_request")),
                     false,
                 ),
                 (
                     "unordered",
                     ("failure", early()),
                     ("success", Value::Null),
-                    7,
+                    same(),
+                    false,
+                ),
+                (
+                    "another event",
+                    ("failure", early()),
+                    ("success", late()),
+                    named(7, json!("push")),
+                    false,
+                ),
+                (
+                    "unknown event",
+                    ("failure", early()),
+                    ("success", late()),
+                    named(7, Value::Null),
+                    false,
+                ),
+                (
+                    "unlisted run",
+                    ("failure", early()),
+                    ("success", late()),
+                    unlisted,
                     false,
                 ),
             ] {
@@ -291,9 +319,9 @@ fn current_gates_judge_the_newest_run_of_a_required_check() {
                 fixture.put(
                     "runs",
                     json!({"total_count":2,"workflow_runs":[
-                        {"id":11,"check_suite_id":1,"workflow_id":7,"status":"completed"},
-                        {"id":12,"check_suite_id":2,"workflow_id":second_workflow,
-                            "status":"completed"}]}),
+                        {"id":11,"check_suite_id":1,"workflow_id":7,"event":"pull_request",
+                            "status":"completed"},
+                        second_run]}),
                 );
                 let (result, _) = fixture.run(START_MS + 60_000, 30);
                 let gates = result.unwrap_or_else(|error| panic!("{case}: {error}"));

@@ -1,8 +1,8 @@
 //! The open pull request's blockers judge a required check pinned to an app
 //! by that app's check run, the source every core merge sender relies on: a
 //! check of the same name from another app, or a legacy status, never
-//! proves it [ORB-38950]. A newer pass of the same check, by name, app and
-//! workflow, replaces its earlier failure.
+//! proves it [ORB-38950]. A newer pass of the same check, by name, app,
+//! workflow and event, replaces its earlier failure.
 
 use orbit_core::runtime::task_pr_forge::{GhTaskPrForge, PullRequestBlockers, TaskPrForge};
 use serde_json::{Value, json};
@@ -83,7 +83,8 @@ fn workflow_run(workflow: u64, suite: u64, started_at: &str, conclusion: &str) -
     let mut run = check_run(1, conclusion);
     run["startedAt"] = json!(started_at);
     run["checkSuite"]["databaseId"] = json!(suite);
-    run["checkSuite"]["workflowRun"] = json!({"workflow":{"databaseId":workflow}});
+    run["checkSuite"]["workflowRun"] =
+        json!({"event":"pull_request","workflow":{"databaseId":workflow}});
     run
 }
 
@@ -98,6 +99,8 @@ fn a_pinned_check_is_proved_only_by_its_own_app() {
         let newest = workflow_run(workflow, 2, "2026-12-19T05:19:00Z", conclusion);
         vec![failed(), newest]
     };
+    let mut other_event = newer(7, "SUCCESS");
+    other_event[1]["checkSuite"]["workflowRun"]["event"] = json!("push");
     let rows = [
         ("another app", vec![check_run(2, "SUCCESS")], false),
         (
@@ -115,6 +118,7 @@ fn a_pinned_check_is_proved_only_by_its_own_app() {
         ("a newer pass of its failure", newer(7, "SUCCESS"), true),
         ("a newer skip of its failure", newer(7, "SKIPPED"), false),
         ("another workflow's newer pass", newer(8, "SUCCESS"), false),
+        ("another event's newer pass", other_event, false),
     ];
     for (case, contexts, proved) in rows {
         let blockers = blockers(contexts, Some(pinned.clone()));

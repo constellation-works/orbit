@@ -456,7 +456,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{databaseId name status conclusion startedAt \
         isRequired(pullRequestNumber:$pr) \
-        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} \
+        checkSuite{databaseId app{databaseId} \
+        workflowRun{event workflow{databaseId name}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}} \
         checkSuites(first:100){pageInfo{hasNextPage} nodes{app{databaseId} \
         workflowRun{workflow{databaseId name}} checkRuns(first:100,filterBy:{\

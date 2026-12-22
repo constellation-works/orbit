@@ -47,7 +47,8 @@ const ROLLUP_PAGE: &str = concat!(
     "contexts(first:20){pageInfo{hasNextPage endCursor} ",
     "nodes{__typename ",
     "... on CheckRun{name status conclusion startedAt ",
-    "checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} ",
+    "checkSuite{databaseId app{databaseId} ",
+    "workflowRun{event workflow{databaseId name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 
@@ -60,7 +61,8 @@ const ROLLUP_PAGE_AFTER: &str = concat!(
     "contexts(first:20,after:$cursor){",
     "pageInfo{hasNextPage endCursor} nodes{__typename ",
     "... on CheckRun{name status conclusion startedAt ",
-    "checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} ",
+    "checkSuite{databaseId app{databaseId} ",
+    "workflowRun{event workflow{databaseId name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 

@@ -925,8 +925,8 @@ fn unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head() {
     );
 }
 
-/// A required `evidence` run by the Actions app's workflow 7, in check suite
-/// `suite`, started at minute `minute`.
+/// A required `evidence` run by the Actions app's workflow 7 for a
+/// `pull_request` event, in check suite `suite`, started at minute `minute`.
 fn evidence(suite: u64, minute: u32, status: &str, conclusion: &str) -> Value {
     json!({
         "__typename": "CheckRun",
@@ -938,10 +938,16 @@ fn evidence(suite: u64, minute: u32, status: &str, conclusion: &str) -> Value {
         "checkSuite": {
             "databaseId": suite,
             "app": {"databaseId": ACTIONS},
-            "workflowRun": {"workflow": {"databaseId": 7, "name": "Test evidence"}},
+            "workflowRun": {
+                "event": "pull_request",
+                "workflow": {"databaseId": 7, "name": "Test evidence"},
+            },
         },
     })
 }
+
+/// Where a check run names the event that triggered its workflow.
+const EVENT: &str = "/checkSuite/workflowRun/event";
 
 /// `run` with the value at `pointer` replaced.
 fn altered(mut run: Value, pointer: &str, value: Value) -> Value {
@@ -1012,11 +1018,20 @@ fn a_newer_pass_of_the_same_required_check_replaces_its_failure() {
         |sandbox| {
             let failed = evidence(1, 13, "COMPLETED", "FAILURE");
             let passed = evidence(2, 19, "COMPLETED", "SUCCESS");
+            let pushed = altered(
+                evidence(3, 15, "COMPLETED", "SUCCESS"),
+                EVENT,
+                json!("push"),
+            );
             for (case, runs) in [
                 ("failed then passed", vec![failed.clone(), passed.clone()]),
                 (
                     "newest reported first",
                     vec![passed.clone(), failed.clone()],
+                ),
+                (
+                    "failed, then passed for each event",
+                    vec![failed.clone(), pushed, passed.clone()],
                 ),
                 (
                     "failed, skipped, then passed",
@@ -1046,6 +1061,24 @@ fn a_required_failure_stands_unless_a_newer_run_of_that_check_passed() {
                 (
                     "another workflow",
                     beside("/checkSuite/workflowRun/workflow/databaseId", json!(8)),
+                ),
+                ("another event", beside(EVENT, json!("push"))),
+                ("pass without an event", beside(EVENT, Value::Null)),
+                (
+                    "failure without an event",
+                    vec![altered(failed(), EVENT, Value::Null), passed()],
+                ),
+                (
+                    "a third run of an unknown workflow",
+                    vec![
+                        failed(),
+                        passed(),
+                        altered(
+                            evidence(3, 15, "COMPLETED", "SUCCESS"),
+                            "/checkSuite/workflowRun/workflow",
+                            Value::Null,
+                        ),
+                    ],
                 ),
                 ("unknown app", beside("/checkSuite/app", Value::Null)),
                 (
