@@ -619,6 +619,50 @@ fn operator_workflow_is_network_free_labelled_and_fail_closed() {
     assert_eq!(repository_state(&source_repo), source_before);
 }
 
+#[test]
+fn unbound_status_and_publish_name_bind_command() {
+    let temp = tempdir().expect("tempdir");
+    let owner_home = temp.path().join("owner-home");
+    let source_repo = temp.path().join("source");
+    let publication_bare = temp.path().join("publication.git");
+    fs::create_dir_all(&owner_home).expect("owner home");
+    init_source_repo(&source_repo);
+    init_bare_repo(&publication_bare);
+    install_fake_ssh(temp.path());
+
+    orbit(
+        &source_repo,
+        &owner_home,
+        &publication_bare,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "publication-owner",
+            "--task-prefix",
+            "PUB",
+        ],
+    )
+    .success();
+    orbit(
+        &source_repo,
+        &owner_home,
+        &publication_bare,
+        &["workspace", "init", "--name", "orbit-unbound"],
+    )
+    .success();
+
+    for args in [
+        &["task", "publication", "status"][..],
+        &["task", "publication", "status", "--json"][..],
+        &["task", "publication", "publish", "--json"][..],
+    ] {
+        let failure = orbit(&source_repo, &owner_home, &publication_bare, args).failure();
+        assert_output_contains(&failure, "has no publication binding");
+        assert_output_contains(&failure, "orbit workspace publication bind");
+    }
+}
+
 // Model upgraded stores with a raw URL whose transport spelling differs from
 // the publication binding. Exercise publish and restore through the real CLI.
 fn set_equivalent_legacy_pairing(home: &Path, partition: &str) {

@@ -22,11 +22,7 @@ pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, Orbit
             let workspace_id = selected_workspace_id(runtime)?;
             publish_bound_task_publication(runtime, &policy)?
                 .map(|published| Outcome::Published(Box::new(published)))
-                .ok_or_else(|| {
-                    OrbitError::WorkspaceError(format!(
-                        "workspace '{workspace_id}' has no publication binding; run `orbit workspace publication bind` first"
-                    ))
-                })
+                .ok_or_else(|| no_publication_binding_error(&workspace_id))
         }
         Publication::Status => status(runtime),
         Publication::Inspect(source) => {
@@ -72,11 +68,7 @@ fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
         &runtime.global_root(),
     ))?;
     let binding = workspace_registry::find_publication_binding_by_id(&registry, &workspace_id)
-        .ok_or_else(|| {
-            OrbitError::WorkspaceError(format!(
-                "workspace '{workspace_id}' has no publication binding"
-            ))
-        })?;
+        .ok_or_else(|| no_publication_binding_error(&workspace_id))?;
     let inspection = match binding.last_success_commit {
         None => None,
         Some(_) => Some(inspect_task_publication(
@@ -97,6 +89,12 @@ fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
         binding.clone(),
         inspection,
     ))))
+}
+
+fn no_publication_binding_error(workspace_id: &str) -> OrbitError {
+    OrbitError::WorkspaceError(format!(
+        "workspace '{workspace_id}' has no publication binding; run `orbit workspace publication bind` first"
+    ))
 }
 
 fn selected_workspace_id(runtime: &Base) -> Result<String, OrbitError> {
