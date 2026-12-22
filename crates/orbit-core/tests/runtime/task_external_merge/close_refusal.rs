@@ -274,16 +274,34 @@ fn record_measurement(fx: &Fixture, task: &str, outcome: &str) -> Result<(), Orb
 }
 
 fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it() {
-    for (number, authority, shortfall) in [
-        (4980, Authority::Stopped, true),
-        (4981, Authority::Stopped, false),
-        (4982, Authority::Revoked, false),
+    // What closing after the measurement does to the unmet report: accepts a
+    // named shortfall, accepts an unreadable report, or nothing further.
+    let shortfall: &[&str] = &[
+        "also accepts the shortfall named here",
+        "`--status blocked` or `--status backlog`",
+        "Still missing: criterion 2 (partial",
+    ];
+    let unreadable: &[&str] = &[
+        "also accepts a report of unmet criteria that cannot be read (",
+        "to diagnose it instead, recover the claim with `--status blocked`",
+    ];
+    let nothing: &[&str] = &["with the evidence below it. Then close the task."];
+    for (number, authority, report, closing) in [
+        (4980, Authority::Stopped, "partial", shortfall),
+        (4981, Authority::Stopped, "none", nothing),
+        (4982, Authority::Revoked, "none", nothing),
+        (4986, Authority::Stopped, "unreadable", unreadable),
     ] {
-        let case = format!("{authority:?}, shortfall {shortfall}, measurement owed");
+        let case = format!("{authority:?}, unmet report {report}, measurement owed");
         let fx = Fixture::with_config(LANDS_ON_BASE);
         *fx.handoff_owed_criteria.borrow_mut() = vec![owed_measurement()];
-        if shortfall {
-            *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
+        match report {
+            "partial" => *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion()),
+            "unreadable" => {
+                *fx.report_before_claim.borrow_mut() = Some("not json".to_string());
+                *fx.handoff_unmet_criteria.borrow_mut() = None;
+            }
+            _ => {}
         }
         let handoff = fx.handed_off(number, authority);
         let task = handoff.task.as_str();
@@ -303,6 +321,10 @@ fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_record
             ],
             &case,
         );
+        has_all(&message, closing, &case);
+        if report != "none" {
+            has_none(&message, &["Then close the task"], &case);
+        }
         has_none(
             &message,
             &["--status done", "accept the shortfall", "settle-merged"],
