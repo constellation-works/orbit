@@ -26,11 +26,11 @@ orbit web serve --operator
 
 1. Your browser opens `http://127.0.0.1:7878` with every workspace in the Orbit registry. Orbit enrols that browser, so it can make changes for eight hours.
 2. Keep the terminal open while you use the dashboard. Ctrl-C stops it.
-3. After eight hours, or to make changes from another browser on this machine, run `orbit web open`. See [Enrol a browser](#enrol-a-browser).
+3. After eight hours, run `orbit web open` to enrol it again. For a different browser on this machine, run `orbit web open --no-open` and paste the link there. See [Enrol a browser](#enrol-a-browser).
 
 | Start it with | What you can do |
 |---|---|
-| `orbit web serve --operator` | Everything in the workspace you select, including settings, automations and run recovery. |
+| `orbit web serve --operator` | Everything in the workspace you select, including settings, automations and task recovery. |
 | `orbit web serve` | Read everything; approve, reject, archive and ship tasks; cancel runs. A control that needs `--operator` is disabled and says why. |
 
 [Authorization](/how-to/dashboard/access/#authorization) lists every action that needs `--operator`.
@@ -214,7 +214,7 @@ A write from a browser that is not enrolled is refused, with or without `--opera
 | Symptom | What to check |
 |---|---|
 | No browser, or `connection refused` | Is `orbit web serve` still running? `curl -s http://127.0.0.1:7878/healthz` returns `ok` from a live server. |
-| `Address already in use` | Something already uses that port, often a dashboard you started earlier. Open that one with `orbit web open`, or start this one with `--port <N>`. |
+| `Address already in use` | Something already uses that port. If it is your own dashboard, open it with `orbit web open`. Otherwise start this one with `--port <N>`, and pass the same `--port <N>` to `orbit web open`. |
 | `refusing to bind dashboard to unsupported address` | Bind `127.0.0.1` or `::1`. Reach another machine with `orbit web connect`. |
 | `orbit web connect does not accept --root` | Pass `--workspace <SELECTOR>`. |
 | Connect waits, then fails readiness | Finish any SSH passphrase, password, or second-factor prompt first: interactive `orbit web connect` waits for authentication before its readiness check starts. Then check `orbit` is on the remote `PATH`. The server has 30 seconds to answer `/healthz`. Registered Fleet host forwarding is unattended and needs prompt-free SSH (a passphrase key goes through ssh-agent). |

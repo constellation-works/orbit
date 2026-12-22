@@ -87,8 +87,9 @@ Your browser opens `http://127.0.0.1:7878` with every workspace on this machine,
 
 | You want to… | Do this |
 |---|---|
-| Read, approve, ship and cancel, but not change settings, run automations or recover runs | Leave out `--operator` |
-| Make changes from another browser, or for eight more hours | `orbit web open` |
+| Read, approve, ship and cancel, but not change settings or run automations | Leave out `--operator` |
+| Keep making changes after eight hours | `orbit web open` |
+| Make changes from a different browser | `orbit web open --no-open`, then paste the link there |
 | Open another machine's dashboard | `orbit web connect <ssh-host>` |
 
 The [dashboard guide](https://orbit-cli.com/how-to/dashboard/) covers its views, phone access and troubleshooting.
