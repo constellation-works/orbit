@@ -77,8 +77,9 @@ crews runs a model containing that name, ignoring case, only those crews are exc
 Otherwise all of them are.
 
 Antigravity's `Third-party quota reached` covers its non-Gemini models, so its Gemini
-crews stay usable. The limit names the family the run invoked, `claude` or `gpt`. The two
-share the quota, so Orbit records both as exhausted, and
+crews stay usable. The limit names the family the run invoked, `claude` or `gpt`, and
+`claude` when the run passed no model. The two share the quota, so Orbit records both as
+exhausted, and
 [delivery admission](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit)
 skips the other family too unless the account's gate is off.
 
