@@ -4477,6 +4477,33 @@
         "## Safe evidence",
         "## Windows, signatures and recurrence"
       ],
+      "digest": "12fdace2658f29f6c9eeb3d40fcdd080f8a4faf175ae8918834efa11a36c7155",
+      "revision": "de6fabe68481011207a2f96d5dcfab1cefb321da",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "10 7 * * 1"
+        },
+        "tags": [
+          "host-health",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Authority and hosts",
+        "## Bounded completion, report and cursor",
+        "## Dedupe and routing",
+        "## Inputs and service configuration",
+        "## Orbit version and migrations",
+        "## Resolve contract for every filing",
+        "## Safe evidence",
+        "## Windows, signatures and recurrence"
+      ],
       "digest": "1a4f9c17e1b1f164715b8b0a5906f18c424511788970a8e1f5707aa8e0fdc5fe",
       "revision": "090e034f3f56a17132da40bc67b7942e9555e05a",
       "settings": {
