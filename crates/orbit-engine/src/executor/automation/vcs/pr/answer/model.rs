@@ -694,18 +694,14 @@ impl RequiredChecks {
             })
     }
 
-    /// The first of `failures` with a separate pass of it, when each has one.
-    /// A failure without its own pass blocks whatever another check shows, so
-    /// it leaves nothing to explain.
+    /// The first of `failures` that also has a separate pass of its own.
     pub(in crate::executor::automation::vcs) fn separate_pass<'a>(
         &self,
         failures: impl IntoIterator<Item = &'a StatusCheck>,
     ) -> Option<SeparatePass> {
-        let passes: Option<Vec<_>> = failures
+        failures
             .into_iter()
-            .map(|failure| self.pass_beside(failure))
-            .collect();
-        passes?.into_iter().next()
+            .find_map(|failure| self.pass_beside(failure))
     }
 
     /// Whether this head's complete check history shows no failed run of

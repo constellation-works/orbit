@@ -1024,13 +1024,13 @@ fn a_failed_required_check_refuses_and_names_a_separate_pass() {
                     false,
                 ),
                 (
-                    "policy names two workflows' checks and one never passed",
+                    "policy names two workflows' checks and only one also passed",
                     vec![
-                        named_by_policy(failed()),
                         optional_twin(503, "FAILURE"),
-                        optional_twin(502, "SUCCESS"),
+                        named_by_policy(failed()),
+                        named_by_policy(evidence(502, "SUCCESS")),
                     ],
-                    false,
+                    true,
                 ),
                 (
                     "a separate pass beside an optional workflow's runs",
