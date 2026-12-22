@@ -14,7 +14,7 @@ pub(in crate::executor::automation::vcs) use checkpoint::{
 };
 pub(in crate::executor::automation::vcs) use divergence::{
     BranchFreshness, branch_freshness_against_ref, ensure_branch_fresh_against_base,
-    original_base_sha, remote_branch_sha,
+    original_base_sha, remote_branch_sha, remote_branch_sha_within,
 };
 pub(in crate::executor::automation::vcs) use pr_base::{
     BaseTip, PrBase, PrBaseError, base_sync, fork_point, refreshed_base_ref, refreshed_base_tip,

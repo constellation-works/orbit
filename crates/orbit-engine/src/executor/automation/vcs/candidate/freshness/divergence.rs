@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, commit_sha, git_output, resolve_worktree_start_point,
 };
@@ -110,6 +111,30 @@ pub(in crate::executor::automation::vcs) fn remote_branch_sha(
         "branch freshness",
     )?;
     Ok(exact_remote_branch_sha(&probe.stdout, branch))
+}
+
+/// [`remote_branch_sha`] as one read bounded by the completion deadline.
+/// Expiry is the typed refusal, and a timed-out read is not repeated.
+pub(in crate::executor::automation::vcs) fn remote_branch_sha_within(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    branch: &str,
+    deadline: Deadline,
+    label: &str,
+) -> Result<Option<String>, OrbitError> {
+    let remote = deadline.execute(
+        process_env,
+        "git",
+        vec![
+            "ls-remote".into(),
+            "--heads".into(),
+            "origin".into(),
+            format!("refs/heads/{branch}"),
+        ],
+        repo_root,
+        label,
+    )?;
+    Ok(exact_remote_branch_sha(&remote.stdout, branch))
 }
 
 fn parse_divergence_count(
