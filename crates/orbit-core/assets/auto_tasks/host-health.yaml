@@ -25,9 +25,8 @@ template:
       put that requirement in utility_warnings as a route: a warning routes nothing.
     - Automatically pinned follower collectors are unavailable. Do not add a
       collector definition, and do not expect the owner scheduler to mint a task
-      that a pull follower then executes. Naming a follower in the instructions
-      is not a route. Doctor is host-local: never run it against a remote
-      workspace selector.
+      that a pull follower then executes. Doctor is host-local: never run it
+      against a remote workspace selector.
     - Every host other than the owner is missing coverage. Report that gap in
       the summary and in the owner's host entry. Do not treat it as healthy, as
       zero findings, or as drift. Do not list host-health-collector tasks, import
@@ -152,8 +151,7 @@ template:
 
     Cross-host drift is not established by this pass. Automatically pinned
     follower collectors are unavailable, so no follower version, source commit
-    or executable digest is imported. Each host other than the owner is missing
-    coverage, not a drift finding and not healthy.
+    or executable digest is imported.
 
     ## Windows, signatures and recurrence
 
@@ -201,11 +199,15 @@ template:
       match is inspected for the resolution: old evidence stays covered; a verified new
       occurrence after that resolution may be a new regression task if no open task covers
       it. Do not infer a deployed fix from a version or timestamp alone.
-    - Orbit code or config-default defects become type bug tasks for agent crews. Verify the
-      mechanism in the source checkout at git rev-parse HEAD: name file/function and quote
-      the few relevant lines. No mechanism means unconfirmed, retained for investigation,
-      never a guessed code bug. Use non-empty verified context_files for paths the fix changes.
-      Example shape (replace placeholders with verified evidence, including the full body):
+    - Orbit code or config-default defects become type bug tasks for agent crews only when this
+      workspace is itself an Orbit source checkout: `git rev-parse --show-toplevel` finds `Cargo.toml`
+      and `crates/orbit-core/Cargo.toml` there. Verify the mechanism there at HEAD: name
+      file/function and quote the few relevant lines. No mechanism means unconfirmed, retained for
+      investigation, never a guessed code bug. Use non-empty verified context_files for paths the fix
+      changes. Elsewhere file no agent code task: record redacted evidence in the report with
+      disposition `upstream`, naming https://github.com/constellation-works/orbit/issues as tracker;
+      no source is needed. Example shape (replace placeholders with verified evidence,
+      including the full body):
       `orbit tool run orbit.task.add --input '{"title":"Fix <signature>","description":"<evidence, verified mechanism and Resolve section>","type":"bug","complexity":"medium","tags":["host-health","no-auto-approve"],"context_files":["symbol:<verified-path>#<function>:function"],"relations":[{"type":"spawned_from","target":"<this-task-id>"}],"model":"<agent-family>"}'`
     - Host, credential, service-unit, OS and operator-only conditions become type chore tasks
       assigned explicitly to a configured crew whose kind is human. Inspect crew kinds through
@@ -220,8 +222,7 @@ template:
       a newer `target_version`) and a lagging source commit are operator chores
       for the human crew, as other host conditions are. The signature is
       `update:<install_channel>:<target version or commit>` and keeps that target
-      literal. One open task per signature: a resolved older target does not cover
-      a newer one. Resolve steps name one command for the recorded
+      literal. Resolve steps name one command for the recorded
       `install_channel`, each in its own fenced shell block, and this pass does
       not run it. `managed` uses `orbit update`. A recorded local-candidate source
       commit uses the `--local-candidate` flow: `--write-candidate-manifest` for
@@ -242,8 +243,9 @@ template:
       install channel are not available through preparation, so a missing
       follower is missing coverage. Do not guess a follower's channel or version.
     - A defect in `orbit update` or `orbit migrate` (JSON that contradicts the
-      text, or a refusal that prints no remediation) is a bug task with the
-      verified mechanism, as for any other code defect. A network failure, a
+      text, or a refusal that prints no remediation) follows the route above: a
+      verified-mechanism bug task only in an Orbit source checkout; elsewhere
+      disposition `upstream`, with no task filed. A network failure, a
       missing checkout and a preflight that names a blocking process are not
       that defect.
     - With no matching human crew, file a setup chore tagged host-health, setup,
@@ -300,7 +302,7 @@ template:
       migrations and authority gaps, then available updates and source lag, then
       doctor warnings, then eligible recurring logs by count, with signature
       as tie-breaker. Cover every group
-      with filed, commented, covered, rejected, counted, unconfirmed or deferred disposition.
+      with filed, commented, covered, rejected, counted, unconfirmed, upstream or deferred disposition.
       There is no collector pass and no collector filing cap. A cap is successful
       partial completion, never a blocker.
     - Freeze the pending eligible groups with their sanitized evidence and stable ordering.
@@ -352,14 +354,14 @@ template:
       Keep artifacts under the 1 MiB limit: omit excerpts first, paginate pending evidence into
       named companion artifacts if needed and reference/attach them all.
     - Summary: per-host coverage/counts, grouped dispositions, filed/commented records,
-      missing coverage, partial/resume point and both artifact paths. Empty passes still attach
-      both artifacts. No host repairs, repository edits, commits or validation gates are needed.
+      missing coverage, partial/resume point and both artifact paths. No host repairs,
+      repository edits, commits or validation gates are needed.
   acceptance_criteria:
     - host-health-report.json and host-health-cursor.json are attached, with per-host doctor/log coverage, grouped counts, routes, dispositions and any partial resume point, including when no finding is eligible.
     - The report version object records orbit --version, the executable path and SHA-256, the source commit when a local-candidate manifest matches, orbit update --check, source-commit lag when a checkout and a recorded commit exist, and orbit update --preflight. Nothing was installed or applied.
-    - The migrations array has one entry per workspace with orbit migrate --dry-run, any authority refusal those commands printed, and doctor's retired-config-keys findings. Follower hosts are missing coverage; automatically pinned collectors are unavailable, so the pass does not file a drift finding and does not treat that gap as healthy or as zero findings.
+    - The migrations array has one entry per workspace with orbit migrate --dry-run, any authority refusal those commands printed, and doctor's retired-config-keys findings. Follower hosts are missing coverage and no drift finding is filed.
     - Every new finding task has a Resolve section with host/shell-specific commands or an attached resolve.sh (or concrete numbered operator steps), a verification command, the correct human/setup or agent route, and a spawned_from relation; covering tasks and rejected matches are recorded without duplicate filings.
-    - Update, source-lag, migration and authority findings are human-crew chores whose signatures include the target version or commit and whose Resolve steps name the install-type command or the printed migrate remediation and say to stop Orbit processes before a migration. A defect in update or migrate, with a verified mechanism, is a bug task. No drift chore is filed.
+    - Update, source-lag, migration and authority findings are human-crew chores whose signatures include the target version or commit and whose Resolve steps name the install-type command or the printed migrate remediation and say to stop Orbit processes before a migration. A defect in update or migrate is a bug task only with a verified mechanism in an Orbit source checkout; elsewhere it is recorded with redacted evidence as disposition `upstream`, pointing to https://github.com/constellation-works/orbit/issues, with no agent task filed. No drift chore is filed.
     - The report records first-sight doctor, migration, authority and update eligibility (deferring `provider-limits:*` warnings with a gate deadline until a later pass after that deadline, while filing those without a deadline on first sight), the 3-event/2-window log threshold, open/recent-closed task and friction dedupe, bounded redacted evidence, missing follower coverage, and at most 5 filings; capped passes and deferred provider-limit gates preserve pending state in the cursor.
   task_type: chore
   tags:
