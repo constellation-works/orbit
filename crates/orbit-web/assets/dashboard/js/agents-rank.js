@@ -81,11 +81,13 @@ function renderRank(payload, onCount) {
   const count = document.getElementById(COUNT_ID);
   if (count) count.textContent = payload.status === "ok" ? `${rows.length} models` : "—";
   if (onCount) {
-    const text = payload.qualified ? `${payload.eligible_models || 0} eligible` : "unqualified";
-    const hint = payload.qualified
-      ? `${payload.eligible_models || 0} eligible models`
-      : "Fewer than 3 eligible models, so this board has no bands";
-    onCount(text, hint);
+    // The count's value and word travel separately so phone widths can hide
+    // the word (agents.css) while the full meaning stays in the tab's
+    // accessible description. An unqualified board has no number to show, so
+    // its word is the whole count and hides with it.
+    const eligible = payload.eligible_models || 0;
+    if (payload.qualified) onCount(`${eligible}`, " eligible", `${eligible} eligible models`);
+    else onCount("", "unqualified", "Fewer than 3 eligible models, so this board has no bands");
   }
   const meta = document.getElementById("agents-meta");
   if (meta) {

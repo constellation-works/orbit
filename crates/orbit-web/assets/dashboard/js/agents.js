@@ -438,10 +438,10 @@ export function fetchAndRenderAgents() {
       window: activeWindow,
       execution: activeExecution,
       live: activeLive,
-      onCount: (text, title) => {
+      onCount: (value, word, title) => {
         const node = $("agents-count-rank");
         if (!node) return;
-        node.textContent = text;
+        setRoleCountText(node, value, word);
         setBadgeDescription(node, title || "");
       },
     });
@@ -508,29 +508,30 @@ function setRoleCount(forRole, payload) {
     return;
   }
   if (payload.status === "not_computed") {
-    setRoleCountText(node, "—", false);
+    setRoleCountText(node, "—", null);
     setBadgeDescription(node, "Not computed yet");
     return;
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
   const ranked = rows.filter((row) => row.rank != null).length;
-  setRoleCountText(node, `${ranked}`, true);
+  setRoleCountText(node, `${ranked}`, " ranked");
   const unjudged = rows.filter((row) => row.unjudged).length;
   setBadgeDescription(node, `${plural(ranked, "ranked row")}; ${rows.length - ranked - unjudged} below ${payload.min_support} ${payload.unit}`
     + (unjudged ? `; ${unjudged} unjudged` : ""));
 }
 
 // The count keeps its value and word apart so phone widths can show the
-// number alone (agents.css) while the full wording stays on screen above
-// 640px and in the button's accessible description. An unchanged count
-// leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
-function setRoleCountText(node, value, withWord) {
-  const current = node.querySelector(".agents-role-count-value")?.textContent;
-  const hasWord = Boolean(node.querySelector(".agents-role-count-word"));
-  if (current === value && hasWord === withWord) return;
+// value alone (agents.css) while the full wording stays on screen above
+// 640px and in the button's accessible description. Either part may be
+// empty: Rank's unqualified state is a word with no number. An unchanged
+// count leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
+function setRoleCountText(node, value, word) {
+  const currentValue = node.querySelector(".agents-role-count-value")?.textContent ?? "";
+  const currentWord = node.querySelector(".agents-role-count-word")?.textContent ?? "";
+  if (currentValue === (value ?? "") && currentWord === (word ?? "")) return;
   node.replaceChildren(
-    el("span", { class: "agents-role-count-value", text: value }),
-    ...(withWord ? [el("span", { class: "agents-role-count-word", text: " ranked" })] : []),
+    ...(value ? [el("span", { class: "agents-role-count-value", text: value })] : []),
+    ...(word ? [el("span", { class: "agents-role-count-word", text: word })] : []),
   );
 }
 
