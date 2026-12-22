@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::Tool;
 use crate::builtin::github::logs::{LogReadBounds, RunLogRequests, read_run_log_guarded};
+use crate::builtin::github::tool_param;
 
 /// Default excerpt size. Small enough that a routine failed-step read costs an
 /// executing agent a few thousand tokens rather than its whole context.
@@ -45,63 +46,69 @@ impl Tool for GithubRunLogsTool {
     fn schema(&self) -> orbit_types::tool::ToolSchema {
         crate::builtin::github::gh_schema(
             "github.run.logs",
-            "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
+            "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log; latest attempt or `attempt` — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
             vec![
-                crate::builtin::github::tool_param(
+                tool_param(
                     "run",
                     "Numeric workflow-run ID; pass the `run_id` returned by `github.run.list` or `github.run.view` as `run`",
                     "string",
                     true,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "job",
                     "Numeric job ID to narrow the log to one job",
                     "string",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
+                    "attempt",
+                    "Run attempt to read, a positive integer; omit for the latest attempt. With `job`, the job must belong to that attempt",
+                    "integer",
+                    false,
+                ),
+                tool_param(
                     "scope",
                     "\"failed\" (default) for failed-step logs, or \"all\" for the full run log — use \"all\" to evidence the checked-out commit, since the checkout step usually succeeds",
                     "string",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "max_bytes",
                     "Maximum head/tail excerpt bytes (default 16384, capped at 262144), plus omission markers and up to 64 KiB of nextest failure blocks (16 KiB per block, at most 128 blocks). failure_regions includes original byte ranges; selection_complete is false if the scan or block-count limit is reached. The separate complete diagnostic_unit is capped at 262144 bytes.",
                     "integer",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "repo",
                     "Repository in owner/name format (uses current directory if omitted)",
                     "string",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "step",
                     "Exact workflow step name to return only that step's log section (usually with job); fails if absent. A workflow `name:` differing from the raw-log `Run <command>` cannot be mapped: omit `step` and pass `job` with `scope` or a byte/line window.",
                     "string",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "byte_start",
                     "Start of a byte window (0-based, inclusive); with byte_end returns exactly those bytes, bounded by max_bytes",
                     "integer",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "byte_end",
                     "End of a byte window (0-based, exclusive); must be greater than byte_start",
                     "integer",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "line_start",
                     "Start of a line window (1-based, inclusive); with line_end returns exactly those lines, bounded by max_bytes",
                     "integer",
                     false,
                 ),
-                crate::builtin::github::tool_param(
+                tool_param(
                     "line_end",
                     "End of a line window (1-based, exclusive); must be greater than line_start",
                     "integer",

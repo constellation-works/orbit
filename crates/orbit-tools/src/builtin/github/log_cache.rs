@@ -73,8 +73,19 @@ impl LogCacheKey {
     /// afterwards. `source` is the host and repository GitHub resolved for the
     /// job (see `logs.rs`), never the request's `owner/name` or `{owner}/{repo}`
     /// text: the same placeholder names a different repository in each checkout.
-    pub(crate) fn job(source: &str, run_id: &str, job_id: &str, scope: &str) -> Self {
-        Self::digest(&["job", source, run_id, job_id, scope])
+    /// A read that chose an `attempt` is keyed by it too, so it is never served
+    /// bytes a read without one stored.
+    pub(crate) fn job(
+        source: &str,
+        run_id: &str,
+        job_id: &str,
+        scope: &str,
+        attempt: Option<u64>,
+    ) -> Self {
+        let attempt = attempt.map(|attempt| attempt.to_string());
+        let mut parts = vec!["job", source, run_id, job_id, scope];
+        parts.extend(attempt.as_deref());
+        Self::digest(&parts)
     }
 
     /// One completed job's whole log as the job log API serves it, which is

@@ -607,8 +607,8 @@ Every read still checks GitHub first under the caller's current credential and c
 
 | Read mode | Cache key | Verification before hit or store |
 |---|---|---|
-| Job-scoped (`job` given) | Resolved host and repo (from status answer's `url`, never request `repo` text or `{owner}/{repo}`), run, job, scope | One `gh api` status check must succeed and report the job completed for this run |
-| Run-scoped | Resolved host and repo, run, run attempt, scope | One `gh api` status and attempt check; miss binds `--attempt` and re-checks completed attempt before storing so a rerun never overwrites an earlier attempt |
+| Job-scoped (`job` given) | Resolved host and repo (from status answer's `url`, never request `repo` text or `{owner}/{repo}`), run, job, scope, chosen `attempt` if any | One `gh api` status check must succeed and report the job completed for this run; with `attempt`, a first check must also place the job in that attempt |
+| Run-scoped | Resolved host and repo, run, run attempt (the chosen `attempt`, else the latest), scope | One `gh api` status and attempt check; miss binds `--attempt` and re-checks completed attempt before storing so a rerun never overwrites an earlier attempt |
 | Job-log fallback (`job_api_log`) | Resolved host and repo, run, job (not scope; separate from run-scoped entry) | Same `gh api` job status check; caches whole completed job log when run-scoped read is empty, incomplete or returns an invalid zip |
 
 Fallback reads keep the selection, excerpt and redaction rules of an uncached fallback read, and still report the job and its `job_api_log` source.
