@@ -292,22 +292,44 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
     None
 }
 
+/// Where orbit binaries store workspace state, relative to the data directory.
+/// Everything after `state` and `tasks` is a place that binaries from before
+/// layout versioning used and later ones moved or dropped.
+///
+/// Records that repositories commit, such as `adrs` and `learnings`, are not
+/// here: a fresh clone has them without orbit ever having run on it.
+const USED_STATE_DIRS: [&str; 11] = [
+    "state",
+    "tasks",
+    "audit",
+    "diagnostics",
+    "frictions",
+    "graph",
+    "jobs/runs",
+    "knowledge",
+    "runs",
+    "scoreboard",
+    "worktrees",
+];
+
 /// Whether an orbit binary has stored workspace state under `shared_root`, so
 /// a missing layout stamp means a workspace from before layout versioning and
 /// not a root that was never used.
 ///
 /// `orbit workspace init` does not stamp the layout. What it leaves in a root
 /// that was never opened does not count: empty directories, locks, logs, the
-/// task registry of an explicit root and the generation authority. A directory
-/// that cannot be read counts as used, so the report then writes nothing.
+/// friction tag list, the task registry of an explicit root and the generation
+/// authority. A directory that cannot be read counts as used, so the report
+/// then writes nothing.
 fn holds_used_state(shared_root: &Path) -> bool {
-    holds_entry(&shared_root.join("state"), |name| {
-        !name.starts_with('.')
-            && !name.ends_with(".lock")
-            && name != "logs"
-            && ![AUTHORITY_RECORD, AUTHORITY_LEDGER].contains(&format!("state/{name}").as_str())
-    }) || holds_entry(&shared_root.join("tasks"), |name| {
-        !name.starts_with("index.sqlite")
+    USED_STATE_DIRS.iter().any(|dir| {
+        holds_entry(&shared_root.join(dir), |name| {
+            !name.starts_with('.')
+                && !name.ends_with(".lock")
+                && !name.starts_with("index.sqlite")
+                && !["logs", "tags.yaml"].contains(&name)
+                && ![AUTHORITY_RECORD, AUTHORITY_LEDGER].contains(&format!("state/{name}").as_str())
+        })
     })
 }
 

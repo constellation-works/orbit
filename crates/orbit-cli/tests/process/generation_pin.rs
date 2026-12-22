@@ -378,14 +378,64 @@ fn reports_leave_a_used_workspace_without_a_layout_stamp_unversioned() {
 }
 
 #[test]
+fn state_in_a_place_older_binaries_used_marks_the_workspace_as_used() {
+    let workspace = Workspace::new();
+    let orbit_dir = workspace.repo.join(".orbit");
+    let marker = orbit_dir.join("state/layout.version");
+    // Nothing has opened this workspace yet, so each record is the only state.
+    for record in [
+        "audit/blobs/ab/abcdef",
+        "audit/v2_loop/jrun-old.jsonl",
+        "diagnostics/old.json",
+        "frictions/F-old.md",
+        "graph/main.1.db",
+        "jobs/runs/jrun-old/run.yaml",
+        "knowledge/graph/graph_index.sqlite",
+        "runs/jrun-old.yaml",
+        "scoreboard/pr.json",
+        "worktrees/old/README.md",
+    ] {
+        let path = orbit_dir.join(record);
+        fs::create_dir_all(path.parent().unwrap()).expect("old directory");
+        fs::write(&path, "old\n").expect("old record");
+
+        let output = workspace.output(&workspace.repo, &["config", "show"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{record}: {stderr}");
+        assert!(
+            stderr.contains("orbit migrate --confirm"),
+            "{record}: {stderr}"
+        );
+        assert!(!marker.exists(), "{record}: the report stamped the layout");
+        fs::remove_file(&path).expect("remove old record");
+    }
+
+    let retained = orbit_dir.join("audit/blobs/ab/abcdef");
+    fs::write(&retained, "old\n").expect("old record");
+    workspace.ok(&["migrate", "--confirm"]);
+    assert!(marker.is_file(), "the named command stamps the layout");
+    assert_eq!(fs::read_to_string(&retained).expect("record"), "old\n");
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("migration is pending"), "{stderr}");
+}
+
+#[test]
 fn a_report_on_a_root_that_was_never_used_stamps_its_layout_without_a_warning() {
     let workspace = Workspace::new();
-    // A second checkout that holds nothing but a config file, and a data
-    // directory of its own whose task registry already exists.
-    let configured = workspace.temp.path().join("configured");
-    crate::git_repo::init(&configured);
-    fs::create_dir_all(configured.join(".orbit")).expect("data directory");
-    fs::write(configured.join(".orbit/config.toml"), "[workflow]\n").expect("config");
+    // A clone that holds only committed files, and a data directory of its own
+    // whose task registry already exists.
+    let cloned = workspace.temp.path().join("configured");
+    crate::git_repo::init(&cloned);
+    for record in [
+        "adrs/accepted/ADR-0001.md",
+        "learnings/L-0001/learning.yaml",
+    ] {
+        let path = cloned.join(".orbit").join(record);
+        fs::create_dir_all(path.parent().unwrap()).expect("committed directory");
+        fs::write(path, "committed\n").expect("committed record");
+    }
+    fs::write(cloned.join(".orbit/config.toml"), "[workflow]\n").expect("config");
     let data = workspace.temp.path().join("data");
     let data_arg = data.to_str().expect("UTF-8 path");
     for args in [
@@ -409,11 +459,7 @@ fn a_report_on_a_root_that_was_never_used_stamps_its_layout_without_a_warning() 
             workspace.repo.join(".orbit"),
             vec!["config", "show"],
         ),
-        (
-            &configured,
-            configured.join(".orbit"),
-            vec!["config", "show"],
-        ),
+        (&cloned, cloned.join(".orbit"), vec!["config", "show"]),
         (
             &workspace.repo,
             data.clone(),
