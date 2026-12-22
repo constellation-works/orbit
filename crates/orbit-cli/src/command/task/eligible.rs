@@ -10,7 +10,19 @@ use crate::output::common::table::{Column, Table};
 pub(super) fn render(input: &Map<String, Value>, value: Value) -> CommandOut {
     let explain = input.get("explain") == Some(&Value::Bool(true));
     let blocks = eligible_blocks(&value, explain);
-    Ok(Payload::blocks(value, blocks).into())
+    let records = eligible_records(&value);
+    Ok(Payload::blocks(value, blocks).with_records(records).into())
+}
+
+/// The rows both grids list: eligible tasks, then the held-back ones, which
+/// the document carries only with `--explain` and marks with `conflicts`.
+fn eligible_records(doc: &Value) -> Vec<Value> {
+    ["tasks", "conflicting"]
+        .into_iter()
+        .filter_map(|key| doc[key].as_array())
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 fn eligible_blocks(doc: &Value, explain: bool) -> Vec<Block> {

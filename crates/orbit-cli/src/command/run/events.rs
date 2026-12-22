@@ -318,7 +318,10 @@ fn run_events_payload(
             Cell::new(summarize_audit_event(event)),
         ]);
     }
-    Ok(Payload::detail_table(doc, table).into())
+    let records = doc["events"].as_array().cloned().unwrap_or_default();
+    Ok(Payload::detail_table(doc, table)
+        .with_records(records)
+        .into())
 }
 
 /// The plain-text summary of one audit event: the typed body decoded once
