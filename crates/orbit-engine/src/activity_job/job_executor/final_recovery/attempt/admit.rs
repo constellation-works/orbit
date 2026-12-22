@@ -347,8 +347,8 @@ fn skip_reason(
             UnrepairableFailure::ProviderUnavailable => {
                 "the provider could not be used on this host; the candidate was not judged"
             }
-            UnrepairableFailure::MuseModelAccessRefused => {
-                "Muse refused access to the selected model"
+            UnrepairableFailure::ModelAccessRefused => {
+                "the provider refused access to the selected model"
             }
             UnrepairableFailure::ProviderRefusal => {
                 "the provider's content policy refused the turn; the candidate was not judged"

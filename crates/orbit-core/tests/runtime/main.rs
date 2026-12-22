@@ -162,6 +162,7 @@ mod readiness_population;
 mod rebase_recovery_attempts;
 mod recovery_fixture;
 mod recovery_provider_auth;
+mod refused_model_draw;
 mod relation_auto_close;
 mod resident_authority;
 mod resident_cycle;

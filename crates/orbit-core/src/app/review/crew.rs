@@ -14,9 +14,9 @@
 //!    with the task's `os:` tags drops out: no host could run that task.
 //!    This is a hard filter. With no member left,
 //!    the consumer holds the batch and reports which crews were excluded;
-//!    a single crew is never replaced by another. A Muse member whose exact
+//!    a single crew is never replaced by another. A member whose exact
 //!    model this host's provider account was verified to refuse in the last
-//!    [`MUSE_MODEL_REFUSAL_WINDOW_HOURS`] hours (unless a newer success cleared
+//!    [`MODEL_REFUSAL_WINDOW_HOURS`] hours (unless a newer success cleared
 //!    it) drops out the same way, whichever task observed the refusal;
 //! 1. a member holding no ticket, or one this host cannot run (undefined or
 //!    disabled), drops out;
@@ -48,7 +48,7 @@ use crate::app::task::CrewCandidate;
 use crate::app::task::CrewPoolDraw;
 use crate::runtime::Base;
 use crate::runtime::Host;
-use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
+use crate::unit::crew_pool::{self, MODEL_REFUSAL_WINDOW_HOURS, reports_model_access};
 
 /// How each review picks from a pool, as `orbit config show` and `orbit
 /// doctor` state it.
@@ -122,12 +122,12 @@ fn resolve_review_pool_member(
 }
 
 /// Step 0b, for an after-landing review task: drop the members whose
-/// Muse model this host's provider account was verified to refuse in an
+/// model this host's provider account was verified to refuse in an
 /// owner-local implementation run within
-/// [`MUSE_MODEL_REFUSAL_WINDOW_HOURS`], unless a newer success of it
+/// [`MODEL_REFUSAL_WINDOW_HOURS`], unless a newer success of it
 /// cleared the refusal. A member this host cannot resolve stays: step 1
-/// reports it. The scan reads run history only when a member is a Muse
-/// crew.
+/// reports it. The scan reads run history only when a member runs
+/// on a provider that reports refusals.
 pub(crate) fn review_pool_minus_refused_models(
     rt: &Host,
     pool: Vec<ReviewCrewPoolMember>,
@@ -144,15 +144,15 @@ pub(crate) fn review_pool_minus_refused_models(
         .collect::<Vec<_>>();
     if !resolved
         .iter()
-        .any(|(_, crew)| crew.as_ref().is_some_and(is_muse_crew))
+        .any(|(_, crew)| crew.as_ref().is_some_and(reports_model_access))
     {
         return Ok((
             resolved.into_iter().map(|(member, _)| member).collect(),
             Vec::new(),
         ));
     }
-    let refusals = crew_pool::workspace_muse_model_refusals(rt.stored(), now)?;
-    let window = Duration::hours(MUSE_MODEL_REFUSAL_WINDOW_HOURS);
+    let refusals = crew_pool::workspace_model_refusals(rt.stored(), now)?;
+    let window = Duration::hours(MODEL_REFUSAL_WINDOW_HOURS);
     let mut kept = Vec::new();
     let mut refused = Vec::new();
     for (member, crew) in resolved {

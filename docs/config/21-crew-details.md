@@ -257,8 +257,9 @@ never falls through to `workflow.default_crew`, which is usually the most expens
 and often on the same provider.
 
 A claimed leaf on a follower keeps the owner's type-pool crew. The exception is a
-verified Muse model refusal for that crew on the follower. The follower then draws from
-the type and tier named in the snapshot's crew source.
+verified [model refusal](07-crew-recovery.md#when-an-account-cannot-use-a-model) for that
+crew on the follower. The follower then draws from the type and tier named in the
+snapshot's crew source.
 
 ## Effort
 

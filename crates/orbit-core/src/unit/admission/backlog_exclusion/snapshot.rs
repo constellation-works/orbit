@@ -6,7 +6,6 @@ use orbit_types::task::{
     EpicHierarchyNode, Task, TaskReferenceIndex, TaskStatus, inherited_only_epic_roots,
     is_no_diff_expected, task_dependencies_ready_with_index,
 };
-use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{REVIEW_RUN_OPTION_SOURCE, ReviewAdmission, ReviewLayer, ShipMode};
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -634,27 +633,24 @@ pub(super) fn backlog_snapshot_in_mode(
         }
         | BacklogReadMode::Admission { .. } => unset_crew_env(runtime),
     };
-    let has_muse = LazyCell::new(|| {
+    let has_reporting_crew = LazyCell::new(|| {
         runtime
             .host()
             .admission_crew_settings()
             .crews
             .values()
-            .any(|crew| {
-                crew.enabled
-                    && Provider::parse(&crew.assignment.provider)
-                        .is_ok_and(|provider| provider == Provider::Muse)
-            })
+            .any(|crew| crew.enabled && crew_pool::reports_model_access(crew))
     });
     // A fresh task has no run of its own, so only a live refusal recorded by
     // another task can hold or redraw it. The pass caches that workspace scan;
     // with no live refusal, fresh rows skip the per-row crew resolution.
-    let live_muse_refusals = LazyCell::new(|| {
-        crew_pool::pass_workspace_muse_model_refusals(runtime.stored())
+    let live_refusals = LazyCell::new(|| {
+        crew_pool::pass_workspace_model_refusals(runtime.stored())
             .is_ok_and(|refusals| !refusals.is_empty())
     });
     backlog.retain(|task| {
-        let model_access_applies = *has_muse && (task.job_run_id.is_some() || *live_muse_refusals);
+        let model_access_applies =
+            *has_reporting_crew && (task.job_run_id.is_some() || *live_refusals);
         if allowlist.is_none() && crew_unset.is_empty() && !model_access_applies {
             return true;
         }

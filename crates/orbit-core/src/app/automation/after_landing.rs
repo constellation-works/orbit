@@ -46,7 +46,7 @@ const BLOCKING_STATES: &[&str] = &[
 /// The positive-weight `workflow.purpose_crews.review` members a review task
 /// minted for `definition` may carry, and the members that are excluded: by
 /// the task's `os:` tags, or because this host's provider account was verified
-/// to refuse their Muse model. All are empty when no pool replaces the
+/// to refuse their model. All are empty when no pool replaces the
 /// template's crew.
 #[derive(Default)]
 struct ReviewPool {
@@ -290,7 +290,7 @@ fn minted_tags(runtime: &Host, definition: &AutoTaskDefinition) -> Result<Vec<St
 /// Why no review task can be minted for `definition` under the current
 /// configuration: every positive-weight `workflow.purpose_crews.review`
 /// member's executor declares a `host_os` outside the task's `os:` tags, or
-/// its Muse model was verified refused on this host and account.
+/// its model was verified refused on this host and account.
 /// `None` when a positive-weight member remains, or when no pool replaces the
 /// template's crew. The evaluator holds the claimed batch on this rather than
 /// failing its mint every tick.

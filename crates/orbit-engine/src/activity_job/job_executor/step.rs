@@ -175,8 +175,9 @@ pub(super) fn run_step_with_retry(
                 let message = outcome.message.as_deref();
                 if orbit_types::workflow::is_task_blocked_by_agent(error_code, message)
                     || orbit_types::workflow::is_upgrade_pending(error_code, message)
-                    || outcome.failure_code
-                        == Some(orbit_types::workflow::StepFailureCode::MuseModelAccessRefused)
+                    || outcome.failure_code.as_ref().is_some_and(
+                        orbit_types::workflow::StepFailureCode::is_model_access_refused,
+                    )
                 {
                     ctx.ensure_run_not_terminal()?;
                     return recover_or_return_original(

@@ -218,7 +218,7 @@ One case differs. If the held batch is a retry (attempt 2 or later) whose deadli
 
 ### When a provider refuses a model
 
-The same hold applies when all of a pool's members are excluded because this host's provider account was verified to be refused their Muse model.
+The same hold applies when all of a pool's members are excluded because this host's provider account was verified to be refused their model (Muse and Antigravity report this).
 
 - A failed owner-local implementation run on this host, for any task, records the exact requested model and provider account.
 - For 12 hours, a newly minted review batch skips every pool member carrying that model on that account. It draws by weight and cross-implementer preference among the rest.
