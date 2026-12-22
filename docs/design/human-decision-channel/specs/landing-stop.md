@@ -153,13 +153,21 @@ turned green would not merge. A resident's conflict repair refuses a task with a
 
 | Option | Offered when | Recommended when |
 |---|---|---|
-| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, and the delivery run is the owner's own (held or succeeded), not a claimed follower's | Whenever it is offered |
-| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks on an owner-local delivery with no repair left |
+| Repair it in place | The code is `required_checks_failed` or `pull_request_conflicting`, the pull request has a repair left of its three, the delivery run is the owner's own (held or succeeded), not a claimed follower's, and the task has an execution plan (below) | Whenever it is offered |
+| Discard the candidate and run the task again | Always | `publication_identity_changed`; a conflict or failed checks on an owner-local delivery with no repair left, or whose repair is withheld for want of a plan |
 | Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests`; a conflict or failed checks on a claimed follower's delivery |
 | Leave it | Always | Never |
 
 The pass judges publication identity before it judges a conflict or failed checks, so the two
 codes that offer a repair are reached only on a head the pass accepts.
+
+**The plan condition.** `resume_delivery` refuses a review task whose plan is blank or the
+unauthored placeholder (`ensure_task_has_execution_plan`). A repair the owner's run could take
+is therefore withheld for such a task, and the pass reads the same predicate
+(`has_execution_plan`, applied when the task's status requires a plan, as admission does). The
+request's question then says that repair in place needs an execution plan and the task has none.
+The discard is recommended, as it is for a spent budget: the next run implements fresh and
+publishes a new pull request. A task with a plan keeps the repair as before.
 
 ## 4. Who receives it
 
@@ -224,7 +232,7 @@ merges the pull request, the task leaves `review`, and the holder closes.
 
 It records the choice and completes the holder as §6 states. The discard option always carries an act, and
 the repair option carries a second act only when it is offered (§3: a repairable code, a repair
-left, and the owner's own delivery run; [operator acts](../../operator-act/2_design.md);
+left, the owner's own delivery run, and an execution plan; [operator acts](../../operator-act/2_design.md);
 [ORB-34936] gave the repair and the discard their acts). Because the discard act is always
 present, core assigns the `act_request` gate at raise whenever any option carries an act, so a
 landing-stop request is always an `act_request`, with one act when no repair is offered and two
@@ -252,8 +260,8 @@ supersedes the request as before.
 - The `review_delivery_stalled` item. A stop is listed there whether or not it has asked.
 - The repair act uses the existing `resume_delivery` route and its guards. It is offered for a
   conflict or failed checks with a repair left on the owner's own delivery run (held or succeeded),
-  not a claimed follower's. If that run succeeded, the operator's answer is bounded consent to
-  rework the publication as described in §7. The repair budget and tag rules do not change, and a
+  not a claimed follower's, and the task has an execution plan (§3). If that run succeeded, the
+  operator's answer is bounded consent to rework the publication as described in §7. The repair budget and tag rules do not change, and a
   resident holds exactly what it held.
 - [ORB-34198] and [ORB-34199], which repair what Orbit records about its own recovery push. When
   they land, the head of an incident like #13627 is one the pass accepts, and the stop it raises

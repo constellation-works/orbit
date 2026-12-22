@@ -489,11 +489,12 @@ pub(crate) use transition::{
     ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
     ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
-    guard_open_approval_decision, in_progress_transition_requires_plan, is_operator_rescue_close,
-    live_local_run_owning, live_local_run_owning_except, reject_blocked_task_for_triage_decision,
-    reject_task_with_identity, run_deferred_approval_effects, start_task_as_system,
-    task_status_transition_allowed, task_status_transition_required_field,
-    transition_task_to_backlog_with_identity, workflow_admissible_statuses,
+    guard_open_approval_decision, has_execution_plan, in_progress_transition_requires_plan,
+    is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
+    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{

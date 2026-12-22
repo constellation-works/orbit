@@ -34,7 +34,8 @@ crate::scenario_table!(
     repair_and_discard_carry_their_act_and_the_other_options_none,
     pressing_an_act_calls_the_guarded_entry_point_which_still_refuses,
     pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair,
-    a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_hand
+    a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_hand,
+    a_stop_without_a_plan_withholds_the_repair_and_says_why
 );
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -878,4 +879,61 @@ fn a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_han
     let acts = acts_by_label(&open_requests(&fx, &holder.id)[0]);
     assert_eq!(acts.len(), 1, "{acts:?}");
     assert_eq!(acts[0].0, DISCARD);
+}
+
+/// Source repair admission refuses a review task whose plan is empty or the
+/// unauthored placeholder, so its stop offers no repair: the request names
+/// the plan and recommends the discard, the fallback for an owner-local
+/// conflict or failed checks. A plan keeps the repair.
+fn a_stop_without_a_plan_withholds_the_repair_and_says_why() {
+    const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
+    const WHY: &str = "Repair in place needs an execution plan, and";
+    for (code, answer) in [
+        ("required_checks_failed", MergeabilityAnswer::Mergeable),
+        ("pull_request_conflicting", MergeabilityAnswer::Conflicting),
+    ] {
+        for plan in ["", PLACEHOLDER] {
+            let (fx, task) = stopped("", answer);
+            if code == "required_checks_failed" {
+                fx.forge.report_failed_checks(&["Check"]);
+            }
+            set_plan(&fx, &task, plan);
+            recorded_stop(&fx, &task, code, Some(LAND_HEAD), STOOD);
+            owner_pass(&fx);
+            assert_eq!(
+                recommended_options(&fx),
+                [DISCARD, BY_HAND, LEAVE],
+                "{code}, plan {plan:?}"
+            );
+            let holder = the_holder(&fx);
+            let open = open_requests(&fx, &holder.id);
+            let question = open[0].summary.as_deref().unwrap_or_default();
+            assert!(
+                question.contains(&format!("{WHY} {task} has none")),
+                "{code}, plan {plan:?}: {question}"
+            );
+            let acts = acts_by_label(&open[0]);
+            assert_eq!(acts.len(), 1, "{code}, plan {plan:?}: {acts:?}");
+            assert_eq!(acts[0].0, DISCARD, "{code}, plan {plan:?}");
+        }
+    }
+
+    // The same stop on a task with a plan still offers the repair, and says
+    // nothing about a plan.
+    let (fx, task) = stopped("", MergeabilityAnswer::Conflicting);
+    set_plan(&fx, &task, "Rebase onto the base and rerun the checks.");
+    recorded_stop(
+        &fx,
+        &task,
+        "pull_request_conflicting",
+        Some(LAND_HEAD),
+        STOOD,
+    );
+    owner_pass(&fx);
+    assert_eq!(recommended_options(&fx), [REPAIR, DISCARD, BY_HAND, LEAVE]);
+    let holder = the_holder(&fx);
+    let open = open_requests(&fx, &holder.id);
+    let question = open[0].summary.as_deref().unwrap_or_default();
+    assert!(!question.contains(WHY), "{question}");
+    assert_eq!(acts_by_label(&open[0]).len(), 2);
 }
