@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::prerequisite::unreadable;
+use crate::executor::automation::vcs::operations::completion_deadline::probe;
 
 pub(super) struct Dependency {
     pub job: String,
@@ -68,10 +69,7 @@ pub(super) fn dependency(
     let mut dependents: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
     for (id, needs) in &edges {
         for need in needs {
-            crate::executor::automation::vcs::operations::completion_deadline::probe(
-                "workflow edge",
-                0,
-            );
+            probe("workflow edge", 0);
             dependents.entry(need).or_default().push(id);
         }
     }
@@ -82,16 +80,10 @@ pub(super) fn dependency(
         .collect::<Vec<_>>();
     let mut visited = 0;
     while let Some(id) = ready.pop() {
-        crate::executor::automation::vcs::operations::completion_deadline::probe(
-            "workflow node",
-            0,
-        );
+        probe("workflow node", 0);
         visited += 1;
         for dependent in dependents.get(id).into_iter().flatten() {
-            crate::executor::automation::vcs::operations::completion_deadline::probe(
-                "workflow edge",
-                0,
-            );
+            probe("workflow edge", 0);
             if let Some(count) = pending.get_mut(dependent) {
                 *count -= 1;
                 if *count == 0 {
@@ -247,10 +239,7 @@ pub(super) fn certify_rerun(
     let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (id, needs) in &dependency.edges {
         for need in needs {
-            crate::executor::automation::vcs::operations::completion_deadline::probe(
-                "selection edge",
-                0,
-            );
+            probe("selection edge", 0);
             dependents.entry(need).or_default().push(id);
         }
     }
@@ -262,15 +251,9 @@ pub(super) fn certify_rerun(
         }
     }
     while let Some(id) = pending.pop() {
-        crate::executor::automation::vcs::operations::completion_deadline::probe(
-            "selection node",
-            0,
-        );
+        probe("selection node", 0);
         for next in dependents.get(id).into_iter().flatten() {
-            crate::executor::automation::vcs::operations::completion_deadline::probe(
-                "selection edge",
-                0,
-            );
+            probe("selection edge", 0);
             if selected.insert(*next) {
                 pending.push(*next);
             }

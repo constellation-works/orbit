@@ -10,6 +10,7 @@ use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::delivery::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, resolve_permitted_merge,
 };
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::operations::process;
 use crate::executor::automation::vcs::operations::{
     self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
@@ -146,9 +147,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
             };
             // Keep each sweep observation bounded too. No repair or CI
             // mutation is admitted here, even if the newly readable log fails.
-            let deadline_ms =
-                crate::executor::automation::vcs::operations::completion_deadline::now_ms()?
-                    .saturating_add(60_000);
+            let deadline_ms = now_ms()?.saturating_add(60_000);
             return crate::executor::automation::vcs::checks::failed_job_logs_readable(
                 host,
                 workspace,

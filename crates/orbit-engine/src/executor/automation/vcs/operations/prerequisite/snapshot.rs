@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::support::{api, encoded, unreadable};
 use crate::context::VcsEnvironment;
+use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
 
@@ -151,9 +152,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
         let Ok(remaining) = deadline.remaining_uncapped() else {
             return Err(error);
         };
-        crate::context::retry_wait::fixed_wait(std::time::Duration::from_millis(
-            remaining.min(next_wait),
-        ));
+        fixed_wait(std::time::Duration::from_millis(remaining.min(next_wait)));
         next_wait = next_wait.saturating_mul(2).min(wait_cap);
         // Keep the original unreadable-evidence diagnostic at exhaustion,
         // rather than replacing it with a generic deadline error.

@@ -17,6 +17,7 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
@@ -137,8 +138,7 @@ where
     // A second read can cross a millisecond boundary and charge a second no
     // poll spent (one 5s poll recorded as 6s). A persisted deadline is still
     // that host's earlier absolute instant, measured against this same sample.
-    let completion_started_ms =
-        crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
+    let completion_started_ms = now_ms()?;
     let completion_deadline_ms = completion_started_ms
         .checked_add(max_wait_seconds.saturating_mul(1000))
         .ok_or_else(|| stopped(pr_number, "completion deadline overflow"))?;

@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
@@ -120,10 +121,13 @@ fn run_gh(
     args: Vec<String>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if input.get("deadline_ms").is_some() {
-        crate::executor::automation::vcs::operations::completion_deadline::Deadline::from_input(
-            input,
-        )?
-        .execute(process_env, "gh", args, workspace_path, CHECK_RUNS_LABEL)
+        Deadline::from_input(input)?.execute(
+            process_env,
+            "gh",
+            args,
+            workspace_path,
+            CHECK_RUNS_LABEL,
+        )
     } else {
         execute_with_transient_retry(
             process_env,

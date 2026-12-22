@@ -16,6 +16,7 @@ use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 
 /// Budget for waiting out required checks on a pull request before the attempt
 /// stops. The same shape `pr_complete` uses, so operators tune one thing.
@@ -80,8 +81,7 @@ impl LandingBudget {
             MAX_POLL_INTERVAL_SECONDS,
         )?
         .max(MIN_POLL_INTERVAL_SECONDS);
-        let started_ms =
-            crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
+        let started_ms = now_ms()?;
         let deadline_ms = started_ms.saturating_add(if max_wait_seconds == 0 {
             // Zero disables poll waits; synchronous provider operations still
             // receive a finite recovery deadline.
@@ -101,11 +101,7 @@ impl LandingBudget {
     /// Whether a retry that first waits `backoff` still starts within budget.
     fn allows(&self, backoff: Duration) -> Result<bool, OrbitError> {
         let backoff_ms = u64::try_from(backoff.as_millis()).unwrap_or(u64::MAX);
-        Ok(
-            crate::executor::automation::vcs::operations::completion_deadline::now_ms()?
-                .saturating_add(backoff_ms)
-                < self.deadline_ms,
-        )
+        Ok(now_ms()?.saturating_add(backoff_ms) < self.deadline_ms)
     }
 }
 

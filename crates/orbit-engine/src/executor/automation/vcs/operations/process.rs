@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::context::VcsEnvironment;
 use crate::context::pr_observation::Budget;
+use crate::context::retry_wait::fixed_wait;
 
 /// Bounded attempts for private automation PR lookup and reconciled creation,
 /// including the first try. `pr_open` must survive a single GitHub API blip
@@ -81,7 +82,7 @@ pub(super) fn execute_with_transient_retry_accepting(
                     attempt,
                     "retrying private automation VCS operation after a transient GitHub failure"
                 );
-                crate::context::retry_wait::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
+                fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
                 attempt += 1;
             }
             Err(error) => return Err(error),

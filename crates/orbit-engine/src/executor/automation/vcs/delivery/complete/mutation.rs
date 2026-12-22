@@ -15,6 +15,7 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::delivery::merge::{MergeStrategy, PermittedMerge};
 use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::pr::{self, ReadView};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
@@ -63,10 +64,7 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     deadline_ms: Option<u64>,
     error: OrbitError,
 ) -> OrbitError {
-    let within_budget = deadline_ms.is_none_or(|deadline| {
-        crate::executor::automation::vcs::operations::completion_deadline::now_ms()
-            .is_ok_and(|now| now < deadline)
-    });
+    let within_budget = deadline_ms.is_none_or(|deadline| now_ms().is_ok_and(|now| now < deadline));
     let Some(failure) = error.private_vcs_failure() else {
         return error;
     };

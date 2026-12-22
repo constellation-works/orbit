@@ -19,6 +19,7 @@ use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
 use crate::executor::automation::vcs::operations::CiCommitJobEvidence;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 
 pub(super) const UNREADABLE_LOG_RERUN_PENDING: &str =
     "CI retry was reserved for the unreadable failed-job log; observing without resending";
@@ -137,7 +138,7 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     if plan.run_attempt != run_attempt {
         return Ok(None);
     }
-    let now_ms = crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
+    let now_ms = now_ms()?;
     match host.admit_ci_rerun(tasks, None, &plan, now_ms)? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? =>

@@ -16,6 +16,7 @@ use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
@@ -92,12 +93,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
         Ok(Err(PlanError::Mismatch)) => return Ok(None),
         Ok(Err(PlanError::Unreadable(error))) | Err(error) => return Err(error),
     };
-    match host.admit_ci_rerun(
-        tasks,
-        handoff,
-        &plan,
-        crate::executor::automation::vcs::operations::completion_deadline::now_ms()?,
-    )? {
+    match host.admit_ci_rerun(tasks, handoff, &plan, now_ms()?)? {
         CiRerunAdmission::Reserved
             if send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? =>
         {

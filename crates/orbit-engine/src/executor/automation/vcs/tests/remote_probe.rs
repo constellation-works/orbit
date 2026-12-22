@@ -7,7 +7,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
+use crate::executor::automation::vcs::git::{
+    GitTimeoutBudget, GitTimeoutBudgetGuard, with_remote_probe_backoff,
+};
 
 const STUB_GIT: &str = r#"#!/bin/sh
 set -eu
@@ -89,7 +91,7 @@ fn branch_lookup_retries_only_supervisor_timeouts_with_a_bounded_budget() {
         move || clock.get(),
         || {
             with_supervisor_seam(seam, || {
-                crate::executor::automation::vcs::git::with_remote_probe_backoff(10, || {
+                with_remote_probe_backoff(10, || {
                     let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
                     for (timeouts, response, refusal, calls) in [
                         (1, format!("{sha}\trefs/heads/candidate\n"), "", 2),

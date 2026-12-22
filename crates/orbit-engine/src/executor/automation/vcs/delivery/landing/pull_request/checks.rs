@@ -22,6 +22,7 @@ use crate::executor::automation::vcs::delivery::landing::record::{
 };
 use crate::executor::automation::vcs::delivery::landing::run::transport_failure;
 use crate::executor::automation::vcs::delivery::{BlockedCheckWait, checked_pr_state};
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, ReviewDecision};
 use crate::executor::automation::vcs::pr::current_gate::read_current_gates;
 use crate::executor::automation::vcs::pr::read_view;
@@ -224,8 +225,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             CheckRecoveryStep::Stop(evidence) => return Err(self.stop(false, &evidence)?),
             CheckRecoveryStep::LogsUnavailable(reason) => {
                 self.diagnostic["log_read_gap"] = json!({"reason": reason});
-                let now =
-                    crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
+                let now = now_ms()?;
                 let deadline_ms = if self.max_wait_seconds == 0 {
                     now
                 } else {
@@ -256,8 +256,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 }
             }
             CheckRecoveryStep::ReadDeferred(read) => {
-                let now =
-                    crate::executor::automation::vcs::operations::completion_deadline::now_ms()?;
+                let now = now_ms()?;
                 match landing_read_wait(
                     &read,
                     &mut self.recovery.throttled_read_waits,

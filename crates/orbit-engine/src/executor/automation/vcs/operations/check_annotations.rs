@@ -20,6 +20,7 @@ use super::DEFAULT_TIMEOUT_MS;
 use super::input::{number, required_string, same, text, valid_expected_remote_sha};
 use super::process::execute_with_transient_retry;
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 /// The provider's annotation page size.
 const PAGE: u64 = 100;
@@ -175,11 +176,7 @@ pub(super) fn ci_check_annotations(
     let pr_number: u64 = pr.parse().map_err(|_| refused("PR number"))?;
     let deadline = input
         .get("deadline_ms")
-        .map(|_| {
-            crate::executor::automation::vcs::operations::completion_deadline::Deadline::from_input(
-                input,
-            )
-        })
+        .map(|_| Deadline::from_input(input))
         .transpose()?;
     let read = |endpoint: String| -> Result<Value, OrbitError> {
         let args = vec!["api".to_string(), endpoint];
