@@ -445,8 +445,8 @@ fn assert_cal(
     row_value: &Value,
     case: &str,
     units: Option<u64>,
-    counts: Option<u64>,
-    per_100: Option<u64>,
+    counts: Option<i64>,
+    per_100: Option<i64>,
 ) {
     if let Some(value) = units {
         assert_eq!(
@@ -1127,8 +1127,8 @@ pilot_test!(
             holder,
             "{detail}"
         );
-        assert_cal(pilot_a_row, "pilot-a", None, Some(2), None);
-        assert_cal(pilot_b_row, "pilot-b", None, Some(0), None);
+        assert_cal(pilot_a_row, "pilot-a", None, Some(1), None);
+        assert_cal(pilot_b_row, "pilot-b", None, Some(-1), None);
         let (ma, mb) = (
             stat(pilot_a_row, "tier_matrix"),
             stat(pilot_b_row, "tier_matrix"),
@@ -1214,7 +1214,7 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |world| {
     );
     for (title, crew, tier, cost) in [
         ("cheap", "mixed", TaskComplexity::Low, Some(1.0)),
-        ("expensive", "mixed", TaskComplexity::Low, Some(5.0)),
+        ("expensive", "mixed", TaskComplexity::Hard, Some(5.0)),
         ("middle", "peer", TaskComplexity::Hard, Some(3.0)),
         ("fully-priced", "full", TaskComplexity::Low, Some(0.5)),
         ("missing", "mixed", TaskComplexity::Hard, None),
@@ -1235,9 +1235,11 @@ pilot_test!(pilots_calibrate_only_placed_tasks, |world| {
     assert_cal(mixed, "mixed", Some(2), Some(1), Some(50));
     assert_eq!(stat(mixed, "tier_matrix")["not_placed"], 1);
     assert_eq!(mixed["per_100"]["f1_lift"], 100);
+    // One placed task agrees with itself by chance, so it earns nothing.
     let full = row(&card, "full", "full-pilot-model");
-    assert_fields(full, "full", &[("units", json!(1)), ("raw", json!(125))]);
-    assert_cal(full, "full", Some(1), None, Some(100));
+    assert_fields(full, "full", &[("units", json!(1)), ("raw", json!(100))]);
+    assert_cal(full, "full", Some(1), Some(0), None);
+    assert!(full["withheld_terms"]["tier_calibration"].is_string());
     assert_eq!(term(&card, "tier_calibration")["unit"], "placed tasks");
     let detail = json_ok(srv.get(&format!(
         "/api/agents/pilots/detail?{WS}&window=30d&min_support=1&crew=mixed&model=mixed-pilot-model"
@@ -1306,7 +1308,7 @@ pilot_test!(pilots_calibrate_by_implementation_cost_alone, |world| {
     let card = world.card("30d");
     let scoped = row(&card, "scoped", "scoped-pilot-model");
     assert_eq!(scoped["units"], 3, "{scoped}");
-    assert_cal(scoped, "scoped", Some(2), Some(2), None);
+    assert_cal(scoped, "scoped", Some(2), Some(1), None);
     assert_eq!(
         stat(scoped, "tier_matrix")["not_placed"],
         1,
@@ -1663,9 +1665,10 @@ pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |world| {
     );
 });
 
-// Within-model normalization removes strict complexity-based routing price gaps.
+// One tier per implementing model: within-model cost cannot show the assessed
+// tier, so calibration is withheld and moves neither score nor rank [ORB-40493].
 pilot_test!(
-    pilots_calibrate_within_model_when_routing_confounds_cost,
+    pilots_withhold_calibration_when_every_model_carries_one_tier,
     |world| {
         world.seed(
             (9, 8),
@@ -1709,31 +1712,94 @@ pilot_test!(
         let card = world.http_30d();
         assert_eq!(card["status"], "ok", "{card}");
         assert_observed_tier(&card, "routing", 4, 0, 2, json!(0.8));
-        let def = term(&card, "tier_calibration")["definition"]
-            .as_str()
-            .unwrap();
-        assert!(
-            def.contains("implementing model's median cost"),
-            "basis in definition: {def}"
-        );
-        let right = row(&card, "pilot-right", "model-right");
-        assert_cal(right, "pilot-right", None, Some(2), Some(100));
-        assert_eq!(stat(right, "within_one_tier_percent"), 100, "{right}");
-        assert_eq!(stat(right, "tier_matrix")["on_tier"], 2, "{right}");
-        let wrong = row(&card, "pilot-wrong", "model-wrong");
-        assert_cal(wrong, "pilot-wrong", None, Some(0), Some(0));
-        assert_eq!(stat(wrong, "within_one_tier_percent"), 0, "{wrong}");
-        assert_fields(
-            &stat(wrong, "tier_matrix"),
-            "wrong",
-            &[
-                ("on_tier", json!(0)),
-                ("too_easy", json!(1)),
-                ("too_hard", json!(1)),
-            ],
-        );
+        for (crew, model, on_tier) in [
+            ("pilot-right", "model-right", 100),
+            ("pilot-wrong", "model-wrong", 0),
+        ] {
+            let pilot = row(&card, crew, model);
+            assert_fields(pilot, crew, &[("raw", json!(100)), ("score", json!(100))]);
+            assert_cal(pilot, crew, Some(2), Some(0), None);
+            assert_eq!(pilot["per_100"]["tier_calibration"], Value::Null, "{pilot}");
+            assert_provisional(pilot, crew, "tier_calibration");
+            let matrix = stat(pilot, "tier_matrix");
+            assert_fields(
+                &matrix,
+                crew,
+                &[
+                    ("on_tier_percent", json!(on_tier)),
+                    ("chance_percent", json!(on_tier)),
+                ],
+            );
+            let reason = matrix["withheld"].as_str().unwrap();
+            assert!(reason.contains("not identifiable"), "{reason}");
+            assert_eq!(pilot["withheld_terms"]["tier_calibration"], reason);
+        }
     }
 );
+
+// Agreement at chance earns nothing, however lopsided the tiers: two thirds of
+// these tasks are low, so 5 of 9 are on tier by chance alone [ORB-40493].
+pilot_test!(pilots_give_no_calibration_credit_at_chance, |world| {
+    world.seed((9, 8), &[("jrun-pilot-chance", "chance", "chance-model")]);
+    let (low, hard) = (TaskComplexity::Low, TaskComplexity::Hard);
+    for (index, tier) in [low, low, low, low, hard, hard, low, low, hard]
+        .into_iter()
+        .enumerate()
+    {
+        let title = format!("chance-{index}");
+        world.cal(&title, tier, "jrun-pilot-chance", Some(index as f64 + 1.0));
+    }
+    let card = world.http_30d();
+    let pilot = row(&card, "chance", "chance-model");
+    assert_eq!(pilot["raw"], 100, "{pilot}");
+    assert_cal(pilot, "chance", Some(9), Some(0), Some(0));
+    assert_fields(
+        &stat(pilot, "tier_matrix"),
+        "chance",
+        &[
+            ("placed", json!(9)),
+            ("on_tier", json!(5)),
+            ("on_tier_percent", json!(55.56)),
+            ("chance_percent", json!(55.56)),
+            ("withheld", Value::Null),
+        ],
+    );
+});
+
+// One model implements both tiers and its cost follows the right pilot's
+// assessments, which the other pilot reverses.
+pilot_test!(pilots_credit_calibration_above_reversed_tiers, |world| {
+    world.seed(
+        (9, 8),
+        &[
+            ("jrun-pilot-right", "pilot-right", "model-right"),
+            ("jrun-pilot-wrong", "pilot-wrong", "model-wrong"),
+        ],
+    );
+    let (low, hard) = (TaskComplexity::Low, TaskComplexity::Hard);
+    for (title, tier, run, cost) in [
+        ("right-low", low, "jrun-pilot-right", 1.0),
+        ("right-hard", hard, "jrun-pilot-right", 10.0),
+        ("wrong-hard", hard, "jrun-pilot-wrong", 2.0),
+        ("wrong-low", low, "jrun-pilot-wrong", 9.0),
+    ] {
+        world.cal(title, tier, run, Some(cost));
+    }
+    let card = world.http_30d();
+    for (crew, model, rank, raw, per_100) in [
+        ("pilot-right", "model-right", 1, 112.5, 50),
+        ("pilot-wrong", "model-wrong", 2, 87.5, -50),
+    ] {
+        let pilot = row(&card, crew, model);
+        assert_fields(pilot, crew, &[("rank", json!(rank)), ("raw", json!(raw))]);
+        assert_cal(pilot, crew, Some(2), None, Some(per_100));
+        assert_fields(
+            &stat(pilot, "tier_matrix"),
+            crew,
+            &[("chance_percent", json!(50)), ("withheld", Value::Null)],
+        );
+    }
+});
 
 // Tasks without a recorded model, with < 2 priced tasks, or with zero median
 // cost are left unplaced.
@@ -1763,7 +1829,7 @@ pilot_test!(
         }
         let card = world.http_30d();
         let dist = row(&card, "pilot-dist", "dist-model");
-        assert_cal(dist, "dist", Some(2), Some(2), None);
+        assert_cal(dist, "dist", Some(2), Some(1), None);
         assert_matrix(dist, "dist", 2, 4);
         assert_fields(
             &card["observed_tier"],
@@ -1839,7 +1905,7 @@ pilot_test!(
         let card = world_b.http_30d();
         let mixed = row(&card, "pilot-mixed", "mixed-model");
         assert_eq!(mixed["units"], 4, "subcase B: {mixed}");
-        assert_cal(mixed, "subcase B", Some(2), Some(2), Some(100));
+        assert_cal(mixed, "subcase B", Some(2), Some(1), Some(50));
         assert_eq!(
             stat(mixed, "within_one_tier_percent"),
             100,

@@ -393,7 +393,9 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-tier-cell.is-easy,
 .agents-tier-cell.is-hard { color: var(--fg-dim); }
 .agents-tier-cell.is-zero { color: var(--fg-mute); font-weight: 400; }
-.agents-tier-counts { display: grid; grid-template-columns: repeat(4, auto); gap: var(--space-2) var(--space-12); margin: var(--space-8) 0 0; font-size: var(--text-sm); }
+.agents-tier-agreement { margin: 0 0 var(--space-8); color: var(--fg); font-size: var(--text-sm); }
+.agents-tier-unscored { margin: var(--space-8) 0 0; }
+.agents-tier-counts { display: grid; grid-template-columns: repeat(3, auto); gap: var(--space-2) var(--space-12); margin: var(--space-8) 0 0; font-size: var(--text-sm); }
 .agents-tier-counts dt { grid-row: 1; color: var(--fg-mute); }
 .agents-tier-counts dd { grid-row: 2; margin: 0; font-family: var(--font-mono); color: var(--fg); }
 .agents-tier-matrix { width: 100%; }
