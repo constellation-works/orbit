@@ -54,6 +54,7 @@ pub mod workspace;
 pub use exec::{DashboardOrigin, Session, dashboard_access};
 pub use invocation::{
     AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
+    report_refused_invocation, take_owed_audit_warning,
 };
 
 #[cfg(feature = "test-support")]

@@ -1,16 +1,19 @@
 //! [ORB-24143] An implementer whose successful response fails only the output
-//! contract (a bare `task_artifacts` file name) is asked once, in the same
-//! implement step, for a corrected envelope. The engine repeats no side effect
-//! and runs no retry or recovery; a response still malformed afterwards is
-//! refused with the ordinary message.
+//! contract (a bare `task_artifacts` file name, or criteria lists of the wrong
+//! shape) is asked once, in the same implement step, for a corrected envelope.
+//! The engine repeats no side effect and runs no retry or recovery; a response
+//! still malformed afterwards is refused with the ordinary message.
 //!
 //! The provider is a scripted `grok` that numbers its invocations, appends a
 //! line to a side-effect file only when it is not asked for a correction (as
 //! an agent filing tasks would), and prints the scripted envelope.
 
+use orbit_common::OrbitError;
 use orbit_engine::Dispatch;
 use orbit_engine::test_support::impl_test_host;
+use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::activity_job::V2AuditEventKind;
+use orbit_types::workflow::{OwedCriterion, UnmetCriteriaReport};
 use serde_json::json;
 use std::sync::Mutex;
 
@@ -20,12 +23,19 @@ use crate::git_fixture;
 const MALFORMED_REFUSAL: &str =
     "must be an object with exactly string `path` and `source_path` fields";
 
+/// The one criterion the fixture's task pilot typed post-deploy.
+const POST_DEPLOY_CRITERION: usize = 1;
+
 struct CorrectionHost {
     cli: ScriptHost,
     delivered: Mutex<u32>,
     /// One entry per persisted invocation trace, in order: `true` when the
     /// dispatch's input carries `contract_correction`.
     traces: Mutex<Vec<bool>>,
+    /// The fixture task's history.
+    history: Mutex<Vec<TaskHistoryEntry>>,
+    /// Criteria numbers of every admitted owed claim.
+    admitted: Mutex<Vec<usize>>,
 }
 
 impl_test_host! {
@@ -59,11 +69,50 @@ impl_test_host! {
     }
 }
 
-impl_test_host! { impl HostEnvironment for CorrectionHost {} }
+impl_test_host! {
+    impl HostEnvironment for CorrectionHost {
+        fn admit_owed_criteria(
+            &self,
+            _task_id: &str,
+            _run_id: &str,
+            owed: &[OwedCriterion],
+        ) -> Result<(), OrbitError> {
+            if let Some(entry) = owed
+                .iter()
+                .find(|entry| entry.criterion != POST_DEPLOY_CRITERION)
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "criterion {} is not typed post_deploy",
+                    entry.criterion
+                )));
+            }
+            self.admitted
+                .lock()
+                .unwrap()
+                .extend(owed.iter().map(|entry| entry.criterion));
+            Ok(())
+        }
+    }
+}
 
 impl_test_host! { impl RuntimeHostRunSettings for CorrectionHost {} }
 
-impl_test_host! { impl RunLifecycle for CorrectionHost {} }
+impl_test_host! {
+    impl RunLifecycle for CorrectionHost {
+        fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(self.history.lock().unwrap().clone())
+        }
+
+        fn apply_task_automation_update(
+            &self,
+            _: &str,
+            update: orbit_engine::TaskAutomationUpdate,
+        ) -> Result<(), OrbitError> {
+            self.history.lock().unwrap().extend(update.append_history);
+            Ok(())
+        }
+    }
+}
 
 impl_test_host! {
     impl Recovery for CorrectionHost {
@@ -94,6 +143,8 @@ struct Run {
     delivered: u32,
     /// Persisted invocation traces in order, `true` for the correction's.
     traces: Vec<bool>,
+    history: Vec<TaskHistoryEntry>,
+    admitted: Vec<usize>,
 }
 
 /// A successful envelope whose `result` is `result`.
@@ -169,6 +220,8 @@ fn run_implementer_envelopes_with_recovery(
         cli: ScriptHost::new(fake.cli_path()),
         delivered: Mutex::new(0),
         traces: Mutex::new(Vec::new()),
+        history: Mutex::default(),
+        admitted: Mutex::default(),
     };
     let run_id = format!("contract-correction-{label}");
     let (writer, _) = build_writer(&fixture.path().join("audit"), &run_id).unwrap();
@@ -226,6 +279,8 @@ fn run_implementer_envelopes_with_recovery(
     let delivered = *host.delivered.lock().unwrap();
     let traces = host.traces.lock().unwrap().clone();
     let events = writer.events_snapshot().unwrap();
+    let history = host.history.lock().unwrap().clone();
+    let admitted = host.admitted.lock().unwrap().clone();
     Run {
         outcome,
         events,
@@ -234,6 +289,8 @@ fn run_implementer_envelopes_with_recovery(
         correction_envelope,
         delivered,
         traces,
+        history,
+        admitted,
     }
 }
 
@@ -487,6 +544,226 @@ fn a_well_formed_response_is_never_corrected() {
             assert!(run.outcome.success, "{:?}", run.outcome);
             assert_eq!(run.invocations, 1);
             assert!(corrections(&run).is_empty());
+        },
+    );
+}
+
+fn unmet(criterion: usize) -> Value {
+    json!({"criterion": criterion, "status": "partial", "reason": "one host was unreadable"})
+}
+
+fn owed(criterion: usize) -> Value {
+    json!({"criterion": criterion, "host": "host-a", "command": "measure", "target": "p95 <= 1 ms"})
+}
+
+/// The criteria numbers of the unmet report recorded on the task.
+fn reported_unmet(run: &Run) -> Vec<usize> {
+    UnmetCriteriaReport::current(&run.history)
+        .unwrap()
+        .map(|report| {
+            report
+                .criteria
+                .iter()
+                .map(|entry| entry.criterion)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One correction of `field` was asked, quoting `shape`, and the step then
+/// delivered without retry or recovery.
+fn assert_corrected(run: &Run, field: &str, refused: &Value, shape: &str) {
+    assert!(run.outcome.success, "{:?}", run.outcome);
+    assert_eq!(run.invocations, 2, "one implementation, one correction");
+    assert_eq!(run.side_effects, 1, "the work is not run again");
+    assert_eq!(run.delivered, 1);
+    assert_eq!(run.traces, [false, true]);
+    assert_eq!(corrections(run), [(field, "requested")]);
+    assert!(no_retry_or_recovery(run), "{:?}", run.events);
+    let envelope = run.correction_envelope.as_ref().unwrap();
+    let correction = &envelope["input"]["contract_correction"];
+    assert_eq!(correction["field"], field);
+    assert_eq!(&correction["refused_value"], refused);
+    let refusal = correction["refusal"].as_str().unwrap();
+    assert!(refusal.contains(shape), "{refusal}");
+}
+
+#[test]
+fn string_unmet_criteria_are_corrected_and_recorded() {
+    git_fixture::isolated(
+        module_path!(),
+        "string_unmet_criteria_are_corrected_and_recorded",
+        || {
+            let refused = json!(["criterion 2: one host was unreadable"]);
+            let first = json!({ "unmet_criteria": refused });
+            let corrected = json!({ "unmet_criteria": [unmet(2)] });
+            let run = run_implementer("unmet-corrected", &first, &corrected);
+
+            assert_corrected(
+                &run,
+                "unmet_criteria",
+                &refused,
+                r#"[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]"#,
+            );
+            assert_eq!(reported_unmet(&run), [2]);
+        },
+    );
+}
+
+#[test]
+fn a_malformed_owed_criteria_list_is_corrected_and_admitted() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_malformed_owed_criteria_list_is_corrected_and_admitted",
+        || {
+            let refused = json!(["criterion 1 on host-a"]);
+            let first = json!({ "owed_criteria": refused });
+            let corrected = json!({ "owed_criteria": [owed(POST_DEPLOY_CRITERION)] });
+            let run = run_implementer("owed-corrected", &first, &corrected);
+
+            assert_corrected(
+                &run,
+                "owed_criteria",
+                &refused,
+                r#"[{"criterion": N, "host": ..., "command": ..., "target": ...}]"#,
+            );
+            assert_eq!(run.admitted, [POST_DEPLOY_CRITERION]);
+            assert_eq!(
+                run.outcome.pipeline["implement_one"]["owed_criteria"],
+                corrected["owed_criteria"]
+            );
+        },
+    );
+}
+
+#[test]
+fn a_criteria_list_still_malformed_after_the_correction_is_refused_once() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_criteria_list_still_malformed_after_the_correction_is_refused_once",
+        || {
+            for (label, field, list, defect) in [
+                (
+                    "unmet-strings",
+                    "unmet_criteria",
+                    json!(["criterion 2"]),
+                    "invalid type: string",
+                ),
+                ("unmet-zero", "unmet_criteria", json!([unmet(0)]), "1-based"),
+                (
+                    "unmet-repeated",
+                    "unmet_criteria",
+                    json!([unmet(2), unmet(2)]),
+                    "names criterion 2 twice",
+                ),
+                (
+                    "owed-strings",
+                    "owed_criteria",
+                    json!(["criterion 1"]),
+                    "invalid type: string",
+                ),
+                (
+                    "owed-repeated",
+                    "owed_criteria",
+                    json!([owed(1), owed(1)]),
+                    "names criterion 1 twice",
+                ),
+            ] {
+                let response = json!({ field: list });
+                let run = run_implementer(label, &response, &response);
+
+                assert!(!run.outcome.success, "{label}: {:?}", run.outcome);
+                let message = run.outcome.message.as_deref().unwrap();
+                assert!(
+                    message.contains(orbit_types::workflow::CONTRACT_REFUSAL_MARKER)
+                        && message.contains(defect),
+                    "{label}: {message}"
+                );
+                assert_eq!(run.invocations, 2, "{label}: asked once");
+                assert_eq!(run.side_effects, 1, "{label}");
+                assert_eq!(run.delivered, 0, "{label}");
+                assert_eq!(corrections(&run), [(field, "requested")], "{label}");
+                assert!(run.history.is_empty(), "{label}: {:?}", run.history);
+                assert!(run.admitted.is_empty(), "{label}: {:?}", run.admitted);
+            }
+        },
+    );
+}
+
+#[test]
+fn a_corrected_criteria_list_still_meets_the_admission_checks() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_corrected_criteria_list_still_meets_the_admission_checks",
+        || {
+            let unverified = json!([{
+                "criterion": 2,
+                "status": "partial",
+                "reason": "the lane cannot nest Bubblewrap",
+                "owed_to": "bubblewrap_tests",
+                "bubblewrap_tests": ["orbit-exec::sandbox denies_network"],
+            }]);
+            for (label, field, list, refusal) in [
+                (
+                    "unverified-bubblewrap",
+                    "unmet_criteria",
+                    unverified,
+                    "without a verified nested-sandbox deferral",
+                ),
+                (
+                    "not-post-deploy",
+                    "owed_criteria",
+                    json!([owed(2)]),
+                    "criterion 2 is not typed post_deploy",
+                ),
+            ] {
+                let first = json!({ field: ["criterion 2"] });
+                let run = run_implementer(label, &first, &json!({ field: list }));
+
+                assert!(!run.outcome.success, "{label}: {:?}", run.outcome);
+                let message = run.outcome.message.as_deref().unwrap();
+                assert!(message.contains(refusal), "{label}: {message}");
+                assert_eq!(run.invocations, 2, "{label}: asked once");
+                assert_eq!(run.delivered, 0, "{label}");
+                assert!(run.history.is_empty(), "{label}: {:?}", run.history);
+                assert!(run.admitted.is_empty(), "{label}: {:?}", run.admitted);
+            }
+        },
+    );
+}
+
+#[test]
+fn a_blocked_failed_or_timed_out_response_is_never_corrected() {
+    git_fixture::isolated(
+        module_path!(),
+        "a_blocked_failed_or_timed_out_response_is_never_corrected",
+        || {
+            let lists = json!({
+                "unmet_criteria": ["criterion 2"],
+                "owed_criteria": ["criterion 1"],
+            });
+            let mut blocked = lists.clone();
+            blocked["blocker"] = json!({"kind": "missing_dependency", "evidence": "not landed"});
+            let declared = |status: &str| {
+                json!({
+                    "schemaVersion": 1,
+                    "status": status,
+                    "result": lists,
+                    "error": {"code": "gave_up", "message": "could not finish"},
+                })
+            };
+            for (label, first) in [
+                ("blocker", success_envelope(&blocked)),
+                ("failed", declared("failed")),
+                ("timeout", declared("timeout")),
+            ] {
+                let run = run_implementer_envelopes(label, &first, &first, 0);
+
+                assert!(!run.outcome.success, "{label}: {:?}", run.outcome);
+                assert_eq!(run.invocations, 1, "{label}");
+                assert!(corrections(&run).is_empty(), "{label}");
+                assert_eq!(run.delivered, 0, "{label}");
+            }
         },
     );
 }

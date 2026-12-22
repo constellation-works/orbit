@@ -13,6 +13,8 @@ use crate::ActorIdentity;
 use crate::adapter::tool_execution::execute_owner_coordination;
 use crate::app::exec::{Caller, Session};
 use crate::app::routine::DiscoveredWorkspaces;
+#[cfg(unix)]
+use crate::runtime::plugin::report_audit_row;
 use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::workspace::catalog::WorkspaceCatalog;
 use crate::runtime::{
@@ -90,12 +92,16 @@ impl Opening {
         Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
+    /// A write-free open for an inspection report, whose core carries the
+    /// warning that names a pending migration.
     pub fn initialize_observational(
         env: &Env,
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)
+        let pending = super::runtime::pending_migration(&roots);
+        let opening = super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)?;
+        Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
     pub fn unbound(
@@ -328,6 +334,12 @@ impl Opening {
             self.layout.clone(),
         )?
         .with_automation_execution_location(self.location.clone());
+        // Where another process owns the stores, this one reports its audit
+        // rows to it.
+        #[cfg(unix)]
+        {
+            stored = stored.with_audit_row_reporter(report_audit_row);
+        }
         if let Some(catalog) = &self.catalog {
             stored = stored.with_workspace_catalog(catalog.clone());
         }

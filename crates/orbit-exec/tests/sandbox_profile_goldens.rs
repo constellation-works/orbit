@@ -241,6 +241,12 @@ impl Fixture {
         }
     }
 
+    /// The one runtime root the resolver grants: the host cache, for an
+    /// implementer only. No profile gets an Orbit store.
+    fn host_cache(global: &Path) -> String {
+        format!("{}/cache/**", global.display())
+    }
+
     fn build_spec(&self, network: BuildPhaseNetwork) -> BuildSandboxSpec<'_> {
         BuildSandboxSpec {
             build_dir: &self.build_dir,
@@ -335,22 +341,6 @@ impl Fixture {
         self.normalize(&(lines.join("\n") + "\n"))
     }
 
-    /// Rules for the global runtime stores every agent's nested `orbit`
-    /// child writes, plus the implementer-only host cache.
-    fn runtime_stores(global: &Path, implementer: bool) -> Vec<String> {
-        let global = global.display();
-        let mut rules = vec![
-            format!("{global}/state/logs/**"),
-            format!("{global}/state/audit/**"),
-            format!("{global}/orbit.db*"),
-            format!("{global}/tasks/**"),
-        ];
-        if implementer {
-            rules.push(format!("{global}/cache/**"));
-        }
-        rules
-    }
-
     fn dotenv_denies(root: &Path) -> Vec<String> {
         ["**/.env", "**/.env.*", "**/*.env", "**/*.env.*"]
             .iter()
@@ -368,14 +358,15 @@ impl Fixture {
             format!("{worktree}/.orbit/tmp/**"),
         ];
         leaf_modify.extend(Self::dotenv_denies(&self.worktree));
-        leaf_modify.extend(Self::runtime_stores(&self.global, true));
+        leaf_modify.push(Self::host_cache(&self.global));
         leaf_modify.push(auto_tasks_deny.clone());
 
-        let mut reviewer_modify = Self::runtime_stores(&self.global, false);
-        reviewer_modify.push(auto_tasks_deny.clone());
+        let reviewer_modify = vec![auto_tasks_deny];
 
-        let mut redirected_modify = vec![format!("{}/src/**", self.repo.display())];
-        redirected_modify.extend(Self::runtime_stores(&self.redirected_global, true));
+        let redirected_modify = vec![
+            format!("{}/src/**", self.repo.display()),
+            Self::host_cache(&self.redirected_global),
+        ];
 
         let read = |root: &Path| {
             let mut rules = vec![format!("{}/**", root.display())];

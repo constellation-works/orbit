@@ -16,6 +16,7 @@
 //! host entries read-only outside its masks and write grants, so a key
 //! file would be readable by every leaf and a keyed MAC would buy nothing.
 
+mod audit_step;
 mod certificate;
 mod error;
 mod root;

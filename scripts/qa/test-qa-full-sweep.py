@@ -5524,8 +5524,13 @@ def main():
                   f"{observation_gap['stderr'].strip()}")
         full_pass = False
         decision_failures.append(reason)
-        capability_gaps.append({"scenario": "process-observation", "missing_capabilities": [reason],
-                                "capability_probe": observation_gap})
+        # Only a permission refusal (NOT_RUN, exit 77) is a capability gap.
+        # A failed probe (FAIL: failed, empty or truncated listing, timeout)
+        # is not: it stays INCOMPLETE via findings and retains its evidence
+        # in process_observation_probe below, naming no missing capability.
+        if observation_gap["outcome"] == "NOT_RUN":
+            capability_gaps.append({"scenario": "process-observation", "missing_capabilities": [reason],
+                                    "capability_probe": observation_gap})
     changed_hashes = changed_file_hashes(repo, candidate)
     report = {
         "schema_version": 2, "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -5546,6 +5551,7 @@ def main():
                             "unverified_commands": unverified_commands},
         "results": results, "findings": decision_failures,
         "capability_gaps": capability_gaps,
+        "process_observation_probe": observation_gap,
         "post_publish_handoff": {"npm_freshness":"PENDING", "website_freshness":"PENDING",
                                   "part_of_pre_release_decision":False},
         "decision":"PASS" if full_pass else "INCOMPLETE"

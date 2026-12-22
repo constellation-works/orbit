@@ -2,12 +2,14 @@
 //!
 //! The host binds the broker before the provider is spawned, anchors its peer
 //! authentication to the spawned sandbox, and tears it down when the provider
-//! exits (`docs/design/plugins/specs/agent-call-broker.md` §3). A broker that
-//! cannot be bound costs the run its brokered plugin calls, never the step.
+//! exits (`docs/design/plugins/specs/agent-call-broker.md` §3). The agent
+//! sandbox grants no Orbit store, so the broker is the only way the provider's
+//! Orbit calls can change one: a launch whose broker cannot be bound is
+//! refused instead of started without it.
 
 use orbit_types::workflow::ExecutorSandboxKind;
 
-use crate::activity_job::dispatcher::ResolvedSandbox;
+use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun, RunLifecycle};
 
 /// This launch's broker, if one bound. Dropping it stops the listener and
@@ -21,40 +23,44 @@ pub(super) struct RunPluginBroker {
 impl RunPluginBroker {
     /// Start the host's broker when the provider runs under an agent sandbox,
     /// serving the run `run` describes. An unsandboxed launch gets none
-    /// (design §7). A bind failure, or a run with no worktree to confine a
-    /// brokered backend to, is a warning that names the cause.
+    /// (design §7).
+    ///
+    /// # Errors
+    ///
+    /// A sandboxed launch is refused when the host cannot bind its broker, or
+    /// when the run has no worktree to confine a brokered backend to: the
+    /// provider could change no Orbit record without one.
     pub(super) fn start(
         host: &(impl RunLifecycle + ?Sized),
         run_id: &str,
         run: Option<&PluginBrokerRun>,
         sandbox: Option<&ResolvedSandbox>,
-    ) -> Self {
+    ) -> Result<Self, DispatchError> {
         let sandboxed = sandbox.is_some_and(|sandbox| {
             matches!(
                 sandbox.kind,
                 ExecutorSandboxKind::LinuxBwrap | ExecutorSandboxKind::MacosSandboxExec
             )
         });
-        let started = match run {
-            _ if !sandboxed => Ok(None),
-            Some(run) => host.start_plugin_broker(run),
-            None => Err(orbit_common::OrbitError::Execution(
-                "the run has no worktree to confine a brokered plugin backend to".to_string(),
-            )),
+        let handle = match run {
+            _ if !sandboxed => None,
+            Some(run) => host.start_plugin_broker(run).map_err(|error| {
+                DispatchError::CliInvocationFailed(format!(
+                    "start the run's broker for the sandboxed provider: {error}"
+                ))
+            })?,
+            None => {
+                return Err(DispatchError::CliInvocationPermanent(
+                    "the run has no worktree to confine its broker's plugin backends to, so the \
+                     sandboxed provider is not started"
+                        .to_string(),
+                ));
+            }
         };
-        let handle = started.unwrap_or_else(|error| {
-            tracing::warn!(
-                target: "orbit.plugin_broker",
-                run_id,
-                cause = %error,
-                "plugin broker unavailable; the step runs without {PLUGIN_BROKER_ENV}"
-            );
-            None
-        });
-        Self {
+        Ok(Self {
             handle,
             run_id: run_id.to_string(),
-        }
+        })
     }
 
     /// The `ORBIT_PLUGIN_BROKER` entry for the agent, present only when the

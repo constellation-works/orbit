@@ -166,6 +166,10 @@ fn sandbox_fixture() {
         modify: vec![format!("{}/**", root.display())],
     };
     let run = PluginBrokerRun {
+        envelope: orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
+            "github-broker-run",
+            Some("TST-GH"),
+        ),
         run_id: "github-broker-run".to_string(),
         job_run_id: Some("github-broker-run".to_string()),
         task_id: Some("TST-GH".to_string()),

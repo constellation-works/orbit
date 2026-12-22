@@ -159,6 +159,16 @@ fn cycle_attention_at_socket(
     local_path: &str,
     input: Value,
 ) -> Value {
+    try_cycle_attention_at_socket(fx, run, socket, local_path, input).unwrap()
+}
+
+fn try_cycle_attention_at_socket(
+    fx: &Fixture,
+    run: &str,
+    socket: &Path,
+    local_path: &str,
+    input: Value,
+) -> Result<Value, String> {
     let socket = socket.to_str().unwrap().to_string();
     let vars = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
@@ -171,7 +181,7 @@ fn cycle_attention_at_socket(
     with_env(fx, &vars, || {
         let env = orbit_common::Env::capture();
         assert!(env.var("GH_TOKEN").is_none() && env.var("GITHUB_TOKEN").is_none());
-        call(&fx.runtime, "orbit.attention", input, McpCapability::Agent).unwrap()
+        call(&fx.runtime, "orbit.attention", input, McpCapability::Agent)
     })
 }
 
@@ -259,14 +269,24 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
         items
     };
 
-    // A broker whose run may not call the read refuses it: the source
-    // degrades, nothing is cached and no `gh` runs on either side.
+    // A broker whose run may not call the attention read refuses it on the
+    // host: nothing is cached and no `gh` runs on either side.
     let run = fx.cycle_run(&mandate, "brokered-review-refused");
     fx.begin_cycle(&run, Utc::now());
     let broker = host_broker(&fx, &mandate, &run, &host_path, Some(HOST_TOKEN), None);
-    let refused = cycle_attention(&fx, &run, &broker, &local_path);
+    let refused = try_cycle_attention_at_socket(
+        &fx,
+        &run,
+        broker.socket_path(),
+        &local_path,
+        json!({"kind": "review_delivery_stalled"}),
+    )
+    .unwrap_err();
     drop(broker);
-    assert_source_unavailable(&refused, &review, "not in the activity allowlist");
+    assert!(
+        refused.contains("not in the activity allowlist"),
+        "{refused}"
+    );
     assert!(read_calls(&host_calls).is_empty() && read_calls(&local_calls).is_empty());
     assert!(due_check("after a refusal").is_empty());
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
@@ -311,8 +331,10 @@ fn a_sandboxed_cycle_reads_review_delivery_through_its_host_broker() {
     assert_eq!(items[0]["detail"]["blocker"], "failed_checks");
     assert_eq!(items[0]["detail"]["head_sha"], head);
     let host_log = read_calls(&host_calls);
+    // The attention read itself runs on the host, which reads the forge
+    // from the workspace's checkout.
     assert!(
-        host_log.contains("api graphql") && host_log.contains("owner=acme"),
+        host_log.contains("api graphql"),
         "the broker read the workspace's repository: {host_log}"
     );
     assert!(
@@ -418,9 +440,9 @@ fn stalled_broker_read_preserves_other_attention() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn full_broker_queue_degrades_review_and_preserves_other_attention() {
+fn a_full_broker_queue_fails_the_forwarded_attention_read_within_its_bound() {
     if !crate::dispatch_admission::isolated(
-        "resident_cycle::brokered_review_attention::full_broker_queue_degrades_review_and_preserves_other_attention",
+        "resident_cycle::brokered_review_attention::a_full_broker_queue_fails_the_forwarded_attention_read_within_its_bound",
     ) {
         return;
     }
@@ -434,7 +456,7 @@ fn full_broker_queue_degrades_review_and_preserves_other_attention() {
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["dispatch"]);
-    let review = fx.add_task(TaskAddParams {
+    let _review = fx.add_task(TaskAddParams {
         title: "Stalled review".into(),
         description: "Review task".into(),
         acceptance_criteria: vec!["Observe the review".into()],
@@ -466,35 +488,26 @@ fn full_broker_queue_degrades_review_and_preserves_other_attention() {
     assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
     let _queued = UnixStream::connect(&socket).unwrap();
     let started = std::time::Instant::now();
-    let response = cycle_attention_at_socket(
+    // The whole attention read is forwarded, and a broker whose queue stays
+    // full never accepts it: the call fails within its connect bound and
+    // names the unavailable broker. Nothing was sent, so nothing ran.
+    let error = try_cycle_attention_at_socket(
         &fx,
         &run,
         &socket,
         &path_with(&fx.repo),
         json!({"kind": ["review_delivery_stalled", "run_failed"]}),
-    );
+    )
+    .expect_err("a broker that never accepts fails the forwarded read");
     assert!(
         started.elapsed() < std::time::Duration::from_secs(12),
-        "{response}"
+        "{error}"
     );
     assert!(
-        response["degraded"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["kind"] == "review_delivery_stalled"
-                && entry["code"] == "source_unavailable"
-                && entry["message"].as_str().unwrap().contains(&review)),
-        "{response}"
+        error.contains("plugin_broker_unavailable") && error.contains("connect to plugin broker"),
+        "{error}"
     );
-    assert!(
-        response["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["kind"] == "run_failed"),
-        "{response}"
-    );
+    assert!(!error.contains("outcome unknown"), "{error}");
     resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }
 

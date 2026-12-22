@@ -114,6 +114,15 @@ impl OrbitError {
                 mcp_call_id,
                 message: format!("{message}{suffix}"),
             },
+            Self::CallKeyClaimed {
+                reused,
+                execution_id,
+                message,
+            } => Self::CallKeyClaimed {
+                reused,
+                execution_id,
+                message: format!("{message}{suffix}"),
+            },
             Self::RemoteTool {
                 code,
                 message,

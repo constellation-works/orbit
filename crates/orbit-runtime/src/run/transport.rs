@@ -85,7 +85,9 @@ impl Run {
         }
     }
 
-    /// [`ClaimOwner::call`], refused when this process holds no claim.
+    /// [`ClaimOwner::call`], refused when this process holds no claim. A call
+    /// that may change something is recorded as an effect of the reserved
+    /// call delivering it, with the owner's reply as its receipt.
     pub fn route_worker_tool(
         &self,
         name: &str,
@@ -96,7 +98,13 @@ impl Run {
         // same from any process.
         check_routed_call(name, &input, &session)?;
         let owner = self.bound_claim_owner()?;
-        owner.route.call(owner.checkout, name, input, session)
+        super::owner_call::deliver_to_owner(
+            self.stored().stores().host_store(),
+            self.host().tool_registry(),
+            &owner.route.invocation().owner_destination,
+            name,
+            || owner.route.call(owner.checkout, name, input, session),
+        )
     }
 
     /// [`ClaimOwner::host_call`], refused when this process holds no claim.
@@ -118,12 +126,19 @@ impl Run {
 
 impl crate::Run {
     /// Install the transport a follower drain reaches its owner through
-    /// [ORB-13625]. Composition supplies it; nothing in a payload can.
+    /// [ORB-13625]. Composition supplies it; nothing in a payload can. A call
+    /// it delivers that may change something is recorded as an effect of the
+    /// reserved call delivering it.
     pub fn with_drain_owner_transport(
         mut self,
         transport: Arc<dyn orbit_tools::DrainOwnerTransport>,
     ) -> Self {
-        self.drain_route = super::DrainRoute::Federated(transport);
+        let audited = super::owner_call::AuditedOwnerTransport {
+            inner: transport,
+            store: self.stored().stores().host_store().clone(),
+            registry: Arc::clone(&self.host().execution.registry),
+        };
+        self.drain_route = super::DrainRoute::Federated(Arc::new(audited));
         self
     }
 }

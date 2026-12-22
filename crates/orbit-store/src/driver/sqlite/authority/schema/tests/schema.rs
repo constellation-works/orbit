@@ -171,7 +171,7 @@ fn shipped_authority_shapes_adopt_without_reshaping_or_losing_old_writes() {
                 )
                 .expect("compatibility recorded");
             let record = CompatibilityRecord::decode(&raw).expect("valid compatibility record");
-            assert_eq!(record.version, 2);
+            assert_eq!(record.version, 3);
             assert!(record.breaking.is_empty());
             assert_eq!(record.read_only, Some(vec![]));
             assert_eq!(
@@ -228,13 +228,13 @@ fn newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse() {
         authority
             .connection()
             .execute(
-                "INSERT INTO schema_meta VALUES ('migration.v0003', 'future_authority', 'future')",
+                "INSERT INTO schema_meta VALUES ('migration.v0004', 'future_authority', 'future')",
                 [],
             )
             .expect("future ledger");
         if let Some(compatibility) = compatibility {
             let record = CompatibilityRecord::for_registry(
-                3,
+                4,
                 [
                     (
                         1,
@@ -246,7 +246,8 @@ fn newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse() {
                         "completion_core_quota_holds",
                         MigrationCompatibility::Additive,
                     ),
-                    (3, "future_authority", compatibility),
+                    (3, "audit_steps", MigrationCompatibility::Additive),
+                    (4, "future_authority", compatibility),
                 ],
             );
             authority
@@ -302,7 +303,7 @@ fn newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse() {
             assert!(
                 error
                     .to_string()
-                    .contains("recovery authority database schema version 3"),
+                    .contains("recovery authority database schema version 4"),
                 "{label}: {error}"
             );
         }
@@ -325,7 +326,7 @@ fn newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse() {
                     lookup
                         .expect_err("unsafe worker read refused")
                         .to_string()
-                        .contains("schema version 3")
+                        .contains("schema version 4")
                 );
             }
         }

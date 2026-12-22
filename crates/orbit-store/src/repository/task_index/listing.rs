@@ -91,8 +91,8 @@ impl TaskRegistryStore {
 
     /// The index's `task_type` as a selectable expression for `alias`.
     ///
-    /// A pre-ledger v5 registry opened read-only may predate the column, which
-    /// registry migration 2 adds. It then projects `NULL`, the unset type an
+    /// A registry opened read-only may predate the column, which registry
+    /// migration 2 adds. It then projects `NULL`, the unset type an
     /// older writer leaves, so the freshness scan treats every row as stale
     /// instead of failing the read.
     pub(super) fn task_type_projection(
@@ -107,10 +107,10 @@ impl TaskRegistryStore {
         }
     }
 
-    /// Whether `task_bundle_index` has the `task_type` column. Only a
-    /// pre-ledger registry can lack it; every ledgered one has it.
+    /// Whether `task_bundle_index` has the `task_type` column. Only a registry
+    /// below migration 2 can lack it.
     pub(super) fn index_has_task_type(&self, conn: &Connection) -> Result<bool, OrbitError> {
-        if !self.db.pre_ledger() {
+        if self.db.ledger_version() >= 2 {
             return Ok(true);
         }
         let mut stmt = conn

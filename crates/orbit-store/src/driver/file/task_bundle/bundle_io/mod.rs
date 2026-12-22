@@ -26,9 +26,9 @@ pub(crate) use artifacts::{
     write_inline_artifact_blobs,
 };
 pub(crate) use commit::{
-    EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard, check_envelope_pending_write,
-    publish_envelope, recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file,
-    validate_log_bound,
+    BundleWriteLedger, EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard,
+    check_envelope_pending_write, publish_envelope, recover_pending_bundle_at,
+    recover_pending_write, truncate_jsonl_file, validate_log_bound,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use commit::{

@@ -32,8 +32,7 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     // token only for a ticket minted under this host's press key.
     ("POST", "/session"),
     // "Add a browser" mints a ticket behind the press gate, so only an
-    // enrolled browser on an operator dashboard reaches it; a dashboard
-    // without `--operator` has no press key and answers `press_unavailable`.
+    // enrolled browser reaches it.
     ("POST", "/session/ticket"),
 ];
 
@@ -314,6 +313,26 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                         vec![body(path)]
                     };
                     for probe_body in bodies {
+                        // With or without `--operator`, a client that holds no
+                        // press token writes nothing. The exchange is how it
+                        // gets one.
+                        for server in [&operator, &agent] {
+                            if path == "/session" {
+                                continue;
+                            }
+                            let response = server
+                                .unenrolled_request(method, &uri)
+                                .header("origin", &server.origin)
+                                .json(&probe_body)
+                                .send()
+                                .unwrap();
+                            assert_eq!(response.status().as_u16(), 403, "{method} {path}");
+                            let refusal: Value = response.json().unwrap();
+                            assert_eq!(
+                                refusal["code"], "press_token_required",
+                                "{method} {path}: {refusal}"
+                            );
+                        }
                         let response = agent.send(method, &uri, probe_body.clone());
                         let status = response.status().as_u16();
                         let payload: Value = response.json().unwrap();

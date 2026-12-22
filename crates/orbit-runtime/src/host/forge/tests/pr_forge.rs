@@ -557,9 +557,10 @@ fn branch_refresh_refuses_closed_pr_and_propagates_poll_throttle() {
         );
         let result = refresh();
         if closed {
+            // The forge had accepted the update, so this is no refusal.
             assert!(matches!(
                 result.unwrap(),
-                PullRequestRefreshOutcome::Refused { .. }
+                PullRequestRefreshOutcome::ClosedAfterRequest { .. }
             ));
         } else {
             let error = result.unwrap_err();

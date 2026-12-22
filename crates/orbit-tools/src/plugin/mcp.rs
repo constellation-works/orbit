@@ -35,7 +35,9 @@ use std::time::{Duration, Instant};
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;
-use super::envelope::{CallSecrets, apply_secret_updates, call_context};
+use super::envelope::{
+    BackendReply, CallSecrets, PluginCallRecord, apply_secret_updates, call_context, run_recorded,
+};
 use super::line_queue::{LineReceiver, MAX_LINE_BYTES, line_queue};
 use super::mcp_result::{McpExpectedTool, manifest_mismatch, tool_result};
 use crate::ToolContext;
@@ -179,7 +181,12 @@ impl McpBackend {
         input: Value,
     ) -> Result<Value, OrbitError> {
         let secrets = CallSecrets::resolve(&self.spec)?;
-        self.call_with_secrets(ctx, tool_name, verb, input, &secrets)
+        let record = PluginCallRecord {
+            tool: tool_name,
+            reads: false,
+            recorded: true,
+        };
+        self.call_with_secrets(ctx, record, verb, input, &secrets)
             .map(|output| secrets.mask_json(output))
             .map_err(|error| secrets.mask_error(error))
     }
@@ -188,11 +195,12 @@ impl McpBackend {
     pub(crate) fn call_with_secrets(
         &self,
         ctx: &ToolContext,
-        tool_name: &str,
+        record: PluginCallRecord<'_>,
         verb: &str,
         input: Value,
         secrets: &CallSecrets,
     ) -> Result<Value, OrbitError> {
+        let tool_name = record.tool;
         let timeout = Duration::from_millis(self.spec.timeout_ms());
         let deadline = Instant::now() + timeout;
         let prepared = self.spec.prepared_program_spec(ctx)?;
@@ -204,6 +212,7 @@ impl McpBackend {
         // without a respawn, and none is ever in its environment.
         let params = tools_call_params(&self.spec, ctx, tool_name, verb, input, secrets);
         let call = McpCall {
+            record,
             key: &key,
             params: &params,
             deadline,
@@ -229,6 +238,7 @@ impl McpBackend {
         secrets: &CallSecrets,
     ) -> Result<Value, OrbitError> {
         let McpCall {
+            record,
             key,
             params,
             deadline,
@@ -256,21 +266,28 @@ impl McpBackend {
                 let _bound_guard = session.callback.as_ref().and_then(|callback| {
                     callback.arm_bound_invocation(ctx.run_binding_invocation.as_ref())
                 });
-                session.request("tools/call", params.clone(), deadline)
+                run_recorded(ctx, record, || {
+                    let outcome = session.request("tools/call", params.clone(), deadline);
+                    let (reply, stored) = match &outcome {
+                        // A rotation rides the result's `_meta.orbit`, the reply
+                        // to the request's `_meta.orbit.secrets`, and is applied
+                        // whether or not the call itself succeeded.
+                        Ok(response) => (
+                            BackendReply::Answered("the backend answered".to_owned()),
+                            apply_secret_updates(
+                                &self.spec,
+                                tool_name,
+                                secrets,
+                                response.pointer("/result/_meta/orbit/secret_updates"),
+                            ),
+                        ),
+                        Err(_) => (BackendReply::Lost, Default::default()),
+                    };
+                    (Ok(outcome), reply, stored)
+                })?
             };
             return match outcome {
-                Ok(response) => {
-                    // A rotation rides the result's `_meta.orbit`, the reply
-                    // to the request's `_meta.orbit.secrets`, and is applied
-                    // whether or not the call itself succeeded.
-                    apply_secret_updates(
-                        &self.spec,
-                        tool_name,
-                        secrets,
-                        response.pointer("/result/_meta/orbit/secret_updates"),
-                    );
-                    tool_result(tool_name, &response)
-                }
+                Ok(response) => tool_result(tool_name, &response),
                 Err(error) => {
                     // Whatever happened, the wire is no longer in a known
                     // state: an unanswered request would otherwise be matched
@@ -440,6 +457,7 @@ impl McpBackend {
 /// What one proxied call has settled before it reaches a session.
 #[derive(Clone, Copy)]
 struct McpCall<'a> {
+    record: PluginCallRecord<'a>,
     key: &'a SessionKey,
     params: &'a Value,
     deadline: Instant,

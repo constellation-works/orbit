@@ -1593,6 +1593,27 @@ fn stale_owner_base_attention_deduplicates_and_clears() {
     fx.assert_cleared("cleared after success");
 }
 
+/// A Git command may hold the checkout, so the status read must not write its
+/// index, not even to refresh the recorded file times.
+#[test]
+fn stale_owner_base_attention_leaves_the_checkout_index_unchanged() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+    std::fs::File::options()
+        .write(true)
+        .open(fx.repo.join("tracked.txt"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let index = || std::fs::read(fx.repo.join(".git/index")).unwrap();
+    let before = index();
+
+    let r = fx.assert_hold("agent-main", "stale file time");
+
+    assert_eq!(r["items"][0]["detail"]["tracked_changes"], false, "{r}");
+    assert!(index() == before, "the attention read wrote the index");
+}
+
 #[test]
 fn stale_owner_base_attention_keeps_diverged_alert_when_checkout_is_gone() {
     let fx = StaleBaseFx::new();

@@ -1164,14 +1164,13 @@ dependencies = [
 
 [[package]]
 name = "git2"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddddbf932745a6be37109b6112d3ee09696106f848449069d3a57bba937ab82e"
+checksum = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
 dependencies = [
  "bitflags",
  "libc",
  "libgit2-sys",
- "log",
 ]
 
 [[package]]
@@ -1641,9 +1640,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libgit2-sys"
-version = "0.18.8+1.9.7"
+version = "0.19.0+2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50"
+checksum = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
 dependencies = [
  "cc",
  "libc",
@@ -1933,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-agent"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -1948,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-automation"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "cel",
  "chrono",
@@ -1966,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cli"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "assert_cmd",
  "chrono",
@@ -2008,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-clock"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "libc",
  "orbit-common",
@@ -2020,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cmd"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -2046,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-common"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2073,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-config"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "jsonschema",
  "orbit-common",
@@ -2090,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-core"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -2133,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-engine"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -2159,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-exec"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "libc",
  "orbit-common",
@@ -2174,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-mcp"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2199,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-policy"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "orbit-common",
  "orbit-types",
@@ -2208,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-registry"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "chrono",
  "hostname",
@@ -2223,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-runtime"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -2250,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-search"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "orbit-common",
  "orbit-types",
@@ -2262,7 +2261,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-store"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -2287,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-tools"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2316,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-types"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2336,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-web"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
