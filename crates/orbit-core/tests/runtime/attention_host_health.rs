@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
 
-/// The doctor's host reads, none of which a workspace probe in this fixture
-/// needs to answer for real.
+/// The doctor's host reads. Only the store opener answers for real: the
+/// database probe opens the fixture's database through it.
 pub(super) struct NoHost;
 
 impl Host for NoHost {
@@ -62,6 +62,10 @@ impl Host for NoHost {
         _global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         Err(OrbitError::Execution("no routines in this fixture".into()))
+    }
+
+    fn store_opener(&self) -> orbit_core::app::routine::StoreOpener {
+        orbit_core::app::workspace::store_opener()
     }
 
     fn crew_source_environment_warnings(

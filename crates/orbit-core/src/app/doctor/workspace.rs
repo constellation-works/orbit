@@ -275,18 +275,24 @@ pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> 
 /// Probes the configured database path with a fresh read-only handle, not the
 /// runtime's cached one: diagnostics must observe a missing or replaced file
 /// and must not repair or migrate it as a side effect.
-pub(super) fn doctor_check_database(runtime: &Base, deep: bool) -> WorkspaceDoctorResult {
-    let store =
-        match crate::composition::store_opener().open_read_only(&runtime.persistence().audit_db) {
-            Ok(store) => store,
-            Err(error) => {
-                return check(
-                    "database",
-                    WorkspaceDoctorStatus::Error,
-                    format!("cannot open store database: {error}"),
-                );
-            }
-        };
+pub(super) fn doctor_check_database(
+    runtime: &Base,
+    deep: bool,
+    host: &dyn super::Host,
+) -> WorkspaceDoctorResult {
+    let store = match host
+        .store_opener()
+        .open_read_only(&runtime.persistence().audit_db)
+    {
+        Ok(store) => store,
+        Err(error) => {
+            return check(
+                "database",
+                WorkspaceDoctorStatus::Error,
+                format!("cannot open store database: {error}"),
+            );
+        }
+    };
     if deep && let Err(error) = store.quick_check() {
         return check(
             "database",

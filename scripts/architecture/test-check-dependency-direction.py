@@ -2131,6 +2131,21 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
         ], rejected=False)
 
+    def test_doctor_names_no_composition_path(self):
+        # [ORB-40290] The doctor app receives its store opener through
+        # `app::doctor::Host`, so no production path in it names
+        # `crate::composition`. `crate::Core` stays accepted.
+        self.check_rows([
+            ("../app/doctor/store_opener_probe.rs",
+             "fn open() {\n    let _ = crate::composition::store_opener();\n}\n"),
+            ("../app/doctor/store_opener/nested/mod.rs",
+             "use crate::composition::store_opener;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/doctor/store_opener_note.rs",
+             "use crate::Core;\n"),
+        ], rejected=False)
+
     def test_update_reaches_the_authority_ledger_through_its_unit(self):
         # The updater reads the authorities a layout migration must fence from
         # `unit::authority_ledger`, never through composition or bootstrap.
