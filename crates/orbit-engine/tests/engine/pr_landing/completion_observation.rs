@@ -9,6 +9,8 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct ReaderProbe {
+    /// How often the host was asked for its pull request reader.
+    pub(super) pr_binds: Mutex<usize>,
     observe_calls: Mutex<usize>,
     read_calls: Mutex<usize>,
     pub(super) private_ops: Mutex<Vec<String>>,
@@ -91,7 +93,19 @@ orbit_engine::test_support::impl_test_host! {
         }
 
         fn pr_reader(&self) -> Option<&dyn orbit_engine::pr::Reader> {
+            *self.probe.pr_binds.lock().unwrap() += 1;
             Some(self.reader)
+        }
+
+        fn hosted_bubblewrap_tests(
+            &self,
+            repo: &std::path::Path,
+            number: u64,
+            head: &str,
+            final_pass: bool,
+        ) -> Res<Option<orbit_types::workflow::ObservedEvidence>> {
+            self.inner
+                .hosted_bubblewrap_tests(repo, number, head, final_pass)
         }
 
         fn pr_publisher(

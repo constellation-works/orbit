@@ -256,6 +256,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         .collect::<Vec<_>>();
     let bubblewrap = require_bubblewrap_before_merge(
         host,
+        &view,
         &workspace_path,
         &pr_number,
         Some(&reviewed_head_sha),
@@ -282,7 +283,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     // The base, its tip and its policy are read again immediately before the
     // merge; the seconds between that read and this request stay open.
     confirm_merge_base(
-        host,
+        &view,
         &workspace_path,
         &pr_number,
         unreported.merge_base(),

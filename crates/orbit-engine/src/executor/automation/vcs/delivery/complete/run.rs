@@ -245,6 +245,7 @@ where
         });
         observed = landed_pull_request_evidence(
             host,
+            &observation.pull_requests,
             &context.workspace_path,
             &delivered.evidence,
             &task_ids,

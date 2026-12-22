@@ -1,12 +1,13 @@
 //! Completion observes a pull request through the run's two readers alone.
 
 use orbit_engine::HostEnvironment;
-use orbit_types::workflow::CompletionHoldRule;
+use orbit_types::workflow::{CompletionHoldRule, UNMET_CRITERIA_REPORTED_EVENT};
 use std::path::{Path, PathBuf};
 
 use super::completion_observation::{
     CustomPrReaderHost, ReaderProbe, complete_through_custom_host,
 };
+use super::owed_evidence::bubblewrap_coverage;
 use super::*;
 
 /// Answers every pull request read. The run's host sees none of them.
@@ -116,7 +117,8 @@ fn risky_paths() -> CompletionHoldRule {
     }
 }
 
-/// Complete with both fakes and no merge authority.
+/// Complete with both fakes and no merge authority. The run binds its pull
+/// request reader once, however many reads it makes.
 fn complete_with_fakes(
     fx: &Fixture,
     inner: &DeliveryHost,
@@ -132,8 +134,76 @@ fn complete_with_fakes(
         deny_mutations: true,
     };
     let result = with_completion_clock(|| complete_through_custom_host(fx, &host));
+    assert_eq!(*probe.pr_binds.lock().unwrap(), 1, "{result:?}");
     let private = probe.private_ops.lock().unwrap().clone();
     (result, private)
+}
+
+/// Leave one criterion owed to the required checks and one to `test`.
+fn seed_owed_check_evidence(host: &DeliveryHost, test: &str) {
+    let report = json!({
+        "run_id": "impl-run",
+        "criteria": [
+            {"criterion": 1, "status": "partial", "reason": "checks run on the pull request",
+             "owed_to": "required_checks"},
+            {"criterion": 2, "status": "partial", "reason": "namespace refused",
+             "owed_to": "bubblewrap_tests", "bubblewrap_tests": [test]},
+        ]
+    });
+    locked(&host.history)
+        .entry(TASK_ID.to_string())
+        .or_default()
+        .push(
+            TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+                .with_note(Some(report.to_string())),
+        );
+}
+
+/// The checks that permit the merge, the base confirmed right before it and
+/// the evidence read after it all come from the reader bound at the start.
+#[test]
+fn completion_merges_and_settles_owed_evidence_through_one_bound_reader() {
+    let test_id = "orbit-engine example::test";
+    isolated(
+        "completion_reader::completion_merges_and_settles_owed_evidence_through_one_bound_reader",
+        |sandbox| {
+            let (fx, inner) = fx_host(sandbox);
+            open_for_completion(&fx, &inner);
+            fx.script_checks(&["success"]);
+            seed_owed_check_evidence(&inner, test_id);
+            inner.script_bubblewrap(vec![Ok(Some(bubblewrap_coverage(
+                &fx.candidate,
+                &[test_id],
+            )))]);
+            let reader = FakePrReader {
+                forge: &inner,
+                head: None,
+                failure: None,
+            };
+            let probe = ReaderProbe::default();
+            let host = CustomPrReaderHost {
+                inner: &inner,
+                reader: &reader,
+                git: None,
+                probe: &probe,
+                deny_mutations: false,
+            };
+            let completed = with_completion_clock(|| complete_through_custom_host(&fx, &host))
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(completed["merge"]["merged"], true, "{completed}");
+            assert_eq!(
+                completed["unmet_criteria_task_ids"],
+                json!([]),
+                "{completed}"
+            );
+            assert_eq!(
+                inner.bubblewrap_calls(),
+                vec![(42, fx.candidate.clone(), true)]
+            );
+            assert_landed_exactly(&fx, &inner, &fx.candidate, "one bound reader");
+            assert_eq!(*probe.pr_binds.lock().unwrap(), 1);
+        },
+    );
 }
 
 #[test]

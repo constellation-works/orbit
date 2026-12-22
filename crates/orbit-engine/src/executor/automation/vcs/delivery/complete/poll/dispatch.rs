@@ -479,30 +479,22 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         // below is not detected; GitHub offers no base condition to close
         // that window, so it is accepted.
         confirm_merge_base(
-            scope.host,
+            &scope.observation.pull_requests,
             scope.workspace(),
             pr_number,
             self.checks.unreported.merge_base(),
             self.budget.observation_budget(),
         )?;
-        let requested = request_merge(
-            scope.host,
-            scope.input,
-            scope.workspace_path,
-            pr_number,
-            capabilities.strategy,
-            false,
-            condition.as_deref(),
-        )
-        .map_err(|error| {
-            merge_request_failure(
-                error,
-                format!(
-                    "pr_complete: could not request {} merge on pull request #{pr_number}",
-                    capabilities.strategy.as_str()
-                ),
-            )
-        })?;
+        let requested = request_merge(scope, capabilities.strategy, false, condition.as_deref())
+            .map_err(|error| {
+                merge_request_failure(
+                    error,
+                    format!(
+                        "pr_complete: could not request {} merge on pull request #{pr_number}",
+                        capabilities.strategy.as_str()
+                    ),
+                )
+            })?;
         self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
         self.merge.merge_throttle = None;
         match requested.outcome {
