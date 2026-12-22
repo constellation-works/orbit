@@ -15,8 +15,8 @@ use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
-    ExecutionLocation, FrictionAddParams, JobRunStepParams, LocalPullAdmission, LocalPullPhase,
-    PullDestination,
+    ExecutionLocation, FrictionAddParams, JobRunStepParams, LeafObservation, LocalPullAdmission,
+    LocalPullPhase, PullDestination,
 };
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
@@ -1419,6 +1419,81 @@ fn an_expired_claim_with_a_live_local_run_suggests_inspecting_the_run_first() {
     assert_eq!(item["next"]["tool"], "orbit.task.recover", "{item}");
 }
 
+/// The inspection command is copied into a shell, so it must read back as the
+/// arguments it was built from even when an ID holds spaces or an apostrophe.
+fn the_run_inspection_command_survives_shell_parsing() {
+    const RUN: &str = "leaf o'clock run";
+    let words = |item: &Value| {
+        let command = item["next"]["command"].as_str().unwrap();
+        orbit_config::read_shell_words(command).unwrap_or_else(|e| panic!("{e:?}: {command}"))
+    };
+    let (_root, rt) = attention_runtime();
+    let ws = rt.base().workspace_id().unwrap();
+
+    // A live run on this host.
+    let task_id = add_named_task(&rt, "Local leaf", TaskStatus::InProgress);
+    let seeded = seed_job_run(&rt, "leaf-job", Utc::now(), None, None);
+    open_db(&rt)
+        .execute(
+            "UPDATE job_runs SET run_id = ?1 WHERE run_id = ?2",
+            [RUN, &seeded],
+        )
+        .unwrap();
+    seed_bound_claim(
+        &rt,
+        &task_id,
+        RUN,
+        ExecutionClaimPhase::Running,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, &format!("claim-{RUN}"));
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "live local run");
+    assert_eq!(
+        words(item),
+        ["orbit", "--workspace", &ws, "run", "show", RUN],
+        "{item}"
+    );
+
+    // The same run ID on another machine, whose own ID needs quoting too.
+    let (_root, rt) = attention_runtime();
+    let ws = rt.base().workspace_id().unwrap();
+    let machine = "dan's build host";
+    let task_id = add_named_task(&rt, "Remote leaf", TaskStatus::InProgress);
+    seed_bound_claim(&rt, &task_id, RUN, ExecutionClaimPhase::Running, machine);
+    rt.stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &format!("claim-{RUN}"),
+            &LeafObservation {
+                machine_id: machine.into(),
+                run_id: RUN.into(),
+                received_at: Utc::now(),
+                memory_stalled_since: Some(Utc::now() - Duration::minutes(25)),
+            },
+        )
+        .unwrap();
+    let response = op_kind(&rt, "run_stuck");
+    let item = one_item(&response, "stalled remote run");
+    let words = words(item);
+    assert_eq!(
+        words[..words.len() - 1],
+        [
+            "orbit",
+            "--workspace",
+            &format!("{machine}/{ws}"),
+            "tool",
+            "run",
+            "orbit.run",
+            "--input"
+        ],
+        "{item}"
+    );
+    let input: Value = serde_json::from_str(words.last().unwrap()).unwrap();
+    assert_eq!(input, json!({"action": "show", "id": RUN}), "{item}");
+}
+
 /// Put a seeded claim's reservation in the past.
 pub(crate) fn expire_claim(rt: &Run, claim_id: &str) {
     let changed = open_db(rt)
@@ -1967,6 +2042,7 @@ crate::scenario_table!(
     claim_stale_attention_suggests_a_bounded_claims_listing,
     run_stuck_names_memory_for_a_run_its_worker_records_as_stalled,
     an_expired_claim_with_a_live_local_run_suggests_inspecting_the_run_first,
+    the_run_inspection_command_survives_shell_parsing,
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,

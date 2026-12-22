@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor::attention_item_id;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase, LeafObservation};
 use orbit_types::tool::{AttentionHost, AttentionItem, AttentionKind, AttentionNext};
 use serde_json::json;
@@ -137,14 +138,18 @@ impl RuntimeAttention<'_> {
         } else {
             format!("{}/{}", run.host.machine_id, self.workspace.id)
         };
-        let command = if local {
-            format!("orbit --workspace '{workspace}' run show {}", run.run_id)
+        let show = json!({"action": "show", "id": run.run_id}).to_string();
+        let args = if local {
+            vec!["run", "show", &run.run_id]
         } else {
-            format!(
-                "orbit --workspace '{workspace}' tool run orbit.run --input '{}'",
-                json!({"action": "show", "id": run.run_id})
-            )
+            vec!["tool", "run", "orbit.run", "--input", &show]
         };
+        let command = ["orbit", "--workspace", &workspace]
+            .into_iter()
+            .chain(args)
+            .map(quote_posix_arg_if_needed)
+            .collect::<Vec<_>>()
+            .join(" ");
         AttentionNext {
             summary: format!("Inspect the run on {}", run.host.name),
             tool: Some("orbit.run".into()),
