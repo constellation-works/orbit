@@ -2,7 +2,7 @@
 title: Auto-tasks — Overview
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-11-15
 status: Implemented
 stage: shipped
@@ -272,10 +272,18 @@ re-init does not overwrite a workspace-authored definition of the same name.
   skipped document moves to the back instead of heading every batch. A document
   whose two latest attempts were `skipped` or `partial` is held back, even after
   those attempts leave the window, and reported as needing its own task. A
-  completed `doc-duties-escalation` task that names the document in its
-  `context_files` and was created on or after the latest of those attempts
-  releases the hold, and no second escalation is filed for those rows. A
-  released document that is `skipped` or `partial` again is held again.
+  completed `doc-duties-escalation` task releases the hold when its
+  `context_files` names the document as `file:<path>` (the exact repo-relative
+  path) and its `created_at` answers the newest of those attempts. A timestamped
+  row (`attempted_at`) is answered when `created_at` is at or after
+  `attempted_at`. A legacy row that carries only `attempted_on` is answered when
+  the UTC calendar date of `created_at` is on or after `attempted_on`, so an
+  escalation filed on the attempt's own day releases it. Carried rows are never
+  backfilled, so a legacy row keeps this date rule until it leaves the two-row
+  `state`. Because a date-only row has no time, a skip recorded later that same
+  day with only a date is released too. No second escalation is filed for those
+  rows. A released document that is `skipped` or `partial` again is held again
+  until an escalation answers that newer row by the rules above.
   `last_validated` advances only on `clean`/`fixed`, and no frontmatter is added
   solely for this task. Its template locks `dir:docs` plus the tracked
   top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,

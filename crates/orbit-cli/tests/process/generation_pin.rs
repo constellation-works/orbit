@@ -484,6 +484,58 @@ fn a_report_on_a_root_that_was_never_used_stamps_its_layout_without_a_warning() 
 }
 
 #[test]
+fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
+    let workspace = Workspace::new();
+    let task_id = workspace.task_with_artifact();
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let count = |sql: &str| -> i64 {
+        registry
+            .query_row(sql, [], |row| row.get(0))
+            .expect("read task registry")
+    };
+    let has_ledger = || {
+        count("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'schema_meta'")
+            == 1
+    };
+    let ledger_entries = || count("SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.v%'");
+    let shipped = ledger_entries();
+    // The v5 shape from before the ledger, action keys included.
+    registry
+        .execute_batch(
+            "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;
+             DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
+             DROP INDEX idx_task_bundle_index_workspace_type_created;
+             ALTER TABLE task_bundle_index DROP COLUMN task_type;
+             PRAGMA user_version = 5;",
+        )
+        .expect("restore the pre-ledger registry");
+
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("task registry migration is pending") && stderr.contains("orbit task list"),
+        "{stderr}"
+    );
+    assert!(!has_ledger(), "the report migrated the registry");
+
+    let listed = workspace.ok(&["task", "list"]);
+    assert!(listed.contains(&task_id), "{listed}");
+    assert!(has_ledger(), "task list left the registry unadopted");
+    assert_eq!(
+        ledger_entries(),
+        shipped,
+        "task list left a migration pending"
+    );
+
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("migration is pending"), "{stderr}");
+}
+
+#[test]
 fn settlement_hydration_is_refused_at_admission_under_a_foreign_generation() {
     let workspace = Workspace::new();
     let _generation = workspace.foreign_generation();

@@ -4,7 +4,9 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::grade::{Graded, Score, assessed_in_window, place_observed_tiers, ratio};
+use super::grade::{
+    Graded, PlacedTier, Score, assessed_in_window, chance_agreement, place_observed_tiers, ratio,
+};
 use super::{TERMS, TIERS};
 use crate::app::agent::CREW_UNKNOWN;
 use crate::app::agent::effort::ModelEffortKey;
@@ -16,6 +18,12 @@ use crate::app::agent::score::{
 use crate::app::agent::{AgentFacts, ExecutionScope, ReviewScope, WindowBounds};
 use crate::app::codebase::Contest;
 use crate::unit::statistics;
+
+/// Why a row's tier calibration is withheld.
+const NOT_IDENTIFIABLE: &str = concat!(
+    "Tier skill is not identifiable: no implementing model carries two or more assessed tiers ",
+    "and two or more observed tiers, with one tier in both, among this row's placed tasks.",
+);
 
 type Key = ModelEffortKey;
 
@@ -44,7 +52,7 @@ pub(super) fn rows(
         .filter(|tier| {
             tiers
                 .values()
-                .any(|(assessed, observed)| assessed == tier || observed == tier)
+                .any(|placed| placed.assessed == *tier || placed.observed == *tier)
         })
         .collect();
     let mut work: BTreeMap<Key, Vec<(&Graded, &TaskFacts)>> = BTreeMap::new();
@@ -77,7 +85,7 @@ fn row_input<'a>(
     facts: &AgentFacts,
     row: Key,
     assessed: &[(&'a Graded, &'a TaskFacts)],
-    tiers: &BTreeMap<&str, (usize, usize)>,
+    tiers: &BTreeMap<&str, PlacedTier<'_>>,
     present: &[usize],
     warnings: WarningRow<'a>,
     min_support: usize,
@@ -91,6 +99,7 @@ fn row_input<'a>(
     let mut matrix = vec![vec![0usize; TIERS.len()]; TIERS.len()];
     let mut runs: BTreeMap<String, Option<f64>> = BTreeMap::new();
     let mut runs_without_model = 0;
+    let mut placed_tasks: Vec<(&Graded, &TaskFacts, &PlacedTier<'_>)> = Vec::new();
     for &(graded, task) in assessed {
         pilot.add(&graded.pilot);
         author.add(&graded.author);
@@ -123,20 +132,9 @@ fn row_input<'a>(
                 }),
             );
         }
-        if let Some(&(assessed_tier, observed_tier)) = tiers.get(graded.task_id.as_str()) {
-            matrix[assessed_tier][observed_tier] += 1;
-            if assessed_tier == observed_tier {
-                tallies.entry("tier_calibration").or_default().add(
-                    task,
-                    &task.id,
-                    1.0,
-                    Some(Occurrence {
-                        at: graded.at,
-                        detail: format!("assessed and observed {}", TIERS[assessed_tier].as_str()),
-                        run_id: graded.run_id(),
-                    }),
-                );
-            }
+        if let Some(tier) = tiers.get(graded.task_id.as_str()) {
+            matrix[tier.assessed][tier.observed] += 1;
+            placed_tasks.push((graded, task, tier));
         }
         for (path, contest) in &graded.costly {
             tallies.entry("costly_misses").or_default().add(
@@ -150,6 +148,33 @@ fn row_input<'a>(
                 }),
             );
         }
+    }
+    let agreement = chance_agreement(
+        &placed_tasks
+            .iter()
+            .map(|(_, _, tier)| *tier)
+            .collect::<Vec<_>>(),
+    );
+    for (&index, &part) in agreement.tasks.iter().filter(|(_, part)| **part != 0.0) {
+        let (graded, task, tier) = placed_tasks[index];
+        tallies.entry("tier_calibration").or_default().add(
+            task,
+            &task.id,
+            part,
+            Some(Occurrence {
+                at: graded.at,
+                detail: format!(
+                    "assessed {}, observed {}, against chance on {}",
+                    TIERS[tier.assessed].as_str(),
+                    TIERS[tier.observed].as_str(),
+                    tier.model
+                ),
+                run_id: graded.run_id(),
+            }),
+        );
+    }
+    if let Some(tally) = tallies.get_mut("tier_calibration") {
+        tally.set_count(agreement.excess);
     }
     let units = assessed.len();
     // Unpriced when an assessment has no run or a run has no recorded cost.
@@ -171,12 +196,14 @@ fn row_input<'a>(
         .iter()
         .map(|(graded, _)| graded.pilot.declared)
         .sum();
-    let placed: usize = matrix.iter().flatten().sum();
+    let placed = placed_tasks.len();
+    let withheld = (placed > 0 && !agreement.identifiable).then_some(NOT_IDENTIFIABLE);
     denominators.insert(
         "tier_calibration",
         Denominator {
             units: placed,
             min_support,
+            withheld,
         },
     );
     let unjudged = units == 0
@@ -199,6 +226,13 @@ fn row_input<'a>(
             }
         }
     }
+    let percent_of_placed = |count: f64| {
+        if placed == 0 {
+            Value::Null
+        } else {
+            number(count * 100.0 / placed as f64)
+        }
+    };
     let tier_matrix = json!({
         "tiers": present.iter().map(|tier| TIERS[*tier].as_str()).collect::<Vec<_>>(),
         "rows": present.iter().map(|assessed_tier| {
@@ -216,6 +250,9 @@ fn row_input<'a>(
         "on_tier": on_tier,
         "too_easy": too_easy,
         "too_hard": too_hard,
+        "on_tier_percent": percent_of_placed(on_tier as f64),
+        "chance_percent": percent_of_placed(on_tier as f64 - agreement.excess),
+        "withheld": withheld,
     });
     let mut crews: BTreeSet<String> = assessed
         .iter()

@@ -293,8 +293,10 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
     }
     let registry = task_registry_path(&roots.global_root);
     if registry.exists()
-        && TaskRegistryStore::open_read_only(&registry)
-            .is_err_and(|error| error.owes_writable_store_open())
+        && TaskRegistryStore::open_read_only(&registry).map_or_else(
+            |error| error.owes_writable_store_open(),
+            |registry| registry.owes_ledger_adoption(),
+        )
     {
         return Some(pending_warning("task registry", "orbit task list"));
     }

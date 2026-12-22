@@ -187,8 +187,7 @@ function focusDetailsButton(taskId) {
 
 onWorkspaceChange(() => {
   resetUiFor(captureWorkspaceVisit());
-  const count = document.getElementById("dock-residents-state");
-  if (count) count.textContent = "";
+  setDockResidentCount(0);
 });
 window.addEventListener("hashchange", () => {
   queueMicrotask(() => {
@@ -1735,9 +1734,19 @@ function captureDockFocus(body) {
   return null;
 }
 
+// The Residents tab's live-mandate count; its name keeps the count where the
+// pill shrinks to a dot.
+function setDockResidentCount(live) {
+  const count = document.getElementById("dock-residents-state");
+  if (count) count.textContent = live ? String(live) : "";
+  const tab = document.getElementById("dock-tab-residents");
+  if (!tab) return;
+  if (live) tab.setAttribute("aria-label", `Residents: ${live} live`);
+  else tab.removeAttribute("aria-label");
+}
+
 function renderResidents(payload, deliberate = false) {
   const body = document.getElementById("residents-body");
-  const count = document.getElementById("dock-residents-state");
   if (!body) return;
   resetUiFor(captureWorkspaceVisit());
   ui.payload = payload;
@@ -1755,7 +1764,7 @@ function renderResidents(payload, deliberate = false) {
     && !(isSeatHandoff(mandate) && configuredSeats.has(mandate.seat))));
   const unseatedLive = live.filter(mandate => !coveredBySeat(payload, mandate));
   const ended = mandates.filter(mandate => mandate.state === "ended" && !coveredBySeat(payload, mandate));
-  if (count) count.textContent = live.length ? String(live.length) : "";
+  setDockResidentCount(live.length);
   const restoreFocus = captureDockFocus(body);
   const toolbar = el("div", { class: "resident-toolbar" }, [routineStatus(payload), startButton(payload)]);
   const parts = [toolbar];

@@ -189,11 +189,12 @@ impl Fixture {
     }
 }
 
-/// A bare `run ship` in the forgeless workspace excludes the task. `run show`
-/// names the command whose detail carries the rebind that lifts the refusal,
-/// and following that command reaches the rebind.
+/// A bare `run ship` in the forgeless workspace excludes the task and records
+/// the refusal's remedy. After the workspace rebinds to local delivery, readiness
+/// no longer reports that refusal, so `run show` must print the remedy the run
+/// was refused with, not point at the current-mode readiness.
 #[test]
-fn run_show_points_a_forgeless_exclusion_at_the_detail_that_names_the_rebind() {
+fn run_show_keeps_a_forgeless_refusals_recorded_remedy_after_a_local_rebind() {
     let fixture = Fixture::new();
     let plain = fixture.task("Plain forgeless task", &[]);
     fixture.success(&["run", "ship"]);
@@ -205,19 +206,26 @@ fn run_show_points_a_forgeless_exclusion_at_the_detail_that_names_the_rebind() {
         "{shown}"
     );
     assert!(
-        shown.contains(&format!("orbit run readiness {plain} --json")),
-        "run show must name the readiness detail: {shown}"
+        shown.contains(REBIND),
+        "run show must print the recorded remedy: {shown}"
     );
 
-    let followed = fixture.json(&["run", "readiness", &plain, "--json"]);
-    let entry = followed["tasks"]
-        .as_array()
-        .expect("readiness tasks")
-        .iter()
-        .find(|task| task["task_id"] == plain.as_str())
-        .unwrap_or_else(|| panic!("{plain} missing from readiness: {followed}"));
-    let detail = entry["detail"].as_str().expect("readiness detail");
-    assert!(detail.contains(REBIND), "{entry}");
+    fixture.success(&["workspace", "ship-mode", "local"]);
+    let readiness = fixture.readiness(&plain);
+    assert_ne!(
+        readiness["reason"], "pr_forge_remote_missing",
+        "current mode is local: {readiness}"
+    );
+
+    let rebound = fixture.success(&["run", "show", &run_id, "--no-reconcile"]);
+    assert!(
+        rebound.contains(REBIND),
+        "run show must keep the recorded remedy after the rebind: {rebound}"
+    );
+    assert!(
+        !rebound.contains(&format!("orbit run readiness {plain} --json")),
+        "an entry with a recorded detail must not point at readiness: {rebound}"
+    );
 }
 
 /// `run ship` returns at submission; the bare run settles on its own.

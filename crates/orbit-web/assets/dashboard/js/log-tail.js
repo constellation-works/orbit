@@ -161,6 +161,7 @@ function applyDockMode() {
 // without counts and overflows with them — so the trigger is
 // measured: the visible tabs' natural widths against the head's width.
 let dockTabFitWired = false;
+const DOCK_TAB_TOUCH_REVEAL_MS = 2500;
 
 function dockTabStripNaturalWidth(group) {
   const tabs = [...group.querySelectorAll(".dock-seg")].filter((tab) => !tab.hidden);
@@ -177,9 +178,48 @@ function fitDockTabs() {
   const stages = ["dock-tabs-compact", "dock-tabs-tight", "dock-tabs-dot"];
   head.classList.remove(...stages);
   for (const stage of stages) {
-    if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
+    if (dockTabStripNaturalWidth(group) <= group.clientWidth) break;
     head.classList.add(stage);
   }
+  syncDockTabReveals(head, group);
+}
+
+// A tab whose stage hides part of its badge or state shows its accessible name
+// on hover, keyboard focus and touch (STD-07 R39, R41; dock.css).
+function syncDockTabReveals(head, group) {
+  const hidden = [];
+  if (head.classList.contains("dock-tabs-tight")) hidden.push(".dock-count-word", ".dock-drain-state:not(:empty)");
+  if (head.classList.contains("dock-tabs-dot")) hidden.push(".dock-seg-count:not(:empty)");
+  for (const tab of group.querySelectorAll(".dock-seg")) {
+    const name = tab.getAttribute("aria-label");
+    if (name && hidden.length && tab.querySelector(hidden.join(", "))) tab.dataset.reveal = name;
+    else delete tab.dataset.reveal;
+  }
+}
+
+// Touch has no hover and a tap need not focus a button, so a tap holds the
+// reveal for a moment. Escape dismisses it until the pointer or focus leaves.
+function wireDockTabReveal(tab) {
+  let timer = 0;
+  tab.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse") return;
+    window.clearTimeout(timer);
+    delete tab.dataset.revealDismissed;
+    // One held reveal at a time: a second tap retires the first tab's.
+    for (const other of tab.parentElement.querySelectorAll(".dock-seg.is-revealed")) other.classList.remove("is-revealed");
+    tab.classList.add("is-revealed");
+    timer = window.setTimeout(() => tab.classList.remove("is-revealed"), DOCK_TAB_TOUCH_REVEAL_MS);
+  });
+  const restore = () => { delete tab.dataset.revealDismissed; };
+  tab.addEventListener("blur", restore);
+  tab.addEventListener("mouseleave", restore);
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !tab.dataset.reveal || tab.dataset.revealDismissed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    tab.classList.remove("is-revealed");
+    tab.dataset.revealDismissed = "true";
+  });
 }
 
 function wireDockTabFit() {
@@ -447,6 +487,7 @@ function wireDockModeToggle() {
   if (!toggle) return;
   for (const btn of toggle.querySelectorAll(".dock-seg")) {
     btn.addEventListener("click", () => chooseDockMode(btn.dataset.mode));
+    wireDockTabReveal(btn);
   }
   // Arrow keys move between the segments, matching the window selectors;
   // Home and End jump to the first and last, as a tablist promises.

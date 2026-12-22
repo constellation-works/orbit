@@ -75,7 +75,8 @@ fn tracked_changes(checkout: Option<&str>, branch: &str) -> Result<bool, OrbitEr
         .ok()
         .map(str::to_owned);
     let mut options = git2::StatusOptions::new();
-    options.include_untracked(false);
+    // The recorded checkout can be mid-delivery, so do not take its index lock.
+    options.include_untracked(false).update_index(false);
     Ok(attached.as_deref() == Some(branch)
         && !holder
             .statuses(Some(&mut options))
