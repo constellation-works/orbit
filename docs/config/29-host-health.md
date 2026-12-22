@@ -102,8 +102,10 @@ A follower is a host that pulls tasks from the owner and runs them. The shipped 
 
 How a finding is filed depends on its cause:
 
-- **An Orbit code or default defect.** It becomes an agent bug, with file and function evidence quoted at the inspected commit.
-- **Host, credential, service-unit, OS and operator-only work.** It goes to a configured [human crew](18-human-crews.md#human-crews).
+- **An Orbit code or default defect with a verified mechanism in an Orbit source checkout.** When this workspace is itself an Orbit source checkout and the pass verifies the mechanism there at HEAD, naming the file and function and quoting the relevant lines, it becomes an agent bug for an agent crew. Without that verified mechanism it is not filed as a guessed code bug.
+- **The same defect outside an Orbit source checkout.** The pass files no agent task. It records redacted evidence in its report with disposition `upstream`, naming the Orbit issue tracker, [https://github.com/constellation-works/orbit/issues](https://github.com/constellation-works/orbit/issues), as the place for that evidence.
+- **An actual defect in `orbit update` or `orbit migrate`** (for example JSON that contradicts the text output, or a refusal that prints no remediation) follows the same two routes: a verified-mechanism agent bug only in an Orbit source checkout, otherwise a redacted `upstream` report entry with no agent task. A network failure, a missing checkout and an update preflight that names a blocking process are not that defect.
+- **Host, credential, service-unit, OS and operator-only work.** It goes to a configured [human crew](18-human-crews.md#human-crews). Pending migrations, authority gaps, available updates and lagging source commits are standing host work on this route, not code defects; they stay human-crew chores even though a defect in the update or migrate tool itself follows the routes above.
 
 If no human crew can be selected, the pass files a proposed setup chore tagged `needs-operator` and `no-auto-approve`. Such a chore requires human assignment before any promotion. Tags alone do not prevent dispatch, so keep these fallback chores proposed until an operator assigns a human crew.
 
