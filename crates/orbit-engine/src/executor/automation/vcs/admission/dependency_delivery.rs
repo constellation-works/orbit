@@ -23,7 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::context::{RunLifecycle, RuntimeHostRunSettings, VcsEnvironment};
-use crate::executor::automation::vcs::delivery_marker::{commits_matching, commits_matching_ids};
+use crate::executor::automation::vcs::commit::delivery_marker::{
+    commits_matching, commits_matching_ids,
+};
 use crate::executor::automation::vcs::git::{BaseSyncMode, git_output, normalize_base_branch};
 
 /// How many delivery commits to name per undelivered dependency. Enough to

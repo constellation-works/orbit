@@ -6,11 +6,11 @@ use super::attribution::pr_review_attribution;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::commit::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
+};
 use crate::executor::automation::vcs::commit::{
     verified_clean_tree_checkpoint, verify_clean_tree_handoff,
-};
-use crate::executor::automation::vcs::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
 };
 use crate::executor::automation::vcs::worktree::commit_at;
 

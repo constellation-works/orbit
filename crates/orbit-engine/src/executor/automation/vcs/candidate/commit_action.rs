@@ -14,6 +14,10 @@ use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
+use crate::executor::automation::vcs::commit::convention::meaningful_execution_summary;
+use crate::executor::automation::vcs::commit::handoff::{
+    claimed_attempt_summary, executing_git_run, reject_failed_attempt, reject_failed_delivery,
+};
 use crate::executor::automation::vcs::commit::{
     GitAuthor, Index, NewPathPolicy, PinnedHead, RecoveryCommit, RecoveryCommitRequest,
     WideningProvenance, attribute_candidate_paths, changed_head_error, check_conflicts,
@@ -24,11 +28,7 @@ use crate::executor::automation::vcs::commit::{
     staged_changed_files, tagged_no_diff, task_candidate_paths, validate_pinned_head,
     verify_clean_tree,
 };
-use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{LocalReader, ReadView, git_output};
-use crate::executor::automation::vcs::handoff::{
-    claimed_attempt_summary, executing_git_run, reject_failed_attempt, reject_failed_delivery,
-};
 use crate::executor::automation::vcs::worktree::resolve_shared_worktree_path;
 
 /// Commit the candidate or its task artifacts according to the requested scope.

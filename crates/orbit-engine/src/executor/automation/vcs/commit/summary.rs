@@ -1,7 +1,7 @@
 //! The durable execution summary the delivery gate reads, filled at commit.
 //!
 //! Delivery refuses to hand off a task whose durable execution summary is empty
-//! (see [`reject_failed_delivery`](super::super::handoff::reject_failed_delivery)),
+//! (see [`reject_failed_delivery`](super::handoff::reject_failed_delivery)),
 //! and the only writer of that field was a prose instruction asking the
 //! implementing agent to persist one. Agents skip it, so runs whose work was
 //! done wedged at commit (ORB-10603, F2026-10-267).
@@ -36,13 +36,13 @@ use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, Del
 use serde_json::{Value, json};
 use std::path::Path;
 
+use super::convention::meaningful_execution_summary;
+use super::handoff::{carries_implementer_output, implementer_summary};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
-use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };
-use crate::executor::automation::vcs::handoff::{carries_implementer_output, implementer_summary};
 
 /// Cap on individually named files; the remainder is reported as a count.
 const MAX_LISTED_FILES: usize = 25;

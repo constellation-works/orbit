@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 
 use super::screenshots::Screenshots;
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer;
 use crate::executor::automation::vcs::candidate::{BranchFreshness, render_freshness_list};
-use crate::executor::automation::vcs::conventions::{
+use crate::executor::automation::vcs::commit::attribution::orchestration_trailer;
+use crate::executor::automation::vcs::commit::convention::{
     TaskValues, meaningful_execution_summary, render_acceptance_criteria, task_url,
 };
-use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::commit::forge_text;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 

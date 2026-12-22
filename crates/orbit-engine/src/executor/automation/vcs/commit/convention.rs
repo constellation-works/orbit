@@ -18,14 +18,14 @@ use crate::context::PrConfig;
 /// The values one task supplies to a text template. `freshness` is the
 /// finished list, known only when a pull request is opened; elsewhere
 /// `{{freshness}}` is empty.
-pub(super) struct TaskValues<'a> {
-    pub(super) task: &'a Task,
-    pub(super) pr_config: &'a PrConfig,
-    pub(super) freshness: Option<&'a str>,
+pub(in crate::executor::automation::vcs) struct TaskValues<'a> {
+    pub(in crate::executor::automation::vcs) task: &'a Task,
+    pub(in crate::executor::automation::vcs) pr_config: &'a PrConfig,
+    pub(in crate::executor::automation::vcs) freshness: Option<&'a str>,
 }
 
 impl TaskValues<'_> {
-    pub(super) fn value(&self, placeholder: &Placeholder) -> String {
+    pub(in crate::executor::automation::vcs) fn value(&self, placeholder: &Placeholder) -> String {
         let task = self.task;
         match placeholder {
             Placeholder::TaskId => task.id.clone(),
@@ -56,13 +56,19 @@ impl TaskValues<'_> {
         }
     }
 
-    pub(super) fn render(&self, template: &ConventionTemplate) -> String {
+    pub(in crate::executor::automation::vcs) fn render(
+        &self,
+        template: &ConventionTemplate,
+    ) -> String {
         template.render(|placeholder| self.value(placeholder))
     }
 
     /// Render a one-line subject or title: whitespace, newlines included,
     /// collapses to single spaces.
-    pub(super) fn render_line(&self, template: &ConventionTemplate) -> String {
+    pub(in crate::executor::automation::vcs) fn render_line(
+        &self,
+        template: &ConventionTemplate,
+    ) -> String {
         single_line(&self.render(template))
     }
 
@@ -73,7 +79,7 @@ impl TaskValues<'_> {
     /// returned as rendered; the caller's grammar check then refuses it. The
     /// flag says whether the title was shortened, so the caller can keep it
     /// in the body.
-    pub(super) fn render_subject(
+    pub(in crate::executor::automation::vcs) fn render_subject(
         &self,
         template: &ConventionTemplate,
         pr_number: Option<u64>,
@@ -107,11 +113,13 @@ impl TaskValues<'_> {
     }
 }
 
-pub(super) fn conventional_commit_type(task_type: TaskType) -> &'static str {
+pub(in crate::executor::automation::vcs) fn conventional_commit_type(
+    task_type: TaskType,
+) -> &'static str {
     CommitType::for_task_type(task_type).as_str()
 }
 
-pub(super) fn single_line(text: &str) -> String {
+pub(in crate::executor::automation::vcs) fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

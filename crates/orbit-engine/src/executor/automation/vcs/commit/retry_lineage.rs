@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use crate::context::RunLifecycle;
 
 /// The most retry ancestors one lineage walk loads.
-pub(super) const RETRY_LINEAGE_MAX_HOPS: usize = 64;
+pub(in crate::executor::automation::vcs) const RETRY_LINEAGE_MAX_HOPS: usize = 64;
 
 /// One step of a [`RetryLineage`] walk.
-pub(super) enum LineageStep {
+pub(in crate::executor::automation::vcs) enum LineageStep {
     /// The next ancestor: the id its descendant names and the run stored
     /// under that id.
     Ancestor(String, Box<JobRun>),
@@ -19,7 +19,7 @@ pub(super) enum LineageStep {
 }
 
 /// Why a [`RetryLineage`] walk ended.
-pub(super) enum LineageStop {
+pub(in crate::executor::automation::vcs) enum LineageStop {
     /// The last run names no retry source.
     Root,
     /// No run is stored under the named retry source.
@@ -38,7 +38,7 @@ pub(super) enum LineageStop {
 /// Walks retry ancestors upward from a starting run, loading one stored run
 /// per step. The starting run is neither yielded nor counted as seen, so a
 /// lineage that loops back to it yields it once before reporting the cycle.
-pub(super) struct RetryLineage {
+pub(in crate::executor::automation::vcs) struct RetryLineage {
     next: Option<String>,
     job_id: Option<String>,
     check_identity: bool,
@@ -47,12 +47,12 @@ pub(super) struct RetryLineage {
 
 impl RetryLineage {
     /// Walk ancestors that must belong to `start`'s job.
-    pub(super) fn same_job(start: &JobRun) -> Self {
+    pub(in crate::executor::automation::vcs) fn same_job(start: &JobRun) -> Self {
         Self::new(start, Some(start.job_id.clone()))
     }
 
     /// Walk ancestors whatever job they belong to.
-    pub(super) fn any_job(start: &JobRun) -> Self {
+    pub(in crate::executor::automation::vcs) fn any_job(start: &JobRun) -> Self {
         Self::new(start, None)
     }
 
@@ -66,7 +66,7 @@ impl RetryLineage {
     }
 
     /// Load the next ancestor, or report why the walk ended.
-    pub(super) fn step<H: RunLifecycle + ?Sized>(
+    pub(in crate::executor::automation::vcs) fn step<H: RunLifecycle + ?Sized>(
         &mut self,
         host: &H,
     ) -> Result<LineageStep, OrbitError> {
@@ -101,7 +101,7 @@ impl RetryLineage {
 
     /// Also stop when a stored ancestor records a different run id than the
     /// one its descendant names.
-    pub(super) fn checking_identity(mut self) -> Self {
+    pub(in crate::executor::automation::vcs) fn checking_identity(mut self) -> Self {
         self.check_identity = true;
         self
     }
@@ -111,7 +111,7 @@ impl RetryLineage {
 /// retain the source head. Only the host's durable, same-job retry ancestry
 /// transfers repair authority; input/checkpoint claims do not supply it.
 /// Direct activity calls without a stored run retain current-run authority.
-pub(super) fn repair_ledger_runs<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn repair_ledger_runs<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
 ) -> Result<BTreeSet<String>, OrbitError> {
@@ -146,7 +146,7 @@ pub(super) fn repair_ledger_runs<H: RunLifecycle + ?Sized>(
     )))
 }
 
-pub(super) fn ensure_retry_descends_from<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn ensure_retry_descends_from<H: RunLifecycle + ?Sized>(
     host: &H,
     operation: &str,
     ancestor_label: &str,
@@ -195,7 +195,7 @@ pub(super) fn ensure_retry_descends_from<H: RunLifecycle + ?Sized>(
 /// The bounded retry chain from `run_id` up to `ancestor_run_id`, both ends
 /// included, or `None` when `run_id` does not descend from that ancestor
 /// through same-job `retry_source_run_id` links.
-pub(super) fn retry_chain_to<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn retry_chain_to<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
     ancestor_run_id: &str,

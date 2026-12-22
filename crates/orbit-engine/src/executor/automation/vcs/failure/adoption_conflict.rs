@@ -21,8 +21,9 @@ use super::preserve::{candidate_head, recorded_spec_digest};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::commit::persist_uncommitted_diff_artifact;
-use crate::executor::automation::vcs::git::{git_command_success, git_output_bytes};
-use crate::executor::automation::vcs::handoff::rebase_in_progress;
+use crate::executor::automation::vcs::git::{
+    git_command_success, git_output_bytes, rebase_in_progress,
+};
 
 /// Narrowest conflict marker run Git writes.
 const MIN_MARKER_WIDTH: usize = 7;

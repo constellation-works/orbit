@@ -22,9 +22,9 @@ use super::review::landing::Landing;
 use super::review::repair::Repair;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
+pub use super::commit::handoff::implementer_summary;
 pub use super::commit::reviewer_repair_message;
 pub use super::git::revision;
-pub use super::handoff::implementer_summary;
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
     carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,

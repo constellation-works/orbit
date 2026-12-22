@@ -13,11 +13,9 @@ use std::path::Path;
 use super::already::landed::run_in_lineage;
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
+use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
-use crate::executor::automation::vcs::retry_lineage::{
-    LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage,
-};
 
 pub(super) const ARTIFACT: &str = "finding-invalid.json";
 

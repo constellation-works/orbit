@@ -7,8 +7,8 @@ use std::path::Path;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
-use crate::executor::automation::vcs::handoff::HandoffContext;
-use crate::executor::automation::vcs::retry_lineage::ensure_retry_descends_from;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::retry_lineage::ensure_retry_descends_from;
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {

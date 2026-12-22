@@ -1,25 +1,18 @@
 mod admission;
-mod attribution;
 mod base;
 pub(crate) mod candidate;
 mod checks;
 mod cleanup;
 mod commit;
-mod conventions;
 mod deferral_probe;
 mod deferred_sandbox;
 mod delivery;
-mod delivery_marker;
 mod failure;
-mod forge_text;
 pub mod git;
-mod handoff;
 mod interrupted_review;
-mod light_delivery;
 mod operations;
 mod owed_criteria;
 pub mod pr;
-mod retry_lineage;
 mod review;
 pub mod review_gate;
 mod review_skip;
@@ -34,6 +27,7 @@ pub use admission::{
 pub(super) use candidate::candidate_resume;
 pub(super) use candidate::candidate_validate;
 pub(super) use candidate::claim::{claim_candidate_carry, claim_handoff, claim_validate};
+pub use candidate::light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
 pub(crate) use candidate::reconcile_resumed_failure_handoff;
 pub(crate) use candidate::refreshed_input;
 pub use candidate::{git_commit, push_batch_changes};
@@ -69,7 +63,6 @@ pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(super) use failure::pr_failure_handoff;
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
-pub use light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
