@@ -28,22 +28,25 @@ Authorization semantics: [orchestration-completion.md](orchestration-completion.
 
 `task_claimed_pr_pipeline` and `task_claimed_local_pipeline` run a
 distributed-drain claim. They take no `completion` input and never merge or
-complete their task: each ends at a handoff to the owner. The owner's
-`workflow.distributed_completion` setting decides how far an accepted handoff
-goes:
+complete their task: each ends at a handoff to the owner. At handoff
+acceptance, the owner's `workflow.distributed_completion` setting controls
+whether acceptance alone authorizes landing automatically:
 
-- `review` (default): each handoff waits for operator approval before anything
-  lands.
+- `review` (default): acceptance alone does not authorize landing; each
+  handoff waits for explicit operator approval, and that approval authorizes
+  the owner's `task_landing_pipeline` to land it and complete the task.
 - `done`: accepting the handoff authorizes the owner's `task_landing_pipeline`
   to land it and complete the task, as `--complete` does for owner tasks.
 
-`task_landing_pipeline` takes no `completion` input either; its completion
-authority is that same owner setting.
+`task_landing_pipeline` takes no `completion` input either; it runs on either
+durable authorization — the automatic authorization recorded at acceptance
+under `done`, or the recorded operator approval under `review`.
 
 `orbit run auto --pull` refuses `--complete` and `--auto-fix` before it contacts
 the owner. `workspace_pull_pipeline` takes no `completion` input, so a pulled
-task's completion follows only the owner's `workflow.distributed_completion`
-setting. The distributed-drain setup is in
+task completes through that same owner landing pipeline on one of those two
+authorizations, never on a pull-side completion input. The distributed-drain
+setup is in
 [distributed-drain-setup.md](../../orbit/references/setup/distributed-drain-setup.md).
 
 ### The `auto_fix` input
