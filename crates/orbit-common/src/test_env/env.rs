@@ -1,10 +1,8 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::env_vars;
-
-static ACTIVE_SCOPED_ENVS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static SCOPED_ENV_HELD: Cell<bool> = const { Cell::new(false) };
@@ -181,12 +179,8 @@ impl Drop for ScopedEnv {
                 }
             }
         }
-        ACTIVE_SCOPED_ENVS.fetch_sub(1, Ordering::SeqCst);
+        crate::env::leave_scoped_env();
     }
-}
-
-pub(crate) fn scoped_env_active() -> bool {
-    ACTIVE_SCOPED_ENVS.load(Ordering::SeqCst) != 0
 }
 
 /// Restore real durability syncs, process-wide, until the returned guard drops.
@@ -274,7 +268,7 @@ pub fn scoped<'a>(vars: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) ->
             }
         }
     }
-    ACTIVE_SCOPED_ENVS.fetch_add(1, Ordering::SeqCst);
+    crate::env::enter_scoped_env();
     ScopedEnv {
         _thread_owner: thread_owner,
         _lock: lock,

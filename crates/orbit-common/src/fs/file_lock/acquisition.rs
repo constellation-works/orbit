@@ -10,7 +10,8 @@ use super::holders::{
     read_file_lock_holder, read_shared_file_lock_holders, write_file_lock_holder,
     write_shared_holder_record,
 };
-use super::options::{FileLockOptions, FileLockTimeout};
+use super::options::FileLockOptions;
+use crate::error::FileLockTimeout;
 use crate::fs::io::{
     classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
     open_read_only_no_follow_with_path,

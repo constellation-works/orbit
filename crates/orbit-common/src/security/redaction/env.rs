@@ -445,7 +445,7 @@ pub(super) fn redaction_home() -> Option<Cow<'static, str>> {
 
 fn fixture_env() -> Option<crate::Env> {
     // ScopedEnv fixtures deliberately change variables between calls.
-    if cfg!(test) || crate::test_env::scoped_env_active() {
+    if cfg!(test) || crate::env::scoped_env_active() {
         Some(crate::Env::capture())
     } else {
         None

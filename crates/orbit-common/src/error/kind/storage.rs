@@ -1,4 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Most shared holders one diagnostic line names before summarizing the rest.
+const MAX_NAMED_SHARED_HOLDERS: usize = 8;
 
 /// Identifies how the artifact owner was resolved for an artifact-access diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,4 +280,121 @@ pub struct ResidentCheckpointRefused {
     /// Reader-facing diagnostic text, matching the [`crate::OrbitError::InvalidInput`]
     /// payload it replaces.
     pub message: String,
+}
+
+/// Advisory metadata recorded by a lock holder: in the lock file by an
+/// exclusive holder, beside it by a shared one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLockHolderInfo {
+    /// Process ID of the holder that wrote this metadata.
+    pub pid: u32,
+    /// RFC 3339 acquisition timestamp.
+    pub acquired_at: String,
+    /// Human-readable operation label.
+    pub label: String,
+}
+
+/// Structured details for an advisory lock acquisition that exceeded its deadline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileLockTimeout {
+    /// Exact, stable lock file that could not be acquired.
+    pub lock_path: PathBuf,
+    /// Human-readable label of the waiting operation.
+    pub label: String,
+    /// Injected acquisition deadline in milliseconds.
+    pub timeout_ms: u64,
+    /// Advisory exclusive-holder metadata, when a complete record was readable.
+    pub holder: Option<FileLockHolderInfo>,
+    /// Live shared holders, for a lock whose readers record themselves
+    /// (`FileLockOptions::record_shared_holders`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_holders: Vec<FileLockHolderInfo>,
+}
+
+impl std::fmt::Display for FileLockTimeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "timed out after {}ms acquiring {} lock '{}'",
+            self.timeout_ms,
+            self.label,
+            self.lock_path.display()
+        )?;
+        if let Some(holder) = &self.holder {
+            write!(
+                formatter,
+                " (held by pid {} since {}, op: {})",
+                holder.pid, holder.acquired_at, holder.label
+            )?;
+        } else if !self.shared_holders.is_empty() {
+            write!(
+                formatter,
+                " (held shared by {})",
+                describe_shared_holders(&self.shared_holders)
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for FileLockTimeout {}
+
+/// Name shared holders for one diagnostic line, summarizing any past the limit.
+pub(crate) fn describe_shared_holders(holders: &[FileLockHolderInfo]) -> String {
+    let mut described = holders
+        .iter()
+        .take(MAX_NAMED_SHARED_HOLDERS)
+        .map(|holder| {
+            format!(
+                "pid {} since {} ({})",
+                holder.pid, holder.acquired_at, holder.label
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    if holders.len() > MAX_NAMED_SHARED_HOLDERS {
+        described.push_str(&format!(
+            "; {} more",
+            holders.len() - MAX_NAMED_SHARED_HOLDERS
+        ));
+    }
+    described
+}
+
+/// Attributable write-access failure, or `None` when `err` is some other I/O.
+///
+/// Shared by [`crate::OrbitError::from_write_io`] and lock acquisition so
+/// EROFS/EACCES always names `path` and hints at a sandbox/environment
+/// condition instead of a store defect.
+pub(crate) fn write_access_error_message(path: &Path, err: &io::Error) -> Option<String> {
+    is_readonly_or_access_error(err).then(|| {
+        format!(
+            "`{}` is not writable: {err}; this is likely a sandbox or environment condition, not an Orbit store defect",
+            path.display()
+        )
+    })
+}
+
+/// True when `error` is a read-only filesystem or access denial.
+///
+/// Matches both [`io::ErrorKind`] and the raw Unix errno so callers do not
+/// have to re-derive EROFS/EACCES classification. Used to distinguish a
+/// sandbox or environment mount from a store defect.
+pub fn is_readonly_or_access_error(error: &io::Error) -> bool {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => true,
+        _ => error
+            .raw_os_error()
+            .is_some_and(is_readonly_or_access_errno),
+    }
+}
+
+#[cfg(unix)]
+fn is_readonly_or_access_errno(code: i32) -> bool {
+    code == libc::EROFS || code == libc::EACCES
+}
+
+#[cfg(not(unix))]
+fn is_readonly_or_access_errno(_code: i32) -> bool {
+    false
 }

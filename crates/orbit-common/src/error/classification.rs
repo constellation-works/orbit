@@ -2,11 +2,12 @@ use std::path::Path;
 
 use super::{
     ArtifactOrigin, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind, DecisionRefusalCode,
-    ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure,
-    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    FileLockTimeout, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError,
+    PrivateVcsFailure, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
+    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, WorkflowEvidenceUnavailable,
+    WorkspaceClaimHeld, is_readonly_or_access_error, write_access_error_message,
 };
 
 /// The JSON-RPC invalid-params code. An owner whose internal drain
@@ -629,7 +630,7 @@ impl OrbitError {
     }
 
     /// Return the timed-out lock's structured evidence without parsing the diagnostic.
-    pub fn file_lock_timeout(&self) -> Option<&crate::fs::io::FileLockTimeout> {
+    pub fn file_lock_timeout(&self) -> Option<&FileLockTimeout> {
         match self {
             Self::FileLockTimeout(timeout) => Some(timeout),
             _ => None,
@@ -701,7 +702,7 @@ impl OrbitError {
     /// to `linux_bwrap_write_grant_diagnostic`. Other I/O stays a bare
     /// [`Self::Io`] so read and capacity failures keep their existing text.
     pub fn from_write_io(path: &Path, err: std::io::Error) -> Self {
-        match crate::fs::io::write_access_error_message(path, &err) {
+        match write_access_error_message(path, &err) {
             Some(message) => Self::StorageAccessDenied {
                 layer: StorageLayer::Io,
                 message,
@@ -724,11 +725,7 @@ impl OrbitError {
         err: &std::io::Error,
         message: impl Into<String>,
     ) -> Self {
-        Self::storage(
-            layer,
-            crate::fs::io::is_readonly_or_access_error(err),
-            message,
-        )
+        Self::storage(layer, is_readonly_or_access_error(err), message)
     }
 
     /// A `layer` failure described by `message`, carried as
