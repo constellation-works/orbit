@@ -2,7 +2,7 @@
 title: Model Ranking — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -231,7 +231,7 @@ is flagged single-tier, naming the tier (for example `single tier: hard`), in th
 
 ## Rule out other causes before charging the implementer
 
-**Recorded:** 2026-12 · [ORB-40142]
+**Recorded:** 2026-12 · [ORB-40142]; base-branch consequences corrected 2026-12-22 · [ORB-40499]
 
 ### Context
 
@@ -248,8 +248,14 @@ faults goes into that rubric and both prompts together.
 
 ### Consequences
 
-- A failure the base already had, or a fix that landed first, reads `external`
-  and charges nobody.
+- A failure the base already had reads `external` and charges nobody only when
+  the base already fails the check that stopped the run, the candidate adds no
+  failure, and the task was not asked to fix it. If fixing that failure was the
+  task and the candidate did not, it reads `implementer`.
+- A commit that landed after the task was filed, delivering its outcome and
+  leaving nothing to commit, reads `external`. If that outcome was already there
+  when the task was filed, it reads `specification`. If the timing is not shown,
+  it reads `unknown`.
 - Cost: more decisions read `unknown` or charge nobody, and audit judgments made
   under the two revisions are not comparable.
 
@@ -262,5 +268,6 @@ faults goes into that rubric and both prompts together.
 - [ORB-23839] — adopts the 95% tie-band threshold
 - [ORB-24118] — orders models inside a tied rank band by score instead of cost
 - [ORB-40142] — adopts the shared final-recovery fault rubric
+- [ORB-40499] — corrects the base-branch attribution in that decision to match the rubric and the shipped prompt
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
