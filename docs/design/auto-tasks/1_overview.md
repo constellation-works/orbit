@@ -271,7 +271,11 @@ re-init does not overwrite a workspace-authored definition of the same name.
   then an existing `last_validated` date, then the git last-touched date, so a
   skipped document moves to the back instead of heading every batch. A document
   whose two latest attempts were `skipped` or `partial` is held back, even after
-  those attempts leave the window, and reported as needing its own task.
+  those attempts leave the window, and reported as needing its own task. A
+  completed `doc-duties-escalation` task that names the document in its
+  `context_files` and was created on or after the latest of those attempts
+  releases the hold, and no second escalation is filed for those rows. A
+  released document that is `skipped` or `partial` again is held again.
   `last_validated` advances only on `clean`/`fixed`, and no frontmatter is added
   solely for this task. Its template locks `dir:docs` plus the tracked
   top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,
