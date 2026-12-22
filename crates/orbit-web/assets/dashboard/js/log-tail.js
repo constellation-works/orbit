@@ -155,8 +155,8 @@ function applyDockMode() {
 }
 
 // The tab strip keeps its full size wherever it fits (STD-07 R39): shrink
-// only when the full-size strip would overflow, then drop secondary state
-// only when the shrunken strip still would. A fixed width breakpoint
+// only when the full-size strip would overflow, one stage at a time, and
+// never cut a tab name (dock.css). A fixed width breakpoint
 // cannot tell fitting from overflowing layouts — the same dock width fits
 // without counts and overflows with them — so the trigger is
 // measured: the visible tabs' natural widths against the head's width.
@@ -174,11 +174,12 @@ function fitDockTabs() {
   const head = document.querySelector("#side-dock > .dock-head");
   const group = $("dock-mode-toggle");
   if (!head || !group || !group.clientWidth) return;
-  head.classList.remove("dock-tabs-compact", "dock-tabs-tight");
-  if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
-  head.classList.add("dock-tabs-compact");
-  if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
-  head.classList.add("dock-tabs-tight");
+  const stages = ["dock-tabs-compact", "dock-tabs-tight", "dock-tabs-dot"];
+  head.classList.remove(...stages);
+  for (const stage of stages) {
+    if (dockTabStripNaturalWidth(group) <= group.clientWidth) return;
+    head.classList.add(stage);
+  }
 }
 
 function wireDockTabFit() {
@@ -955,7 +956,10 @@ function writeLogCounts(counts) {
   if (!state) return;
   const level = counts.err > 0 ? "err" : counts.deny > 0 ? "deny" : counts.warn > 0 ? "warn" : "";
   const word = { err: "error", deny: "denial", warn: "warning" }[level];
-  state.textContent = level ? `${counts[level]} ${word}${counts[level] === 1 ? "" : "s"}` : "";
+  // The word is its own span so a narrow strip can keep just the number.
+  state.replaceChildren(...(level
+    ? [String(counts[level]), el("span", { class: "dock-count-word", text: ` ${word}${counts[level] === 1 ? "" : "s"}` })]
+    : []));
   state.dataset.level = level;
   const tab = $("dock-tab-log");
   if (tab) {
