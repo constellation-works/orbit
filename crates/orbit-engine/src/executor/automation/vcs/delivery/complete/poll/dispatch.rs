@@ -31,11 +31,9 @@ use crate::executor::automation::vcs::delivery::complete::reviewed::merge_condit
 use crate::executor::automation::vcs::delivery::gate::confirm_merge_base;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
 use crate::executor::automation::vcs::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
-use crate::executor::automation::vcs::pr::answer::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final_before,
-};
+use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, ReviewedMergeOutcome};
 use crate::executor::automation::vcs::pr::merge_state::PrMergeBlock;
-use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::pr::{PrMergeState, StatusQuery, classify_pr_state};
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {
     fn watched(&self, outcome: serde_json::Value) -> DispatchFlow {
@@ -196,7 +194,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     {
         let scope = &self.scope;
         resolved_capabilities(
-            scope.host,
+            &scope.observation.pull_requests,
             scope.workspace_path,
             scope.pr_number,
             &mut self.merge.capabilities,
@@ -596,13 +594,17 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                  run; the task stays in review"
             ))
         };
-        let fresh = read_pr_status_final_before(
-            self.scope.host,
-            self.scope.workspace(),
-            pr_number,
-            self.budget.deadline_ms,
-        )
-        .map_err(|error| refused(format!("failed ({error})")))?;
+        let fresh = self
+            .scope
+            .observation
+            .pull_requests
+            .status(StatusQuery {
+                workspace: self.scope.workspace(),
+                number: pr_number,
+                deadline_ms: Some(self.budget.deadline_ms),
+                final_pass: true,
+            })
+            .map_err(|error| refused(format!("failed ({error})")))?;
         if fresh.number_selector != previous.number_selector
             || fresh.url != previous.url
             || fresh.head_branch != previous.head_branch

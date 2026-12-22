@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
+use super::observation::Observation;
 use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
@@ -121,12 +122,12 @@ where
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
         let process_env = host.run_settings().execution.delivery.clone();
+        let observation = Observation::for_run(host, &process_env, &context.workspace_path);
         // [ORB-23322] Decide a hold on the files the pull request changes
         // before anything merges, so a held change waits for a person.
         if !hold_rules.is_empty() {
             let changed = pull_request_changed_paths(
-                &process_env,
-                &context.workspace_path,
+                &observation.checkout,
                 input_string_field(input, "base").as_deref(),
                 input_string_field(input, "base_sync").as_deref() == Some("local"),
                 input_string_field(input, "published_head_sha").as_deref(),
@@ -137,6 +138,7 @@ where
                 record_completion_hold(host, &task_ids, &hold)?;
                 return held_without_merge(
                     host,
+                    &observation,
                     input,
                     &context.batch_id,
                     &task_ids,
@@ -161,6 +163,7 @@ where
         let delivered = match drive_pr_to_merged(
             host,
             CompletionDrive {
+                observation: &observation,
                 input,
                 workspace_path: &workspace_path,
                 pr_number: &pr_number,
@@ -174,6 +177,7 @@ where
                 record_completion_hold(host, &task_ids, &hold)?;
                 return held_without_merge(
                     host,
+                    &observation,
                     input,
                     &context.batch_id,
                     &task_ids,
@@ -309,6 +313,7 @@ where
 /// `--complete`.
 fn held_without_merge<H>(
     host: &H,
+    observation: &Observation<'_>,
     input: &Value,
     batch_id: &str,
     task_ids: &[String],
@@ -334,6 +339,7 @@ where
         match drive_pr_to_merged(
             host,
             CompletionDrive {
+                observation,
                 input: &watch_input,
                 workspace_path,
                 pr_number,

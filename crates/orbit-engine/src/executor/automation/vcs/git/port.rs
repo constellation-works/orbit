@@ -5,9 +5,12 @@ use orbit_exec::{ExecRequest, ExecutionResult};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::{Lease, Push, PushResult, Reader, Writer, commit_sha, git_status_porcelain_z};
+use super::{
+    Lease, Push, PushResult, Reader, Writer, commit_sha, git_output_paths, git_status_porcelain_z,
+};
 use crate::context::{HostEnvironment, RunSettings, VcsEnvironment};
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::remote_probe::{exact_remote_ref_sha, remote_ref_output};
 
 /// A view of the local checkout without a publication capability.
 pub struct ReadView<'a> {
@@ -25,6 +28,24 @@ impl<'a> ReadView<'a> {
 
     pub fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError> {
         self.reader.status(workspace)
+    }
+
+    pub(crate) fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        self.reader.changed_paths(workspace, base, head)
+    }
+
+    pub(crate) fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.reader.remote_ref(workspace, reference, purpose)
     }
 }
 
@@ -50,6 +71,41 @@ impl Reader for LocalReader<'_> {
 
     fn status(&self, workspace: &Path) -> Result<Vec<u8>, OrbitError> {
         git_status_porcelain_z(self.env, workspace)
+    }
+
+    fn changed_paths(
+        &self,
+        workspace: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        git_output_paths(
+            self.env,
+            workspace,
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                &format!("{base}...{head}"),
+                "--",
+            ],
+        )
+    }
+
+    fn remote_ref(
+        &self,
+        workspace: &Path,
+        reference: &str,
+        purpose: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        let probe = remote_ref_output(
+            self.env,
+            workspace,
+            &["ls-remote", "origin", reference],
+            purpose,
+        )?;
+        Ok(exact_remote_ref_sha(&probe.stdout, reference))
     }
 }
 

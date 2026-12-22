@@ -49,8 +49,9 @@ use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
 use crate::executor::automation::vcs::delivery::recover_review_ci;
 use crate::executor::automation::vcs::pr::answer::{
-    CheckState, PullRequestStatus, read_pr_status_before, read_pr_wait_identity,
+    CheckState, PullRequestStatus, read_pr_status_before,
 };
+use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
     PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     read_commit_check_runs,
@@ -112,7 +113,7 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
         if let Some((target, last_status)) = self.pending_check_wait.clone() {
             // Commit check runs cannot establish that this is still the PR's
             // head, or that the PR is still open. Refresh those facts first.
-            match read_pr_wait_identity(host, workspace, pr_number, deadline_ms) {
+            match read_view(host).wait_identity(workspace, pr_number, deadline_ms) {
                 // [ORB-38356] Only the authoritative state ends the watch
                 // here. A merge timestamp on any other state disagrees with
                 // the provider's own state, so the full status read below
@@ -138,7 +139,12 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
                     return Ok(WatchStep::FallThrough(()));
                 }
             }
-            match read_commit_check_runs(host, workspace, &target.head_sha, Some(deadline_ms)) {
+            match read_commit_check_runs(
+                &read_view(host),
+                workspace,
+                &target.head_sha,
+                Some(deadline_ms),
+            ) {
                 Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
                     if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
                         return finish(

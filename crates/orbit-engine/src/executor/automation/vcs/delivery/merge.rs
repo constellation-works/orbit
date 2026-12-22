@@ -31,6 +31,7 @@ use crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_
 use crate::executor::automation::vcs::unmet_criteria::{
     record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
+use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{self, head_branch, head_commit};
 
 pub(super) use crate::executor::automation::vcs::pr::merge::{MergeStrategy, PermittedMerge};
@@ -125,9 +126,9 @@ fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     }
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
     let head = head_commit(&host.run_settings().execution.delivery, &workspace_path)?;
+    let settings = host.run_settings();
     let changed = pull_request_changed_paths(
-        &host.run_settings().execution.delivery,
-        &workspace_path,
+        &Checkout::local(&settings.execution.delivery, &workspace_path),
         input_string_field(input, "base").as_deref(),
         input_string_field(input, "base_sync").as_deref() == Some("local"),
         Some(head.trim()),
@@ -237,7 +238,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     let mut unreported = UnreportedChecks::new();
     let status = batch.checked_head(&view)?;
     let state = checked_pr_state(
-        host,
+        &view,
         &workspace_path,
         &pr_number,
         &status,

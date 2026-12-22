@@ -9,9 +9,8 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::Value;
 
+use super::ReadView;
 use super::answer::{CheckState, classify_check_fields};
-use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::operations;
 
 /// Why the policy part of a current-gates answer cannot be read.
 #[derive(Debug, thiserror::Error)]
@@ -151,11 +150,11 @@ struct GateStatus {
 }
 
 /// Run `ci.current_gates` with `input` and parse its answer.
-pub(in crate::executor::automation::vcs) fn read_current_gates<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn read_current_gates(
+    view: &ReadView<'_>,
     input: Value,
 ) -> Result<CurrentGatesAnswer, OrbitError> {
-    let response = host.run_private_vcs_operation(operations::CI_CURRENT_GATES, input)?;
+    let response = view.current_gates(input)?;
     Ok(CurrentGatesAnswer::from_response(&response))
 }
 

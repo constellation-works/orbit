@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CompletionHold;
 use serde_json::Value;
 
+use super::observation::Observation;
 use super::poll::state::{
     CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
@@ -16,7 +17,6 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
-use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
@@ -61,6 +61,7 @@ pub(super) enum Delivery {
 /// The poll driver's inputs: the step input, the pull request and its
 /// owner tasks, the auto-fix admission and the completion hold rules.
 pub(super) struct CompletionDrive<'a> {
+    pub(super) observation: &'a Observation<'a>,
     pub(super) input: &'a Value,
     pub(super) workspace_path: &'a str,
     pub(super) pr_number: &'a str,
@@ -110,6 +111,7 @@ where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let CompletionDrive {
+        observation,
         input,
         workspace_path,
         pr_number,
@@ -191,13 +193,10 @@ where
         }
     }
 
-    // Borrow the executing run's reader once. Older hosts supply only the
-    // private operation transport, including existing in-memory fixtures.
-    let pull_requests = read_view(host);
     PollDriver {
-        pull_requests,
         scope: DriveScope {
             host,
+            observation,
             input,
             workspace_path,
             pr_number,
@@ -218,11 +217,7 @@ where
         },
         pin,
         refresh: RefreshState::default(),
-        checks: CheckRecovery::new(HeadLag::new(
-            host.run_settings().execution.delivery.clone(),
-            max_wait_seconds,
-            poll_interval_seconds,
-        )),
+        checks: CheckRecovery::new(HeadLag::new(max_wait_seconds, poll_interval_seconds)),
         merge: MergeState {
             operator_merge_pending: operator_merge_url.is_some(),
             waited_pr_url: operator_merge_url,

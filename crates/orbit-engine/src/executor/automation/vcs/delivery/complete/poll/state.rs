@@ -10,7 +10,6 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::context::RuntimeHostRunSettings;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::completion_deadline::now_ms;
@@ -19,10 +18,10 @@ use crate::executor::automation::vcs::delivery::auto_fix::{AutoFix, AutoFixPull}
 use crate::executor::automation::vcs::delivery::complete::absent_check_runs::AbsentCheckRuns;
 use crate::executor::automation::vcs::delivery::complete::ci_rerun_hold::CiRerunHold;
 use crate::executor::automation::vcs::delivery::complete::drive::Delivery;
+use crate::executor::automation::vcs::delivery::complete::observation::Observation;
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
-use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{DeliveryPin, PendingCheckTarget, PrMergeState};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
@@ -30,7 +29,6 @@ use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Poll state shared by the phases, owned by one driver.
 pub(in crate::executor::automation::vcs::delivery::complete) struct PollDriver<'a, H: ?Sized> {
-    pub(in crate::executor::automation::vcs::delivery::complete) pull_requests: ReadView<'a>,
     pub(in crate::executor::automation::vcs::delivery::complete) scope: DriveScope<'a, H>,
     pub(in crate::executor::automation::vcs::delivery::complete) diagnostic:
         &'a mut Option<CiRerunDiagnostic>,
@@ -48,6 +46,8 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct PollDriver<'
 /// What the drive works on and may deliver; fixed for the whole loop.
 pub(in crate::executor::automation::vcs::delivery::complete) struct DriveScope<'a, H: ?Sized> {
     pub(in crate::executor::automation::vcs::delivery::complete) host: &'a H,
+    /// Every read a poll makes about the candidate or the pull request.
+    pub(in crate::executor::automation::vcs::delivery::complete) observation: &'a Observation<'a>,
     pub(in crate::executor::automation::vcs::delivery::complete) input: &'a Value,
     pub(in crate::executor::automation::vcs::delivery::complete) workspace_path: &'a str,
     pub(in crate::executor::automation::vcs::delivery::complete) pr_number: &'a str,
@@ -251,14 +251,11 @@ impl CandidateHold {
     /// such candidate passes through a merge dispatch, so checking there
     /// covers each refresh. A candidate already cleared is not re-diffed
     /// until it changes.
-    pub(in crate::executor::automation::vcs::delivery::complete) fn evaluate<H>(
+    pub(in crate::executor::automation::vcs::delivery::complete) fn evaluate<H: ?Sized>(
         &mut self,
         scope: &DriveScope<'_, H>,
         candidate: Option<&str>,
-    ) -> Result<Option<Delivery>, OrbitError>
-    where
-        H: RuntimeHostRunSettings + ?Sized,
-    {
+    ) -> Result<Option<Delivery>, OrbitError> {
         let Some(check) = &self.check else {
             return Ok(None);
         };
@@ -266,8 +263,7 @@ impl CandidateHold {
             return Ok(None);
         }
         let hold = check.evaluate(
-            &scope.host.run_settings().execution.delivery,
-            scope.workspace(),
+            &scope.observation.checkout,
             input_string_field(scope.input, "base").as_deref(),
             input_string_field(scope.input, "base_sync").as_deref() == Some("local"),
             candidate,

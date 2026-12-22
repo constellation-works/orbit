@@ -20,7 +20,7 @@ use orbit_types::workflow::{
 };
 use std::path::Path;
 
-use super::git::{git_command_success, git_output_paths};
+use super::worktree::Checkout;
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 
 /// What a hold's `paths` rules are matched against.
@@ -49,16 +49,14 @@ impl CompletionHoldCheck {
     /// Evaluate the rules against the diff of `candidate` into the input's
     /// base. `None` candidate fails closed through [`ChangedPaths::Unreadable`]
     /// when a `paths` rule is configured, mirroring the pre-drive check.
-    pub(crate) fn evaluate(
+    pub(in crate::executor::automation::vcs) fn evaluate(
         &self,
-        process_env: &dyn VcsEnvironment,
-        workspace: &Path,
+        checkout: &Checkout<'_>,
         base: Option<&str>,
         base_sync_local: bool,
         candidate: Option<&str>,
     ) -> Result<Option<CompletionHold>, OrbitError> {
-        let changed =
-            pull_request_changed_paths(process_env, workspace, base, base_sync_local, candidate);
+        let changed = pull_request_changed_paths(checkout, base, base_sync_local, candidate);
         evaluate_completion_hold(&self.rules, &self.tasks, &changed, &self.run_id)
     }
 }
@@ -173,9 +171,8 @@ fn first_path_match(
 /// The files a pull request from `candidate` into `base` changes: the diff
 /// from their merge base, as the forge shows it. `base` is read as the
 /// remote-tracking branch, else the local one (`base_sync = local`).
-pub(crate) fn pull_request_changed_paths(
-    process_env: &dyn VcsEnvironment,
-    workspace: &Path,
+pub(in crate::executor::automation::vcs) fn pull_request_changed_paths(
+    checkout: &Checkout<'_>,
     base: Option<&str>,
     base_sync_local: bool,
     candidate: Option<&str>,
@@ -192,34 +189,13 @@ pub(crate) fn pull_request_changed_paths(
         refs.push(format!("refs/remotes/origin/{branch}"));
     }
     refs.push(format!("refs/heads/{branch}"));
-    let resolved = refs.into_iter().find(|reference| {
-        git_command_success(
-            process_env,
-            workspace,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{reference}^{{commit}}"),
-            ],
-        )
-        .unwrap_or(false)
-    });
+    let resolved = refs
+        .into_iter()
+        .find(|reference| checkout.revision(reference).is_ok());
     let Some(base_ref) = resolved else {
         return ChangedPaths::Unreadable(format!("base '{branch}' does not resolve"));
     };
-    match git_output_paths(
-        process_env,
-        workspace,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            &format!("{base_ref}...{candidate}"),
-            "--",
-        ],
-    ) {
+    match checkout.changed_paths(&base_ref, candidate) {
         Ok(paths) => ChangedPaths::Read(paths),
         Err(error) => ChangedPaths::Unreadable(error.to_string()),
     }
@@ -229,9 +205,8 @@ pub(crate) fn pull_request_changed_paths(
 /// built on: the merge-base diff between the two pinned revisions. This is
 /// the local-delivery analogue of [`pull_request_changed_paths`], for a
 /// candidate a handoff pins by commit rather than by branch.
-pub(crate) fn candidate_commit_changed_paths(
-    process_env: &dyn VcsEnvironment,
-    workspace: &Path,
+pub(in crate::executor::automation::vcs) fn candidate_commit_changed_paths(
+    checkout: &Checkout<'_>,
     base_commit: &str,
     candidate_commit: &str,
 ) -> ChangedPaths {
@@ -243,18 +218,7 @@ pub(crate) fn candidate_commit_changed_paths(
     if base_commit.is_empty() {
         return ChangedPaths::Unreadable("no base commit is pinned".to_string());
     }
-    match git_output_paths(
-        process_env,
-        workspace,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            &format!("{base_commit}...{candidate_commit}"),
-            "--",
-        ],
-    ) {
+    match checkout.changed_paths(base_commit, candidate_commit) {
         Ok(paths) => ChangedPaths::Read(paths),
         Err(error) => ChangedPaths::Unreadable(error.to_string()),
     }
@@ -348,8 +312,8 @@ pub fn candidate_completion_hold(
     candidate: &str,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::CompletionHold>, orbit_common::OrbitError> {
-    let changed =
-        pull_request_changed_paths(process_env, workspace, Some(base), false, Some(candidate));
+    let checkout = Checkout::local(process_env, workspace);
+    let changed = pull_request_changed_paths(&checkout, Some(base), false, Some(candidate));
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
 
@@ -364,7 +328,7 @@ pub fn candidate_commit_completion_hold(
     candidate_commit: &str,
     run_id: &str,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    let changed =
-        candidate_commit_changed_paths(process_env, workspace, base_commit, candidate_commit);
+    let checkout = Checkout::local(process_env, workspace);
+    let changed = candidate_commit_changed_paths(&checkout, base_commit, candidate_commit);
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }

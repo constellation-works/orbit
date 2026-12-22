@@ -18,10 +18,10 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
     reserve_base_refresh, stopped,
 };
+use crate::executor::automation::vcs::delivery::complete::observation::Observation;
 use crate::executor::automation::vcs::pr::DeliveryPin;
-use crate::executor::automation::vcs::pr::answer::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
-};
+use crate::executor::automation::vcs::pr::StatusQuery;
+use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::worktree::{
     commit_at, commit_tree, commit_with_parents, head_commit, is_contained_in,
 };
@@ -178,6 +178,7 @@ where
 /// Publish the exact validated merge after rechecking the PR and its base.
 fn publish_refreshed_candidate<H>(
     host: &H,
+    observation: &Observation<'_>,
     env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
@@ -192,10 +193,12 @@ where
         .pr_number
         .parse::<u64>()
         .map_err(|_| stopped(refresh.pr_number, "invalid pull request number"))?;
-    let status = match deadline_ms {
-        Some(deadline) => read_pr_status_before(host, workspace, refresh.pr_number, deadline),
-        None => read_pr_status(host, workspace, refresh.pr_number),
-    }?;
+    let status = observation.pull_requests.status(StatusQuery {
+        workspace,
+        number: refresh.pr_number,
+        deadline_ms,
+        final_pass: false,
+    })?;
     if status.state.as_deref() != Some("OPEN") || status.number != Some(number) {
         return Err(stopped(
             refresh.pr_number,
@@ -294,6 +297,7 @@ where
     }
     publish_refreshed_candidate(
         host,
+        scope.observation,
         &env,
         input,
         &refresh,

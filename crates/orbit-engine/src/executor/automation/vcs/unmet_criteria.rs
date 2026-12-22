@@ -30,6 +30,7 @@ use crate::executor::automation::vcs::pr::DeliveryEvidence;
 use crate::executor::automation::vcs::pr::answer::{
     RequiredChecksQuota, read_required_checks_with_policy,
 };
+use crate::executor::automation::vcs::pr::read_view;
 
 const SYSTEM_ACTOR: &str = "system";
 
@@ -531,18 +532,23 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     explicitly_passed: bool,
     quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
-    let required =
-        match read_required_checks_with_policy(host, workspace_path, pr_number, quota, None) {
-            Ok(required) => required,
-            Err(error) => {
-                tracing::warn!(
-                    pr_number,
-                    %error,
-                    "unmet criteria: required checks unreadable; an owed criterion keeps holding"
-                );
-                return None;
-            }
-        };
+    let required = match read_required_checks_with_policy(
+        &read_view(host),
+        workspace_path,
+        pr_number,
+        quota,
+        None,
+    ) {
+        Ok(required) => required,
+        Err(error) => {
+            tracing::warn!(
+                pr_number,
+                %error,
+                "unmet criteria: required checks unreadable; an owed criterion keeps holding"
+            );
+            return None;
+        }
+    };
     let Some(configured) = required.configured.as_deref() else {
         tracing::warn!(
             pr_number,

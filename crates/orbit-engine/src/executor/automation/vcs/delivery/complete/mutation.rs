@@ -12,12 +12,10 @@ use super::merge_quota::record_unsent_merge;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
-use crate::executor::automation::vcs::delivery::merge::{
-    MergeStrategy, PermittedMerge, resolve_permitted_merge,
-};
+use crate::executor::automation::vcs::delivery::merge::{MergeStrategy, PermittedMerge};
 use crate::executor::automation::vcs::handoff::load_handoff_context;
-use crate::executor::automation::vcs::pr;
 use crate::executor::automation::vcs::pr::answer::ReviewedMergeOutcome;
+use crate::executor::automation::vcs::pr::{self, ReadView};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// The provider response from a merge request plus any preflight Bubblewrap
@@ -287,8 +285,8 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     })
 }
 
-pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(super) fn resolved_capabilities(
+    view: &ReadView<'_>,
     workspace_path: &str,
     pr_number: &str,
     selected: &mut Option<PermittedMerge>,
@@ -297,7 +295,7 @@ pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
         return Ok(capabilities.clone());
     }
     let capabilities =
-        resolve_permitted_merge(host, workspace_path, pr_number).map_err(|error| {
+        PermittedMerge::resolve(view, workspace_path, pr_number).map_err(|error| {
             let wrapper = OrbitError::Execution(format!(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"
