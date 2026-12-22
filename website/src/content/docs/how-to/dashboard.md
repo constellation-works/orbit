@@ -102,6 +102,8 @@ The rail foot shows live load, memory, and disk readings for the host. The top b
 
 A banner shows open warn, incident, and maintenance notices and links to the same tab. When a workspace cannot be read, the dock, tab count, and banner keep the notices that were read and note incomplete coverage instead of showing an empty fleet.
 
+In a narrow dock the tab badges shorten in stages. First a count keeps only its number (`24` on **Log**, `3` on **Notices**), and **Notices** reads `partial` when coverage is incomplete and no open notices were read. Narrower still, each badge becomes a dot: a filled dot means there is something to count, and a hollow ring on **Notices** means `partial`, not a confirmed open notice. Hover, keyboard focus or tap a shortened tab to read it in full, such as **Log: 24 errors** or **Notices: partial coverage**.
+
 With an [operator session](/how-to/dashboard/access/#authorization) and one workspace selected, **Post** opens a form for a new notice and **Close** on a row asks for a reason. See [Post and retire fleet notices](/how-to/fleet-notices/).
 
 <a id="tasks"></a> [Tasks](/how-to/dashboard/tasks/#tasks)
