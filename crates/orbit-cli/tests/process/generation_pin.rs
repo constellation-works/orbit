@@ -389,6 +389,13 @@ fn state_in_a_place_older_binaries_used_marks_the_workspace_as_used() {
         "diagnostics/old.json",
         "frictions/F-old.md",
         "graph/main.1.db",
+        // Named after branches, so they can look like files setup leaves in
+        // other directories.
+        "graph/index.sqlite.1.db",
+        "graph/tags.yaml",
+        "graph/logs",
+        "graph/.hidden.1.db",
+        "worktrees/logs/README.md",
         "jobs/runs/jrun-old/run.yaml",
         "knowledge/graph/graph_index.sqlite",
         "runs/jrun-old.yaml",

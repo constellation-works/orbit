@@ -33,18 +33,15 @@ use crate::runtime::{
 };
 use crate::unit::authority_ledger::AUTHORITY_LEDGER;
 
-/// Where orbit binaries store workspace state, relative to the data directory.
-/// Everything after `state` and `tasks` is a place that binaries from before
-/// layout versioning used and later ones moved or dropped.
+/// Directories that binaries from before layout versioning kept workspace state
+/// in, relative to the data directory, and later ones moved or dropped. No
+/// setup step creates them, so anything in one is old state.
 ///
 /// Records that repositories commit, such as `adrs` and `learnings`, are not
 /// here: a fresh clone has them without orbit ever having run on it.
-const USED_STATE_DIRS: [&str; 11] = [
-    "state",
-    "tasks",
+const OLDER_STATE_DIRS: [&str; 8] = [
     "audit",
     "diagnostics",
-    "frictions",
     "graph",
     "jobs/runs",
     "knowledge",
@@ -317,20 +314,29 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
 /// not a root that was never used.
 ///
 /// `orbit workspace init` does not stamp the layout. What it leaves in a root
-/// that was never opened does not count: empty directories, locks, logs, the
-/// friction tag list, the task registry of an explicit root and the generation
-/// authority. A directory that cannot be read counts as used, so the report
-/// then writes nothing.
+/// that was never opened does not count: empty directories, and in the three
+/// directories it fills, locks and the names excluded below. A directory that
+/// cannot be read counts as used, so the report then writes nothing.
 fn holds_used_state(shared_root: &Path) -> bool {
-    USED_STATE_DIRS.iter().any(|dir| {
-        holds_entry(&shared_root.join(dir), |name| {
-            !name.starts_with('.')
-                && !name.ends_with(".lock")
-                && !name.starts_with("index.sqlite")
-                && !["logs", "tags.yaml"].contains(&name)
-                && ![AUTHORITY_RECORD, AUTHORITY_LEDGER].contains(&format!("state/{name}").as_str())
-        })
-    })
+    let holds = |dir: &str, counts: fn(&str) -> bool| holds_entry(&shared_root.join(dir), counts);
+    // Logs and the generation authority can precede the first stamp.
+    let state = holds("state", |name| {
+        !is_lock_or_hidden(name)
+            && name != "logs"
+            && ![AUTHORITY_RECORD, AUTHORITY_LEDGER].contains(&format!("state/{name}").as_str())
+    });
+    // An explicit root keeps the task registry beside its tasks.
+    let tasks = holds("tasks", |name| {
+        !is_lock_or_hidden(name) && !name.starts_with("index.sqlite")
+    });
+    let frictions = holds("frictions", |name| {
+        !is_lock_or_hidden(name) && name != "tags.yaml"
+    });
+    state || tasks || frictions || OLDER_STATE_DIRS.iter().any(|dir| holds(dir, |_| true))
+}
+
+fn is_lock_or_hidden(name: &str) -> bool {
+    name.starts_with('.') || name.ends_with(".lock")
 }
 
 /// Whether `dir` has an entry `counts` accepts that is not an empty directory.
