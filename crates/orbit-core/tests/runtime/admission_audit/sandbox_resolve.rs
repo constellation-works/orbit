@@ -1,10 +1,10 @@
 use orbit_core::adapter::engine_host::EngineHost;
 use orbit_engine::Dispatch;
 #[cfg(target_os = "linux")]
-use orbit_exec::{
-    compile_linux_bwrap_argv, linux_bwrap_write_grant_diagnostic, prepare_linux_bwrap_write_grants,
-};
+use orbit_exec::{linux_bwrap_write_grant_diagnostic, prepare_linux_bwrap_write_grants};
 
+#[cfg(target_os = "linux")]
+use super::engine_support::render_bwrap_plan;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::engine_support::{runtime_with_workspace_layout, seed_executor};
@@ -746,15 +746,8 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
         resident.managed_worktree,
         "the resident cycle's worktree launch is managed"
     );
-    compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &resident.fs_profile,
-        "/bin/true",
-        &[],
-        Some(&worktree),
-        resident.managed_worktree,
-    )
-    .expect("the resident cycle launch compiles without PolicyDenied for **/.env");
+    render_bwrap_plan(&resident.fs_profile, &worktree, resident.managed_worktree)
+        .expect("the resident cycle launch compiles without PolicyDenied for **/.env");
 
     // The same reviewer profile with a writable directory inside the
     // launch checkout: a direct invocation cannot enforce the
@@ -765,28 +758,14 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
     profile
         .modify
         .push(format!("{}/src/**", worktree.display()));
-    let error = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &profile,
-        "/bin/true",
-        &[],
-        Some(&worktree),
-        false,
-    )
-    .expect_err("a direct reviewer invocation must still refuse");
+    let error = render_bwrap_plan(&profile, &worktree, false)
+        .expect_err("a direct reviewer invocation must still refuse");
     assert!(
         error.to_string().contains("non-subtree denyModify") && error.to_string().contains(".env"),
         "{error}"
     );
-    compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &profile,
-        "/bin/true",
-        &[],
-        Some(&worktree),
-        true,
-    )
-    .expect("the managed resident launch is enforceable");
+    render_bwrap_plan(&profile, &worktree, true)
+        .expect("the managed resident launch is enforceable");
 }
 
 #[cfg(target_os = "linux")]

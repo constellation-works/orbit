@@ -3,7 +3,8 @@ use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 #[cfg(target_os = "linux")]
 use orbit_exec::{
-    compile_linux_bwrap_argv, linux_bwrap_write_grant_diagnostic, prepare_linux_bwrap_write_grants,
+    LinuxBwrapCommand, compile_linux_bwrap_golden_argv, linux_bwrap_write_grant_diagnostic,
+    prepare_linux_bwrap_write_grants,
 };
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -332,13 +333,20 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
             "{:?}",
             prepared.unsatisfied
         );
-        let plan = compile_linux_bwrap_argv(
+        // Render only: the plan is never launched, and `/` need not be
+        // root-owned on the test host.
+        let plan = compile_linux_bwrap_golden_argv(
             &orbit_common::Env::capture(),
             &sandbox.fs_profile,
-            "/bin/true",
-            &[],
-            Some(&worktree),
-            sandbox.managed_worktree,
+            &LinuxBwrapCommand {
+                program: "/bin/true",
+                args: &[],
+                cwd: Some(&worktree),
+                managed_worktree: sandbox.managed_worktree,
+            },
+            Vec::new(),
+            None,
+            None,
         )
         .expect("the revalidated worktree sandbox must compile for provider launch");
         assert!(plan.dropped_grants.is_empty(), "{:?}", plan.dropped_grants);

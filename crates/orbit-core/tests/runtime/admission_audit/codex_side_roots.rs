@@ -4,8 +4,10 @@ use orbit_core::adapter::engine_host::EngineHost;
 use orbit_core::app::task;
 use orbit_engine::{Dispatch, HostEnvironment};
 #[cfg(target_os = "linux")]
-use orbit_exec::{compile_linux_bwrap_argv, prepare_linux_bwrap_write_grants};
+use orbit_exec::prepare_linux_bwrap_write_grants;
 
+#[cfg(target_os = "linux")]
+use super::engine_support::render_bwrap_plan;
 use super::engine_support::{runtime_with_workspace_config, seed_executor};
 #[cfg(target_os = "macos")]
 use super::sandbox_resolve::last_compiled_file_write_allows_under;
@@ -166,15 +168,8 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
             cwd.display()
         );
         prepare_linux_bwrap_write_grants(&resolved.fs_profile, cwd).expect("prepare grants");
-        let plan = compile_linux_bwrap_argv(
-            &orbit_common::Env::capture(),
-            &resolved.fs_profile,
-            "/bin/true",
-            &[],
-            Some(cwd),
-            resolved.managed_worktree,
-        )
-        .expect("compile Codex sandbox");
+        let plan = render_bwrap_plan(&resolved.fs_profile, cwd, resolved.managed_worktree)
+            .expect("compile Codex sandbox");
         for path in &fixture.protected {
             assert!(
                 !bwrap_argv_writes(&plan.args, path),
@@ -251,12 +246,9 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
         .expect("descriptor");
     prepare_linux_bwrap_write_grants(&resolved.fs_profile, &fixture.worktree)
         .expect("prepare grants");
-    let plan = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
+    let plan = render_bwrap_plan(
         &resolved.fs_profile,
-        "/bin/true",
-        &[],
-        Some(&fixture.worktree),
+        &fixture.worktree,
         resolved.managed_worktree,
     )
     .expect("compile reviewer sandbox");
