@@ -175,10 +175,6 @@ impl ReadPool {
         })
     }
 
-    pub(crate) fn is_observational(&self) -> bool {
-        matches!(self.access, ReaderAccess::ReadOnly)
-    }
-
     fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -191,6 +187,10 @@ impl ReadPool {
             returned: Condvar::new(),
             generation: AtomicU64::new(0),
         }
+    }
+
+    pub(crate) fn is_observational(&self) -> bool {
+        matches!(self.access, ReaderAccess::ReadOnly)
     }
 
     /// Pop an idle reader or open a fresh one. At [`MAX_OPEN_READERS`] it
