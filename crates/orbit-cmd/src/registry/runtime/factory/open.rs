@@ -158,8 +158,8 @@ impl RegisteredRuntimeFactory {
 
     /// Construct a workspace runtime for an inspection report that audits
     /// existing state without creating, migrating or repairing any of it
-    /// first (`orbit doctor`, STD-01 §R31). A store that is missing or needs
-    /// migration fails the open, and the report names the setup step.
+    /// first (`orbit doctor`, STD-01 §R31). A store that is missing fails the
+    /// open, and the report names the setup step.
     pub fn initialize_observational_with_overrides(
         env: &Env,
         root_override: Option<&Path>,
@@ -270,8 +270,8 @@ impl RegisteredRuntimeFactory {
 
     /// Open a resolved checkout write-free, as an inspection report needs it:
     /// no store, registry or layout is created, migrated or upgraded and no
-    /// stale run is reconciled (STD-01 §R31). A store that is missing or
-    /// needs migration fails the open. The core is the caller's, never a
+    /// stale run is reconciled (STD-01 §R31). A store that is missing fails
+    /// the open. The core is the caller's, never a
     /// server's cached writable runtime.
     pub fn open_resolved_checkout_observational_core(
         env: &Env,

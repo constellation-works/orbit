@@ -49,7 +49,8 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|
 | Stores were never created | Reports a `runtime` error row and leaves the stores untouched | Run an ordinary command such as `orbit task list` once, then rerun `orbit doctor` |
-| A supported store owes a writable migration, such as an older ledger | Reports a `runtime` error row and leaves the stores untouched | Run an ordinary command such as `orbit task list` once, then rerun `orbit doctor` |
+| A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
+| The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
 | The task registry is missing while task partitions remain (lost, not uncreated) | Reports a `runtime` error row without naming `orbit task list` | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
