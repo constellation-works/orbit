@@ -6,6 +6,7 @@
 //! interrupts the settlement.
 
 mod friction_reference;
+mod live_resume_run;
 mod overtaken_decision;
 mod recorded_decision;
 mod repair_commit;
