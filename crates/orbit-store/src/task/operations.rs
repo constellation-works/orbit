@@ -262,6 +262,16 @@ impl TaskV2Store {
             .record_late_leaf_report(claim_id, machine_id, run_id, effort, crew, model)
     }
 
+    /// Keep the executing machine's newest report of a live claimed leaf.
+    pub fn record_leaf_observation(
+        &self,
+        claim_id: &str,
+        observation: &crate::contract::LeafObservation,
+    ) -> Result<(), OrbitError> {
+        self.coordination
+            .record_leaf_observation(claim_id, observation)
+    }
+
     /// Retain one task-branch CI receipt, or queue it for a protecting claim.
     pub fn record_deferred_branch_observation(
         &self,

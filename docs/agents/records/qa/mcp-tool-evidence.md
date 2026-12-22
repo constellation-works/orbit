@@ -97,7 +97,8 @@ The five former public tools (`orbit_drain_probe`, `orbit_drain_receipt_lookup`,
 from ordinary local, federated and managed-agent discovery. Public `tools/call`
 refuses their canonical and advertised spellings before admission or mutation.
 They have no public compatibility aliases. The late effort report
-`orbit_drain_claim_effort` ([ORB-24115]) was internal from the start and is refused
+`orbit_drain_claim_effort` ([ORB-24115]) and the live-leaf report
+`orbit_drain_claim_observe` ([ORB-40378]) were internal from the start and are refused
 the same way.
 
 `internal_drain::public_drain_calls_and_spoofed_initialize_are_refused_and_audited`

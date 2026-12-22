@@ -41,11 +41,11 @@ does not authorize an operator action; follow the user's instructions.
   naming the drain run, and the pass that sees the pilot finish admits it. A
   pilot still running at window close holds the drain open until it finishes;
   what it then approves waits in backlog for the next drain.
-- `no-auto-approve` blocks every automatic promotion authority (this drain or
-  the CI sweep). `no-drain` on a proposed task opts out of this drain's
-  approval only: not piloted, it stays `proposed`, held with reason
-  `no-drain`. Use `no-auto-approve` to stop all automatic approval, `no-drain`
-  to keep work out of drains.
+- `no-auto-approve` and `no-drain` each block every automatic promotion
+  authority (this drain and the CI sweep). This drain does not pilot either:
+  the task stays `proposed`, held with the tag's name as reason. Use
+  `no-auto-approve` to stop only automatic approval, `no-drain` to also keep
+  work out of drains.
 - An untagged task whose current pilot assessment is `verified_no_diff` is
   held as `pilot_verified_no_diff` with the pilot's evidence and cited
   commits. If Orbit automation filed it (`ci-failure-sweep`,

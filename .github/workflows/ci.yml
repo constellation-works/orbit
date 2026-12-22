@@ -1693,9 +1693,9 @@ jobs:
           fi
 
       # The two native plugin-build tests return early with a `DEFERRED:`
-      # notice only for a nested namespace refusal reported by the failed
-      # Bubblewrap capability probe while the capability is optional. Any
-      # other unavailable prerequisite fails the test, as does every
+      # notice only for a nested namespace refusal or a host root refusal
+      # reported by the Bubblewrap capability probe while the capability is
+      # optional. Any other unavailable prerequisite fails the test, as does every
       # unavailable probe with the capability required. Run them once, in
       # the first shard, with the capability required: a runner that cannot
       # apply it fails this step instead of reporting the install-time build

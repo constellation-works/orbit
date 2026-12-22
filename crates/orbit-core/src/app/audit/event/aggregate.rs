@@ -82,6 +82,7 @@ pub fn audit_denials_by_operation(
         "orbit.workspace.claim.release",
         "orbit.drain.claim.settle",
         "orbit.drain.claim.effort",
+        "orbit.drain.claim.observe",
     ];
     rt.stores()
         .host_store()
