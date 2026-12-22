@@ -554,6 +554,16 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
     format!("{in_progress_remedy} or {backlog_remedy}")
 }
 
+/// [`unmet_criteria_hold`] for `task`, whose stopped or revoked `handoff` still
+/// holds its claim, before any landing evidence is observed.
+pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
+    history: &[TaskHistoryEntry],
+    task: &Task,
+    handoff: &RevokedHandoff,
+) -> Option<String> {
+    unmet_criteria_hold(history, &task.id, task.status, Some(handoff), None, &[])
+}
+
 /// Why the newest unmet-criteria report holds settlement, or `None` when it
 /// names no criterion.
 ///

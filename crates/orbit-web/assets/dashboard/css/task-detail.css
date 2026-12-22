@@ -515,6 +515,10 @@
   max-width: 100%;
 }
 .task-levers-controls > * { flex: 0 0 auto; min-width: 0; }
+/* A refused status change can take several lines. It gets the pane's width and
+   the other pills move below it, instead of the text stretching the row. */
+.task-levers-controls:has(> .status-cell > .mutation-feedback.error) { flex-wrap: wrap; }
+.task-levers-controls > .status-cell:has(> .mutation-feedback.error) { flex: 1 1 100%; }
 .task-levers-task > .task-levers-tags {
   flex: 0 0 auto;
   width: 100%;

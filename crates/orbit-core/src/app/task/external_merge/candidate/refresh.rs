@@ -678,7 +678,7 @@ fn refresh_handoff_with_claims(
 
 /// The task's unsettled claim as a stopped or revoked handoff that may
 /// settle, `None` when it has no unsettled claim, or why its claim refuses.
-fn revoked_handoff_with_claims(
+pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
     rt: &Stored,
     task: &Task,
     claims: Option<&[ClaimInspection]>,

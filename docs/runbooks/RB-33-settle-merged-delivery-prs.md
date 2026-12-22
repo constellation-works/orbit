@@ -363,6 +363,22 @@ The claim stays `handed_off` and keeps the task in `review`, so **Approve** and 
 orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>
 ```
 
+### When the dashboard refuses to close the task
+
+Closing a task (**Mark done**, **Archive** or **Reject**) never settles or cancels a claim that another machine holds. The refusal starts with `Task <id> cannot close yet` and names what this owner recorded:
+
+| Recorded state | What the refusal says to do |
+| --- | --- |
+| The follower handed off, its pull request merged, and a criterion is unmet or partial | Recover the claim. It names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
+| The merged pull request is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. It does not offer to accept a shortfall. |
+| The follower handed off, and nothing is owed | Run `orbit task settle-merged <task-id>` if the pull request merged. Otherwise retry the landing. |
+| The handoff awaits approval, or the owner's landing job has it | Let that approval or job complete it. |
+| A merge intent is unresolved | Reconcile that landing first. |
+| A run on another machine holds the claim | Check that run on its machine. The owner cannot see whether it is still working. |
+| No run is bound to the claim | Check the machine that holds it. Whether work started is unknown. |
+
+After a handoff there is no run to stop, so do not stop the follower or its drain. Orbit asks the forge once whether the handed-off pull request merged. If it cannot, the refusal says so.
+
 ### When an unmet-criteria hold refuses the settlement
 
 An unmet-criteria hold still refuses that settlement, and stopped or revoked `handed_off` claim settlement observes no post-handoff evidence and records no criterion met. While the newest report names any unmet or partial criterion (including one with `owed_to: "merged"`) or cannot be read, even the revoked handoff's exact merged pull request stays in `review`.

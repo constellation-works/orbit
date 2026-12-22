@@ -261,6 +261,9 @@ pub(crate) use external_merge::{
     settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
 pub(crate) use external_merge::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
+pub(crate) use external_merge::{
     ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
     observe_manual_delivery,
 };

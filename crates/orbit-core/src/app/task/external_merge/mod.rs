@@ -110,6 +110,7 @@
 
 mod auto_land;
 mod candidate;
+mod close_refusal;
 mod entry;
 mod handoff;
 mod interrupted;
@@ -132,6 +133,9 @@ use refusal::refused;
 
 pub use auto_land::land_completion_authorized_tasks;
 pub(crate) use candidate::delivery_target_branch;
+pub(crate) use close_refusal::{
+    ObservedHandoffMerge, foreign_claim_close_refusal, observe_foreign_handoff_merge,
+};
 pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;

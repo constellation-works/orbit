@@ -331,6 +331,8 @@ A source edit, foreign merge, failed fetch, or unavailable proof cannot use that
 
 On the dashboard, **approve** on a review task that has a handed-off claim sends **Approve handoff** for the exact candidate. A plain status write is refused with `active execution claim requires a claim-scoped mutation`, naming the task and the claiming run.
 
+Closing the task from the dashboard while a follower's claim is open is refused too, and changes nothing. The refusal names the recorded blocker and its next step, and never asks you to stop a follower that already handed off. See [When the dashboard refuses to close the task](RB-33-settle-merged-delivery-prs.md#when-the-dashboard-refuses-to-close-the-task).
+
 ### Reconcile a merged follower PR whose head changed
 
 Reconcile that changed merged head as an operator on the owner. The owner checkout must hold the merged head and merge commit; run `git fetch origin` there first:
