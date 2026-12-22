@@ -1,7 +1,7 @@
 use orbit_core::app::run::CatalogReferenceLayer;
 use orbit_core::app::run::RunFailureCause;
 use orbit_core::app::run::RunProviderProcess;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskStatus, is_valid_orb_task_id};
 use orbit_types::workflow::{
     JobRunState, JobRunTrigger, JobRunTriggerKind, PipelineState, run_id_role,
 };
@@ -487,9 +487,12 @@ pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> V
     else {
         return Vec::new();
     };
+    // The checkpoint is unchecked JSON, and this ID goes into a command to
+    // paste into a shell, so only a well-formed task ID may be named there.
     let first_task_id = excluded
         .iter()
-        .find_map(|entry| entry.get("id").and_then(serde_json::Value::as_str));
+        .filter_map(|entry| entry.get("id").and_then(serde_json::Value::as_str))
+        .find(|id| is_valid_orb_task_id(id));
 
     let lines = excluded
         .iter()

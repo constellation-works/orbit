@@ -1842,6 +1842,7 @@ fn readiness_isolates_unreadable_delivery_history() {
 
 /// A run that excluded a backlog task names the command that carries its
 /// detail, on the table and the piped form; a run without exclusions does not.
+/// The command names only a well-formed task ID, never other stored text.
 fn run_show_points_excluded_backlog_tasks_at_their_detail() {
     let fixture = Fixture::terminal();
     let id = "jrun-excluded-backlog";
@@ -1869,6 +1870,23 @@ fn run_show_points_excluded_backlog_tasks_at_their_detail() {
             "{format}: {text}"
         );
     }
+
+    let malformed = json!({"id": "UXS-1 extra words", "reason": "pr_forge_remote_missing"});
+    state.pipeline["list_backlog"] = json!({"excluded": [malformed.clone()]});
+    fixture.store(&rt, id, &state);
+    let text = fixture.text(&["run", "show", id, "--no-reconcile"]);
+    assert!(text.contains("Excluded backlog tasks (1):"), "{text}");
+    assert!(!text.contains("orbit run readiness"), "{text}");
+
+    state.pipeline["list_backlog"] = json!({
+        "excluded": [malformed, {"id": "UXS-00002", "reason": "pr_forge_remote_missing"}],
+    });
+    fixture.store(&rt, id, &state);
+    let text = fixture.text(&["run", "show", id, "--no-reconcile"]);
+    assert!(
+        text.contains("orbit run readiness UXS-00002 --json"),
+        "{text}"
+    );
 
     seed_run_with_state(&fixture, "jrun-no-exclusions", "success");
     let plain = fixture.text(&["run", "show", "jrun-no-exclusions", "--no-reconcile"]);
