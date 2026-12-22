@@ -397,7 +397,8 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 ///
 /// `gh pr view --json statusCheckRollup` does not say, so this asks the
 /// GraphQL API for each rollup context's `isRequired` against the PR, with a
-/// check run's own and its app's identity. It also lists every failed check
+/// check run's own, suite, workflow and app identity and its start time, which
+/// order two runs of one check. It also lists every failed check
 /// run and its suite identity on that commit, superseded runs included, so a
 /// skipped or neutral rerun is told apart from a check that never failed.
 /// When `include_policy` is true, it also reads the base branch's classic
@@ -453,8 +454,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) \
-        checkSuite{app{databaseId} workflowRun{workflow{databaseId name}}}} \
+        ... on CheckRun{databaseId name status conclusion startedAt \
+        isRequired(pullRequestNumber:$pr) \
+        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}} \
         checkSuites(first:100){pageInfo{hasNextPage} nodes{app{databaseId} \
         workflowRun{workflow{databaseId name}} checkRuns(first:100,filterBy:{\

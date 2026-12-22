@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::model::{
-    CheckIdentity, CheckState, PullRequestStatus, RequiredChecks, RequiredChecksQuota, StatusCheck,
+    CheckState, PullRequestStatus, RequiredChecks, RequiredChecksQuota, StatusCheck,
 };
 use crate::context::HostEnvironment;
 use crate::context::pr_observation::StatusQuery;
-use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::{self, CheckIdentity};
 use crate::executor::automation::vcs::pr::read_view;
 
 /// Read pull request `pr_number`'s merge-relevant state.

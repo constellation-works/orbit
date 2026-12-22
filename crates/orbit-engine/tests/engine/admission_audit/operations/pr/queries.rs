@@ -516,6 +516,35 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 "a complete graphql rollup skips REST"
             );
 
+            // A failure and a newer pass of one check, on separate pages.
+            reset(&traces);
+            let rerun = |suite: u64, started: &str, conclusion: &str| {
+                let mut node = check("build", "Build");
+                node["conclusion"] = json!(conclusion);
+                node["startedAt"] = json!(started);
+                node["checkSuite"] = json!({
+                    "databaseId": suite,
+                    "app": {"databaseId": 1},
+                    "workflowRun": {"workflow": {"databaseId": 7, "name": "Build"}},
+                });
+                node
+            };
+            let failed = rerun(1, "2026-12-19T05:13:00Z", "FAILURE");
+            let passed = rerun(2, "2026-12-19T05:19:00Z", "SUCCESS");
+            write_json(&page1, page(json!([failed]), true, Some("cursor-2")));
+            write_json(&page2, page(json!([passed]), false, None));
+            let rerun = read(false).expect("rollup with a rerun");
+            assert_eq!(
+                rerun["pull_request"]["statusCheckRollup"],
+                json!([{
+                    "__typename": "CheckRun",
+                    "name": "build",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "workflowName": "Build",
+                }])
+            );
+
             reset(&traces);
             write_json(
                 &page1,

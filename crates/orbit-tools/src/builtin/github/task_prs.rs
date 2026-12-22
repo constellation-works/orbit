@@ -111,8 +111,8 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
         target{oid}} isDraft mergeable \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr) \
-        checkSuite{app{databaseId}}} \
+        ... on CheckRun{name status conclusion startedAt isRequired(pullRequestNumber:$pr) \
+        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId}}}} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![
@@ -204,7 +204,9 @@ pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}} \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion completedAt isRequired(pullRequestNumber:$pr)} \
+        ... on CheckRun{name status conclusion startedAt completedAt \
+        isRequired(pullRequestNumber:$pr) \
+        checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId}}}} \
         ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![

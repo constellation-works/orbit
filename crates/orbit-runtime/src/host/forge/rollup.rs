@@ -1,15 +1,18 @@
 //! The one reader of a GitHub GraphQL pull request's head check rollup,
 //! shared by blocker reads and review delivery.
 
-use orbit_engine::{CheckState, classify_owed_rollup_context, classify_rollup_context};
+use orbit_engine::{
+    CheckState, classify_owed_rollup_context, classify_rollup_context, newest_check_runs,
+};
 use serde_json::Value;
 
 /// The head commit of a pull request answer and its complete rollup.
 pub(super) struct HeadRollup<'a> {
     /// Non-empty head SHA the rollup describes.
     pub(super) head_sha: &'a str,
-    /// Every rollup context on the head, required or not.
-    pub(super) contexts: &'a [Value],
+    /// Every rollup context on the head, required or not, without runs a newer
+    /// pass of the same check replaced.
+    pub(super) contexts: Vec<&'a Value>,
 }
 
 impl<'a> HeadRollup<'a> {
@@ -18,7 +21,7 @@ impl<'a> HeadRollup<'a> {
     /// check optional.
     pub(super) fn required_checks(&self) -> Option<Vec<RequiredCheck<'a>>> {
         let mut required = Vec::new();
-        for context in self.contexts {
+        for context in self.contexts.iter().copied() {
             if !context.get("isRequired")?.as_bool()? {
                 continue;
             }
@@ -58,7 +61,7 @@ pub(super) fn head_rollup(pull: &Value) -> Option<HeadRollup<'_>> {
     }
     Some(HeadRollup {
         head_sha,
-        contexts: contexts(commit)?,
+        contexts: newest_check_runs(contexts(commit)?),
     })
 }
 

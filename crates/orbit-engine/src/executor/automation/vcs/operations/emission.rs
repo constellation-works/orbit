@@ -598,6 +598,7 @@ fn observe_once(
         "effective rule revisions",
         unreadable,
     )?;
+    let checks = &current.newest_checks()?;
     let mut policy = current.policy;
     // The head alone legitimately changes; every policy source/revision and
     // review decision must still agree, even when the context names match.
@@ -621,7 +622,6 @@ fn observe_once(
         "required integration identities",
         unreadable,
     )?;
-    let checks = complete_list(&current.checks, "check_runs")?;
     let statuses = complete_list(&current.statuses, "statuses")?;
     let missing = proof["missing"]
         .as_array()
@@ -720,7 +720,7 @@ fn current_gates_once(
         pass,
     )?;
     let revisions = policy_revisions(process_env, deadline, workspace, &current.policy)?;
-    let checks = complete_list(&current.checks, "check_runs")?;
+    let checks = &current.newest_checks()?;
     let statuses = complete_list(&current.statuses, "statuses")?;
     let passed = current
         .required
@@ -753,7 +753,15 @@ fn current_gates_once(
             )
         }),
     });
-    Ok(
-        json!({"gates_passed":passed,"required":current.required,"missing":missing,"policy":current.policy,"policy_revisions":revisions,"checks":current.checks,"statuses":current.statuses,"failed_workflow_runs":failed_workflow_runs,"head_workflow_run":head_workflow_run}),
-    )
+    Ok(json!({
+        "gates_passed": passed,
+        "required": current.required,
+        "missing": missing,
+        "policy": current.policy,
+        "policy_revisions": revisions,
+        "checks": checks,
+        "statuses": current.statuses,
+        "failed_workflow_runs": failed_workflow_runs,
+        "head_workflow_run": head_workflow_run,
+    }))
 }

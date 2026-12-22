@@ -3,10 +3,11 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::support::{api, encoded, unreadable};
+use super::support::{api, complete_list, encoded, unreadable};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
+use crate::executor::automation::vcs::operations::newest_run::newest_rest_check_runs;
 
 /// First wait between reads of unreadable-but-possibly-transient evidence.
 const FIRST_RETRY_WAIT_MS: u64 = 5_000;
@@ -35,6 +36,21 @@ pub(in crate::executor::automation::vcs::operations) struct Snapshot {
     pub(in crate::executor::automation::vcs::operations) checks: Value,
     pub(in crate::executor::automation::vcs::operations) statuses: Value,
     pub(in crate::executor::automation::vcs::operations) runs: Value,
+}
+
+impl Snapshot {
+    /// The head's check runs, as GitHub reported them, without those a newer
+    /// pass of the same check replaced.
+    pub(in crate::executor::automation::vcs::operations) fn newest_checks(
+        &self,
+    ) -> Result<Vec<Value>, OrbitError> {
+        let checks = complete_list(&self.checks, "check_runs")?;
+        let runs = complete_list(&self.runs, "workflow_runs")?;
+        Ok(newest_rest_check_runs(checks, runs)
+            .into_iter()
+            .cloned()
+            .collect())
+    }
 }
 
 /// The pull request and the head, branch and base a snapshot must still show.

@@ -12,7 +12,8 @@
 //! This reader asks for the rollup alone, twenty contexts at a time. When
 //! GitHub still returns that executor fault, or the pages stop short of the
 //! head, the same checks are read from the commits' REST endpoints and mapped
-//! back into the `gh pr view` rollup array. A null rollup stays null. A
+//! back into the `gh pr view` rollup array. Either way, a run that a newer pass
+//! of the same check replaced is left out. A null rollup stays null. A
 //! transport failure is not replaced: the caller's transient retry and hold
 //! stay in place.
 
@@ -23,6 +24,9 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::newest_run::{
+    newest_check_runs, newest_rest_check_runs,
+};
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const ROLLUP_LABEL: &str = "PR status rollup";
@@ -42,8 +46,8 @@ const ROLLUP_PAGE: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20){pageInfo{hasNextPage endCursor} ",
     "nodes{__typename ",
-    "... on CheckRun{name status conclusion ",
-    "checkSuite{workflowRun{workflow{name}}}} ",
+    "... on CheckRun{name status conclusion startedAt ",
+    "checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 
@@ -55,8 +59,8 @@ const ROLLUP_PAGE_AFTER: &str = concat!(
     "commits(last:1){nodes{commit{oid statusCheckRollup{",
     "contexts(first:20,after:$cursor){",
     "pageInfo{hasNextPage endCursor} nodes{__typename ",
-    "... on CheckRun{name status conclusion ",
-    "checkSuite{workflowRun{workflow{name}}}} ",
+    "... on CheckRun{name status conclusion startedAt ",
+    "checkSuite{databaseId app{databaseId} workflowRun{workflow{databaseId name}}}} ",
     "... on StatusContext{context state}}}}}}}}}}",
 );
 
@@ -69,6 +73,7 @@ enum GraphqlRollup {
 }
 
 struct RollupPage {
+    /// Raw GraphQL nodes: only the whole rollup can order a check's runs.
     contexts: Vec<Value>,
     has_next_page: bool,
     cursor: Option<String>,
@@ -163,7 +168,11 @@ fn graphql_rollup(
         }
         contexts.extend(page.contexts);
         if !page.has_next_page {
-            return Ok(GraphqlRollup::Ready(Value::Array(contexts)));
+            let rollup = newest_check_runs(&contexts)
+                .into_iter()
+                .map(map_graphql_node)
+                .collect::<Result<_, _>>()?;
+            return Ok(GraphqlRollup::Ready(Value::Array(rollup)));
         }
         let Some(next) = page.cursor.filter(|value| usable_cursor(value)) else {
             return Ok(GraphqlRollup::Replace("truncated rollup"));
@@ -203,10 +212,6 @@ fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, RollupPageE
         .pointer("/contexts/nodes")
         .and_then(Value::as_array)
         .ok_or_else(|| unreadable("check contexts"))?;
-    let mut mapped = Vec::with_capacity(contexts.len());
-    for node in contexts {
-        mapped.push(map_graphql_node(node)?);
-    }
     let has_next_page = rollup
         .pointer("/contexts/pageInfo/hasNextPage")
         .and_then(Value::as_bool)
@@ -216,7 +221,7 @@ fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, RollupPageE
         .and_then(Value::as_str)
         .map(str::to_string);
     Ok(RollupPage {
-        contexts: mapped,
+        contexts: contexts.clone(),
         has_next_page,
         cursor,
         null_rollup: false,
@@ -256,7 +261,8 @@ fn rest_rollup(
     workspace: &Path,
     head: &str,
 ) -> Result<Value, OrbitError> {
-    let workflows = workflow_names(process_env, input, workspace, head);
+    let workflow_runs = head_workflow_runs(process_env, input, workspace, head);
+    let workflows = workflow_names(&workflow_runs);
     let runs = paged_objects(
         process_env,
         input,
@@ -278,7 +284,7 @@ fn rest_rollup(
         &|body| confirm_status_page(body, head),
     )?;
     let mut rollup = Vec::with_capacity(runs.len() + statuses.len());
-    for run in &runs {
+    for run in newest_rest_check_runs(&runs, &workflow_runs) {
         rollup.push(map_check_run(run, &workflows)?);
     }
     for status in &statuses {
@@ -287,12 +293,28 @@ fn rest_rollup(
     Ok(Value::Array(rollup))
 }
 
-fn workflow_names(
+/// Each check suite's workflow name.
+fn workflow_names(workflow_runs: &[Value]) -> HashMap<u64, String> {
+    workflow_runs
+        .iter()
+        .filter_map(|run| {
+            let name = run.get("name")?.as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some((run.get("check_suite_id")?.as_u64()?, name.to_string()))
+        })
+        .collect()
+}
+
+/// The Actions runs on `head`. A failed listing leaves the rollup without
+/// workflow names, and every check run standing.
+fn head_workflow_runs(
     process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     head: &str,
-) -> HashMap<u64, String> {
+) -> Vec<Value> {
     match paged_objects(
         process_env,
         input,
@@ -305,27 +327,21 @@ fn workflow_names(
         "workflow_runs",
         &|_| Ok(()),
     ) {
-        Ok(runs) => runs
-            .iter()
-            .filter_map(|run| {
-                let name = run.get("name")?.as_str()?.trim();
-                if name.is_empty() {
-                    return None;
-                }
-                let reported = run.get("head_sha").and_then(Value::as_str);
-                if reported.is_some_and(|reported| reported != head) {
-                    return None;
-                }
-                Some((run.get("check_suite_id")?.as_u64()?, name.to_string()))
-            })
-            .collect(),
+        Ok(mut runs) => {
+            runs.retain(|run| {
+                run.get("head_sha")
+                    .and_then(Value::as_str)
+                    .is_none_or(|reported| reported == head)
+            });
+            runs
+        }
         Err(error) => {
             tracing::warn!(
                 target: "orbit_engine::executor::automation::vcs::operations",
                 %error,
                 "PR status rollup omitted workflow names"
             );
-            HashMap::new()
+            Vec::new()
         }
     }
 }

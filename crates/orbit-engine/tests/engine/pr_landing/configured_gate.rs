@@ -3,6 +3,7 @@
 //! check required, every check on the head is required. A head with no checks
 //! still lands. These cases drive `pr_complete` through the substitute forge.
 
+use super::accepted_landing::accepted_landing;
 use super::*;
 
 const PROTECTION_WITHOUT_CHECKS: &str = r#"{
@@ -920,6 +921,191 @@ fn unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head() {
                 !calls.iter().any(|call| call.starts_with("pr merge")),
                 "unpinned ungated pr_complete must not merge past unreported classic check: {calls:?}"
             );
+        },
+    );
+}
+
+/// A required `evidence` run by the Actions app's workflow 7, in check suite
+/// `suite`, started at minute `minute`.
+fn evidence(suite: u64, minute: u32, status: &str, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": "evidence",
+        "status": status,
+        "conclusion": conclusion,
+        "startedAt": format!("2026-12-19T05:{minute:02}:00Z"),
+        "isRequired": true,
+        "checkSuite": {
+            "databaseId": suite,
+            "app": {"databaseId": ACTIONS},
+            "workflowRun": {"workflow": {"databaseId": 7, "name": "Test evidence"}},
+        },
+    })
+}
+
+/// `run` with the value at `pointer` replaced.
+fn altered(mut run: Value, pointer: &str, value: Value) -> Value {
+    *run.pointer_mut(pointer).expect(pointer) = value;
+    run
+}
+
+/// Completes one head whose required `evidence` check reports `runs`, through
+/// `pr_complete` and then owner landing, and asserts each lands exactly when
+/// `lands`. `arrange` changes the planted forge.
+fn assert_both_routes(
+    sandbox: &Path,
+    case: &str,
+    runs: &[Value],
+    lands: bool,
+    arrange: impl Fn(&Fixture),
+) {
+    for route in ["pr_complete", "handoff_land"] {
+        let case = format!("{case} through {route}");
+        in_fresh_row(sandbox, |row| {
+            let (fx, host) = opened(row);
+            plant(&fx, &[rollup(runs)], None, Some(&classic(&["evidence"])));
+            arrange(&fx);
+            let result = if route == "pr_complete" {
+                finish(&fx, &host, 1)
+            } else {
+                let mut owner = accepted_landing(&fx, host);
+                owner.context.owed_hosted_checks.clear();
+                execute_deterministic_action(
+                    &owner,
+                    route,
+                    &json!({}),
+                    &json!({"handoff_id":"accepted-fixture","run_id":RUN_ID,"max_wait_seconds":1}),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+            };
+            assert_eq!(result.is_ok(), lands, "{case}: {result:?}");
+            assert_eq!(
+                fx.merge_requests().len(),
+                usize::from(lands),
+                "{case}: {result:?}"
+            );
+            if let Err(error) = result {
+                let message = error.to_string();
+                assert!(
+                    [
+                        "evidence",
+                        "required-check",
+                        "check rollup",
+                        "timed out",
+                        "did not reach a merged state"
+                    ]
+                    .iter()
+                    .any(|needle| message.contains(needle)),
+                    "{case}: the refusal names the check evidence: {message}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn a_newer_pass_of_the_same_required_check_replaces_its_failure() {
+    isolated(
+        "configured_gate::a_newer_pass_of_the_same_required_check_replaces_its_failure",
+        |sandbox| {
+            let failed = evidence(1, 13, "COMPLETED", "FAILURE");
+            let passed = evidence(2, 19, "COMPLETED", "SUCCESS");
+            for (case, runs) in [
+                ("failed then passed", vec![failed.clone(), passed.clone()]),
+                (
+                    "newest reported first",
+                    vec![passed.clone(), failed.clone()],
+                ),
+                (
+                    "failed, skipped, then passed",
+                    vec![failed, evidence(3, 15, "COMPLETED", "SKIPPED"), passed],
+                ),
+            ] {
+                assert_both_routes(sandbox, case, &runs, true, |_| {});
+            }
+        },
+    );
+}
+
+#[test]
+fn a_required_failure_stands_unless_a_newer_run_of_that_check_passed() {
+    isolated(
+        "configured_gate::a_required_failure_stands_unless_a_newer_run_of_that_check_passed",
+        |sandbox| {
+            let failed = || evidence(1, 13, "COMPLETED", "FAILURE");
+            let passed = || evidence(2, 19, "COMPLETED", "SUCCESS");
+            let newest = |status, conclusion| vec![failed(), evidence(2, 19, status, conclusion)];
+            let beside = |pointer, value| vec![failed(), altered(passed(), pointer, value)];
+            for (case, runs) in [
+                (
+                    "another app",
+                    beside("/checkSuite/app/databaseId", json!(2)),
+                ),
+                (
+                    "another workflow",
+                    beside("/checkSuite/workflowRun/workflow/databaseId", json!(8)),
+                ),
+                ("unknown app", beside("/checkSuite/app", Value::Null)),
+                (
+                    "unknown workflow",
+                    beside("/checkSuite/workflowRun/workflow", Value::Null),
+                ),
+                (
+                    "unknown suite",
+                    beside("/checkSuite/databaseId", Value::Null),
+                ),
+                (
+                    "one suite's sibling jobs",
+                    beside("/checkSuite/databaseId", json!(1)),
+                ),
+                ("unnamed pass", beside("/name", Value::Null)),
+                ("missing start time", beside("/startedAt", Value::Null)),
+                (
+                    "equal start times",
+                    beside("/startedAt", failed()["startedAt"].clone()),
+                ),
+                (
+                    "failure without a start time",
+                    vec![altered(failed(), "/startedAt", Value::Null), passed()],
+                ),
+                (
+                    "older pass, newer failure",
+                    vec![
+                        evidence(1, 13, "COMPLETED", "SUCCESS"),
+                        evidence(2, 19, "COMPLETED", "FAILURE"),
+                    ],
+                ),
+                ("newest pending", newest("IN_PROGRESS", "")),
+                ("newest skipped", newest("COMPLETED", "SKIPPED")),
+                ("newest neutral", newest("COMPLETED", "NEUTRAL")),
+                ("newest cancelled", newest("COMPLETED", "CANCELLED")),
+                (
+                    "nothing reported",
+                    vec![run("other", "COMPLETED", "SUCCESS")],
+                ),
+            ] {
+                assert_both_routes(sandbox, case, &runs, false, |_| {});
+            }
+
+            let cleared = [failed(), passed()];
+            assert_both_routes(sandbox, "another head", &cleared, false, |fx| {
+                fx.write_forge("required-checks-outcomes", "stale_rollup");
+            });
+            assert_both_routes(sandbox, "truncated listing", &cleared, false, |fx| {
+                let answer = json!({"data":{"repository":{"pullRequest":{
+                    "headRefOid": fx.candidate, "baseRefName": BASE,
+                    "baseRef": {"target": {"oid": fx.base_sha}},
+                    "commits": {"nodes": [{"commit": {
+                        "oid": fx.candidate,
+                        "statusCheckRollup": {"contexts": {
+                            "pageInfo": {"hasNextPage": true}, "nodes": cleared,
+                        }},
+                    }}]},
+                }}}});
+                fx.write_forge("required-policy", answer.to_string());
+            });
         },
     );
 }
