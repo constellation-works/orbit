@@ -4,7 +4,7 @@
 
 ## 0.62.0 - 2026-12-22
 
-Upgrade every machine that shares an Orbit store or workspace at the same time. 0.62.0 moves the store from schema 113 to 120 and the workspace layout from 12 to 13. Orbit 0.61.1 and older refuse to open them afterwards, and there is no way back without a backup. Let running agents finish, or stop them, before you upgrade.
+Upgrade every machine that shares an Orbit store or workspace at the same time. 0.62.0 moves the store from schema 113 to 120 and the workspace layout from 12 to 13. Orbit 0.61.1 and older refuse to open them afterwards, and there is no way back without a backup. Let running agents finish, or stop them, before you upgrade. Afterwards, run `orbit migrate --confirm` in each workspace: `orbit audit list` and `orbit audit stats` fail with a database error until the store has moved.
 
 ### Breaking
 
