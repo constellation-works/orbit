@@ -31,9 +31,9 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
+use crate::executor::automation::vcs::candidate::commit_failure_candidate;
 use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
 use crate::executor::automation::vcs::candidate::{original_base_sha, unmerged_paths};
-use crate::executor::automation::vcs::commit::commit_failure_candidate;
 use crate::executor::automation::vcs::delivery::{
     UncheckedPrOutcome, UncheckedPrRequest, close_earlier_task_pull_requests,
     open_or_reuse_unchecked, section_gaps,

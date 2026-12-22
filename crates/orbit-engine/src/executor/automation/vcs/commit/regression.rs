@@ -17,7 +17,7 @@ use crate::executor::automation::vcs::git::git_output;
 
 /// Best-effort: a target that cannot be resolved is simply absent, which
 /// omits its `Fixes:` line and never fails the commit.
-pub(super) fn resolve_regression_landed_commits<
+pub(in crate::executor::automation::vcs) fn resolve_regression_landed_commits<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,

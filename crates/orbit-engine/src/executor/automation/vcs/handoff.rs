@@ -5,7 +5,6 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 use std::path::PathBuf;
 
-use super::candidate::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate};
@@ -397,4 +396,38 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
     let rest = line.strip_prefix(MARKER)?;
     let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     (digits > 0).then_some(&line[..MARKER.len() + digits])
+}
+
+/// The implement step's output, when the pipeline passed it as `implementation`.
+pub(super) fn implementation_output(input: &Value) -> Option<&Value> {
+    input
+        .get("implementation")
+        .filter(|value| value.is_object())
+}
+
+/// `value` as trimmed text, when it is text and not blank.
+pub(super) fn trimmed_text(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Whether this step was handed this run's implementer output at all: an
+/// explicit `execution_summary` or the implement step's `implementation`.
+pub(super) fn carries_implementer_output(input: &Value) -> bool {
+    input_string_field(input, "execution_summary").is_some()
+        || implementation_output(input).is_some()
+}
+
+/// This run's implementer summary, trimmed, in the precedence
+/// handoff uses: an explicit `execution_summary`, then
+/// `implementation.execution_summary`, then `implementation.summary`.
+/// The claimed delivery and review gates read the same text [ORB-13755].
+pub fn implementer_summary(input: &Value) -> Option<String> {
+    let implementation = implementation_output(input);
+    input_string_field(input, "execution_summary")
+        .or_else(|| trimmed_text(implementation.and_then(|output| output.get("execution_summary"))))
+        .or_else(|| trimmed_text(implementation.and_then(|output| output.get("summary"))))
 }
