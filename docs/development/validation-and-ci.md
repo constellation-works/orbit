@@ -209,7 +209,7 @@ These commands own a separate session. The gate forwards graceful SIGTERM shutdo
 
 ## Check whether a failure is pre-existing
 
-A failure is pre-existing when the same command also fails on the unmodified base. Replay it soon after the candidate run, since fixture deadlines depend on host load.
+A failure is pre-existing when the same tests also fail with the same errors on the unmodified base. A test that fails only on the candidate, or with a different error, belongs to the change. When the environment stops the affected tests from reaching their assertions on both sides, the gate is `not_run`, not pre-existing. Replay it soon after the candidate run, since fixture deadlines depend on host load.
 
 1. Extract the base under `.orbit/tmp/`, for example `git archive <base> | tar -x -C .orbit/tmp/base`.
 2. Refresh the extracted files' timestamps.

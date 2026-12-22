@@ -407,7 +407,7 @@ spec:
     - `task.final_validation_commands` comes only from the injected execution
       envelope: it is absent when empty and is not an `orbit.task.show` field.
       Without it, you own every check. Run every check the workspace guide
-      requires before handoff before handoff, even when
+      requires before handoff, even when
       `task.final_validation_commands` lists it; appearing in that list
       never excuses a pre-handoff check. Fix its findings before handoff.
       With the list, the pipeline also runs each listed command itself,
@@ -448,12 +448,18 @@ spec:
       only a sanctioned deferral defers a check.
     - Run only gates the workspace policy names. When one fails outside the
       delivery scope, reproduce it once on the unmodified base (same
-      command at the base commit, or with your diff reverted). If it fails
-      there too, it is pre-existing: record the command, case and base
-      result, keep the checks your change touches green, and hand off as
-      success. Never weaken, skip or work around a required command to get
-      past a red base, and never set `blocked` or return a blocker for one.
-      A failure the base does not share is yours to fix.
+      command at the base commit, or with your diff reverted). Compare the
+      names and errors of the failing tests on both sides: a test that fails
+      only on the candidate, or with a different error, is the change's own
+      failure. When the environment stops the affected tests from reaching
+      their own assertions on both sides, the gate proves nothing about the
+      change: record it as `not_run` with the denial, not as pre-existing.
+      Otherwise, if the same tests fail with the same errors on the base, it
+      is pre-existing: record the command, failing tests and base result,
+      keep the checks your change touches green, and hand off as success.
+      Never weaken, skip or work around a required command to get past a red
+      base, and never set `blocked` or return a blocker for a base that shares
+      the failures.
 
     Sanctioned sandbox deferral
 
