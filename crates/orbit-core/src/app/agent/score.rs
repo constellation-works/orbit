@@ -89,6 +89,12 @@ impl<'a> Tally<'a> {
             .map(|(unit, count)| (unit.as_str(), *count))
     }
 
+    /// Replace the summed count with its exact total. Signed fractional
+    /// parts that cancel would otherwise leave rounding noise as a count.
+    pub(super) fn set_count(&mut self, count: f64) {
+        self.count = count;
+    }
+
     pub(super) fn add(
         &mut self,
         task: &'a TaskFacts,
@@ -140,11 +146,14 @@ pub(super) struct Denominator {
     /// Below this many units the term is provisional: rated and shown, but
     /// left out of the raw score.
     pub(super) min_support: usize,
+    /// Why these units cannot measure the term at all. A withheld term is
+    /// provisional whatever its support, and has no rate.
+    pub(super) withheld: Option<&'static str>,
 }
 
 impl Denominator {
     fn provisional(&self) -> bool {
-        self.units < self.min_support
+        self.units < self.min_support || self.withheld.is_some()
     }
 }
 
@@ -214,6 +223,13 @@ impl RowInput<'_> {
         self.denominators
             .get(key)
             .is_some_and(Denominator::provisional)
+    }
+
+    /// Why `key` is withheld from the score, if it is.
+    fn withheld(&self, key: &str) -> Option<&'static str> {
+        self.denominators
+            .get(key)
+            .and_then(|denominator| denominator.withheld)
     }
 }
 
@@ -314,6 +330,18 @@ impl Scored<'_> {
                     .map(|(key, _)| *key)
                     .collect::<Vec<_>>()
             );
+            let withheld: serde_json::Map<String, Value> = self
+                .input
+                .denominators
+                .keys()
+                .filter_map(|key| {
+                    let reason = self.input.withheld(key)?;
+                    Some(((*key).to_string(), json!(reason)))
+                })
+                .collect();
+            if !withheld.is_empty() {
+                payload["withheld_terms"] = Value::Object(withheld);
+            }
         }
         if let Some(reviewed) = self.input.reviewed_units {
             payload["reviewed_units"] = json!(reviewed);
@@ -387,6 +415,9 @@ impl Scored<'_> {
                 if let Some(denominator) = self.input.denominators.get(term.key) {
                     payload["units"] = json!(denominator.units);
                     payload["provisional"] = json!(denominator.provisional());
+                    if let Some(reason) = denominator.withheld {
+                        payload["withheld"] = json!(reason);
+                    }
                 }
                 payload
             })
@@ -394,7 +425,9 @@ impl Scored<'_> {
     }
 
     fn measured_rate(&self, key: &str, rate: f64) -> Value {
-        if self.input.reviewed_units == Some(0) && self.input.denominators.contains_key(key) {
+        let unreviewed =
+            self.input.reviewed_units == Some(0) && self.input.denominators.contains_key(key);
+        if unreviewed || self.input.withheld(key).is_some() {
             Value::Null
         } else {
             number(rate)
@@ -598,7 +631,7 @@ fn resampled_interval(
                 || input
                     .denominators
                     .get(term.key)
-                    .is_some_and(|meta| denominator < meta.min_support)
+                    .is_some_and(|meta| denominator < meta.min_support || meta.withheld.is_some())
             {
                 continue;
             }

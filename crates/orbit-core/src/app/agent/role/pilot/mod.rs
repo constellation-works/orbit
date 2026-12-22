@@ -14,7 +14,9 @@
 //! ordering rather than crew-routing price gaps between models. Only placed
 //! tasks support calibration; missing tiers, prices, a single recorded
 //! implementing model across all attempts (including cross-model retries), or
-//! within-model distributions are not misses. Cost is never a term.
+//! within-model distributions are not misses. The term credits only agreement
+//! above chance within each implementing model, and is withheld when no model
+//! carries two or more assessed tiers. Cost is never a term.
 //!
 //! The warning terms grade every assessment, held or clean, by how it
 //! settled ([`super::pilot_warnings`]), rated per 100 settled assessments
@@ -63,14 +65,17 @@ const TERMS: &[Term] = &[
         label: "Tier calibration",
         weight: 0.25,
         definition: concat!(
-            "Placed tasks whose assessed complexity matches their observed tier, per 100 ",
-            "placed tasks. The observed tier ranks tasks by implementation cost relative to ",
+            "Placed tasks whose assessed complexity matches their observed tier, beyond the ",
+            "number chance would match, per 100 placed tasks; negative below chance. Chance is ",
+            "worked out within each implementing model from its assessed and observed tier ",
+            "counts. The observed tier ranks tasks by implementation cost relative to ",
             "their implementing model's median cost, removing crew-routing price gaps between ",
             "models. Tasks without a tier, a priced implementation, a single recorded implementing ",
             "model across all attempts (excluding cross-model retries), or a model with at least ",
             "two priced tasks and a positive median are unmeasured. Equal ratios spanning a tier ",
             "boundary are also unmeasured; below the requested minimum placement support this term ",
-            "is provisional and not scored.",
+            "is provisional and not scored. It is withheld when no implementing model carries two ",
+            "or more assessed tiers among the placed tasks.",
         ),
         group: "credit",
     },
