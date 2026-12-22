@@ -1042,7 +1042,7 @@ claim state. A comment combined with any other change, or any write from an agen
 caller's process environment, as other operator writes do; it is not an authentication boundary.
 
 - Ownership is the claim plus machine/run pair, enforced on the owner; the local run-ownership
-  read in `vcs/handoff.rs::load_handoff_context` is not sufficient alone. Worker task writes must
+  read in `vcs/commit/handoff.rs::load_handoff_context` is not sufficient alone. Worker task writes must
   carry claim context; omitting it cannot bypass fencing.
 - Changing a claimed task's status, run binding, dependencies or footprint must preserve the claim
   invariant or revoke it through recovery. Footprint expansion during execution is refused.
