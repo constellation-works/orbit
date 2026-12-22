@@ -5,7 +5,7 @@ use chrono::Utc;
 use orbit_core::app::task;
 use orbit_engine::{FinalRecoveryApplied, RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{FinalRecoveryDecision, JobRunState};
+use orbit_types::workflow::{FinalRecoveryDecision, JobRunState, MAX_DECISION_TEXT_CHARS};
 use serde_json::json;
 
 use super::{Fixture, backstop_result, fixture};
@@ -92,9 +92,43 @@ fn a_live_run_cannot_resume_the_run_that_blocked_its_task_before() {
     let comments = task::get_task_comments(fixture.runtime.stored(), &task).unwrap();
     let reason = &comments.last().unwrap().message;
     assert!(
-        reason.contains(&earlier) && reason.contains("while the failed run is still live"),
+        reason.contains(&earlier) && reason.contains("the failed run is still live"),
         "{reason}"
     );
+}
+
+/// The answer may name any run and give any reason up to the decision's text
+/// limit. The task's comment still says why the answer was refused.
+fn the_longest_accepted_answer_keeps_the_refusal_explanation() {
+    let fixture = fixture("[\"sol\"]");
+    let task = fixture.task();
+    let live = fixture.running_run(&task);
+    fixture.admit(&live, &task);
+    let longest = |start: &str| format!("{start:x<MAX_DECISION_TEXT_CHARS$}");
+
+    let applied = fixture.apply(
+        &live,
+        &task,
+        FinalRecoveryDecision::ResumeRun {
+            run_id: longest("jrun-proposed-"),
+            reason: longest("the provider is back "),
+        },
+        None,
+    );
+
+    assert!(
+        matches!(applied, FinalRecoveryApplied::Escalated { .. }),
+        "{applied:?}"
+    );
+    let comments = task::get_task_comments(fixture.runtime.stored(), &task).unwrap();
+    let message = &comments.last().unwrap().message;
+    for part in [
+        "the failed run is still live",
+        "jrun-proposed-",
+        "the provider is back",
+    ] {
+        assert!(message.contains(part), "missing `{part}`: {message}");
+    }
 }
 
 /// The blocked-task backstop decides after the failed run has ended, so its
@@ -124,5 +158,6 @@ fn the_blocked_task_backstop_still_resumes_the_failed_run() {
 crate::scenario_table!(
     resume_run_is_applied_only_outside_a_live_run,
     a_live_run_cannot_resume_the_run_that_blocked_its_task_before,
+    the_longest_accepted_answer_keeps_the_refusal_explanation,
     the_blocked_task_backstop_still_resumes_the_failed_run,
 );
