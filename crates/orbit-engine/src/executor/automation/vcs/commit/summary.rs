@@ -38,13 +38,11 @@ use std::path::Path;
 
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
-use crate::executor::automation::vcs::candidate::claim::{
-    carries_implementer_output, implementer_summary,
-};
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };
+use crate::executor::automation::vcs::handoff::{carries_implementer_output, implementer_summary};
 
 /// Cap on individually named files; the remainder is reported as a count.
 const MAX_LISTED_FILES: usize = 25;
@@ -87,7 +85,7 @@ pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
 /// from here on: unchanged when a meaningful summary is already persisted or
 /// none can be recovered, otherwise carrying the returned or derived summary
 /// just written to the record.
-pub(super) fn ensure_durable_execution_summary<
+pub(in crate::executor::automation::vcs) fn ensure_durable_execution_summary<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,

@@ -109,7 +109,7 @@ impl Verifier for FindingInvalid {
 /// shadows this run's no-diff or already-landed evidence. A report that does
 /// name this run still fails verification, and the refusal names the parse
 /// error.
-pub(super) fn claims_run<H: RunLifecycle + ?Sized>(
+pub(in crate::executor::automation::vcs) fn claims_run<H: RunLifecycle + ?Sized>(
     host: &H,
     task: &Task,
     run_id: &str,
@@ -182,7 +182,7 @@ fn raw_text_names_lineage<H: RunLifecycle + ?Sized>(
 
 /// Verify the report against the clean pinned HEAD, then have the host
 /// record the REJECTED verdict. The checkpoint skips every delivery step.
-pub(super) fn reject<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn reject<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     task: &Task,
     workspace: &Path,
@@ -200,7 +200,7 @@ pub(super) fn reject<H: RunLifecycle + HostEnvironment + ?Sized>(
 }
 
 /// A claimed leaf cannot write the owner's task, so it cannot reject it.
-pub(super) fn claimed_refusal() -> OrbitError {
+pub(in crate::executor::automation::vcs) fn claimed_refusal() -> OrbitError {
     FindingInvalid::refused(format!(
         "a claimed run cannot hand off {ARTIFACT}; return `result.blocker` with kind \
          `finding_invalid` and the `path:line` evidence so the owner rejects the finding"

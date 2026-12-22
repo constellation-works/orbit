@@ -17,7 +17,7 @@ pub(super) struct WorktreeStatusCounts {
 /// The worktree carries no committable work. Reports only what was observed —
 /// this message shares no wording with [`unrelated_history_error`] so a reader
 /// can tell the two conditions apart (ORB-10380).
-pub(super) fn empty_stage_error(
+pub(in crate::executor::automation::vcs) fn empty_stage_error(
     process_env: &dyn VcsEnvironment,
     task_id: &str,
     workspace_path: &Path,
@@ -44,7 +44,7 @@ pub(super) fn empty_stage_error(
     )))
 }
 
-pub(super) fn changed_head_error(
+pub(in crate::executor::automation::vcs) fn changed_head_error(
     task_id: &str,
     workspace_path: &Path,
     base_sha: &str,
