@@ -3,6 +3,7 @@ use orbit_common::Env;
 use orbit_core::Core;
 
 use super::add::ToolAddArgs;
+use super::call_state::ToolCallStateArgs;
 use super::disable::ToolDisableArgs;
 use super::doctor::{self, ToolDoctorArgs};
 use super::enable::ToolEnableArgs;
@@ -53,6 +54,8 @@ pub enum ToolSubcommand {
     Disable(ToolDisableArgs),
     /// Validate tool health
     Doctor(ToolDoctorArgs),
+    /// Show what the host recorded for this run's tool calls, by key
+    CallState(ToolCallStateArgs),
 }
 
 impl ToolSubcommand {
@@ -66,6 +69,7 @@ impl ToolSubcommand {
             ToolSubcommand::Enable(args) => args.execute(core),
             ToolSubcommand::Disable(args) => args.execute(core),
             ToolSubcommand::Doctor(args) => doctor::execute_tool_doctor(core, args.name.as_deref()),
+            ToolSubcommand::CallState(args) => args.execute(core),
         }
     }
 }

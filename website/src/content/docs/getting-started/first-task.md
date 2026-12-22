@@ -12,7 +12,7 @@ same flow runs [from the terminal](#from-the-terminal).
 ## Before you start
 
 Finish the [Quickstart](/getting-started/) setup: Orbit connected to your
-agent in this repository, and the dashboard open with `orbit web serve`. Use a
+agent in this repository, and the dashboard open with `orbit web serve --operator`. Use a
 repository where a throwaway change is fine.
 
 ## 1. Ask for a change

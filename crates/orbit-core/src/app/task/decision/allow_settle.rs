@@ -18,7 +18,7 @@
 //! (§4.3): its step reads the entry again before it spawns, and runs the
 //! words directly, with no shell.
 
-use orbit_common::fs::git::{CurrentBranchStatus, current_branch, run_git};
+use orbit_common::fs::git::{CheckoutGit, CurrentBranchStatus};
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_config::{ActAllowEntry, AllowApproval, AllowBy};
 use orbit_types::task::{
@@ -31,6 +31,14 @@ use crate::app::port::TaskJob;
 use crate::app::task::TaskDispatchPort;
 use crate::runtime::Base;
 use crate::runtime::Run;
+
+/// The index entry flag `git update-index --assume-unchanged` sets
+/// (`GIT_INDEX_ENTRY_VALID`).
+const ASSUME_UNCHANGED: u16 = 0x8000;
+
+/// The extended index entry flag `git update-index --skip-worktree` sets
+/// (`GIT_INDEX_ENTRY_SKIP_WORKTREE`).
+const SKIP_WORKTREE: u16 = 1 << 14;
 
 /// Who raised an act, as an entry's `by` reads it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -50,6 +58,17 @@ pub(crate) struct AllowedLine {
     pub(crate) words: Vec<String>,
 }
 
+/// What an in-process read of a checkout's working tree found.
+#[derive(Debug, PartialEq, Eq)]
+enum WorktreeState {
+    /// Nothing tracked differs from `HEAD` and no untracked file is present.
+    Clean,
+    /// A tracked change or an untracked, non-ignored file.
+    Changed,
+    /// Git would need to start a program, or read a submodule, to tell.
+    Undecidable(String),
+}
+
 /// The pre-approved lines' flows over one runtime: settling a raise and
 /// recording its answer as `act:allow`.
 pub(crate) struct ActAllows<'rt>(pub(crate) &'rt Run);
@@ -67,20 +86,21 @@ impl ActAllows<'_> {
         let Some((answer_id, act)) = sole_free_form_act(&request) else {
             return request;
         };
-        let allowed =
-            match live_allowed_line(self.0.base(), &act.command, &act.cwd).and_then(|allowed| {
+        let checkout = || TaskJob(self.0).free_form_checkout_git(&act.cwd);
+        let allowed = match live_allowed_line(self.0.base(), &act.command, &act.cwd, checkout)
+            .and_then(|allowed| {
                 self.by_admits(&allowed.entry, act, raiser)
                     .map(|()| allowed)
             }) {
-                Ok(allowed) => allowed,
-                Err(why) => {
-                    tracing::debug!(
-                        request = %request.id,
-                        "the raised line waits for its approval: {why}"
-                    );
-                    return request;
-                }
-            };
+            Ok(allowed) => allowed,
+            Err(why) => {
+                tracing::debug!(
+                    request = %request.id,
+                    "the raised line waits for its approval: {why}"
+                );
+                return request;
+            }
+        };
         let by_resident = self.resident_admits(&allowed.entry, act, raiser).is_ok();
         let citation = ActAllowCitation {
             entry: allowed.entry.name(),
@@ -165,11 +185,13 @@ impl ActAllows<'_> {
 /// The live `[[acts.allow]]` entry that releases `command` in `cwd` with no
 /// press now, or why none does. It reads the host's global list and the
 /// checkout as they are: the raise calls it before settling, and the act's
-/// step again before it spawns.
+/// step again before it spawns. `checkout` resolves the checkout `cwd` sits
+/// in, for an entry that names a branch.
 pub(crate) fn live_allowed_line(
     rt: &Base,
     command: &str,
     cwd: &str,
+    checkout: impl FnOnce() -> Result<CheckoutGit, String>,
 ) -> Result<AllowedLine, String> {
     // A line that names the operator override, or any other Orbit variable,
     // is the operator's to press: no entry settles it.
@@ -198,17 +220,23 @@ pub(crate) fn live_allowed_line(
         ));
     }
     if let Some(branch) = entry.branch.as_deref() {
-        checkout_on_clean_branch(rt, Path::new(cwd), branch)
+        let checkout = checkout().map_err(|why| {
+            format!(
+                "`{}` needs a checkout of the registered repository, and {why}",
+                entry.name()
+            )
+        })?;
+        checkout_on_clean_branch(rt, &checkout, branch)
             .map_err(|why| format!("`{}` needs {why}", entry.name()))?;
     }
     Ok(AllowedLine { entry, words })
 }
 
-/// Whether the checkout at `cwd` is on `branch` with nothing uncommitted;
-/// otherwise what it lacks.
-fn checkout_on_clean_branch(rt: &Base, cwd: &Path, branch: &str) -> Result<(), String> {
+/// Whether `checkout` is on `branch` with nothing uncommitted; otherwise
+/// what it lacks. Git reads only the checkout's verified directories.
+fn checkout_on_clean_branch(rt: &Base, checkout: &CheckoutGit, branch: &str) -> Result<(), String> {
     let env = rt.env();
-    match current_branch(env, cwd) {
+    match checkout.current_branch(env) {
         Ok(CurrentBranchStatus::Named(current)) if current == branch => {}
         Ok(CurrentBranchStatus::Named(current)) => {
             return Err(format!(
@@ -226,19 +254,115 @@ fn checkout_on_clean_branch(rt: &Base, cwd: &Path, branch: &str) -> Result<(), S
             ));
         }
     }
-    match run_git(env, cwd, &["status", "--porcelain"]) {
-        Ok(status) if status.success && status.stdout.trim().is_empty() => Ok(()),
-        Ok(status) if status.success => Err(format!(
+    match worktree_state(checkout) {
+        Ok(WorktreeState::Clean) => Ok(()),
+        Ok(WorktreeState::Changed) => Err(format!(
             "a clean checkout on `{branch}`, and it has uncommitted changes"
         )),
-        Ok(status) => Err(format!(
-            "a clean checkout on `{branch}`, and `git status` failed: {}",
-            status.stderr.trim()
+        Ok(WorktreeState::Undecidable(why)) => Err(format!(
+            "a clean checkout on `{branch}`, and whether it is clean cannot be told without \
+             starting a program: {why}"
         )),
         Err(error) => Err(format!(
-            "a clean checkout on `{branch}`, and `git status` could not run: {error}"
+            "a clean checkout on `{branch}`, and its state could not be read: {error}"
         )),
     }
+}
+
+/// Whether `checkout`'s working tree and index match `HEAD`, read in process
+/// through libgit2 on the two directories [`CheckoutGit::verify`] proved, as
+/// `git status` reports it: ignored files do not count, untracked ones do,
+/// and line endings, file modes and case follow the repository's config.
+///
+/// libgit2 starts no program here. It registers only its built-in `crlf` and
+/// `ident` filters (`libgit2/src/libgit2/filter.c`, `git_filter_global_init`),
+/// has no fsmonitor or hook support, and its only process spawn is the SSH
+/// exec transport (`libgit2/src/libgit2/transports/ssh_exec.c`). Where that
+/// makes its answer differ from Git's, the state is undecidable rather than
+/// clean: a submodule, whose own state is a second repository, an
+/// assume-unchanged or skip-worktree entry, whose file Git does not look at,
+/// and a changed
+/// or racily-clean path whose `filter` attribute names a configured external
+/// driver, which Git would run and libgit2 skips.
+fn worktree_state(checkout: &CheckoutGit) -> Result<WorktreeState, git2::Error> {
+    let mut repo = git2::Repository::open_ext(
+        checkout.git_dir(),
+        git2::RepositoryOpenFlags::NO_SEARCH,
+        std::iter::empty::<&std::ffi::OsStr>(),
+    )?;
+    repo.set_workdir(checkout.work_tree(), false)?;
+    let index = repo.index()?;
+    if let Some(entry) = index.iter().find(|entry| entry.mode & 0o170000 == 0o160000) {
+        return Ok(WorktreeState::Undecidable(format!(
+            "it has a submodule at `{}`",
+            String::from_utf8_lossy(&entry.path)
+        )));
+    }
+    // Git is told not to look at an assume-unchanged (`GIT_INDEX_ENTRY_VALID`)
+    // or skip-worktree entry's working-tree file, so its state cannot be told.
+    if let Some(entry) = index.iter().find(|entry| {
+        entry.flags & ASSUME_UNCHANGED != 0 || entry.flags_extended & SKIP_WORKTREE != 0
+    }) {
+        return Ok(WorktreeState::Undecidable(format!(
+            "`{}` is marked assume-unchanged or skip-worktree, so Git does not look at it",
+            String::from_utf8_lossy(&entry.path)
+        )));
+    }
+    let config = repo.config()?;
+    let external_filter = |path: &Path| -> Result<Option<String>, git2::Error> {
+        let value = repo.get_attr(path, "filter", git2::AttrCheckFlags::FILE_THEN_INDEX)?;
+        let git2::AttrValue::String(driver) = git2::AttrValue::from_string(value) else {
+            return Ok(None);
+        };
+        let configured = |key: &str| config.get_entry(&format!("filter.{driver}.{key}")).is_ok();
+        Ok((configured("clean") || configured("process")).then(|| driver.to_string()))
+    };
+    let mut options = git2::StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(false)
+        .exclude_submodules(true)
+        // The comparison below needs the time Git last wrote the index.
+        .update_index(false);
+    let statuses = repo.statuses(Some(&mut options))?;
+    for status in statuses.iter() {
+        let path = String::from_utf8_lossy(status.path_bytes()).into_owned();
+        if let Some(driver) = external_filter(Path::new(&path))? {
+            return Ok(WorktreeState::Undecidable(format!(
+                "`{path}` changed and its `filter` attribute names the external driver `{driver}`"
+            )));
+        }
+    }
+    if !statuses.is_empty() {
+        return Ok(WorktreeState::Changed);
+    }
+    // A path written in the same second as the index cannot be judged from
+    // its stat data, so both Git and libgit2 read its content; only Git runs
+    // its clean filter first.
+    let index_written = std::fs::metadata(repo.path().join("index"))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    if let Some(written) = index_written {
+        for entry in index.iter() {
+            let modified = std::time::Duration::new(
+                u64::try_from(entry.mtime.seconds()).unwrap_or(0),
+                entry.mtime.nanoseconds(),
+            );
+            if modified < written {
+                continue;
+            }
+            let path = String::from_utf8_lossy(&entry.path).into_owned();
+            if let Some(driver) = external_filter(Path::new(&path))? {
+                return Ok(WorktreeState::Undecidable(format!(
+                    "`{path}` may have changed since the index was written and its `filter` \
+                     attribute names the external driver `{driver}`"
+                )));
+            }
+        }
+    }
+    Ok(WorktreeState::Clean)
 }
 
 /// The one `free_form` act `request` would settle with no press, with the

@@ -1,3 +1,4 @@
+use orbit_common::OrbitError;
 use serde_json::json;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -7,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::host::plugin::broker::client::{
-    ForwardCallError, forward_call_with_status, require_same_uid,
+    ForwardCallError, forward_call_with_status, pipeline_wait_check, require_same_uid,
 };
 use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame};
 
@@ -156,10 +157,11 @@ fn assert_a_closing_broker_is_not_budget_exhaustion(
     );
     broker.finish();
     let Err(ForwardCallError::CallerAudit(error)) = result else {
-        panic!("{phase}: a broker read failure is a caller-audited refusal");
+        panic!("{phase}: a lost answer is recorded by the caller");
     };
+    // The broker had read the whole request, so what it did is unknown.
     assert!(
-        error.to_string().contains("plugin_broker_unavailable"),
+        matches!(error, OrbitError::OutcomeUnknown { .. }),
         "{phase}: {error}"
     );
     assert!(
@@ -606,5 +608,68 @@ fn resident_drain_read_refusals_are_attributed_to_the_broker() {
             "{error}"
         );
         std::fs::remove_file(&socket).unwrap();
+    }
+}
+
+/// A fake broker at `socket` that reads one request, waits `queued`, then
+/// writes a long answer a byte every `drip`, until the caller hangs up.
+fn slow_broker(socket: &Path, queued: Duration, drip: Duration) -> thread::JoinHandle<()> {
+    let listener = UnixListener::bind(socket).unwrap();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        read_frame(&mut stream, MAX_REQUEST_BYTES).unwrap();
+        thread::sleep(queued);
+        let body = format!(
+            r#"{{"schema_version":1,"ok":true,"output":{{"settled":false,"pad":"{}"}}}}"#,
+            "x".repeat(400)
+        );
+        let mut frame = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+        frame.extend_from_slice(body.as_bytes());
+        for byte in &frame {
+            if stream
+                .write_all(&[*byte])
+                .and_then(|()| stream.flush())
+                .is_err()
+            {
+                return;
+            }
+            thread::sleep(drip);
+        }
+    })
+}
+
+/// A wait status check made with no time left still gets its few seconds,
+/// and no more: a broker that holds the request in its queue, or answers a
+/// byte at a time, cannot keep the caller past that one total deadline.
+#[test]
+fn a_wait_check_ends_within_its_total_deadline_however_the_broker_stalls() {
+    for (queued, drip) in [
+        (Duration::from_secs(30), Duration::ZERO),
+        (Duration::ZERO, Duration::from_millis(100)),
+    ] {
+        let dir = tempfile::Builder::new()
+            .prefix("orbit-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("broker.sock");
+        let _broker = slow_broker(&socket, queued, drip);
+        let started = Instant::now();
+        let result = pipeline_wait_check(
+            &socket,
+            json!({"run_ids": ["jrun-x"]}),
+            Path::new("/"),
+            "ws",
+            Duration::ZERO,
+        );
+        let elapsed = started.elapsed();
+        // The request was sent whole, so running out of time is not a refusal.
+        assert!(
+            matches!(result, Err(OrbitError::OutcomeUnknown { .. })),
+            "a stalled check's outcome is unknown"
+        );
+        assert!(
+            elapsed >= Duration::from_secs(4) && elapsed < Duration::from_secs(8),
+            "queued {queued:?}, drip {drip:?}: ended after {elapsed:?}"
+        );
     }
 }

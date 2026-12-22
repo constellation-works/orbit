@@ -53,7 +53,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` decides which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes). It also uses it to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). A PR you opened yourself never counts as Orbit-authored. It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand).
+`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -268,7 +268,7 @@ A `body` input supplied to `pr_open` is published with account-mention protectio
 
 ## Find out which pull requests Orbit closes
 
-Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human PRs, other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
+Orbit closes a task's open Orbit-authored PRs when they can no longer deliver it. These are its delivery PRs and its `[BLOCKED]` preservation PRs. A `[BLOCKED]` PR is the one a failure handoff opens to keep a blocked task's candidate. Human-opened PRs are not exempt: a PR opened by hand under a delivery login (by default your own `gh` login) counts as Orbit-authored under the login test and may be closed when it passes the [three tests](#which-prs-orbit-may-close). That third test also admits the delivery PR of an accepted follower handoff, by its recorded PR number, even when the follower's login is not listed. Other tasks' PRs and merged PRs are never touched, and Orbit never deletes a branch.
 
 ### Which PRs Orbit may close
 
@@ -298,7 +298,7 @@ The closing comment names the landing. That is the done note, such as `delivered
 
 ### One open PR per task
 
-A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same three tests. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
+A task keeps one open delivery PR. When a run's `pr_open`, or a failure handoff, creates a PR, it closes the task's other open PRs that pass the same branch and body tests and whose author is a delivery login. An accepted follower PR from an unlisted login does not qualify here; the terminal and requeue closures above still apply to it. Its comment reads `Superseded by #N`, with the new PR. Reusing an existing PR closes nothing more.
 
 Without `pr.delivery_authors`, the author test uses the author of the PR the run just created. The `closed_stale_pull_requests` output of the step lists each close. A failed close is listed there too, and the step still succeeds.
 

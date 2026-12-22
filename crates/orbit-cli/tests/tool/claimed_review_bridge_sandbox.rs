@@ -1244,6 +1244,10 @@ fn broker_run(
     caller: &BrokeredCaller,
 ) -> PluginBrokerRun {
     PluginBrokerRun {
+        envelope: orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
+            LEAF,
+            Some(task),
+        ),
         run_id: run_id.to_string(),
         job_run_id: Some(LEAF.to_string()),
         task_id: Some(task.to_string()),
@@ -1745,13 +1749,31 @@ fn sandbox_fixture() {
         brokered.len() >= 5,
         "every bridged put is audited: {follower_rows:?}"
     );
+    // A put refused in the caller before it reached the broker is the
+    // caller's report to the host, kept apart from the host's audit rows.
     assert!(
-        follower_rows
-            .iter()
-            .any(|row| !row.brokered
-                && row.status != orbit_types::telemetry::AuditEventStatus::Success),
-        "a put refused before the broker is audited where it was refused: {follower_rows:?}"
+        follower_rows.iter().all(|row| row.brokered),
+        "the caller writes no audit row itself: {follower_rows:?}"
     );
+    let reported: Vec<String> =
+        rusqlite::Connection::open(runner.base().global_root().join("orbit.db"))
+            .expect("open follower host db")
+            .prepare(
+                "SELECT error_message FROM caller_reports \
+                 WHERE tool_name = 'orbit.task.artifact.put' AND status != 'success' \
+                 AND error_message IS NOT NULL",
+            )
+            .expect("prepare caller reports")
+            .query_map([], |row| row.get(0))
+            .expect("caller reports")
+            .collect::<Result<_, _>>()
+            .expect("read caller reports");
+    for cause in ["is outside workspace_root", "byte content limit"] {
+        assert!(
+            reported.iter().any(|error| error.contains(cause)),
+            "a put refused before the broker ({cause}) is reported to the host: {reported:?}"
+        );
+    }
     let owner_rows = orbit_core::app::audit::list_audit_events(
         owner_runtime.stored(),
         None,
@@ -1869,9 +1891,11 @@ fn sandbox_fixture() {
                 })
         })
         .count();
+    // The caller's report of each failure goes to the same stopped broker,
+    // and the caller writes nothing to the host's stores itself.
     assert_eq!(
-        caller_failures, 2,
-        "the CLI and MCP each retain one caller-side failure when the broker is stopped: {unavailable_rows:?}"
+        caller_failures, 0,
+        "a failure the stopped broker cannot hear about leaves no row: {unavailable_rows:?}"
     );
     {
         let _gate = OwnerRuntimeLock::acquire(&base);

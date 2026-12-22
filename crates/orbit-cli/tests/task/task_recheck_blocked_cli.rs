@@ -42,6 +42,15 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         ),
         "{empty}"
     );
+    let empty_confirmed = text(&["task", "recheck-blocked", "--confirm"]);
+    assert!(
+        empty_confirmed.contains("0 infra-blocked task(s); 0 returned to backlog"),
+        "{empty_confirmed}"
+    );
+    assert!(
+        empty_confirmed.contains("0 transient-infra-blocked task(s); 0 returned to backlog"),
+        "{empty_confirmed}"
+    );
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
     let runtime = orbit_core::runtime::with_actor(

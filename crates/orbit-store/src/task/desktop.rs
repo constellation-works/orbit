@@ -5,7 +5,6 @@ use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 use super::*;
 use crate::claim::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
-use crate::driver::file::task_bundle::PendingWriteGuard;
 use crate::repository::task_bundle::history_entry_row;
 
 impl TaskV2Store {
@@ -124,7 +123,7 @@ impl TaskV2Store {
             if let Some(v) = p.status {
                 b.envelope.status = v;
             }
-            let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+            let mut pending = self.bundle_store.begin_pending_write(id)?;
             if let Some(v) = &p.fields.description {
                 self.bundle_store
                     .rewrite_document(id, TaskDocumentV2::Description, v)?;
@@ -221,8 +220,9 @@ impl TaskV2Store {
             self.bundle_store.append_comments(id, &pending_comments)?;
             b.envelope.updated_at = now;
             b.envelope.context_creation_sealed_at = creation_sealed_at;
-            self.bundle_store.rewrite_envelope(id, &b.envelope)?;
-            pending.finish();
+            self.bundle_store
+                .publish_pending_envelope(&mut pending, id, &b.envelope)?;
+            pending.finish()?;
             self.publish_task_index(&b.envelope, "desktop task mutation")?;
             Ok(AtomicTaskMutationOutcome::Applied)
         })

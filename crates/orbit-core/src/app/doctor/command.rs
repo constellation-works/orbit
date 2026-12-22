@@ -54,6 +54,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("task-reservations", |probe| {
         doctor_check_task_reservations(probe.runtime.stored())
     }),
+    DoctorProbe::one("audit-reservations", |probe| {
+        super::audit_reservation::doctor_check_audit_reservations(probe.runtime.stored())
+    }),
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())
     })

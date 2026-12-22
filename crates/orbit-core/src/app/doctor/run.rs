@@ -57,8 +57,8 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                 && !repairs.retired_config_keys =>
         {
             let message = error.to_string();
-            let remediation = if message.contains("requires a writable migration") {
-                "Run `orbit task list` once from writable storage to migrate the registry, then rerun `orbit doctor`."
+            let remediation = if error.owes_writable_store_open() {
+                "Run `orbit migrate --confirm` from writable storage to migrate the registry, then rerun `orbit doctor`."
             } else {
                 "Follow the recovery steps in this diagnostic, then rerun `orbit doctor`."
             };

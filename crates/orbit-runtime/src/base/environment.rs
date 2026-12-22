@@ -292,10 +292,33 @@ impl Base {
         orbit_common::fs::git::try_with_git_fetch_lock(&self.env, workspace, update)
     }
 
+    /// The directory of the caller this runtime serves: the one
+    /// [`Self::serving_caller`] recorded, otherwise this process's own.
+    pub fn working_directory(&self) -> std::io::Result<PathBuf> {
+        match &self.caller_working_directory {
+            Some(directory) => Ok(directory.clone()),
+            None => std::env::current_dir(),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_test_environment(&mut self, env: &Env) {
         self.env = env.clone();
         self.environment = std::sync::Arc::new(BaseEnvironment::resolve(env));
+        self.store_host = super::StoreHost::of(env, &self.paths.global_dir);
+    }
+
+    /// This runtime as it serves one call for another process: `env`
+    /// replaces the startup environment, and everything derived from it, the
+    /// actor included, is resolved again; `working_directory` is the caller's
+    /// directory. Paths, configuration, the opened stores and whose they
+    /// are ([`Self::store_host`]) are unchanged.
+    pub fn serving_caller(mut self, env: Env, working_directory: PathBuf) -> Self {
+        self.environment = std::sync::Arc::new(BaseEnvironment::resolve(&env));
+        self.set_actor(super::actor::ActorIdentity::from_env(&env));
+        self.env = env;
+        self.caller_working_directory = Some(working_directory);
+        self
     }
 }
 

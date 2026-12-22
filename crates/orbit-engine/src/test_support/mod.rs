@@ -20,3 +20,19 @@ pub use crate::executor::automation::{
 pub use crate::impl_test_host;
 #[cfg(target_os = "linux")]
 pub use crate::sandbox_spawn::with_post_run_guard_without_user_namespace;
+
+/// The identity envelope a managed agent run carries, as a fixture's
+/// `PluginBrokerRun::envelope`: the managed marker, `run_id` as its run and
+/// `task_id`, when bound, as its task. A broker serves an ordinary call only
+/// for a run whose envelope says it is managed.
+pub fn managed_run_envelope(run_id: &str, task_id: Option<&str>) -> Vec<(String, String)> {
+    use orbit_common::env_vars::{ORBIT_MANAGED_RUN_CONTEXT, ORBIT_RUN_ID, ORBIT_TASK_ID};
+    [
+        (ORBIT_MANAGED_RUN_CONTEXT, Some("1")),
+        (ORBIT_RUN_ID, Some(run_id)),
+        (ORBIT_TASK_ID, task_id),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| value.map(|value| (name.to_string(), value.to_string())))
+    .collect()
+}

@@ -892,7 +892,7 @@ fn terminal_comments_preserve_completion_history_and_calibration() {
             assert_eq!(calibration["by_model_version"][0]["model_version"], 1);
             assert_eq!(
                 calibration["by_model_version"][0]["forecast_level"]["time_to_drain_hours"],
-                json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0})
+                json!({"n": 1, "under_p50": 1.0, "under_p90": 1.0, "without_p90": 0})
             );
 
             for id in [&recent, &old] {

@@ -244,21 +244,394 @@ fn reporting_commands_join_a_foreign_generation_without_recording_an_image_diges
 }
 
 #[test]
-fn settlement_hydration_is_refused_at_admission_under_a_foreign_generation() {
+fn reports_under_their_own_generation_leave_pending_migrations_in_place() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+    let export = workspace.temp.path().join("tasks.tar.zst");
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    for args in [
+        &["config", "show"][..],
+        &["config", "get", "workflow.base_branch"],
+        &["config", "keys"],
+        &["config", "path"],
+        &["--workspace", "access", "config", "show"],
+        &["job", "list"],
+        &["tool", "list"],
+        &["audit", "list"],
+        &["workspace", "source-remote", "show"],
+        &["workspace", "publication", "show"],
+        &["task", "export", "--output", export.to_str().unwrap()],
+        &["task", "locks", "contention"],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "orbit {args:?}: {stderr}");
+        assert!(
+            stderr.contains("orbit migrate --confirm"),
+            "orbit {args:?}: {stderr}"
+        );
+        let after = fs::read_to_string(&marker).expect("layout marker");
+        assert_eq!(after.trim(), "0", "orbit {args:?} upgraded the layout");
+    }
+    workspace.ok(&["migrate", "--confirm"]);
+
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let ledger = || -> i64 {
+        registry
+            .query_row(
+                "SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.%'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("registry ledger")
+    };
+    registry
+        .execute(
+            "DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta \
+             WHERE key LIKE 'migration.%')",
+            [],
+        )
+        .expect("make a registry migration pending");
+    let pending = ledger();
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("task registry migration is pending")
+            && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    assert_eq!(ledger(), pending, "the report migrated the registry");
+}
+
+/// The state an older binary leaves: the authority still records its image, and
+/// the task registry stands at the ledger version it shipped. Whichever command
+/// comes first after the upgrade works, and the one a report names migrates.
+#[test]
+fn every_first_command_after_an_upgrade_reads_the_older_task_registry() {
+    let workspace = Workspace::new();
+    let task_id = workspace.task_with_artifact();
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let ledger = || -> i64 {
+        registry
+            .query_row(
+                "SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.v%'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("registry ledger")
+    };
+    let shipped = ledger();
+    registry
+        .execute_batch(
+            "DROP TABLE audit_steps; DELETE FROM schema_meta WHERE key = 'migration.v0004';",
+        )
+        .expect("restore the older registry");
+    let older = ledger();
+    assert_eq!(older, shipped - 1, "a newer step needs its own rewind here");
+
+    let digest = "b".repeat(64);
+    let lock = workspace.global_root().join(".generation.lock");
+    let compat = workspace.global_root().join(".generation-compat.json");
+    let recorded = fs::read_to_string(&lock).expect("generation record");
+    let recorded = recorded.trim().trim_start_matches("1:").to_string();
+    for path in [&lock, &compat] {
+        let record = fs::read_to_string(path).expect("generation state");
+        assert!(record.contains(&recorded), "{}: {record}", path.display());
+        fs::write(path, record.replace(&recorded, &digest)).expect("record the older image");
+    }
+
+    for args in [
+        &["task", "list"][..],
+        &["task", "show", &task_id],
+        &["search", "fixture"],
+        &["workspace", "list"],
+        &["run", "history"],
+        &["friction", "list"],
+        &["decision", "list"],
+        &["config", "show"],
+        &["job", "list"],
+        &["doctor"],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("store error"), "orbit {args:?}: {text}");
+        if args != ["doctor"] {
+            assert!(output.status.success(), "orbit {args:?}: {text}");
+        }
+        assert_eq!(ledger(), older, "orbit {args:?} migrated the registry");
+    }
+
+    workspace.ok(&["migrate", "--confirm"]);
+    assert_eq!(ledger(), shipped, "the named command left it pending");
+}
+
+/// Every file under `dir` with its contents.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).expect("read directory") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push((path.clone(), fs::read(&path).expect("read file")));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn reports_leave_a_used_workspace_without_a_layout_stamp_unversioned() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+    let state = workspace.repo.join(".orbit/state");
+    let marker = state.join("layout.version");
+    for (stage, prepare) in [
+        // Only the layout's own records are gone.
+        ("stamp removed", (|_: &Path| {}) as fn(&Path)),
+        // What a binary from before layout versioning leaves.
+        ("run record only", |state| {
+            fs::remove_dir_all(state).expect("clear state");
+            fs::create_dir_all(state.join("job-runs/jrun-old")).expect("old run");
+            fs::write(state.join("job-runs/jrun-old/run.json"), "{}\n").expect("old run");
+        }),
+        ("task projection only", |state| {
+            fs::remove_dir_all(state).expect("clear state");
+            let tasks = state.with_file_name("tasks");
+            fs::create_dir_all(tasks.join("ORB-1")).expect("old task");
+            fs::write(tasks.join("ORB-1/events.jsonl"), "").expect("old task");
+        }),
+    ] {
+        for name in ["layout.version", "layout.compat", "layout.writer"] {
+            fs::remove_file(state.join(name)).expect("remove layout record");
+        }
+        prepare(&state);
+        fs::create_dir_all(&state).expect("state directory");
+        let before = files(&workspace.repo.join(".orbit"));
+
+        for args in [
+            &["config", "show"][..],
+            &["job", "list"],
+            &["audit", "list"],
+        ] {
+            let output = workspace.output(&workspace.repo, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stage}: orbit {args:?}: {stderr}");
+            assert!(
+                stderr.contains("orbit migrate --confirm"),
+                "{stage}: orbit {args:?}: {stderr}"
+            );
+            assert!(
+                files(&workspace.repo.join(".orbit")) == before,
+                "{stage}: orbit {args:?} changed the workspace"
+            );
+        }
+
+        workspace.ok(&["migrate", "--confirm"]);
+        assert!(marker.is_file(), "{stage}: the named command migrates");
+        let output = workspace.output(&workspace.repo, &["config", "show"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stage}: {stderr}");
+        assert!(
+            !stderr.contains("migration is pending"),
+            "{stage}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn state_in_a_place_older_binaries_used_marks_the_workspace_as_used() {
+    let workspace = Workspace::new();
+    let orbit_dir = workspace.repo.join(".orbit");
+    let marker = orbit_dir.join("state/layout.version");
+    // Nothing has opened this workspace yet, so each record is the only state.
+    for record in [
+        "audit/blobs/ab/abcdef",
+        "audit/v2_loop/jrun-old.jsonl",
+        "diagnostics/old.json",
+        "frictions/F-old.md",
+        "graph/main.1.db",
+        // Named after branches, so they can look like files setup leaves in
+        // other directories.
+        "graph/index.sqlite.1.db",
+        "graph/tags.yaml",
+        "graph/logs",
+        "graph/.hidden.1.db",
+        "worktrees/logs/README.md",
+        "jobs/runs/jrun-old/run.yaml",
+        "knowledge/graph/graph_index.sqlite",
+        "runs/jrun-old.yaml",
+        "scoreboard/pr.json",
+        "worktrees/old/README.md",
+    ] {
+        let path = orbit_dir.join(record);
+        fs::create_dir_all(path.parent().unwrap()).expect("old directory");
+        fs::write(&path, "old\n").expect("old record");
+
+        let output = workspace.output(&workspace.repo, &["config", "show"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{record}: {stderr}");
+        assert!(
+            stderr.contains("orbit migrate --confirm"),
+            "{record}: {stderr}"
+        );
+        assert!(!marker.exists(), "{record}: the report stamped the layout");
+        fs::remove_file(&path).expect("remove old record");
+    }
+
+    let retained = orbit_dir.join("audit/blobs/ab/abcdef");
+    fs::write(&retained, "old\n").expect("old record");
+    workspace.ok(&["migrate", "--confirm"]);
+    assert!(marker.is_file(), "the named command stamps the layout");
+    assert_eq!(fs::read_to_string(&retained).expect("record"), "old\n");
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("migration is pending"), "{stderr}");
+}
+
+#[test]
+fn a_report_on_a_root_that_was_never_used_stamps_its_layout_without_a_warning() {
+    let workspace = Workspace::new();
+    // A clone that holds only committed files, and a data directory of its own
+    // whose task registry already exists.
+    let cloned = workspace.temp.path().join("configured");
+    crate::git_repo::init(&cloned);
+    for record in [
+        "adrs/accepted/ADR-0001.md",
+        "learnings/L-0001/learning.yaml",
+    ] {
+        let path = cloned.join(".orbit").join(record);
+        fs::create_dir_all(path.parent().unwrap()).expect("committed directory");
+        fs::write(path, "committed\n").expect("committed record");
+    }
+    fs::write(cloned.join(".orbit/config.toml"), "[workflow]\n").expect("config");
+    let data = workspace.temp.path().join("data");
+    let data_arg = data.to_str().expect("UTF-8 path");
+    for args in [
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "data-host",
+            "--task-prefix",
+            "GB",
+        ][..],
+        &["workspace", "init", "--name", "data"],
+    ] {
+        workspace.ok(&[&["--root", data_arg], args].concat());
+    }
+    assert!(data.join("tasks/index.sqlite").is_file());
+
+    for (cwd, orbit_dir, args) in [
+        (
+            &workspace.repo,
+            workspace.repo.join(".orbit"),
+            vec!["config", "show"],
+        ),
+        (&cloned, cloned.join(".orbit"), vec!["config", "show"]),
+        (
+            &workspace.repo,
+            data.clone(),
+            vec!["--root", data_arg, "config", "show"],
+        ),
+    ] {
+        let marker = orbit_dir.join("state/layout.version");
+        assert!(!marker.exists(), "{} was used", orbit_dir.display());
+        let output = workspace.output(cwd, &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "orbit {args:?}: {stderr}");
+        assert!(!stderr.contains("migration is pending"), "{stderr}");
+        assert!(marker.is_file(), "{} is not stamped", orbit_dir.display());
+    }
+}
+
+#[test]
+fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
+    let workspace = Workspace::new();
+    let task_id = workspace.task_with_artifact();
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let count = |sql: &str| -> i64 {
+        registry
+            .query_row(sql, [], |row| row.get(0))
+            .expect("read task registry")
+    };
+    let has_ledger = || {
+        count("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'schema_meta'")
+            == 1
+    };
+    let ledger_entries = || count("SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.v%'");
+    let shipped = ledger_entries();
+    // The v5 shape from before the ledger, action keys included.
+    registry
+        .execute_batch(
+            "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;
+             DROP TABLE audit_steps; DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
+             DROP INDEX idx_task_bundle_index_workspace_type_created;
+             ALTER TABLE task_bundle_index DROP COLUMN task_type;
+             PRAGMA user_version = 5;",
+        )
+        .expect("restore the pre-ledger registry");
+
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("task registry migration is pending")
+            && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    assert!(!has_ledger(), "the report migrated the registry");
+
+    let listed = workspace.ok(&["task", "list"]);
+    assert!(listed.contains(&task_id), "{listed}");
+    assert!(has_ledger(), "task list left the registry unadopted");
+    assert_eq!(
+        ledger_entries(),
+        shipped,
+        "task list left a migration pending"
+    );
+
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("migration is pending"), "{stderr}");
+}
+
+#[test]
+fn a_command_that_stores_evidence_is_refused_at_admission_under_a_foreign_generation() {
     let workspace = Workspace::new();
     let _generation = workspace.foreign_generation();
 
-    let output = workspace.output(
-        &workspace.repo,
+    for args in [
         &[
             "run",
             "settlements-hydrate",
             "--follower-workspace",
             "access",
+        ][..],
+        &[
+            "audit",
+            "resolve",
+            "missing-call",
+            "--finding",
+            "made",
+            "--note",
+            "checked",
         ],
-    );
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "hydration stores evidence");
-    assert!(stderr.contains(REFUSAL), "{stderr}");
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "orbit {args:?} stores evidence");
+        assert!(stderr.contains(REFUSAL), "orbit {args:?}: {stderr}");
+    }
 }

@@ -322,7 +322,8 @@ fn context_selector_roots(rt: &Base) -> Result<ContextSelectorRoots, OrbitError>
         ))
     })?;
 
-    let caller_worktree = std::env::current_dir()
+    let caller_worktree = rt
+        .working_directory()
         .ok()
         .and_then(|cwd| find_linked_worktree_root(rt.env(), &cwd, &canonical_repo_root))
         .and_then(|worktree| worktree.canonicalize().ok())

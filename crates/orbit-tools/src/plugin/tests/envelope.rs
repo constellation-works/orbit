@@ -9,11 +9,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::support::{capture_logs, spec};
+use crate::PluginCallReceipt;
 use crate::plugin::backend::{
     DeliveredPluginSecret, PluginBackendSpec, PluginConfigSection, PluginSecretDelivery,
     PluginSecretSource,
 };
-use crate::plugin::envelope::{CallSecrets, apply_secret_updates, take_plugin_secret_updates};
+use crate::plugin::envelope::{
+    BackendReply, CallSecrets, PluginCallRecord, apply_secret_updates, run_recorded,
+    take_plugin_secret_updates,
+};
 
 /// A source holding values for more names than any one plugin declares, and
 /// recording which names it was asked for.
@@ -49,6 +53,34 @@ impl PluginSecretSource for RecordingSource {
         // Deliberately answers with everything it holds, asked for or not:
         // the delivery must bound the result itself.
         Ok(self.values.clone())
+    }
+}
+
+/// A host whose audit store takes no record.
+struct UnrecordingHost;
+
+impl crate::OrbitToolHost for UnrecordingHost {
+    fn run_plugin_call(
+        &self,
+        _tool: &str,
+        _call: &mut dyn FnMut() -> PluginCallReceipt,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::Store("audit store unavailable".to_string()))
+    }
+
+    fn execute(
+        &self,
+        _action: crate::OrbitBuiltinAction,
+        _input: serde_json::Value,
+        _agent: Option<String>,
+        _model: Option<String>,
+        _reservation_owner: Option<crate::ReservationOwnerContext>,
+    ) -> Result<serde_json::Value, OrbitError> {
+        Err(OrbitError::Execution("not a builtin host".to_string()))
+    }
+
+    fn task_scope(&self) -> crate::OrbitTaskScope {
+        crate::OrbitTaskScope::default()
     }
 }
 
@@ -148,4 +180,28 @@ fn a_delivered_value_in_an_update_name_cannot_reach_diagnostics_or_audit() {
         logs.contains("does not declare it"),
         "cause preserved: {logs}"
     );
+}
+
+/// A call that may change something is not sent when its record cannot be
+/// made. A call that only reads needs none, so a lost read never leaves the
+/// call it is nested in without a receipt.
+#[test]
+fn a_plugin_call_is_not_sent_without_its_record_unless_it_only_reads() {
+    let ctx = crate::ToolContext {
+        orbit_host: Some(Arc::new(UnrecordingHost)),
+        ..Default::default()
+    };
+    for recorded in [true, false] {
+        let mut sent = false;
+        let record = PluginCallRecord {
+            tool: "demo.hello",
+            reads: !recorded,
+            recorded,
+        };
+        let result = run_recorded(&ctx, record, || {
+            sent = true;
+            (Ok(()), BackendReply::Lost, BTreeMap::new())
+        });
+        assert_eq!((sent, result.is_ok()), (!recorded, !recorded), "{recorded}");
+    }
 }

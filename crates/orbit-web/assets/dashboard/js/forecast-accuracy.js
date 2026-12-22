@@ -68,7 +68,7 @@ function byComplexityTable() {
 
 // ---- calibration -----------------------------------------------------------
 
-const CALIBRATION_SETTLEMENT = "Removed or re-scoped tasks and completions without measured usage after the forecast count as exclusions. A recorded completion can still date the drain. Work hours, tokens and cost require measured usage. Rejected and archived tasks are also excluded under model versions before 5; from version 5 they count as abandoned, with their post-forecast cost and token usage retained in actual totals. Before model version 9, a forecast is scored as a whole once no tasks are pending, at least one task is done or abandoned, and none was left out. From model version 9 onward, whole-forecast scoring stays provisional until 90 days after the forecast, even if its initial tasks finish earlier, so regression follow-ups observed during that window can be counted. At the cutoff, the cohort settles regardless of pending tasks and its whole actual is scored if no tasks were left out; unfinished work has no time-to-drain actual. Per-task hits can accrue before then. A settled cohort with an abandoned task is scored as not drained and has no time-to-drain actual.";
+const CALIBRATION_SETTLEMENT = "Removed or re-scoped tasks and completions without measured usage after the forecast count as exclusions. A recorded completion can still date the drain. Work hours, tokens and cost require measured usage. Rejected and archived tasks are also excluded under model versions before 5; from version 5 they count as abandoned, with their post-forecast cost and token usage retained in actual totals. Before model version 9, a forecast is scored as a whole once no tasks are pending, at least one task is done or abandoned, and none was left out. A forecast with a p50 and no p90 is scored on the p50 alone and left out of the p90 rate. From model version 9 onward, whole-forecast scoring stays provisional until 90 days after the forecast, even if its initial tasks finish earlier, so regression follow-ups observed during that window can be counted. At the cutoff, the cohort settles regardless of pending tasks and its whole actual is scored if no tasks were left out; unfinished work has no time-to-drain actual. Per-task hits can accrue before then. A settled cohort with an abandoned task is scored as not drained and has no time-to-drain actual.";
 
 // A share of actuals under a percentile against its target: within five
 // points reads as calibrated, anything else as a miss.
@@ -87,11 +87,18 @@ function calibrationBar(label, share, target) {
   ]);
 }
 
+// Scored samples whose p90 was beyond the horizon: they count toward the p50
+// rate and not the p90 rate, so say how many wherever a sample count shows.
+function withoutP90Text(hits) {
+  const missing = num(hits?.without_p90);
+  return missing > 0 ? ` · ${missing} without p90` : "";
+}
+
 function calibrationMeasure(label, hits) {
   return el("div", { class: "fc-cal", role: "group", "aria-label": label }, [
     el("div", { class: "fc-cal-head" }, [
       el("span", { text: label }),
-      el("span", { class: "fc-cal-n", text: `${hits?.n ?? 0} scored` }),
+      el("span", { class: "fc-cal-n", text: `${hits?.n ?? 0} scored${withoutP90Text(hits)}` }),
     ]),
     calibrationBar("p50", hits?.under_p50, 0.5),
     calibrationBar("p90", hits?.under_p90, 0.9),
@@ -122,8 +129,8 @@ function unscorableReasonsText(reasons) {
     .join(", ");
 }
 
-function hasDrainQuantiles(quantiles) {
-  return num(quantiles?.p50) != null && num(quantiles?.p90) != null;
+function hasDrainP50(quantiles) {
+  return num(quantiles?.p50) != null;
 }
 
 function currentModelForecasts(calibration) {
@@ -144,12 +151,28 @@ function seriesDrainCounts(calibration) {
       }
     }
   }
+  // The API returns a rejected series' quantiles for history, so count only the
+  // series a row lists as scorable. An older response carries no list.
+  const drain = (series, field) => rows
+    .filter((row) => !row.scorable_series || row.scorable_series.includes(series))
+    .map((row) => row[field]?.time_to_drain_hours);
+  const drains = {
+    adjusted: drain("adjusted", "forecast"),
+    baseline: drain("pre_regression_baseline", "pre_regression_baseline"),
+    subset: drain("schedulable_subset", "schedulable_subset"),
+    baselineSubset: drain("pre_regression_baseline_schedulable_subset", "pre_regression_baseline_schedulable_subset"),
+  };
+  const scorable = {};
+  const p50Only = {};
+  for (const [series, quantiles] of Object.entries(drains)) {
+    const withP50 = quantiles.filter(hasDrainP50);
+    scorable[series] = withP50.length;
+    p50Only[series] = withP50.filter((pair) => num(pair.p90) == null).length;
+  }
   return {
     total: rows.length,
-    adjusted: rows.filter((row) => hasDrainQuantiles(row.forecast?.time_to_drain_hours)).length,
-    baseline: rows.filter((row) => hasDrainQuantiles(row.pre_regression_baseline?.time_to_drain_hours)).length,
-    subset: rows.filter((row) => hasDrainQuantiles(row.schedulable_subset?.time_to_drain_hours)).length,
-    baselineSubset: rows.filter((row) => hasDrainQuantiles(row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours)).length,
+    ...scorable,
+    p50Only,
     unscorable,
     unscorableReasons: reasons,
   };
@@ -191,7 +214,7 @@ function settlementLine(calibration) {
     if (!scores) continue;
     const drain = scores.time_to_drain_hours || {};
     if (drain.n) {
-      parts.push(`${label}: ${drain.n} scored, ${fmtShare(drain.under_p50)} under p50 · ${fmtShare(drain.under_p90)} under p90 on time to drain`);
+      parts.push(`${label}: ${drain.n} scored${withoutP90Text(drain)}, ${fmtShare(drain.under_p50)} under p50 · ${fmtShare(drain.under_p90)} under p90 on time to drain`);
     } else if (available > 0) {
       parts.push(`${label} drain time: none scored yet (${available} scorable snapshot${available === 1 ? "" : "s"})`);
     } else {
@@ -213,7 +236,7 @@ function previousModelLine(calibration) {
     .sort((a, b) => b.model_version - a.model_version)[0];
   if (!previous) return null;
   const hits = previous.task_level.hours;
-  return el("p", { class: "fc-line fc-previous-model", text: `Previous model v${previous.model_version}: ${fmtShare(hits.under_p50)} · ${fmtShare(hits.under_p90)} on task hours, ${hits.n} scored.` });
+  return el("p", { class: "fc-line fc-previous-model", text: `Previous model v${previous.model_version}: ${fmtShare(hits.under_p50)} · ${fmtShare(hits.under_p90)} on task hours, ${hits.n} scored${withoutP90Text(hits)}.` });
 }
 
 // A share within five points of its target reads as calibrated; anything else
@@ -229,8 +252,16 @@ function calibrationRow(label, hits) {
     el("th", { scope: "row", text: label }),
     hitCell(hits?.under_p50, 0.5),
     hitCell(hits?.under_p90, 0.9),
-    el("td", { class: "num", text: String(hits?.n ?? 0) }),
+    el("td", { class: "num", text: `${hits?.n ?? 0}${withoutP90Text(hits)}` }),
   ]);
+}
+
+// How many stored snapshots of each tabled series gave a drain p50 alone.
+function p50OnlyLine(series) {
+  const parts = series
+    .filter(([, only]) => only > 0)
+    .map(([label, only, of]) => `${only} of ${of} ${label} snapshot${of === 1 ? "" : "s"}`);
+  return parts.length ? el("p", { class: "fc-line fc-p50-only", text: `Drain p50 only (p90 past 90 days): ${parts.join(", ")}.` }) : null;
 }
 
 function calibrationCard() {
@@ -247,11 +278,14 @@ function calibrationCard() {
     calibrationRow("Task tokens", calibration.task_level?.tokens),
     calibrationRow("Whole backlog", (level.adjusted || level)?.time_to_drain_hours),
   ];
+  const p50Only = [["whole backlog", counts.p50Only.adjusted, counts.adjusted]];
   if (num(subsetDrain?.n) > 0 || counts.subset > 0) {
     rows.push(calibrationRow("Schedulable subset", subsetDrain));
+    p50Only.push(["schedulable subset", counts.p50Only.subset, counts.subset]);
   }
   if (num(baselineSubsetDrain?.n) > 0 || (counts.baselineSubset > 0 && counts.subset === 0)) {
     rows.push(calibrationRow("Subset baseline", baselineSubsetDrain));
+    p50Only.push(["subset baseline", counts.p50Only.baselineSubset, counts.baselineSubset]);
   }
   const about = current != null ? `Model v${current}, the current model. Each version is scored on its own forecasts. A well-calibrated forecast has about 50% of actuals under p50 and 90% under p90; a share more than five points off is marked.` : "A well-calibrated forecast has about 50% of actuals under p50 and 90% under p90; a share more than five points off is marked.";
   const node = forecastCard("Calibration", "Target: 50% under p50, 90% under p90.", noForecasts ? [el("div", { class: "mx-empty" }, [
@@ -259,6 +293,7 @@ function calibrationCard() {
     el("div", { class: "mx-empty-detail", text: "Calibration appears once a stored forecast's tasks start finishing." }),
   ])] : [
     forecastTable("Calibration", [["Measure"], ["Under p50", true], ["Under p90", true], ["Scored", true]], rows),
+    p50OnlyLine(p50Only),
     previousModelLine(calibration),
   ], "fc-calibration");
   node.querySelector(".mx-card-title")?.append(pinnedInfoHint(about));
@@ -475,7 +510,7 @@ function excludedText(excluded) {
 }
 
 function versionHits(hits) {
-  return hits?.n ? `${fmtShare(hits.under_p50)} · ${fmtShare(hits.under_p90)} (${hits.n})` : "—";
+  return hits?.n ? `${fmtShare(hits.under_p50)} · ${fmtShare(hits.under_p90)} (${hits.n}${withoutP90Text(hits)})` : "—";
 }
 
 function versus(forecast, actual, fmt) {
@@ -489,7 +524,7 @@ function storedStateText(row) {
   if (row.unscorable_reason && !(row.scorable_series || []).length) {
     return `unscorable: ${unscorableReasonLabel(row.unscorable_reason)}`;
   }
-  if (row.scored_whole && hasDrainQuantiles(row.forecast?.time_to_drain_hours)) return "scored";
+  if (row.scored_whole && hasDrainP50(row.forecast?.time_to_drain_hours)) return "scored";
   if (row.scored_subset) return "subset scored";
   if (row.scored_whole) return "scored";
   if (row.settled) return "settled, not scored";
@@ -498,13 +533,13 @@ function storedStateText(row) {
 }
 
 function drainHistoryText(row) {
-  if (hasDrainQuantiles(row.forecast?.time_to_drain_hours) || row.actual?.time_to_drain_hours != null) {
+  if (hasDrainP50(row.forecast?.time_to_drain_hours) || row.actual?.time_to_drain_hours != null) {
     return versus(row.forecast?.time_to_drain_hours, row.actual?.time_to_drain_hours, formatForecastHours);
   }
-  if (hasDrainQuantiles(row.schedulable_subset?.time_to_drain_hours)) {
+  if (hasDrainP50(row.schedulable_subset?.time_to_drain_hours)) {
     return `subset ${versus(row.schedulable_subset.time_to_drain_hours, row.subset_actual?.time_to_drain_hours, formatForecastHours)}`;
   }
-  if (hasDrainQuantiles(row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours)) {
+  if (hasDrainP50(row.pre_regression_baseline_schedulable_subset?.time_to_drain_hours)) {
     return `subset base ${versus(row.pre_regression_baseline_schedulable_subset.time_to_drain_hours, row.subset_actual?.time_to_drain_hours, formatForecastHours)}`;
   }
   return versus(row.forecast?.time_to_drain_hours, row.actual?.time_to_drain_hours, formatForecastHours);

@@ -40,8 +40,9 @@ pub(super) use grant::{refused, require_right, resident_task_update_audit, subje
 pub(crate) use scope::live_cycle_home_grant;
 pub(crate) use scope::{
     ResidentCallAdmission, ResidentCallClass, is_live_resident_cycle_run,
-    resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_workspace_is_local, resident_write_workspace,
+    open_resident_write_destination, resident_cycle_attention_scope,
+    resident_cycle_drain_status_allowed, resident_workspace_is_local,
+    resolve_resident_write_destination,
 };
 pub(super) use scope::{
     canonical_workspace_ids, grant_covers_workspace, live_cycle_home_grant_local,

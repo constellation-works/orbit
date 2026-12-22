@@ -37,6 +37,12 @@ pub enum PullRequestRefreshOutcome {
         /// The refusal reason.
         reason: String,
     },
+    /// The forge accepted the refresh, but the pull request closed or merged
+    /// before its new head was observed; its branch may have changed.
+    ClosedAfterRequest {
+        /// What was observed in place of the new head.
+        reason: String,
+    },
 }
 
 /// A live delivery run's request to refresh its own open pull request to the

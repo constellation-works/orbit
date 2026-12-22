@@ -26,12 +26,15 @@
 //! this method owns the rest of the gate the capability check cannot see —
 //! the workspace claim ([`Stored::require_workspace_claim`]), the
 //! working-directory confinement, and the
-//! audit record naming what actually ran.
+//! audit record naming what actually ran. Inside a reserved call the child is
+//! also recorded as an effect of that call before it starts, settled by its
+//! exit: what it changed is not known, only that it ran to that exit.
 
 use orbit_common::OrbitError;
 use orbit_common::process::{BoundedRunError, run_bounded_capped_typed};
 use orbit_common::security::child_env::allowlisted_child_env;
 use orbit_common::security::redaction::argv_redactor;
+use orbit_store::contract::{AuditEffect, AuditEffectReceipt};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ExecutionResult;
 use serde_json::json;
@@ -125,12 +128,34 @@ impl Stored {
             .env_clear()
             .envs(env_pairs);
 
+        let redaction = argv_redactor();
         let started = Instant::now();
-        let result = match run_bounded_capped_typed(
-            &mut command,
-            Duration::from_millis(timeout_ms),
-            OUTPUT_LIMIT_BYTES,
-        ) {
+        let run = self.stores().host_store().run_audit_effect(
+            AuditEffect::ChildProcess,
+            &format!(
+                "{} in {}",
+                redaction.apply_str(&program),
+                working_directory.display()
+            ),
+            || {
+                run_bounded_capped_typed(
+                    &mut command,
+                    Duration::from_millis(timeout_ms),
+                    OUTPUT_LIMIT_BYTES,
+                )
+            },
+            |run| match run {
+                Ok(output) => AuditEffectReceipt::child_exit(output.status.code(), false),
+                Err(BoundedRunError::Run(OrbitError::ProcessTimeout { .. })) => {
+                    AuditEffectReceipt::child_exit(None, true)
+                }
+                Err(BoundedRunError::Spawn(error)) => {
+                    AuditEffectReceipt::NotMade(format!("not started: {error}"))
+                }
+                Err(BoundedRunError::Run(_)) => AuditEffectReceipt::Unknown,
+            },
+        )?;
+        let result = match run {
             Ok(output) => Ok(ExecutionResult {
                 success: output.status.success(),
                 timed_out: false,
@@ -196,7 +221,6 @@ impl Stored {
                 ),
             },
         };
-        let redaction = argv_redactor();
         let argv_redacted: Vec<String> = full_argv
             .iter()
             .map(|arg| redaction.apply_str(arg))

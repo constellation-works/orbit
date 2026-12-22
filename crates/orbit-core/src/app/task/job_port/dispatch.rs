@@ -10,6 +10,7 @@
 //! `app::port`.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::git::CheckoutGit;
 use orbit_common::governance::operation::OperationInput;
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::{DecisionRequest, FreeFormAct, ScriptAct};
@@ -147,6 +148,11 @@ pub(crate) trait TaskDispatchPort {
     /// checkout or one of its linked worktrees, and in no other registered
     /// checkout nested inside it; or why that could not be read.
     fn free_form_cwd_in_own_checkout(&self, cwd: &str) -> Result<bool, String>;
+
+    /// The checkout the physical directory `cwd` sits in, with its Git
+    /// directory verified against the registered repository; or why it
+    /// could not be.
+    fn free_form_checkout_git(&self, cwd: &str) -> Result<CheckoutGit, String>;
 
     /// The card an open request shows for a `free_form` act: the line
     /// whole, then the host, the user, the directory with its workspace,

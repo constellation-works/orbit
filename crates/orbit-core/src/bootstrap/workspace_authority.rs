@@ -64,7 +64,7 @@ use crate::unit::authority_ledger::{
 use crate::unit::store_opener::StoreOpener;
 
 /// Record of the authority protecting a workspace, relative to its `.orbit`.
-const AUTHORITY_RECORD: &str = "state/generation-authority.json";
+pub(crate) const AUTHORITY_RECORD: &str = "state/generation-authority.json";
 
 /// Lock serializing record and ledger writes with the layout upgrades they
 /// authorize, relative to the workspace `.orbit`.

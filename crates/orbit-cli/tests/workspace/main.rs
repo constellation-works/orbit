@@ -10,6 +10,8 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+orbit_common::isolate_test_process!();
+
 mod agent_rules;
 mod ambient_authority_isolation;
 mod build_identity;

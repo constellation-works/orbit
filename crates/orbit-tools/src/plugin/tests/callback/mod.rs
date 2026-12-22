@@ -1,6 +1,8 @@
 //! Callback credential fixtures kept for the forged-descriptor guard.
 
 mod credential;
+#[cfg(unix)]
+mod host_route;
 
 #[cfg(unix)]
 use orbit_types::plugin::PluginProvenance;

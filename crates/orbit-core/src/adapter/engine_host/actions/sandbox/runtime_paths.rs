@@ -2,7 +2,6 @@ use orbit_common::OrbitError;
 use orbit_common::fs::physical::canonicalize_existing_prefix_checked;
 use orbit_engine::DispatchError;
 use std::ffi::CString;
-use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -41,38 +40,6 @@ pub(super) fn open_or_create_runtime_directory(
         }
     }
     Ok(current)
-}
-
-pub(super) fn open_runtime_file(root: &Path, file: &Path) -> Result<OwnedFd, DispatchError> {
-    let relative = file
-        .strip_prefix(root)
-        .map_err(|_| runtime_open_error(file, std::io::Error::from_raw_os_error(libc::EXDEV)))?;
-    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
-    let parent_path = root.join(parent);
-    let directory = open_or_create_runtime_directory(root, &parent_path)?;
-    let name = relative
-        .file_name()
-        .ok_or_else(|| runtime_open_error(file, std::io::Error::from_raw_os_error(libc::EINVAL)))?;
-    let name = CString::new(name.as_bytes())
-        .map_err(|_| runtime_open_error(file, std::io::Error::from_raw_os_error(libc::EINVAL)))?;
-    // A path-only pin keeps the mount source stable without an ordinary
-    // SQLite file descriptor whose close could release process-owned locks.
-    let flags = libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW;
-    let raw = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
-    if raw < 0 {
-        return Err(runtime_open_error(file, std::io::Error::last_os_error()));
-    }
-    let opened = File::from(unsafe { OwnedFd::from_raw_fd(raw) });
-    let metadata = opened
-        .metadata()
-        .map_err(|error| runtime_open_error(file, error))?;
-    if !metadata.is_file() {
-        return Err(runtime_open_error(
-            file,
-            std::io::Error::from_raw_os_error(libc::EINVAL),
-        ));
-    }
-    Ok(opened.into())
 }
 
 fn open_directory_at(parent: Option<&OwnedFd>, path: &Path) -> std::io::Result<OwnedFd> {
@@ -133,15 +100,9 @@ pub(super) fn validated_linux_runtime_descendant(
     root: &Path,
     relative: &str,
 ) -> Result<Option<PathBuf>, DispatchError> {
-    validated_linux_runtime_path(root, &root.join(relative))
-}
-
-pub(super) fn validated_linux_runtime_path(
-    root: &Path,
-    candidate: &Path,
-) -> Result<Option<PathBuf>, DispatchError> {
-    let Some(resolved) = canonicalize_existing_prefix_checked(candidate)
-        .map_err(|error| linux_path_inspection_error(candidate, error))?
+    let candidate = root.join(relative);
+    let Some(resolved) = canonicalize_existing_prefix_checked(&candidate)
+        .map_err(|error| linux_path_inspection_error(&candidate, error))?
     else {
         return Ok(None);
     };

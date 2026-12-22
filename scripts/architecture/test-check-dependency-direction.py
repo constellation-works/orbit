@@ -4711,11 +4711,21 @@ class RelativeImportTests(unittest.TestCase):
             "pub use fs::io::FileLockTimeout;\n",
             "pub(crate) use crate::test_env::scoped;\n",
             "pub use {\n    env::Env,\n    fs::io::FileLockTimeout,\n};\n",
+            "pub use crate::fs as filesystem;\n",
+            "pub use self::test_env::*;\n",
+            "pub use std::fs as std_fs;\npub use fs::io::FileLockTimeout;\n",
         ):
             with self.subTest(source=source):
                 self.check_files({"lib.rs": source}, rejected=True, base=src)
+        # A local `fs` module beside a standard-library alias or group is legal:
+        # the external path names std, not the crate-root `fs` module.
         self.check_files(
             {"lib.rs": "pub mod fs;\npub mod test_env;\npub use env::Env;\n"},
+            rejected=False, base=src)
+        self.check_files(
+            {"lib.rs": "pub mod fs;\npub mod test_env;\n"
+                       "use std::fs as std_fs;\n"
+                       "pub(crate) use ::std::{fs as std_fs_group, io};\n"},
             rejected=False, base=src)
 
     def test_config_registry_cannot_name_resolved(self):
