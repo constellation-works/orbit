@@ -41,6 +41,13 @@ pub mod activity_job;
 mod condition;
 mod context;
 mod executor;
+
+/// Git ports and helpers, with the branch writer that publishes through them.
+pub mod git {
+    pub use crate::executor::automation::vcs::git::*;
+    pub use crate::executor::automation::vcs::{HostWriter, publish_with};
+}
+
 mod sandbox_spawn;
 mod template;
 #[cfg(feature = "test-support")]
@@ -113,12 +120,6 @@ pub use executor::automation::vcs::{
 };
 pub use executor::automation::vcs::{candidate_commit_completion_hold, candidate_completion_hold};
 pub use orbit_agent::provider_supports_continuity;
-
-/// Git ports and helpers, with the branch writer that publishes through them.
-pub mod git {
-    pub use crate::executor::automation::vcs::git::*;
-    pub use crate::executor::automation::vcs::{HostWriter, publish_with};
-}
 
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]
