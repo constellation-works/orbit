@@ -61,6 +61,60 @@ fn events(log: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// A read-only open cannot migrate, so a registry each older ledger version left
+/// is read as it stands.
+#[test]
+fn an_older_ledgered_registry_lists_and_projects_read_only() {
+    if !allocation_admission_isolated(
+        "task_index::an_older_ledgered_registry_lists_and_projects_read_only",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let task = owner.create_task("Feature work");
+    drop(owner);
+    let path = task_registry_path(root.path());
+    for (left_at, rewind) in [
+        (3, "DROP TABLE audit_steps;"),
+        (
+            2,
+            "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;",
+        ),
+        (
+            1,
+            "DROP INDEX idx_task_bundle_index_workspace_type_created;
+             ALTER TABLE task_bundle_index DROP COLUMN task_type;",
+        ),
+    ] {
+        let sql = rusqlite::Connection::open(&path).unwrap();
+        sql.execute_batch(&format!(
+            "{rewind} DELETE FROM schema_meta WHERE key = 'migration.v000{}';",
+            left_at + 1
+        ))
+        .unwrap();
+        drop(sql);
+
+        let read_only = observer(root.path());
+        let listed = read_only.task.list_tasks().unwrap();
+        assert_eq!(
+            listed.iter().map(|task| &task.id).collect::<Vec<_>>(),
+            [&task.id],
+            "ledger version {left_at}"
+        );
+        assert!(
+            read_only.task.task_defect_filings(None).unwrap().is_empty(),
+            "ledger version {left_at}"
+        );
+        assert!(
+            TaskRegistryStore::open_read_only(&path)
+                .unwrap()
+                .owes_migration(),
+            "ledger version {left_at}"
+        );
+    }
+}
+
 /// A pre-ledger v5 registry with action keys predates the index `task_type`
 /// column (registry migration 2). Read-only listing and defect projection
 /// must work without it: no type is invented and nothing is adopted.

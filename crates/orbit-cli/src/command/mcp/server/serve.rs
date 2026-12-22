@@ -189,7 +189,11 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
     );
     // The mux lists and refuses for every destination at once, so each remote
     // row gets this server's toolsets; its own SSH session serves them all.
-    let host = orbit_mcp::with_mcp_toolsets(host, toolsets);
+    let host = orbit_mcp::with_mcp_toolsets_and_audit(
+        host,
+        toolsets,
+        orbit_core::app::take_owed_audit_warning,
+    );
     tracing::info!(
         machine_id = %identity.process_machine_id,
         "serving the federated MCP mux"
@@ -323,7 +327,11 @@ fn compose_server(
         env,
     );
     Ok((
-        orbit_mcp::with_mcp_toolsets(host, config.toolsets),
+        orbit_mcp::with_mcp_toolsets_and_audit(
+            host,
+            config.toolsets,
+            orbit_core::app::take_owed_audit_warning,
+        ),
         identity.session_context,
     ))
 }

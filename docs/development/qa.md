@@ -467,6 +467,8 @@ Ordinary lookup and the plugin's `SessionStart` hook still walk up to any ancest
 
 A managed child can inherit `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_REGISTRY_ROOT`, and `ORBIT_WORKSPACE`, which carry durable authority and override `HOME` discovery. Never run bare mutable CLI commands in a managed worker ([`ambient_authority_isolation.rs`](../../crates/orbit-cli/tests/workspace/ambient_authority_isolation.rs)).
 
+`orbit task add --status backlog` from a managed run is refused when it would write to that run's own registry, so a hand reproduction cannot leave a task for a drain to run. The refusal covers that create only: other commands, and creates without `--status`, still write to the inherited registry. File real findings through `orbit.task.add`; reproduce under a disposable `--root`.
+
 #### A private home does not make the workspace private
 
 The working directory still discovers a workspace by walking up, so a fresh `HOME` run from an uninitialized directory inside a real checkout opens that checkout's `.orbit` under an empty generation authority. A probe like this once advanced a live workspace's layout under live clients.

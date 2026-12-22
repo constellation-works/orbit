@@ -347,6 +347,12 @@ fn resolved_observation_path(path: &Path) -> Result<PathBuf, OrbitError> {
 /// read-only data directory (STD-01 §R31). Access is the identity's effective
 /// access, not the directory's mode bits: a directory with write bits set can
 /// still be read-only to it.
+///
+/// Some confinement answers no access check. Under a Landlock ruleset the
+/// kernel still reports the directory writable and denies the create itself,
+/// so SQLite's refusal to make the sidecars shows only at the first read.
+/// That read is made here, and a store it finds unwritable is opened through
+/// [`open_observational`] like any other.
 pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
     // A missing database fails the plain open below with SQLite's own error;
     // `open_existing_store_read_only` names it instead.
@@ -355,8 +361,25 @@ pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
     {
         return open_observational(path).map(|opened| opened.connection);
     }
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(super::errors::sqlite_store_error)
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(super::errors::sqlite_store_error)?;
+    if first_read_is_denied_a_write(&connection) {
+        drop(connection);
+        return open_observational(path).map(|opened| opened.connection);
+    }
+    Ok(connection)
+}
+
+/// Whether `connection`'s first read fails because SQLite may not write
+/// beside the database: the sidecars a WAL-mode read needs cannot be made,
+/// or the ones there cannot be initialized. Any other outcome, a busy
+/// database included, is left to the caller's own first query.
+fn first_read_is_denied_a_write(connection: &Connection) -> bool {
+    connection
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .is_err_and(|error| is_readonly_or_access_sqlite_error(&error))
 }
 
 /// [`open_existing_read_only`] for a named store: a database file that does

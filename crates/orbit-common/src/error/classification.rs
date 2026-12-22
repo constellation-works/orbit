@@ -10,6 +10,10 @@ use super::{
     WorkspaceClaimHeld, is_readonly_or_access_error, write_access_error_message,
 };
 
+/// The wire code of [`OrbitError::OutcomeUnknown`]: a call that may or may
+/// not have run, whose answer was lost.
+pub const OUTCOME_UNKNOWN_ERROR_CODE: &str = "outcome_unknown";
+
 /// The JSON-RPC invalid-params code. An owner whose internal drain
 /// registry predates an operation answers it with this code.
 pub const JSON_RPC_INVALID_PARAMS_CODE: i64 = -32602;
@@ -93,6 +97,8 @@ impl OrbitError {
             OrbitError::NoticeRefused { code, .. } => code.as_str(),
             OrbitError::TaskPilotRefused { code, .. } => code.as_str(),
             OrbitError::RunBindingRefused { code, .. } => code.as_str(),
+            OrbitError::CallKeyClaimed { reused: true, .. } => "call_key_reused",
+            OrbitError::CallKeyClaimed { reused: false, .. } => "call_key_mismatch",
             OrbitError::HostRegistry { code, .. } => code.as_str(),
             OrbitError::PluginDisabledInWorkspace { .. } => "plugin_disabled_in_workspace",
             OrbitError::PluginDisabledOnHost { .. } => "plugin_disabled_on_host",
@@ -144,7 +150,7 @@ impl OrbitError {
             OrbitError::UnsupportedAgentProvider(_) => "unsupported_provider",
             OrbitError::OwnerUnavailable(_) => "owner_unavailable",
             OrbitError::OwnerNegotiation(_) => "owner_negotiation",
-            OrbitError::OutcomeUnknown { .. } => "outcome_unknown",
+            OrbitError::OutcomeUnknown { .. } => OUTCOME_UNKNOWN_ERROR_CODE,
             OrbitError::RemoteTool { code, .. } => code.as_str(),
             OrbitError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             OrbitError::ProviderModelAccessHold(_) => {

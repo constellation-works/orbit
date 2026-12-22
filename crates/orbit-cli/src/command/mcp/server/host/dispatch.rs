@@ -5,7 +5,8 @@ use orbit_core::app::plugin::execute_global_plugin_tool;
 use orbit_core::app::resident::route_resident_workspace_write_to_broker;
 use orbit_core::app::tool;
 use orbit_core::app::tool::{
-    GlobalToolCall, ToolEntryPoint, execute_global_in_process_tool_dispatch_with_audit_writer,
+    GlobalCallEffect, GlobalToolCall, ToolEntryPoint,
+    execute_global_in_process_tool_dispatch_with_audit_writer,
 };
 use orbit_mcp::federated;
 use orbit_mcp::{McpHost, McpSessionAuthority};
@@ -35,14 +36,8 @@ impl ServerMcpHost {
                 entry_point: ToolEntryPoint::Mcp,
                 session_context: context,
             },
-            |params, invocation| {
-                self.audit_store.insert_audit_event_record(
-                    &self.env,
-                    &self.global_root,
-                    params,
-                    invocation,
-                )
-            },
+            global_tool_effect(name),
+            &self.audit_store,
             |input| match name {
                 "orbit.workspace.list" => self.list_workspaces(&input),
                 orbit_mcp::FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL => {
@@ -90,14 +85,8 @@ impl ServerMcpHost {
                 entry_point: ToolEntryPoint::Mcp,
                 session_context: context,
             },
-            |params, invocation| {
-                self.audit_store.insert_audit_event_record(
-                    &self.env,
-                    &self.global_root,
-                    params,
-                    invocation,
-                )
-            },
+            GlobalCallEffect::Refusal,
+            &self.audit_store,
             move |_| Err(error),
         )
         .map(|outcome| outcome.value)
@@ -337,5 +326,18 @@ impl ServerMcpHost {
             attach_workspace_forward_warning(&mut output, warning);
         }
         Ok(output)
+    }
+}
+
+/// The audited effect of a server-global tool `call_global_tool` serves.
+/// `orbit.workspace.list` is registered read-only, and the federated
+/// destination listing is the same read over this machine's rows; any other
+/// name is not known here.
+fn global_tool_effect(name: &str) -> GlobalCallEffect {
+    match name {
+        "orbit.workspace.list" | orbit_mcp::FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL => {
+            GlobalCallEffect::ReadOnly
+        }
+        _ => GlobalCallEffect::MayChange,
     }
 }

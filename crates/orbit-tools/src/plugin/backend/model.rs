@@ -4,35 +4,6 @@ use crate::github_run_log_cache::GITHUB_RUN_LOG_CACHE_DIR;
 /// Host ceiling on `spec.backend.timeout_ms`.
 pub const PLUGIN_TIMEOUT_CEILING_MS: u64 = 300_000;
 
-/// Store directories under Orbit's global root that a confined `orbit tool
-/// run` appends to. This is the same inventory the agent sandbox grants a
-/// nested Orbit process (`orbit-core`'s `append_linux_runtime_write_roots`),
-/// and it is deliberately *not* the root itself: `bin/orbit` is executed
-/// unconfined by the scheduler and every worker, `plugins/` records what each
-/// plugin is allowed to do, and `config.toml`, `mcp-callers.toml` and
-/// `clock.toml` are host configuration. Those stay readable and unwritable
-/// [ORB-12777].
-pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_DIRS: &[&str] = &["state/logs", "state/audit", "tasks"];
-
-/// Individual files under the global root the child opens for writing: the
-/// audit/task store's WAL file set, and the executable-generation locks every
-/// `orbit` process pins before it bootstraps.
-///
-/// Each is granted only when it already exists as a regular file. A Landlock
-/// rule binds an inode, so a name that is not there yet cannot be granted —
-/// and materialising one here would be a write no grant made. Before a
-/// confined spawn, the host pins `orbit.db` (and `semantic.db` when that file
-/// is named) so a missing WAL sidecar is created outside the sandbox and is
-/// not unlinked for the child's life. Generation locks are already pinned by
-/// the spawning process.
-pub(super) const ORBIT_TOOLS_GLOBAL_WRITE_FILES: &[&str] = &[
-    "orbit.db",
-    "orbit.db-wal",
-    "orbit.db-shm",
-    ".generation.lock",
-    ".generation-admission.lock",
-];
-
 /// The product-identity marker file Orbit reads in an Orbit root and in every
 /// physical ancestor of one before it opens state (`orbit-core`'s
 /// `application::workspace::product_profile`). Named here because a confined
@@ -111,27 +82,6 @@ pub const PLUGIN_GRANT_WITNESS_DIR: &str = ".grants";
 /// The plugin is granted read on it and never write, so it cannot re-point a
 /// granted name; only the host writes these links.
 const PLUGIN_PROGRAM_LINK_DIR: &str = ".programs";
-
-/// The same narrowing for the workspace's `.orbit/`: the stores a callback
-/// writes, never `plugins.yaml` (the install pin), `routines/`, `auto_tasks/`
-/// or `config.toml`.
-pub(super) const ORBIT_TOOLS_WORKSPACE_WRITE_DIRS: &[&str] = &[
-    "tasks",
-    "frictions",
-    "state/audit",
-    "state/logs",
-    "state/job-runs",
-];
-
-/// The workspace lexical index's WAL file set, granted on the same terms as
-/// [`ORBIT_TOOLS_GLOBAL_WRITE_FILES`]. Callback session files live at
-/// `state/plugin-callbacks/` under the global root, which is absent from
-/// both write inventories: the host writes them, and the child must not.
-pub(super) const ORBIT_TOOLS_WORKSPACE_WRITE_FILES: &[&str] = &[
-    "state/semantic.db",
-    "state/semantic.db-wal",
-    "state/semantic.db-shm",
-];
 
 /// The effective `[plugins.<ns>]` section: what the operator configured over
 /// the manifest's declared defaults, checked against the plugin's own schema
@@ -312,6 +262,11 @@ impl PluginSecretDelivery {
         self.declares(name) && self.rotatable.iter().any(|rotatable| rotatable == name)
     }
 
+    /// Whether a call may store a new value for any declared secret.
+    pub(crate) fn any_rotatable(&self) -> bool {
+        self.rotatable.iter().any(|name| self.declares(name))
+    }
+
     /// Apply one backend update through the source's compare-and-swap. The
     /// caller has already checked that `name` is rotatable.
     pub fn compare_and_swap(
@@ -371,10 +326,10 @@ pub struct PluginBackendSpec {
     /// `ORBIT_PLUGIN_STATE`: the host's per-plugin state directory.
     pub state_dir: PathBuf,
     /// Orbit's own global root. A backend granted `orbit_tools` calls
-    /// `orbit tool run`, which reads this root and the workspace's `.orbit/`
-    /// and appends to some of the stores beneath them, so the sandbox opens
-    /// them for that grant and for no other — the roots read-only, the stores
-    /// by name (see `ORBIT_TOOLS_GLOBAL_WRITE_DIRS`).
+    /// `orbit tool run`, which reads this root and the workspace's `.orbit/`,
+    /// so the sandbox opens them for reading for that grant and for no
+    /// other. Nothing beneath them is writable: the host that spawned the
+    /// backend runs the call and writes its stores.
     pub global_root: PathBuf,
     /// The resolved backend program and its fixed arguments.
     pub command: PathBuf,

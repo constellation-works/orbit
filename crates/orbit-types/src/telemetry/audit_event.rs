@@ -41,6 +41,68 @@ impl FromStr for AuditEventStatus {
     }
 }
 
+/// What the owner found a call whose outcome Orbit did not observe had done,
+/// recorded when the owner settles its unresolved reservation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "clap", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum AuditOwnerFinding {
+    /// The call's change was made.
+    Made,
+    /// The call's change was not made.
+    NotMade,
+    /// Part of the call's change was made.
+    Partial,
+}
+
+impl AuditOwnerFinding {
+    /// The wire and column spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AuditOwnerFinding::Made => "made",
+            AuditOwnerFinding::NotMade => "not_made",
+            AuditOwnerFinding::Partial => "partial",
+        }
+    }
+
+    /// The status of the final row this finding writes: only a change found
+    /// made in full is a success.
+    pub fn status(self) -> AuditEventStatus {
+        match self {
+            AuditOwnerFinding::Made => AuditEventStatus::Success,
+            AuditOwnerFinding::NotMade | AuditOwnerFinding::Partial => AuditEventStatus::Failure,
+        }
+    }
+}
+
+impl Display for AuditOwnerFinding {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AuditOwnerFinding {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "made" => Ok(AuditOwnerFinding::Made),
+            "not_made" => Ok(AuditOwnerFinding::NotMade),
+            "partial" => Ok(AuditOwnerFinding::Partial),
+            other => Err(format!("unknown audit owner finding: {other}")),
+        }
+    }
+}
+
+/// How the owner settled a call Orbit did not see finish: the row carrying
+/// it was written by the owner's resolution, not observed by Orbit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditOwnerResolution {
+    pub finding: AuditOwnerFinding,
+    /// The owner's own account of what they checked.
+    pub note: String,
+}
+
 /// A comprehensive, persistent audit trail record for a CLI command execution.
 /// Stored in SQLite and exposed via `orbit audit list` / `orbit audit show`.
 /// Captures execution context including timing, exit code, role, tool name, and
@@ -179,6 +241,11 @@ pub struct AuditEvent {
     /// every other row and for rows written before run bindings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_binding: Option<crate::workflow::PluginCallBinding>,
+    /// Set on the one row an owner wrote to settle a call whose outcome
+    /// Orbit did not observe; such a row says what the owner found, not what
+    /// Orbit saw. `None` on every row Orbit observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_resolution: Option<AuditOwnerResolution>,
 }
 
 impl AuditEvent {
@@ -202,6 +269,10 @@ pub struct AuditStats {
     pub avg_duration_ms: f64,
     pub p95_duration_ms: i64,
     pub max_duration_ms: i64,
+    /// Reports a run's caller made of calls that ran in the caller, kept
+    /// apart from the audit rows. No count above includes them.
+    #[serde(default)]
+    pub caller_reports: i64,
 }
 
 /// The audit fields every JSON projection shares, under their wire names. Each
@@ -249,6 +320,9 @@ pub fn audit_event_base_json(event: &AuditEvent) -> Value {
     });
     if let Some(decision) = &event.decision {
         value["decision"] = json!(decision);
+    }
+    if let Some(resolution) = &event.owner_resolution {
+        value["owner_resolution"] = json!(resolution);
     }
     value
 }

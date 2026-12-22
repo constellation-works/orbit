@@ -47,6 +47,29 @@ pub struct RunCommand {
 }
 
 impl RunCommand {
+    /// Make a stored-run read observe only, as `--no-reconcile` does: inside
+    /// an agent's run the host owns run state, so no read there settles it.
+    pub(crate) fn observe_only(&mut self) {
+        match &mut self.command {
+            RunSubcommand::History(args) => args.no_reconcile = true,
+            RunSubcommand::Show(args) => args.no_reconcile = true,
+            RunSubcommand::Logs(args) => args.no_reconcile = true,
+            RunSubcommand::Events(args) => args.no_reconcile = true,
+            RunSubcommand::Settlements(args) => args.no_reconcile = true,
+            RunSubcommand::Auto(_)
+            | RunSubcommand::Ship(_)
+            | RunSubcommand::TaskPilot(_)
+            | RunSubcommand::Readiness(_)
+            | RunSubcommand::Profiles(_)
+            | RunSubcommand::Trace(_)
+            | RunSubcommand::SettlementsHydrate(_)
+            | RunSubcommand::Cancel(_)
+            | RunSubcommand::Concurrency(_)
+            | RunSubcommand::Extend(_)
+            | RunSubcommand::Job(_) => {}
+        }
+    }
+
     pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
         self.command.execute_with_env(core, env)
     }

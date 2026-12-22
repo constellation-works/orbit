@@ -68,9 +68,12 @@ pub use fs_audit::{FsAuditLogger, FsCallEvent, FsCallEventKind};
 pub use github_run_log_cache::{GITHUB_RUN_LOG_CACHE_DIR, remove_legacy_github_run_log_cache};
 pub use host::{
     DrainOwnerTransport, OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, OwnerCoordinator,
-    ReservationOwnerContext,
+    PluginCallReceipt, ReservationOwnerContext,
 };
-pub use registry::{ToolRegistry, builtin_mcp_rules, canonical_builtin_mcp_tool_definitions};
+pub use registry::{
+    INVOCATION_REPORT_TOOL, PIPELINE_WAIT_TOOL, ToolRegistration, ToolRegistry, builtin_mcp_rules,
+    canonical_builtin_mcp_tool_definitions, refuse_another_plugins_tool, runs_in_caller,
+};
 pub(crate) use timeouts::{TIMEOUT_DEFAULT_MS, TIMEOUT_LONG_MS, TIMEOUT_SLOW_MS};
 pub(crate) use tool::upsert_env;
 pub use tool::{Tool, ToolExecutionKind, check_exec_result, require_str};

@@ -508,3 +508,7 @@ Guarded review fields: `snapshot`, `replayed`, `conflict`, `mutation_applied`,
 `refusal`, `accepted`, `task_id`, `refresh_error`, `workspace`. Conflicts,
 pre-mutation refusals, and refresh-failed accepted writes always return the
 complete outcome receipt.
+
+## Operator decisions
+
+Use an unconfined operator process to record a human answer. A process running under macOS Seatbelt or Linux no-new-privileges cannot answer on behalf of the operator. This includes services configured with NoNewPrivileges.

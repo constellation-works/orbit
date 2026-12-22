@@ -2,6 +2,7 @@ mod command;
 mod export;
 mod list;
 mod prune;
+mod resolve;
 mod show;
 mod stats;
 mod support;

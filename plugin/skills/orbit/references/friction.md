@@ -87,8 +87,9 @@ Omitting `title` is allowed and derives one from the body: the opening line,
 minus a leading section label, clamped to 120 characters. Derivation cannot
 invent a subject the opening line doesn't state, so a body opening with a
 section heading gets whatever that section's first sentence says.
-`orbit friction update <ID> --title <title>` retitles an existing record
-without replacing its body.
+`orbit.friction` action `update` with `title` retitles an existing record
+without replacing its body (`orbit friction update <ID> --title <title>` on
+the operator's CLI).
 
 ## Listing and JSON response contract
 

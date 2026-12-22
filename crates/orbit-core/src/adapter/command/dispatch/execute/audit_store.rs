@@ -1,9 +1,13 @@
 //! The audit-store dispatch core: builds the audit row for one tool call,
 //! persists it, and hands the outcome to success finalization.
 
-use orbit_common::security::redaction::redact_all_json_with_keys;
+use orbit_common::security::redaction::{redact_all, redact_all_json_with_keys};
 use orbit_common::{Env, NotFoundKind, OrbitError};
-use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
+use orbit_store::contract::{
+    AUDIT_CALL_KEY_ORIGIN_CLAIM, AUDIT_RESERVATION_NO_TARGET, AuditCallKey, AuditCallScope,
+    AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
+};
+use orbit_store::{AuditStepScope, Store};
 use orbit_tools::ToolExecutionKind;
 use orbit_tools::plugin::{take_delivered_plugin_secret_names, take_plugin_secret_updates};
 use orbit_types::plugin::PluginProvenance;
@@ -13,9 +17,13 @@ use orbit_types::workflow::PluginCallBinding;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
-use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
+use super::entry::{
+    ToolEntryPoint, begin_tool_invocation, mark_tool_audit_owed, mark_tool_audit_recorded,
+};
 use super::finalize::finalize_successful_dispatch;
 use crate::adapter::command::dispatch::audit::{
     AuditContext, audit_role_label_for_entry_point_with_env, mcp_audit_session_model,
@@ -26,11 +34,70 @@ use crate::adapter::command::dispatch::callback::{
 };
 use crate::app::exec::typed_refusal_message;
 use crate::redact_sensitive_env_text;
+#[cfg(unix)]
+use crate::runtime::plugin::report_audit_row;
+use crate::runtime::stored::{ReportConnect, ReportDelivery};
+use crate::runtime::{StoreHost, Stored};
 
 /// Largest serialized redacted argument payload an invalid-input refusal row
 /// stores. Past it the row keeps only the top-level key names that fit (see
 /// [`refused_key_names_json`]).
 const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
+
+/// The input fields a reservation's target is read from: those that name
+/// what a call acts on. Every other field (text, bodies, commands, paths,
+/// tokens, values being set) is never read.
+const TARGET_FIELDS: [&str; 40] = [
+    "id",
+    "task",
+    "task_id",
+    "task_ids",
+    "source_task_id",
+    "linked_task",
+    "during_task",
+    "run_id",
+    "run_ids",
+    "job_id",
+    "job_run_id",
+    "job_name",
+    "claim_id",
+    "request_id",
+    "request_key",
+    "reservation_id",
+    "reconciliation_id",
+    "handoff_id",
+    "lineage_key",
+    "reverses",
+    "dedupe_key",
+    "name",
+    "definition",
+    "key",
+    "channel",
+    "tool",
+    "rule",
+    "plugin",
+    "arm",
+    "number",
+    "repo",
+    "branch",
+    "run",
+    "job",
+    "host",
+    "machine_id",
+    "session_id",
+    "by_session",
+    "to_workspace",
+    "rehome_to",
+];
+
+/// The longest identifier a target keeps; a longer value is left out.
+const TARGET_VALUE_MAX_BYTES: usize = 128;
+
+/// The most identifiers a target keeps from one list field.
+const TARGET_LIST_MAX: usize = 8;
+
+/// The longest target stored.
+const TARGET_MAX_BYTES: usize = 512;
 
 thread_local! {
     static DENIAL_LIVENESS: Cell<Option<bool>> = const { Cell::new(None) };
@@ -63,14 +130,22 @@ pub(super) struct ToolDispatchAuditContext {
 /// process's environment or the tool input, which describe the host rather
 /// than the agent the call is made for.
 pub(in crate::adapter::command::dispatch) struct BrokeredAudit {
-    /// The authenticated peer's PID in the host's namespace.
-    pub(in crate::adapter::command::dispatch) peer_pid: u32,
+    /// The authenticated peer's PID in the host's namespace, or `None` for
+    /// the host's own act made while serving the run, which is neither
+    /// brokered nor any peer's.
+    pub(in crate::adapter::command::dispatch) peer_pid: Option<u32>,
+    /// The workspace a write that may reach another workspace than the
+    /// run's was resolved to before it runs, for its reservation.
+    pub(in crate::adapter::command::dispatch) destination_workspace_id: Option<String>,
     pub(in crate::adapter::command::dispatch) role: String,
     pub(in crate::adapter::command::dispatch) context: AuditContext,
     /// The `cwd` the agent made the call from.
     pub(in crate::adapter::command::dispatch) working_directory: String,
     /// The job's resolved crew model, when the run recorded one.
     pub(in crate::adapter::command::dispatch) session_model: Option<String>,
+    /// The key the caller gave this call, bound to the run's scope, the
+    /// tool and the request. A mutating call claims it with its reservation.
+    pub(in crate::adapter::command::dispatch) call_key: Option<AuditCallKey>,
 }
 
 /// This dispatch's audit execution id, pushed before the tool runs and popped
@@ -104,6 +179,211 @@ pub(super) struct AuditedToolCall<'a> {
     pub(super) input: Value,
     pub(super) execution_kind: ToolExecutionKind,
     pub(super) plugin: Option<PluginProvenance>,
+    /// The call only records an error already in hand: nothing runs here,
+    /// so nothing is reserved, whatever the tool's kind.
+    pub(super) record_only: bool,
+}
+
+/// Where an audited dispatch writes: a mutating call's reservation before the
+/// tool runs, and the final row after it.
+pub(super) trait AuditRecorder {
+    /// Record `reservation` in its own committed transaction, claiming
+    /// `call_key` for it in the same one.
+    fn reserve(
+        &mut self,
+        reservation: &AuditReservationParams,
+        call_key: Option<&AuditCallKey>,
+    ) -> Result<(), OrbitError>;
+
+    /// Insert the final row and delete the call's reservation in one
+    /// transaction.
+    fn complete(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError>;
+
+    /// Insert the final row of a call that made no reservation. `delivery`
+    /// is how a report of it travels to the run's broker.
+    fn record(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+        delivery: ReportDelivery,
+    ) -> Result<(), OrbitError>;
+
+    /// The audit database these writes go to, for a refusal that names it.
+    fn database_path(&mut self) -> Option<PathBuf>;
+
+    /// Whether these writes go to a run's host as the caller's reports,
+    /// which reserve nothing: a call that runs in the caller is reported
+    /// once it ends.
+    fn reports_to_host(&mut self) -> bool {
+        false
+    }
+}
+
+/// Where one dispatch's audit writes go: `recorder`, or, when another
+/// process owns this one's stores, that host as this process's reports.
+/// Nothing here opens the stores to write then.
+enum Recording<R> {
+    Local(R),
+    #[cfg(unix)]
+    Host(StoreHost),
+}
+
+impl<R: AuditRecorder> Recording<R> {
+    fn for_process(store_host: Option<StoreHost>, recorder: R) -> Self {
+        #[cfg(unix)]
+        if let Some(host) = store_host {
+            return Self::Host(host);
+        }
+        let _ = store_host;
+        Self::Local(recorder)
+    }
+}
+
+impl<R: AuditRecorder> AuditRecorder for Recording<R> {
+    fn reserve(
+        &mut self,
+        reservation: &AuditReservationParams,
+        call_key: Option<&AuditCallKey>,
+    ) -> Result<(), OrbitError> {
+        match self {
+            Self::Local(recorder) => recorder.reserve(reservation, call_key),
+            #[cfg(unix)]
+            Self::Host(_) => Err(OrbitError::Store(format!(
+                "tool '{}' did not run: this process reports its calls to the host that owns \
+                 its stores and holds no audit reservation",
+                reservation.tool_name
+            ))),
+        }
+    }
+
+    fn complete(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError> {
+        match self {
+            Self::Local(recorder) => recorder.complete(params, invocation),
+            #[cfg(unix)]
+            Self::Host(host) => report_audit_row(host, params, ReportDelivery::fresh()),
+        }
+    }
+
+    fn record(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+        delivery: ReportDelivery,
+    ) -> Result<(), OrbitError> {
+        match self {
+            Self::Local(recorder) => recorder.record(params, invocation, delivery),
+            #[cfg(unix)]
+            Self::Host(host) => report_audit_row(host, params, delivery),
+        }
+    }
+
+    fn database_path(&mut self) -> Option<PathBuf> {
+        match self {
+            Self::Local(recorder) => recorder.database_path(),
+            #[cfg(unix)]
+            Self::Host(_) => None,
+        }
+    }
+
+    fn reports_to_host(&mut self) -> bool {
+        match self {
+            Self::Local(recorder) => recorder.reports_to_host(),
+            #[cfg(unix)]
+            Self::Host(_) => true,
+        }
+    }
+}
+
+/// An [`AuditRecorder`] over a host store `open` returns for each write.
+pub(super) struct StoreAuditRecorder<F>(pub(super) F);
+
+impl<F> AuditRecorder for StoreAuditRecorder<F>
+where
+    F: FnMut() -> Result<Store, OrbitError>,
+{
+    fn reserve(
+        &mut self,
+        reservation: &AuditReservationParams,
+        call_key: Option<&AuditCallKey>,
+    ) -> Result<(), OrbitError> {
+        (self.0)()?.write(|tx| {
+            tx.audit_reservation().insert(reservation)?;
+            match call_key {
+                Some(key) => tx.audit_call_key().claim(key, &reservation.execution_id),
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn complete(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError> {
+        (self.0)()?.write(|tx| {
+            tx.audit_event()
+                .insert_with_invocation(params, invocation)?;
+            tx.audit_reservation().consume(&params.execution_id)
+        })
+    }
+
+    fn record(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+        _delivery: ReportDelivery,
+    ) -> Result<(), OrbitError> {
+        (self.0)()?.write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
+    }
+
+    fn database_path(&mut self) -> Option<PathBuf> {
+        (self.0)().ok()?.database_path()
+    }
+}
+
+/// The runtime's own store, through its write-free path when the runtime
+/// may not open the store for writes.
+impl AuditRecorder for &Stored {
+    fn reserve(
+        &mut self,
+        reservation: &AuditReservationParams,
+        call_key: Option<&AuditCallKey>,
+    ) -> Result<(), OrbitError> {
+        self.reserve_audit_record(reservation, call_key)
+    }
+
+    fn complete(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError> {
+        self.complete_reserved_audit_record(params, invocation)
+    }
+
+    fn record(
+        &mut self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+        delivery: ReportDelivery,
+    ) -> Result<(), OrbitError> {
+        self.record_audit_event_reporting(params, invocation, delivery)
+    }
+
+    fn database_path(&mut self) -> Option<PathBuf> {
+        Some(self.base().persistence().audit_db.clone())
+    }
+
+    fn reports_to_host(&mut self) -> bool {
+        Stored::reports_to_host(self)
+    }
 }
 
 /// Record the run binding a bound run's call to the binding's plugin serves
@@ -142,22 +422,27 @@ fn take_registered_tool_denial_liveness() -> Option<bool> {
     DENIAL_LIVENESS.with(Cell::take)
 }
 
-pub(super) fn execute_tool_dispatch_with_audit_store<F, S>(
+pub(super) fn execute_tool_dispatch_with_audit_store<F, R>(
     env: &Env,
+    store_host: Option<StoreHost>,
     call: AuditedToolCall<'_>,
     audit: ToolDispatchAuditContext,
-    mut persist_audit: S,
+    recorder: R,
     dispatch: F,
 ) -> Result<ToolDispatchOutcome, OrbitError>
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
-    S: FnMut(&AuditEventInsertParams, AuditInvocationFields<'_>) -> Result<(), OrbitError>,
+    R: AuditRecorder,
 {
+    let mut recorder = Recording::for_process(store_host, recorder);
+    // Every writer of this call's row reports it under this one key.
+    let delivery = begin_tool_invocation();
     let AuditedToolCall {
         name,
         input,
         execution_kind,
         plugin,
+        record_only,
     } = call;
     let ToolDispatchAuditContext {
         agent_override,
@@ -171,12 +456,17 @@ where
         .as_ref()
         .and_then(|brokered| brokered.session_model.clone());
     let start = Instant::now();
-    let (role_label, working_directory, audit_context, brokered_peer_pid) = match brokered {
+    let destination_workspace_id = brokered
+        .as_ref()
+        .and_then(|brokered| brokered.destination_workspace_id.clone());
+    let (role_label, working_directory, audit_context, brokered_peer_pid, call_key) = match brokered
+    {
         Some(brokered) => (
             brokered.role,
             brokered.working_directory,
             brokered.context,
-            Some(brokered.peer_pid),
+            brokered.peer_pid,
+            brokered.call_key,
         ),
         None => (
             audit_role_label_for_entry_point_with_env(
@@ -191,6 +481,7 @@ where
                 .unwrap_or_else(|_| ".".to_string()),
             resolve_audit_context(env, &input, entry_point, session_context.as_ref()),
             None,
+            claimed_owner_call_key(name, &input, session_context.as_ref()),
         ),
     };
 
@@ -213,7 +504,56 @@ where
     let refused_input = input.clone();
     // A stamp from a panicked earlier call must not land on this row.
     clear_registered_tool_denial_liveness();
-    let result = dispatch(input);
+    let host = env
+        .hostname()
+        .and_then(OsStr::to_str)
+        .map(ToOwned::to_owned);
+    // A mutating call reserves its audit record, under this row's execution
+    // id, before it runs. The reservation commits on its own, so no
+    // connection or transaction is held while the tool runs, and a nested
+    // audited call reserves under its own id. Only the process that executes
+    // a call reserves for it: an error in hand is recorded, never reserved.
+    // A process that reports to its run's host reserves nothing either: the
+    // host does not run its call, and a report is stored once the call ends.
+    let reserved = execution_kind == ToolExecutionKind::Mutating
+        && !record_only
+        && !recorder.reports_to_host();
+    if reserved {
+        // The reservation is audit bookkeeping, never a step of a call this
+        // one is nested in.
+        let _bookkeeping = AuditStepScope::paused();
+        reserve_before_dispatch(
+            &mut recorder,
+            name,
+            &AuditReservationParams {
+                execution_id: execution_frame.id().to_owned(),
+                tool_name: name.to_string(),
+                entry_point: entry_point.audit_subcommand().to_string(),
+                role: role_label.clone(),
+                workspace_id: session_context
+                    .as_ref()
+                    .and_then(|context| context.workspace_id.clone()),
+                task_id: audit_context.task_id.clone(),
+                job_run_id: audit_context.job_run_id.clone(),
+                activity_id: audit_context.activity_id.clone(),
+                pid: std::process::id(),
+                pid_start_time: own_start_identity(),
+                peer_pid: brokered_peer_pid,
+                host: host.clone(),
+                target: Some(reservation_target(&input)),
+                destination_workspace_id: destination_workspace_id.clone(),
+            },
+            call_key.as_ref(),
+        )?;
+    }
+    // While a reserved call runs, every host-store commit it makes on this
+    // thread records a step under its execution id in that commit's own
+    // transaction: the evidence of what it committed if its outcome is
+    // never recorded.
+    let result = {
+        let _steps = reserved.then(|| AuditStepScope::record_for(execution_frame.id()));
+        dispatch(input)
+    };
     let resident_cycle_liveness = take_registered_tool_denial_liveness();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
@@ -283,10 +623,7 @@ where
         stdout_truncated: None,
         stderr_truncated: None,
         error_message,
-        host: env
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(ToOwned::to_owned),
+        host,
         pid: std::process::id(),
         session_id: audit_context.session_id,
         workspace_id: session_context
@@ -359,7 +696,16 @@ where
         decision: decision.as_ref(),
         plugin_binding: plugin_binding.as_ref(),
     };
-    let mut audit_write = persist_audit(&params, invocation());
+    // A call that found the broker unavailable reports its row with a brief
+    // connect, so a stuck broker does not hold the caller for a second wait.
+    let mut delivery = ReportDelivery {
+        connect: result
+            .as_ref()
+            .err()
+            .map_or(ReportConnect::Full, ReportConnect::after),
+        ..delivery
+    };
+    let mut audit_write = persist_audit(&mut recorder, reserved, &params, invocation(), delivery);
     // The tool's store and the global audit database are different files, so
     // the audit row cannot join the mutation's transaction. A lock that
     // outlasts one busy timeout is retried once, and only after the tool
@@ -370,15 +716,29 @@ where
             tool = name,
             "committed tool call lost the audit-store lock; retrying with the busy timeout"
         );
-        audit_write = persist_audit(&params, invocation());
+        if let Err(error) = &audit_write {
+            delivery.connect = delivery.connect.shorter(ReportConnect::after_report(error));
+        }
+        audit_write = persist_audit(&mut recorder, reserved, &params, invocation(), delivery);
+    }
+
+    if reserved && audit_write.is_err() {
+        tracing::warn!(
+            tool = name,
+            execution_id = %params.execution_id,
+            "audit record stays reserved; once its process ends it is reported unresolved"
+        );
     }
 
     // Claim the row for the runtime the moment it persists, so the CLI
     // `AuditGuard` suppresses its own duplicate emission. This is
     // independent of the tool's own success/failure: the audit row is
-    // written for both (a failed call still gets a failure-status row).
-    if audit_write.is_ok() {
-        mark_tool_audit_recorded();
+    // written for both (a failed call still gets a failure-status row). A
+    // row that failed stays owed, and a report that found the broker
+    // unavailable tells the next writer to wait only briefly.
+    match &audit_write {
+        Ok(()) => mark_tool_audit_recorded(),
+        Err(error) => mark_tool_audit_owed(delivery, error),
     }
 
     // Propagate the tool's own error first. A call that already failed
@@ -395,6 +755,129 @@ where
     finalize_successful_dispatch(name, execution_kind, value, audit_write)
 }
 
+/// Write the final row: with the reservation's delete when the call made one.
+/// The row is audit bookkeeping, never a step of a call this one is nested
+/// in.
+fn persist_audit<R: AuditRecorder>(
+    recorder: &mut R,
+    reserved: bool,
+    params: &AuditEventInsertParams,
+    invocation: AuditInvocationFields<'_>,
+    delivery: ReportDelivery,
+) -> Result<(), OrbitError> {
+    let _bookkeeping = AuditStepScope::paused();
+    if reserved {
+        recorder.complete(params, invocation)
+    } else {
+        recorder.record(params, invocation, delivery)
+    }
+}
+
+/// The key a claimed worker gave a call delivered to this owner, bound to the
+/// worker's claim: the run the claim binds and the owner workspace it acts in.
+/// A key without a worker binding claims nothing.
+fn claimed_owner_call_key(
+    name: &str,
+    input: &Value,
+    session: Option<&ToolSessionContext>,
+) -> Option<AuditCallKey> {
+    let session = session?;
+    let binding = session.worker_invocation.as_ref()?;
+    let key = session.call_key.clone()?;
+    Some(AuditCallKey {
+        scope: AuditCallScope {
+            origin: AUDIT_CALL_KEY_ORIGIN_CLAIM.to_string(),
+            run_id: binding.bound_run_id.clone(),
+            workspace_id: binding.owner_workspace_id.clone(),
+        },
+        key,
+        tool_name: name.to_string(),
+        input_digest: orbit_common::protocol::canonical_call_digest(name, input),
+    })
+}
+
+/// Reserve a mutating call's audit record, retrying once a lock that outlasts
+/// one busy timeout, as completion does. A reservation that still fails
+/// refuses the call before the tool runs.
+fn reserve_before_dispatch<R: AuditRecorder>(
+    recorder: &mut R,
+    name: &str,
+    reservation: &AuditReservationParams,
+    call_key: Option<&AuditCallKey>,
+) -> Result<(), OrbitError> {
+    let mut reserved = recorder.reserve(reservation, call_key);
+    if reserved.as_ref().is_err_and(OrbitError::is_lock_busy) {
+        tracing::warn!(
+            tool = name,
+            "audit reservation lost the audit-store lock; retrying with the busy timeout"
+        );
+        reserved = recorder.reserve(reservation, call_key);
+    }
+    // A key already claimed is the caller's own repeat, or another call
+    // under its key: the reservation rolled back and the call does not run.
+    // The call that claimed the key is the account of it.
+    if let Err(err @ OrbitError::CallKeyClaimed { .. }) = reserved {
+        tracing::warn!(
+            tool = name,
+            error = %err,
+            "a call key was claimed again; the call did not run"
+        );
+        return Err(err);
+    }
+    if let Err(err) = reserved {
+        let database = recorder.database_path().map_or_else(
+            || "the audit database".to_string(),
+            |path| format!("'{}'", path.display()),
+        );
+        return Err(reservation_refusal(name, &database, err));
+    }
+    tracing::debug!(
+        tool = name,
+        execution_id = %reservation.execution_id,
+        "audit record reserved before the call runs"
+    );
+    Ok(())
+}
+
+/// The refusal of a call whose audit record could not be reserved in
+/// `database`. Nothing ran. Whether the call can simply be retried follows
+/// the store's typed cause: a busy or locked database can clear by itself; a
+/// read-only or access-denied one must be made writable first, and keeps that
+/// classification.
+fn reservation_refusal(name: &str, database: &str, err: OrbitError) -> OrbitError {
+    if err.is_readonly_or_access_failure() {
+        return OrbitError::storage(
+            orbit_common::StorageLayer::Store,
+            true,
+            format!(
+                "tool '{name}' did not run: its audit record could not be reserved because \
+                 {database} is not writable ({err}). Nothing was changed; make {database} \
+                 writable before calling again."
+            ),
+        );
+    }
+    let advice = if err.is_lock_busy() {
+        "the database stayed busy or locked, which passes by itself, so the call can be retried"
+    } else {
+        "check that database before calling again"
+    };
+    OrbitError::Store(format!(
+        "tool '{name}' did not run: its audit record could not be reserved in {database} \
+         ({err}). Nothing was changed; {advice}."
+    ))
+}
+
+/// This process's start-identity token, read once: with the pid it tells
+/// this process apart from a later one given the same pid.
+fn own_start_identity() -> Option<String> {
+    static IDENTITY: OnceLock<Option<String>> = OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            orbit_common::process::identity::process_start_identity_token(std::process::id())
+        })
+        .clone()
+}
+
 /// The unredacted message of a tool call's refusal recorded as `denied`, or
 /// `None` for an ordinary failure. The shared typed refusals apply to every
 /// surface; a plugin switched off in this workspace is an operator decision
@@ -409,6 +892,65 @@ fn tool_refusal_message(error: &OrbitError, entry_point: ToolEntryPoint) -> Opti
         } if entry_point == ToolEntryPoint::Mcp => Some(error.to_string()),
         _ => None,
     })
+}
+
+/// What a call is aimed at, for its audit reservation: the identifier fields
+/// of its input as `field=value` pairs, or [`AUDIT_RESERVATION_NO_TARGET`].
+/// A value is kept only when it is a short identifier the shared redaction
+/// leaves unchanged; otherwise the field shows as `field=(omitted)`.
+fn reservation_target(input: &Value) -> String {
+    let identifier = |value: &Value| -> Option<String> {
+        let text = match value {
+            Value::String(text) => text.trim().to_string(),
+            Value::Number(number) => number.to_string(),
+            _ => return None,
+        };
+        let shaped = !text.is_empty()
+            && text.len() <= TARGET_VALUE_MAX_BYTES
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._:@#/-".contains(c));
+        (shaped && redact_sensitive_env_text(&redact_all(&text)) == text).then_some(text)
+    };
+    let mut pairs = Vec::new();
+    for field in TARGET_FIELDS {
+        let Some(value) = input.get(field) else {
+            continue;
+        };
+        let values = match value {
+            Value::Array(items) => items
+                .iter()
+                .take(TARGET_LIST_MAX)
+                .map(|item| identifier(item).unwrap_or_else(|| "(omitted)".to_string()))
+                .chain(
+                    (items.len() > TARGET_LIST_MAX)
+                        .then(|| format!("+{} more", items.len() - TARGET_LIST_MAX)),
+                )
+                .collect::<Vec<_>>(),
+            Value::Null => continue,
+            value => vec![identifier(value).unwrap_or_else(|| "(omitted)".to_string())],
+        };
+        if !values.is_empty() {
+            pairs.push(format!("{field}={}", values.join(",")));
+        }
+    }
+    if pairs.is_empty() {
+        return AUDIT_RESERVATION_NO_TARGET.to_string();
+    }
+    let mut target = String::new();
+    for (index, pair) in pairs.iter().enumerate() {
+        let separator = usize::from(!target.is_empty());
+        let rest = format!(" +{} more", pairs.len() - index);
+        if target.len() + separator + pair.len() + rest.len() > TARGET_MAX_BYTES {
+            target.push_str(&rest[usize::from(target.is_empty())..]);
+            break;
+        }
+        if separator == 1 {
+            target.push(' ');
+        }
+        target.push_str(pair);
+    }
+    target
 }
 
 /// The `arguments_json` of a denied registered-tool call: the family action
@@ -460,7 +1002,7 @@ fn requested_family_action_and_mode(
 /// arguments after secret redaction (property names included, since the
 /// caller chooses them), or just their top-level key names, as a
 /// JSON array, when the redacted JSON exceeds [`REFUSED_ARGUMENTS_MAX_BYTES`].
-fn refused_arguments_json(arguments: Value) -> String {
+pub(in crate::adapter::command::dispatch) fn refused_arguments_json(arguments: Value) -> String {
     let redacted = redact_all_json_with_keys(arguments);
     let serialized = redacted.to_string();
     if serialized.len() <= REFUSED_ARGUMENTS_MAX_BYTES {

@@ -69,33 +69,37 @@ pub(super) struct TaskScore {
     pub(super) scored: [Option<(f64, Value)>; 3],
 }
 
-/// How many actuals fell at or under p50 and p90.
+/// How many actuals fell at or under p50 and p90. A forecast with a p50 and
+/// no p90 (its p90 lay beyond the horizon) is scored on the p50 alone and
+/// counted in `without_p90`, outside the p90 rate.
 #[derive(Default, Clone, Copy)]
 pub(super) struct Hits {
     n: u64,
     under_p50: u64,
     under_p90: u64,
+    without_p90: u64,
 }
 
 impl Hits {
     pub(super) fn add(&mut self, actual: f64, quantiles: &Value) {
-        let (Some(p50), Some(p90)) = (
-            quantiles.get("p50").and_then(Value::as_f64),
-            quantiles.get("p90").and_then(Value::as_f64),
-        ) else {
+        let Some(p50) = quantiles.get("p50").and_then(Value::as_f64) else {
             return;
         };
         self.n += 1;
         self.under_p50 += u64::from(actual <= p50);
-        self.under_p90 += u64::from(actual <= p90);
+        match quantiles.get("p90").and_then(Value::as_f64) {
+            Some(p90) => self.under_p90 += u64::from(actual <= p90),
+            None => self.without_p90 += 1,
+        }
     }
 
     pub(super) fn to_json(self) -> Value {
-        let share = |hits: u64| (self.n > 0).then(|| hits as f64 / self.n as f64);
+        let share = |hits: u64, of: u64| (of > 0).then(|| hits as f64 / of as f64);
         json!({
             "n": self.n,
-            "under_p50": share(self.under_p50),
-            "under_p90": share(self.under_p90),
+            "under_p50": share(self.under_p50, self.n),
+            "under_p90": share(self.under_p90, self.n - self.without_p90),
+            "without_p90": self.without_p90,
         })
     }
 }
@@ -345,11 +349,10 @@ pub(super) fn round(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Whether `quantiles` carries both numeric p50 and p90 for at least one metric.
+/// Whether `quantiles` carries a numeric p50 for at least one metric. A p90
+/// is never required: it is absent when it lies beyond the horizon.
 fn carries_series(quantiles: &Value) -> bool {
-    TOTALS
-        .iter()
-        .any(|key| quantiles[*key]["p50"].is_number() && quantiles[*key]["p90"].is_number())
+    TOTALS.iter().any(|key| quantiles[*key]["p50"].is_number())
 }
 
 /// The subset tasks recorded without an `unforecastable` marker when they form

@@ -280,6 +280,54 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
     }
 }
 
+/// A live owner job refuses even a request whose expected attempt or state is
+/// wrong, before the candidate is observed: the job could otherwise reach the
+/// expected state while observation is still running.
+fn a_live_landing_job_refuses_mismatched_retries_before_observation() {
+    let (owner, _task, request, prior) = retry_fixture(false, None);
+    let runtime = &owner.pair.wire.owner;
+    assert_eq!(prior.state, LandingAttemptState::Dispatched);
+    let mut stopped_early = request.clone();
+    stopped_early.expected_latest_state = LandingAttemptState::Stopped;
+    let mut other_attempt = request.clone();
+    other_attempt.expected_latest_attempt = prior.attempt + 1;
+    // Any candidate observation now fails with its own error.
+    git(
+        &owner.pair.owner_repo,
+        &["branch", "-m", "main", "unavailable-target"],
+    );
+    let before = landing::landing_attempts(runtime.stored()).unwrap();
+    for mismatched in [&stopped_early, &other_attempt] {
+        let error = retry_tool(runtime, mismatched, McpCapability::Operator).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("a landing job is still live; retry refused"),
+            "{error}"
+        );
+        assert_eq!(landing::landing_attempts(runtime.stored()).unwrap(), before);
+    }
+    assert!(
+        owner
+            .pair
+            .follower_jobs
+            .automation_job_for_key(&format!(
+                "landing:{}:{}",
+                request.handoff_id,
+                prior.attempt + 1
+            ))
+            .unwrap()
+            .is_none()
+    );
+    // Control: without a live job the same request reaches observation.
+    owner.finish_landing_worker(prior.job_run_id.as_deref().unwrap(), JobRunState::Cancelled);
+    let error = retry_tool(runtime, &stopped_early, McpCapability::Operator).unwrap_err();
+    assert!(
+        error.to_string().contains("local base ref 'main'"),
+        "{error}"
+    );
+}
+
 fn publish_retry_intent(owner: &OwnerLocal, prior: &LandingAttempt) {
     let accepted = owner.accepted(&prior.claim_id);
     ReviewGate::record_handoff_landing(
@@ -880,6 +928,7 @@ crate::scenario_table!(
     public_owner_handoff_retry_scenarios,
     terminal_owner_jobs_reconcile_dispatched_attempts_through_the_operator_tool,
     dispatched_retry_requires_exact_terminal_owner_evidence,
+    a_live_landing_job_refuses_mismatched_retries_before_observation,
     terminal_job_retry_reconciles_external_intent_before_landing,
     replica_and_managed_callers_cannot_recover_a_terminal_owner_job,
     a_redacted_retry_reason_preserves_success_audit_and_replay,

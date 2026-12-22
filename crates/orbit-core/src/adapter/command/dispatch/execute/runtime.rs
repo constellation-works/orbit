@@ -40,13 +40,17 @@ use crate::runtime::Run;
 use crate::runtime::authorization::{
     is_resident_drain_observation_call, resident_workspace_write_right,
 };
+#[cfg(unix)]
+use crate::runtime::is_coordination_tool;
+use crate::runtime::plugin::HOST_CALL_WAIT;
 use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_ANSWER_TOOL, forward_call_with_status, is_brokered_resident_completion,
     is_brokered_resident_tool, is_host_credentialed_read, refuse_unbrokered_call,
-    refuse_unbrokered_host_read,
+    refuse_unbrokered_host_read, runs_in_caller,
 };
 use crate::runtime::run_input::managed_run_context_run_id_from_env;
+use crate::runtime::stored::ReportKey;
 use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 /// One tool command as its caller makes it: the tool, its input, the
@@ -207,7 +211,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 resolved_input
             }
             Err(error) => {
-                return execute_tool_dispatch_with(
+                return record_error_in_hand(
                     rt.host(),
                     env,
                     name,
@@ -220,7 +224,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                         brokered: None,
                         orchestrator_model: None,
                     },
-                    |_| Err(error),
+                    error,
                 );
             }
         }
@@ -229,41 +233,70 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         input
     };
     let name = operation.as_str();
-    // A plugin backend's decision-channel callbacks read a store its
-    // sandbox denies, so its descendants hand them to the host that
-    // spawned it, which audits what it dispatches. A route that did not
-    // answer is this caller's to audit; never answered locally instead.
-    if let Some(outcome) = orbit_tools::plugin::forward_host_routed_callback(
-        env,
-        &rt.base().global_root(),
-        name,
-        &input,
-    ) {
-        let error = match outcome {
-            orbit_tools::plugin::HostRouteOutcome::Answered(result) => {
-                mark_tool_audit_recorded();
-                return result.map(|value| ToolDispatchOutcome {
-                    value,
-                    audit_recorded: false,
-                });
-            }
-            orbit_tools::plugin::HostRouteOutcome::Unanswered(error) => error,
+    // A confined plugin backend's descendant runs no host-run tool itself:
+    // it hands each to the host that spawned the backend, which decides,
+    // audits and runs it under the session it minted. An unconfined one
+    // hands over only its decision-channel callbacks. A call the host did
+    // not answer is this caller's to audit, and is never run here instead.
+    // Everything the holder keeps goes on below.
+    if let Some(holder) = orbit_tools::plugin::callback_holder(env, &rt.base().global_root()) {
+        let audit_context = || ToolDispatchAuditContext {
+            agent_override: agent_override.clone(),
+            model_override: model_override.clone(),
+            entry_point,
+            session_context: Some(session_context.clone()),
+            brokered: None,
+            orchestrator_model: None,
         };
-        return execute_tool_dispatch_with(
-            rt.host(),
-            env,
-            name,
-            input,
-            ToolDispatchAuditContext {
-                agent_override,
-                model_override,
-                entry_point,
-                session_context: Some(session_context),
-                brokered: None,
-                orchestrator_model: None,
-            },
-            |_| Err(error),
-        );
+        if holder == orbit_tools::plugin::CallbackHolder::Confined
+            && name == orbit_tools::PIPELINE_WAIT_TOOL
+        {
+            // The wait loop sleeps in its caller and each status check is
+            // the host's to answer. No route carries that check yet, so the
+            // loop would read and write this process's own stores.
+            return record_error_in_hand(
+                rt.host(),
+                env,
+                name,
+                input,
+                audit_context(),
+                OrbitError::PolicyDenied(format!(
+                    "'{name}' is not available to a plugin backend: its wait loop runs in \
+                     the caller, and a plugin backend has no host to answer its status checks"
+                )),
+            );
+        }
+        let caller_side = orbit_tools::runs_in_caller(rt.host().tool_registry(), name);
+        if holder.forwards(name, caller_side) {
+            // The key the host records on its row for this call, and an
+            // unknown outcome names.
+            let key = ReportKey::fresh().to_string();
+            let outcome = match rt.base().logical_workspace_id() {
+                Ok(workspace) => orbit_tools::plugin::forward_host_routed_callback(
+                    orbit_tools::plugin::HostRouteCall {
+                        tool: name,
+                        input: &input,
+                        workspace: Some(&workspace),
+                        entry_point: entry_point.into(),
+                        key: &key,
+                        wait: HOST_CALL_WAIT,
+                    },
+                ),
+                Err(error) => orbit_tools::plugin::HostRouteOutcome::Unanswered(error),
+            };
+            let error = match outcome {
+                orbit_tools::plugin::HostRouteOutcome::Answered(result) => {
+                    mark_tool_audit_recorded();
+                    return result.map(|value| ToolDispatchOutcome {
+                        value,
+                        audit_recorded: false,
+                    });
+                }
+                orbit_tools::plugin::HostRouteOutcome::Unanswered(error)
+                | orbit_tools::plugin::HostRouteOutcome::OutcomeUnknown(error) => error,
+            };
+            return record_error_in_hand(rt.host(), env, name, input, audit_context(), error);
+        }
     }
     // The broker audits dispatched plugin calls, host-credentialed reads
     // and managed notice mutations. Claimed notices use the owner route
@@ -286,44 +319,65 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     #[cfg(unix)]
     let resident_workspace_right = resident_workspace_write_right(name);
     #[cfg(unix)]
-    let resident_call = (is_brokered_resident_tool(name)
+    let resident_route = is_brokered_resident_tool(name)
         || is_brokered_resident_completion(name, &input)
-        || is_resident_drain_observation_call(name, &input))
-        && {
-            let run_id = managed_run_context_run_id_from_env(env);
-            if resident_workspace_right == Some(orbit_types::workflow::ResidentRight::Jobs) {
-                // A cycle known to lack jobs keeps the ordinary operator
-                // refusal. Otherwise let its broker check the live grant.
-                run_id
-                    .as_deref()
-                    .and_then(|run_id| resident::live_cycle_home_grant(rt.stored(), run_id))
-                    .map(|(_, grant)| {
-                        !grant.observe_only
-                            && grant
-                                .rights
-                                .contains(&orbit_types::workflow::ResidentRight::Jobs)
-                    })
-                    .unwrap_or_else(|| rt.stored().env_names_resident_cycle(env))
-            } else {
-                rt.stored().env_names_resident_cycle(env)
-                    || (resident_workspace_right.is_some()
-                        && run_id.is_some_and(|run_id| {
-                            resident::is_live_resident_cycle_run(rt.stored(), &run_id)
-                        }))
-            }
-        };
+        || is_resident_drain_observation_call(name, &input);
+    #[cfg(unix)]
+    let resident_call = resident_route && {
+        let run_id = managed_run_context_run_id_from_env(env);
+        if resident_workspace_right == Some(orbit_types::workflow::ResidentRight::Jobs) {
+            // A cycle known to lack jobs keeps the ordinary operator
+            // refusal. Otherwise let its broker check the live grant.
+            run_id
+                .as_deref()
+                .and_then(|run_id| resident::live_cycle_home_grant(rt.stored(), run_id))
+                .map(|(_, grant)| {
+                    !grant.observe_only
+                        && grant
+                            .rights
+                            .contains(&orbit_types::workflow::ResidentRight::Jobs)
+                })
+                .unwrap_or_else(|| rt.stored().env_names_resident_cycle(env))
+        } else {
+            rt.stored().env_names_resident_cycle(env)
+                || (resident_workspace_right.is_some()
+                    && run_id.is_some_and(|run_id| {
+                        resident::is_live_resident_cycle_run(rt.stored(), &run_id)
+                    }))
+        }
+    };
     // An act council member's ballot is admitted only from its run's
     // broker, which authenticates the run; the nested client just routes.
     #[cfg(unix)]
     let council_ballot =
         name == BROKERED_RESIDENT_ANSWER_TOOL && rt.stored().env_names_act_council(env);
+    // Every other agent-facing registered tool runs on the host as well, so
+    // it is decided for the run the broker authenticated and never by this
+    // process's environment. Another run's call on a resident cycle's route
+    // is ordinary there. This process keeps a tool that must run in it, a
+    // cycle's own call on its routes that is not routed above (as before), a
+    // claimed worker's owner calls (routed below), a call the owner makes
+    // for a remote worker, and a read the adapter opened in another
+    // workspace: the broker serves only the run's own workspace, and such a
+    // read stays under the policy this process applies to it.
+    #[cfg(unix)]
+    let other_workspace = env.orbit_plugin_broker().is_some() && serves_another_workspace(rt, env);
+    #[cfg(unix)]
+    let ordinary_call = rt.host().tool_registry().is_active(name)
+        && !runs_in_caller(rt.host().tool_registry(), name)
+        && session_context.worker_invocation.is_none()
+        && !(resident_route && rt.stored().env_names_resident_cycle(env))
+        && !(rt.claim_owner().is_some() && is_coordination_tool(name))
+        && !(other_workspace
+            && rt.host().tool_registry().execution_kind(name) == Some(ToolExecutionKind::ReadOnly));
     #[cfg(unix)]
     if let Some(socket) = env.orbit_plugin_broker()
         && (host_read
             || notice_write
             || resident_call
             || council_ballot
-            || rt.host().tool_registry().plugin_binding(name).is_some())
+            || rt.host().tool_registry().plugin_binding(name).is_some()
+            || ordinary_call)
     {
         let forwarded = input.clone();
         let cwd = std::env::current_dir()?;
@@ -331,10 +385,11 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         // selector to this runtime. Send its logical identity so the
         // broker can reject a selector for another run, even when the
         // original spelling was a checkout path.
-        let workspace = input
-            .get("workspace")
-            .and_then(Value::as_str)
-            .map(|_| rt.base().workspace_id())
+        // A write the adapter opened in another workspace names it, so the
+        // broker refuses it rather than applying it to the run's own.
+        let workspace = (input.get("workspace").and_then(Value::as_str).is_some()
+            || (ordinary_call && other_workspace))
+            .then(|| rt.base().workspace_id())
             .transpose()?;
         let result = forward_call_with_status(
             Path::new(socket),
@@ -354,7 +409,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 return Err(error);
             }
             Err(CallerAudit(error)) => {
-                return execute_tool_dispatch_with(
+                return record_error_in_hand(
                     rt.host(),
                     env,
                     name,
@@ -367,7 +422,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                         brokered: None,
                         orchestrator_model: None,
                     },
-                    |_| Err(error),
+                    error,
                 );
             }
         };
@@ -409,7 +464,13 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         None => {}
     }
     let audit_session_context = session_context.clone();
-    execute_tool_dispatch_with(
+    // A refusal the claimed-owner route returned is recorded, not reserved:
+    // this process does not execute that call.
+    #[cfg(unix)]
+    let record_only = claimed_owner_refusal.is_some();
+    #[cfg(not(unix))]
+    let record_only = false;
+    execute_tool_dispatch_reserving(
         rt.host(),
         env,
         name,
@@ -422,6 +483,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             brokered: None,
             orchestrator_model: None,
         },
+        record_only,
         |input| {
             #[cfg(unix)]
             if rt.host().tool_registry().plugin_binding(name).is_some() {
@@ -618,9 +680,39 @@ fn execute_tool_dispatch_with<F>(
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
 {
+    execute_tool_dispatch_reserving(rt, env, name, input, audit, false, dispatch)
+}
+
+/// Record a call's error already in hand, such as a refusal or an answer
+/// another process could not give. Nothing runs here, so nothing is
+/// reserved; if the row cannot be written the error is still returned
+/// unchanged.
+fn record_error_in_hand(
+    rt: &Host,
+    env: &Env,
+    name: &str,
+    input: Value,
+    audit: ToolDispatchAuditContext,
+    error: OrbitError,
+) -> Result<ToolDispatchOutcome, OrbitError> {
+    execute_tool_dispatch_reserving(rt, env, name, input, audit, true, |_| Err(error))
+}
+
+fn execute_tool_dispatch_reserving<F>(
+    rt: &Host,
+    env: &Env,
+    name: &str,
+    input: Value,
+    audit: ToolDispatchAuditContext,
+    record_only: bool,
+    dispatch: F,
+) -> Result<ToolDispatchOutcome, OrbitError>
+where
+    F: FnOnce(Value) -> Result<Value, OrbitError>,
+{
     let execution_kind = rt
         .tool_registry()
-        .execution_kind(name)
+        .audited_kind(name)
         .unwrap_or(ToolExecutionKind::Mutating);
     // A plugin-backed entry stamps its identity on the audit row (design
     // `docs/design/plugins/2_design.md` §4.4). The registry is the only
@@ -641,17 +733,16 @@ where
     }
     execute_tool_dispatch_with_audit_store(
         env,
+        rt.stored().store_host().cloned(),
         AuditedToolCall {
             name,
             input,
             execution_kind,
             plugin,
+            record_only,
         },
         audit,
-        |params, invocation| {
-            rt.stored()
-                .record_audit_event_with_invocation(params, invocation)
-        },
+        rt.stored(),
         |input| {
             let result = (|| {
                 enforce_plugin_callback_allowlist(
@@ -674,4 +765,19 @@ where
             result
         },
     )
+}
+
+/// Whether `rt` serves a workspace other than the one the managed run's
+/// envelope names. A run with no recorded workspace has no other one.
+#[cfg(unix)]
+fn serves_another_workspace(rt: &Run, env: &Env) -> bool {
+    let Some(run_workspace) = env
+        .orbit_workspace()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::trim)
+        .filter(|workspace| !workspace.is_empty())
+    else {
+        return false;
+    };
+    !rt.base().serves_workspace(run_workspace)
 }

@@ -5,7 +5,7 @@ Usage: orbit web [OPTIONS] <COMMAND>
 Commands:
   serve    Run the Orbit dashboard
   connect  Open a remote workspace's dashboard over an SSH tunnel
-  open     Enrol a browser to write on this host's operator dashboard
+  open     Enrol a browser to write on this host's dashboard
 
 Options:
   -h, --help

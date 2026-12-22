@@ -157,6 +157,19 @@ pub enum OrbitError {
         /// Reader-facing explanation of the refusal.
         message: String,
     },
+    /// A caller's call key was already claimed for a call in the same run and
+    /// workspace, so this call did not run. Never retryable: the first call
+    /// is the account of that key.
+    #[error("{message}")]
+    CallKeyClaimed {
+        /// Whether this request named the same tool and input as the call
+        /// that claimed the key; otherwise the key is bound to another call.
+        reused: bool,
+        /// The execution id of the call that claimed the key.
+        execution_id: String,
+        /// Reader-facing explanation, naming that call and its state.
+        message: String,
+    },
     /// The owner's pull request contract differs from this executor's build.
     /// Retrying cannot repair wire skew; deploy matching builds and restart.
     #[error("protocol_skew: {0}")]

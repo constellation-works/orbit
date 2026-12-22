@@ -230,6 +230,12 @@ use support::create_params;
 
 include!("allocation_admission.rs");
 
+include!("audit_call_key.rs");
+
+include!("audit_reservation_append.rs");
+
+include!("audit_step.rs");
+
 include!("audit_tool_call_index.rs");
 
 include!("automation.rs");
