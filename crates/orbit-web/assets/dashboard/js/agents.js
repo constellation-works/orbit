@@ -817,6 +817,12 @@ function provisionalTerm(term, row) {
   return Array.isArray(row.provisional_terms) && row.provisional_terms.includes(term.key);
 }
 
+// Why the server left a term out of the row's score altogether: its evidence
+// cannot measure it, so the term has no rate either.
+function withheldReason(term, row) {
+  return (row.withheld_terms && row.withheld_terms[term.key]) || null;
+}
+
 function contribution(term, row) {
   if (provisionalTerm(term, row) || noReviewedDeliveries(term, row)) return 0;
   // The score's own signed excess. Display `per_100` and `expected` are
@@ -1118,14 +1124,18 @@ function rankingNode(ranking) {
     const cells = columns.shown.map((term) => {
       const provisional = provisionalTerm(term, row);
       const noReviews = noReviewedDeliveries(term, row);
+      const withheld = withheldReason(term, row);
       const td = el("td", {
         class: provisional ? "agents-num agents-term-provisional" : "agents-num",
-        text: noReviews ? "—" : number(row.per_100 && row.per_100[term.key]),
-        title: noReviews ? `${term.label}: no reviewed deliveries; not scored` : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
-          + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
+        text: noReviews || withheld ? "—" : number(row.per_100 && row.per_100[term.key]),
+        title: noReviews ? `${term.label}: no reviewed deliveries; not scored`
+          : withheld ? `${term.label}: not scored. ${withheld}`
+            : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
+              + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
       });
       td.dataset.term = term.key;
       if (noReviews) td.setAttribute("aria-label", `${term.label}: no reviewed deliveries`);
+      if (withheld) td.setAttribute("aria-label", `${term.label}: not scored. ${withheld}`);
       return td;
     });
     const score = el("td", { class: "agents-score-col" }, row.unjudged
@@ -1270,6 +1280,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
+    if (withheldReason(axis, each)) return "withheld";
     if (provisionalTerm(axis, each)) return "provisional";
     if (axis.key === "missed_scope_blocks" && scorecard.sources?.missed_scope_blocks?.available === false) return "unmeasured";
     if (!(units(axis, each) > 0)) return "no units";
@@ -1504,10 +1515,14 @@ function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {})
     const ownUnits = row.term_units && typeof row.term_units[term.key] === "number" ? row.term_units[term.key] : null;
     if (ownUnits != null) {
       const provisional = provisionalTerm(term, row);
+      const withheld = withheldReason(term, row);
       const context = el("small", {
         class: provisional ? "agents-term-context agents-term-provisional" : "agents-term-context",
-        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored" : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
+        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored"
+          : withheld ? "withheld · not scored"
+            : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
       });
+      if (withheld) context.title = withheld;
       label.append(context);
     }
     const item = el("li", {}, [
