@@ -401,6 +401,12 @@
   outline-offset: 2px;
 }
 
+/* Every text link takes the accent token in both themes, visited ones too.
+   Without this a bare anchor shows the browser's link blue or visited purple.
+   The rule has element weight only, so a class that sets its own colour
+   (pills, badges, tabs, subtabs, rail entries) still wins over it. */
+a { color: var(--accent); }
+
 html, body {
   margin: 0;
   padding: 0;
