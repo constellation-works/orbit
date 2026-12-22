@@ -9,6 +9,8 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+orbit_common::isolate_test_process!();
+
 mod artifact_source_cwd;
 #[cfg(unix)]
 #[path = "../support/bound_server.rs"]
