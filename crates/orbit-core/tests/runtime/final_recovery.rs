@@ -6,6 +6,7 @@
 //! interrupts the settlement.
 
 mod friction_reference;
+mod overtaken_decision;
 mod recorded_decision;
 mod repair_commit;
 mod revision;
@@ -179,17 +180,20 @@ impl Fixture {
         )
     }
 
+    fn store_path(&self) -> PathBuf {
+        orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(&self.global, self.repo.join(".orbit")),
+        )
+        .unwrap()
+    }
+
     /// Fail every run-state write that would record a final-recovery
     /// outcome, as a crash or a full disk would between the task write and
     /// the run's own record. Writes that record only the decision still land.
     /// Dropping the returned guard restores the store.
     fn fail_outcome_writes(&self) -> OutcomeWriteFault {
-        let db = orbit_config::resolved_audit_db_path(
-            &orbit_common::Env::capture(),
-            &orbit_config::ConfigRoots::new(&self.global, self.repo.join(".orbit")),
-        )
-        .unwrap();
-        let connection = rusqlite::Connection::open(db).unwrap();
+        let connection = rusqlite::Connection::open(self.store_path()).unwrap();
         connection
             .execute_batch(
                 "CREATE TRIGGER fail_recovery_outcome \

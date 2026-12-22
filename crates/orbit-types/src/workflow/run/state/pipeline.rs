@@ -782,6 +782,41 @@ impl PipelineState {
         Ok(())
     }
 
+    /// Drop the checkpoints a final recovery `resume` at step `from` makes
+    /// stale. A step in `preserved` keeps its state, output and skip mark as
+    /// provenance; the nested and script outputs of every step from `from`
+    /// on go, preserved or not. `pipeline` and its patches stay, because the
+    /// live run's rerun replaces each entry as it checkpoints.
+    pub fn rewind_for_final_recovery(&mut self, from: u32, preserved: &[u32]) {
+        let keep = |index: &u32| *index < from || preserved.contains(index);
+        self.step_states.retain(|index, _| keep(index));
+        self.step_outputs.retain(|index, _| keep(index));
+        self.skipped_steps.retain(|index| keep(index));
+        self.compound_outputs.retain(|index, _| *index < from);
+        self.script_output_sets.retain(|index, _| *index < from);
+    }
+
+    /// Drop everything the job's steps recorded from step `from` on, so a new
+    /// run resumed from this state reruns them from nothing. `step_ids` are
+    /// all of the job's step ids in order; they name the `pipeline` entries.
+    pub fn rewind_for_completion_repair(&mut self, from: u32, step_ids: &[&str]) {
+        for (index, step_id) in (0u32..)
+            .zip(step_ids)
+            .skip_while(|(index, _)| *index < from)
+        {
+            self.step_states.remove(&index);
+            self.step_outputs.remove(&index);
+            self.skipped_steps.remove(&index);
+            self.step_output_pointers.remove(&index);
+            self.compound_outputs.remove(&index);
+            self.script_output_sets.remove(&index);
+            self.pipeline_patches.remove(&index);
+            if let Some(pipeline) = self.pipeline.as_object_mut() {
+                pipeline.remove(*step_id);
+            }
+        }
+    }
+
     /// Replace the nested pipeline entries recorded for `step_index`; an
     /// empty map clears them so a re-checkpointed step never keeps entries
     /// from an earlier attempt.

@@ -1,6 +1,45 @@
 //! Store facade: consistent read snapshots (`Store::read`) and IMMEDIATE write
 //! transactions (`Store::write`) over the host SQLite driver.
 
+/// Run one change just before a downstream write opens its transaction.
+/// The hook is available only to tests that enable `test-support`.
+#[cfg(feature = "test-support")]
+pub(crate) mod before_write_hook {
+    use std::cell::Cell;
+
+    type Hook = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static BEFORE_NEXT_WRITE: Cell<Option<Hook>> = const { Cell::new(None) };
+    }
+
+    /// Run `operation` with `hook` called once, on this thread, before its
+    /// first [`crate::Store::write`] takes the write lock. Whatever `operation`
+    /// read earlier is then out of date in a known way, with no second thread.
+    /// A hook that never ran is dropped when `operation` ends.
+    pub fn with_change_before_next_write<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore(Option<Hook>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                BEFORE_NEXT_WRITE.set(self.0.take());
+            }
+        }
+
+        let _restore = Restore(BEFORE_NEXT_WRITE.replace(Some(Box::new(hook))));
+        operation()
+    }
+
+    /// Take the hook before running it, so its own writes do not run it again.
+    pub(super) fn run() {
+        if let Some(hook) = BEFORE_NEXT_WRITE.take() {
+            hook();
+        }
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -381,6 +420,8 @@ impl Store {
     where
         F: FnOnce(&Tx<'_>) -> Result<T, OrbitError>,
     {
+        #[cfg(feature = "test-support")]
+        before_write_hook::run();
         self.with_transaction_behavior(TransactionBehavior::Immediate, |store_tx| {
             let tx = Tx {
                 transaction: store_tx,

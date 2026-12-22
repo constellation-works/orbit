@@ -3,9 +3,9 @@
 use chrono::Utc;
 use orbit_types::workflow::{
     ChildCancellation, ChildCancellationPolicy, ChildDispatch, FailureHandoffDecision,
-    FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryKey, PipelineState,
-    PullDrainState, ResidentCheckpointRefusal, ResidentCheckpointRefusalCode, ResidentComment,
-    SHORTFALL_DEFERRAL_ACTION_KIND,
+    FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryKey, JobRunState,
+    PipelineState, PullDrainState, ResidentCheckpointRefusal, ResidentCheckpointRefusalCode,
+    ResidentComment, SHORTFALL_DEFERRAL_ACTION_KIND,
 };
 
 fn state() -> PipelineState {
@@ -522,4 +522,72 @@ fn failure_handoff_decision_predicates_partition_kept_and_blocked_pr_outcomes() 
         FailureHandoffDecision::from_output(&serde_json::json!({ "decision": "unknown" })),
         None
     );
+}
+
+/// A state with all seven step collections and a `pipeline` entry filled for
+/// steps 0 to 3, named `s0` to `s3`.
+fn four_recorded_steps() -> PipelineState {
+    let mut state = state();
+    for index in 0..4u32 {
+        let entry = serde_json::json!({ "step": index });
+        state.step_states.insert(index, JobRunState::Success);
+        state.step_outputs.insert(index, entry.clone());
+        state.skipped_steps.insert(index);
+        state
+            .compound_outputs
+            .insert(index, [("nested".to_string(), entry.clone())].into());
+        state.script_output_sets.insert(index, Default::default());
+        state.pipeline_patches.insert(index, entry.clone());
+        state
+            .step_output_pointers
+            .insert(index, format!("/s{index}"));
+        state.pipeline[format!("s{index}")] = entry;
+    }
+    state
+}
+
+/// The step indices left in each collection, in declaration order: states,
+/// outputs, skip marks, nested outputs, script outputs, patches, pointers and
+/// `pipeline` entries.
+fn remaining_steps(state: &PipelineState) -> [Vec<u32>; 8] {
+    [
+        state.step_states.keys().copied().collect(),
+        state.step_outputs.keys().copied().collect(),
+        state.skipped_steps.iter().copied().collect(),
+        state.compound_outputs.keys().copied().collect(),
+        state.script_output_sets.keys().copied().collect(),
+        state.pipeline_patches.keys().copied().collect(),
+        state.step_output_pointers.keys().copied().collect(),
+        (0..4)
+            .filter(|index| state.pipeline.get(format!("s{index}")).is_some())
+            .collect(),
+    ]
+}
+
+#[test]
+fn each_rewind_drops_exactly_its_own_collections() {
+    let all = vec![0, 1, 2, 3];
+    let before = vec![0];
+
+    let mut recovered = four_recorded_steps();
+    recovered.rewind_for_final_recovery(1, &[2]);
+    let kept = vec![0, 2];
+    assert_eq!(
+        remaining_steps(&recovered),
+        [
+            kept.clone(),
+            kept.clone(),
+            kept,
+            before.clone(),
+            before.clone(),
+            all.clone(),
+            all.clone(),
+            all,
+        ],
+        "a preserved step keeps its state, output and skip mark only"
+    );
+
+    let mut repaired = four_recorded_steps();
+    repaired.rewind_for_completion_repair(1, &["s0", "s1", "s2", "s3"]);
+    assert_eq!(remaining_steps(&repaired), [(); 8].map(|()| before.clone()));
 }

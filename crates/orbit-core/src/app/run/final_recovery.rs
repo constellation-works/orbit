@@ -145,34 +145,16 @@ fn apply(
     run_id: &str,
     application: &FinalRecoveryApplication,
 ) -> Result<FinalRecoveryApplied, OrbitError> {
-    let checkpoint = runtime
+    let mut checkpoint = runtime
         .stored()
         .stores()
         .jobs()
         .read_run_state(run_id)?
-        .and_then(|state| state.final_recovery)
-        .filter(|checkpoint| checkpoint.task_id == application.task_id)
-        .ok_or_else(|| {
-            OrbitError::Execution(format!(
-                "run '{run_id}' has no final recovery admitted for task '{}'",
-                application.task_id
-            ))
-        })?;
+        .and_then(|state| state.final_recovery);
+    // This read lets a refused decision stop early. `record_decision` makes
+    // the same check again in the write itself, where it is binding.
+    let checkpoint = admitted_for(run_id, application, checkpoint.as_mut())?.clone();
     let decision = &application.decision;
-    // A replay must not replace a different decision already recorded,
-    // including a resume over a settlement that may already have touched
-    // the task. The same decision, resume included, may be recorded again.
-    if let Some(recorded) = checkpoint
-        .decision
-        .as_ref()
-        .filter(|recorded| *recorded != decision)
-    {
-        return Err(OrbitError::Execution(format!(
-            "run '{run_id}' already recorded final recovery decision `{}`; refusing `{}`",
-            recorded.kind(),
-            decision.kind()
-        )));
-    }
     if let Some(state) = runtime.stored().stores().jobs().get_job_run_state(run_id)?
         && state.is_terminal()
     {
@@ -190,6 +172,7 @@ fn apply(
         record_decision(
             runtime.stored(),
             run_id,
+            &checkpoint.key,
             application,
             Some(&FinalRecoveryApplied::Resume),
         )?;
@@ -198,7 +181,7 @@ fn apply(
     // The intent is durable before the task is touched. If recording it
     // fails, the task stays as the failure left it.
     if checkpoint.decision.is_none() {
-        record_decision(runtime.stored(), run_id, application, None)?;
+        record_decision(runtime.stored(), run_id, &checkpoint.key, application, None)?;
     }
 
     if claimed_leaf_admission(runtime.stored(), run_id)?.is_some() {
@@ -209,7 +192,13 @@ fn apply(
             FinalRecoveryDecision::Escalate { .. } => FinalRecoveryApplied::Escalated { outcome },
             _ => FinalRecoveryApplied::Settled { outcome },
         };
-        if let Err(error) = record_decision(runtime.stored(), run_id, application, Some(&applied)) {
+        if let Err(error) = record_decision(
+            runtime.stored(),
+            run_id,
+            &checkpoint.key,
+            application,
+            Some(&applied),
+        ) {
             tracing::warn!(
                 target: "orbit.core.final_recovery",
                 run_id,
@@ -288,7 +277,13 @@ fn apply(
         }
     };
     let applied = applied_from(outcome.clone());
-    if let Err(error) = record_decision(runtime.stored(), run_id, application, Some(&applied)) {
+    if let Err(error) = record_decision(
+        runtime.stored(),
+        run_id,
+        &checkpoint.key,
+        application,
+        Some(&applied),
+    ) {
         let reflected = recorded().is_some_and(|recorded| {
             std::mem::discriminant(&recorded) == std::mem::discriminant(&outcome)
         });
@@ -367,12 +362,51 @@ fn applied_from(outcome: FinalRecoveryOutcome) -> FinalRecoveryApplied {
     }
 }
 
+/// The run's checkpoint, when it admitted this task and holds no other
+/// decision.
+///
+/// A replay must not replace a different decision already recorded, including
+/// a resume over a settlement that may already have touched the task. The same
+/// decision, resume included, may be recorded again.
+fn admitted_for<'a>(
+    run_id: &str,
+    application: &FinalRecoveryApplication,
+    checkpoint: Option<&'a mut FinalRecoveryCheckpoint>,
+) -> Result<&'a mut FinalRecoveryCheckpoint, OrbitError> {
+    let checkpoint = checkpoint
+        .filter(|checkpoint| checkpoint.task_id == application.task_id)
+        .ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "run '{run_id}' has no final recovery admitted for task '{}'",
+                application.task_id
+            ))
+        })?;
+    if let Some(recorded) = checkpoint
+        .decision
+        .as_ref()
+        .filter(|recorded| **recorded != application.decision)
+    {
+        return Err(OrbitError::Execution(format!(
+            "run '{run_id}' already recorded final recovery decision `{}`; refusing `{}`",
+            recorded.kind(),
+            application.decision.kind()
+        )));
+    }
+    Ok(checkpoint)
+}
+
 /// Record the decision, and its outcome once known (`None` records the
-/// intent alone). A `resume` also drops the step checkpoints it makes stale,
-/// so an interrupted rerun resumes from there.
+/// intent alone, and never clears an outcome already recorded). A `resume`
+/// also drops the step checkpoints it makes stale, so an interrupted rerun
+/// resumes from there.
+///
+/// The admission named by `key` and any decision it already holds are checked
+/// in the same transaction, so of two decisions arriving together one is
+/// recorded and the other is refused with nothing stored.
 fn record_decision(
     runtime: &Stored,
     run_id: &str,
+    key: &FinalRecoveryKey,
     application: &FinalRecoveryApplication,
     applied: Option<&FinalRecoveryApplied>,
 ) -> Result<(), OrbitError> {
@@ -392,23 +426,24 @@ fn record_decision(
             if run_state.is_terminal() {
                 return Err(terminal_run_error(run_id, run_state));
             }
-            if let Some(checkpoint) = state.final_recovery.as_mut() {
-                checkpoint.decision = Some(application.decision.clone());
-                checkpoint.fault = application.fault.clone();
-                checkpoint.outcome = outcome.clone();
-                checkpoint.repair_commit = application.repair_commit.clone();
-                checkpoint.resume_context = application.resume_context.clone();
+            let checkpoint = admitted_for(run_id, application, state.final_recovery.as_mut())?;
+            if checkpoint.key != *key {
+                return Err(OrbitError::Execution(format!(
+                    "run '{run_id}' replaced the final recovery admission this decision answers"
+                )));
             }
+            checkpoint.decision = Some(application.decision.clone());
+            checkpoint.fault = application.fault.clone();
+            if outcome.is_some() {
+                checkpoint.outcome = outcome.clone();
+            }
+            checkpoint.repair_commit = application.repair_commit.clone();
+            checkpoint.resume_context = application.resume_context.clone();
             if let Some(from) = application.resume_step_index {
-                // Keep host history evidence available to the replay's exact
-                // candidate check. Validation and review never belong here.
-                let keep =
-                    |index: &u32| *index < from || application.preserved_steps.contains(index);
-                state.step_states.retain(|index, _| keep(index));
-                state.step_outputs.retain(|index, _| keep(index));
-                state.skipped_steps.retain(|index| keep(index));
-                state.compound_outputs.retain(|index, _| *index < from);
-                state.script_output_sets.retain(|index, _| *index < from);
+                // Preserved steps keep host history evidence available to the
+                // replay's exact candidate check. Validation and review never
+                // belong there.
+                state.rewind_for_final_recovery(from, &application.preserved_steps);
             }
             state.updated_at = Utc::now();
             Ok(())

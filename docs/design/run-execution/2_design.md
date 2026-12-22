@@ -148,7 +148,7 @@ A seed copies the source state and changes the run ID. It keeps the original bat
 
 ### Applying an in-run recovery
 
-The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/final_recovery.rs). The decision and the rewind are already saved in one transaction. The checks for the task and for a different recorded decision run before that transaction. [ORB-39865] moves them inside it, so two different decisions cannot both pass.
+The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/final_recovery.rs). The decision and the rewind are saved in one transaction. The checks for the task, the admitted key and a different recorded decision run inside it ([ORB-39865]), so two different decisions cannot both pass.
 
 Two operations discard finished steps, and they discard different things on purpose:
 
@@ -157,7 +157,7 @@ Two operations discard finished steps, and they discard different things on purp
 | Final recovery | The earlier steps and any the engine asks to keep, in `step_states`, `step_outputs` and `skipped_steps`. Only the earlier steps in `compound_outputs` and `script_output_sets` |
 | [Completion repair](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs) | Only the earlier steps in all five. It also removes the replayed steps from `step_output_pointers`, `pipeline_patches` and `pipeline`, then resets the next step and the completion deadlines |
 
-[ORB-39865] gives [`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs) one checked method for each. The stored format does not change, and the fields stay public because many readers use them.
+[`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs) has one method for each: `rewind_for_final_recovery` and `rewind_for_completion_repair`. The stored format did not change, and the fields stay public because many readers use them.
 
 For a decision that changes a task, record the intent first, then apply the effect, then record the outcome. Use the admitting run's key, even after a restart. A claimed worker leaves the task to its owner. Repeating a recorded outcome on a finished run is a read.
 

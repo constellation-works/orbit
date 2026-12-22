@@ -75,6 +75,7 @@ pub mod test_support {
     pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
     pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
+    pub use crate::store::before_write_hook::with_change_before_next_write;
 
     /// Snapshot of thread-local store diagnostic counters on one thread, used
     /// to carry worker-thread counts back to a calling thread.
