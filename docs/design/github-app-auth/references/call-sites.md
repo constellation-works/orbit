@@ -130,7 +130,7 @@ above.
 | crates/orbit-engine/src/executor/automation/vcs/push.rs:603 / :817 | `git fetch <direct url> refs/heads/<b>`; `git push --quiet origin +sha:orbit-evidence/...` | `git_success` | same | push divergence / review repair preservation |
 | .../vcs/review_gate.rs:492, :589 | `git push ... orbit-evidence`; `git fetch` | git_success | same | review gate |
 | .../vcs/pr/merge.rs:335 | `git push origin --delete <head>` | `git_command_success` | same | legacy batch merge branch cleanup |
-| .../vcs/remote_probe.rs:128 | `git ls-remote --heads <direct url>` | `remote_ref_output` -> git_request | same | pre-push probe |
+| .../vcs/git/remote_probe.rs:136 | `git ls-remote --heads <direct url>` | `remote_ref_output` -> git_request | same | pre-push probe |
 | .../vcs/git/fetch.rs:192, :201, :208, :435 | `git fetch origin <spec>`, `git ls-remote --heads origin` | `git_run` | same | base sync (worktree setup, freshness) |
 | .../vcs/git/command.rs:614 | `git ls-remote --get-url` (local resolution only) | git_request | n/a | insteadOf target check |
 | .../vcs/checks/base_update.rs:128,138,150,158,291,320,329 | `git fetch origin ...`, `git ls-remote` | git_success / git_output | same | base update checks |

@@ -11,12 +11,12 @@ use super::jobs::{commit_jobs, concluded_stopped, conclusion_signature, failed_s
 use super::log::job_log;
 use super::rerun_request::RerunPlanRequest;
 use crate::context::HostEnvironment;
+use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::ci::log_signature::{diagnostic_excerpt, error_signature};
-use crate::executor::automation::vcs::completion_deadline;
+use crate::executor::automation::vcs::operations::completion_deadline;
 use crate::executor::automation::vcs::operations::{
     CI_RERUN_PLAN, CiCommitJobEvidence, CiJobConclusion, CiJobObservation, CiJobStatus,
 };
-use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 /// Shared per-check log excerpt budget (matches [`super::jobs::excerpt`]).
 const MAX_EXCERPT_BYTES: usize = 2 * 1024;

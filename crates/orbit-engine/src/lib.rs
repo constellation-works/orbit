@@ -41,6 +41,13 @@ pub mod activity_job;
 mod condition;
 mod context;
 mod executor;
+
+/// Git ports and helpers, with the branch writer that publishes through them.
+pub mod git {
+    pub use crate::executor::automation::vcs::git::*;
+    pub use crate::executor::automation::vcs::{HostWriter, publish_with};
+}
+
 mod sandbox_spawn;
 mod template;
 #[cfg(feature = "test-support")]
@@ -87,7 +94,6 @@ pub use executor::automation::vcs::candidate::claim::{
     observe_accepted_published_handoff, observe_candidate, observe_no_diff_candidate,
     observe_published_candidate, verify_handoff_pull_request_head,
 };
-pub use executor::automation::vcs::git;
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::landing_wait_gate_cleared;

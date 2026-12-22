@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::dependency_record;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
 use crate::executor::automation::vcs::operations::prerequisite::{
@@ -528,7 +528,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     let deadline = input
         .get("prerequisite")
         .or_else(|| input.get("plan"))
-        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
+        .map(|_| Deadline::from_input(input))
         .transpose()?;
     if let Some(deadline) = deadline {
         deadline.remaining()?;

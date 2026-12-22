@@ -6,7 +6,6 @@ pub(crate) mod candidate;
 mod checks;
 mod cleanup;
 mod commit;
-mod completion_deadline;
 mod conventions;
 mod deferral_probe;
 mod deferred_sandbox;
@@ -21,7 +20,6 @@ mod light_delivery;
 mod operations;
 mod owed_criteria;
 pub mod pr;
-mod remote_probe;
 mod resume;
 mod retry_lineage;
 mod review;
@@ -46,8 +44,7 @@ pub use checks::{MergedBaseRefresh, verify_merged_base_refresh};
 pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
 pub use commit::git_commit;
 pub(crate) use commit::{
-    PUBLISHED_REPLAY_STEPS, orbit_committer_identity, published_candidate_matches,
-    require_implementer_no_diff_artifacts,
+    PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
 };
 pub(crate) use commit::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
@@ -73,16 +70,16 @@ pub use delivery::{handoff_land, landing_wait_gate_cleared};
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(super) use failure::pr_failure_handoff;
 pub use git::fetch_remote_base;
+pub(crate) use git::orbit_committer_identity;
 pub use light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
-pub use operations::PR_MERGE_ATTRIBUTION_FIELD;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
+pub use operations::{HostWriter, PR_MERGE_ATTRIBUTION_FIELD, publish_with};
 pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub use pr::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
-pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub use review_skip::{review_skip_decision, run_review_skip_guard};
 pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
@@ -96,11 +93,13 @@ pub use worktree::{
 };
 
 #[cfg(feature = "test-support")]
-pub use completion_deadline::with_prerequisite_clock;
+pub use crate::context::retry_wait::with_vcs_retry_wait;
+#[cfg(feature = "test-support")]
+pub use git::remote_probe::with_remote_probe_backoff;
 #[cfg(feature = "test-support")]
 pub use git::with_worktree_setup_fetch_limits;
 #[cfg(feature = "test-support")]
-pub use remote_probe::{with_remote_probe_backoff, with_vcs_retry_wait};
+pub use operations::completion_deadline::with_prerequisite_clock;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     feature = "test-support"

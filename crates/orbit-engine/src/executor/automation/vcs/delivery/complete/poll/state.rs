@@ -10,9 +10,9 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
-use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::delivery::auto_fix::{AutoFix, AutoFixPull};
 use crate::executor::automation::vcs::delivery::complete::absent_check_runs::AbsentCheckRuns;
 use crate::executor::automation::vcs::delivery::complete::ci_rerun_hold::CiRerunHold;
@@ -22,9 +22,9 @@ use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldC
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{DeliveryPin, PendingCheckTarget, PrMergeState};
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Poll state shared by the phases, owned by one driver.

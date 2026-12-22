@@ -36,6 +36,7 @@ use std::time::Duration;
 
 use super::poll_cadence::{PendingPollCadence, PendingPollObservation};
 use super::run::transport_failure;
+use crate::context::retry_wait::fixed_wait;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
@@ -45,9 +46,9 @@ use crate::executor::automation::vcs::candidate::resolve_pr_base;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
-use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
 use crate::executor::automation::vcs::delivery::recover_review_ci;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, read_pr_status_before,
 };
@@ -56,7 +57,6 @@ use crate::executor::automation::vcs::pr::{
     PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     read_commit_check_runs,
 };
-use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
 

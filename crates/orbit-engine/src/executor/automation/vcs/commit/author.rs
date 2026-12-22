@@ -4,7 +4,6 @@
 //! `<role>@orbit.invalid` when unset, from
 //! [`orbit_types::workflow::orbit_identity_with_emails`].
 
-use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
     CommitEmails, CommitRole, Trailer, TrailerKey, orbit_identity_with_emails,
@@ -50,22 +49,6 @@ impl GitAuthor {
     pub(super) fn co_author_trailer(&self) -> Trailer {
         Trailer::new(TrailerKey::CoAuthoredBy, self.spec())
     }
-}
-
-/// The process-scoped committer for one workflow Git write: `orbit` and the
-/// configured `commit.committer_email`, or `orbit@orbit.invalid` when unset.
-///
-/// Callers pass the pair as `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`
-/// on that command only. A rebase keeps the picked commit's author, so it
-/// sets no `GIT_AUTHOR_*`; a merge that records a new commit sets
-/// `GIT_AUTHOR_*` to the same pair. Neither writes repository Git identity.
-pub(crate) fn orbit_committer_identity(
-    emails: &CommitEmails,
-) -> Result<(String, String), OrbitError> {
-    emails
-        .validate()
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-    Ok(orbit_identity_with_emails(CommitRole::Orbit, None, emails))
 }
 
 /// The identity a role commits under, as `GitAuthor`.

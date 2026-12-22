@@ -11,6 +11,7 @@ use crate::activity_job::job_executor::{
     ActivityV2Spec, DispatchError, JobV2Step, JobV2StepBody, MAX_RECOVERY_ERROR_MESSAGE_BYTES,
     Value, bounded_recovery_input, bounded_recovery_text, recovery, redacted_recovery_diagnostic,
 };
+use crate::context::retry_wait::fixed_wait;
 use crate::context::{CompletionObservationAdmission, FinalRecoveryApplication};
 
 /// How long the authenticated completion retry waits before it reads the
@@ -178,7 +179,7 @@ fn conclude_completion_observation(
             .completion_observation_admission(&ctx.run_id, &attempt.task_id, &step.id);
     let refusal = match authentication {
         Ok(CompletionObservationAdmission::Retry) => {
-            crate::executor::automation::vcs::fixed_wait(COMPLETION_OBSERVATION_RETRY_BACKOFF);
+            fixed_wait(COMPLETION_OBSERVATION_RETRY_BACKOFF);
             let rationale =
                 "transient-observation: authenticated unchanged publication; retry current completion observation"
                     .to_string();
