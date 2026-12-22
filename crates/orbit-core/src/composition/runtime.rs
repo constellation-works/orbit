@@ -33,6 +33,26 @@ use crate::runtime::{
 };
 use crate::unit::authority_ledger::AUTHORITY_LEDGER;
 
+/// Where orbit binaries store workspace state, relative to the data directory.
+/// Everything after `state` and `tasks` is a place that binaries from before
+/// layout versioning used and later ones moved or dropped.
+///
+/// Records that repositories commit, such as `adrs` and `learnings`, are not
+/// here: a fresh clone has them without orbit ever having run on it.
+const USED_STATE_DIRS: [&str; 11] = [
+    "state",
+    "tasks",
+    "audit",
+    "diagnostics",
+    "frictions",
+    "graph",
+    "jobs/runs",
+    "knowledge",
+    "runs",
+    "scoreboard",
+    "worktrees",
+];
+
 pub fn initialize(env: &Env) -> Result<Run, OrbitError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let roots = resolve_roots_for_cwd(env, &cwd, None)?;
@@ -291,26 +311,6 @@ pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
     }
     None
 }
-
-/// Where orbit binaries store workspace state, relative to the data directory.
-/// Everything after `state` and `tasks` is a place that binaries from before
-/// layout versioning used and later ones moved or dropped.
-///
-/// Records that repositories commit, such as `adrs` and `learnings`, are not
-/// here: a fresh clone has them without orbit ever having run on it.
-const USED_STATE_DIRS: [&str; 11] = [
-    "state",
-    "tasks",
-    "audit",
-    "diagnostics",
-    "frictions",
-    "graph",
-    "jobs/runs",
-    "knowledge",
-    "runs",
-    "scoreboard",
-    "worktrees",
-];
 
 /// Whether an orbit binary has stored workspace state under `shared_root`, so
 /// a missing layout stamp means a workspace from before layout versioning and
