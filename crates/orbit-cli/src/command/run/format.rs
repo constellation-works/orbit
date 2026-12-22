@@ -476,9 +476,13 @@ pub(crate) fn format_crew_selection_line(input: Option<&serde_json::Value>) -> O
 /// Show backlog admission exclusions retained in the pipeline checkpoint.
 ///
 /// The structured state remains the source of truth; this projection is only
-/// for the human-readable `orbit run show` view. Older or partially written
-/// checkpoints are ignored so inspection remains available when the optional
-/// diagnostic data is absent.
+/// for the human-readable `orbit run show` view. Each entry prints the detail
+/// its admission recorded, because that detail is the remedy the run was
+/// refused with. `run readiness` reads the workspace's current ship mode, which
+/// may have changed since, so it cannot stand in for the recorded detail. An
+/// entry with no recorded detail points at its current readiness instead.
+/// Older or partially written checkpoints are ignored so inspection remains
+/// available when the optional diagnostic data is absent.
 pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> Vec<String> {
     let Some(excluded) = state
         .and_then(|state| state.pipeline.get("list_backlog"))
@@ -487,11 +491,8 @@ pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> V
     else {
         return Vec::new();
     };
-    let first_task_id = excluded
-        .iter()
-        .find_map(|entry| entry.get("id").and_then(serde_json::Value::as_str));
 
-    let lines = excluded
+    let entries = excluded
         .iter()
         .filter_map(|entry| {
             let task_id = entry.get("id").and_then(serde_json::Value::as_str)?;
@@ -520,26 +521,32 @@ pub(crate) fn format_backlog_exclusion_lines(state: Option<&PipelineState>) -> V
             } else {
                 format!(" blocked-by={}", conflicts.join(","))
             };
-            Some(format!(
+            let mut lines = vec![format!(
                 "Excluded task {task_id}: {reason}{crew}{blocked_by}"
-            ))
+            )];
+            match entry
+                .get("detail")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|detail| !detail.is_empty())
+            {
+                Some(detail) => {
+                    lines.push(format!("  detail: {}", detail.replace('\n', "\n    ")));
+                }
+                None => lines.push(format!(
+                    "  current state: orbit run readiness {task_id} --json"
+                )),
+            }
+            Some(lines)
         })
         .collect::<Vec<_>>();
 
-    if lines.is_empty() {
+    if entries.is_empty() {
         return Vec::new();
     }
 
-    let mut output = vec![format!("Excluded backlog tasks ({}):", lines.len())];
-    output.extend(lines);
-    // The reason code alone does not say what to do. `run readiness --json`
-    // carries the detail each exclusion records, so one pointer serves the
-    // whole section.
-    if let Some(task_id) = first_task_id {
-        output.push(format!(
-            "Details and remedy: orbit run readiness {task_id} --json"
-        ));
-    }
+    let mut output = vec![format!("Excluded backlog tasks ({}):", entries.len())];
+    output.extend(entries.into_iter().flatten());
     output
 }
 

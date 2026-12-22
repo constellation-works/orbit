@@ -182,7 +182,6 @@
         <div class="rail-views-popover-body" id="rail-views-popover-body"></div>
       </div>
       <div class="host-detail" id="host-detail" role="dialog" aria-label="Host resources" hidden></div>
-      <div class="usage-dialog dialog-surface" id="provider-usage-dialog" role="dialog" aria-label="Provider usage" hidden></div>
 
       <div class="main-col">
         <!-- ORB-14680: the selected host's state. An unreachable, mismatched or
@@ -1073,6 +1072,9 @@
         </div>
       </form>
     </dialog>
+    <!-- The provider usage dialog stays last: it can stay pinned open, and Tab
+         must reach the whole page before it walks into the dialog again. -->
+    <div class="usage-dialog dialog-surface" id="provider-usage-dialog" role="dialog" aria-label="Provider usage" hidden></div>
     <script type="module" src="/static/app.js"></script>
   </body>
 </html>
