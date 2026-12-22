@@ -224,8 +224,9 @@ fn judge_configured(
         if matched.iter().any(|check| check.state.is_none()) {
             return Err("required-check evidence is unreadable".into());
         }
-        let failures: Vec<&&StatusCheck> = matched
+        let failures: Vec<&StatusCheck> = matched
             .iter()
+            .copied()
             .filter(|check| check.state == Some(CheckState::Failed))
             .collect();
         if !failures.is_empty() {
@@ -235,7 +236,7 @@ fn judge_configured(
                 .and_modify(|failure| failure.cancelled &= cancelled)
                 .or_insert_with(|| Failure {
                     cancelled,
-                    separate_pass: observed.separate_pass(|check| check.proves(gate)),
+                    separate_pass: observed.separate_pass(failures.iter().copied()),
                 });
         } else if matched.is_empty()
             || matched
@@ -282,7 +283,10 @@ fn judge_every_reported(
             None => return Err("required-check evidence is unreadable".into()),
             Some(CheckState::Failed) => {
                 let cancelled = check.ended_cancelled();
-                let separate_pass = observed.separate_pass(|other| other.display_name() == name);
+                let separate_pass =
+                    observed.separate_pass(observed.contexts.iter().filter(|other| {
+                        other.state == Some(CheckState::Failed) && other.display_name() == name
+                    }));
                 failed
                     .entry(name)
                     .and_modify(|failure| failure.cancelled &= cancelled)

@@ -956,6 +956,11 @@ fn named_by_policy(mut check: Value) -> Value {
     check
 }
 
+/// A job of the same name in optional workflow 8.
+fn optional_twin(run_id: u64, conclusion: &str) -> Value {
+    named_by_policy(from_workflow(evidence(run_id, conclusion), 8))
+}
+
 /// A failed required check refuses on both routes whatever another run says.
 /// The refusal explains a separate pass, and otherwise reads as before.
 #[test]
@@ -1001,6 +1006,43 @@ fn a_failed_required_check_refuses_and_names_a_separate_pass() {
                     false,
                 ),
                 (
+                    "an optional workflow failed and passed the same job",
+                    vec![
+                        failed(),
+                        optional_twin(503, "FAILURE"),
+                        optional_twin(502, "SUCCESS"),
+                    ],
+                    false,
+                ),
+                (
+                    "the optional workflow's runs are reported first",
+                    vec![
+                        optional_twin(502, "SUCCESS"),
+                        optional_twin(503, "FAILURE"),
+                        failed(),
+                    ],
+                    false,
+                ),
+                (
+                    "policy names two workflows' checks and one never passed",
+                    vec![
+                        named_by_policy(failed()),
+                        optional_twin(503, "FAILURE"),
+                        optional_twin(502, "SUCCESS"),
+                    ],
+                    false,
+                ),
+                (
+                    "a separate pass beside an optional workflow's runs",
+                    vec![
+                        optional_twin(503, "FAILURE"),
+                        optional_twin(504, "SUCCESS"),
+                        failed(),
+                        evidence(502, "SUCCESS"),
+                    ],
+                    true,
+                ),
+                (
                     "another workflow passed",
                     vec![failed(), from_workflow(evidence(502, "SUCCESS"), 8)],
                     false,
@@ -1036,6 +1078,10 @@ fn a_failed_required_check_refuses_and_names_a_separate_pass() {
                         assert!(fx.merge_requests().is_empty(), "{case}: {error}");
                         assert!(
                             error.contains("required check 'evidence' failed"),
+                            "{case}: {error}"
+                        );
+                        assert!(
+                            explains || !error.contains("workflow run"),
                             "{case}: {error}"
                         );
                         for part in explained {

@@ -624,7 +624,10 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             }
             Some(CheckState::Passed) => {}
             Some(CheckState::Failed) => {
-                let separate_pass = required.separate_pass(|other| other.name == check.name);
+                let separate_pass =
+                    required.separate_pass(required.checks.iter().filter(|other| {
+                        other.state == Some(CheckState::Failed) && other.name == check.name
+                    }));
                 failed = Some(format!(
                     "required check '{}' {}",
                     check.name.as_deref().unwrap_or_default(),

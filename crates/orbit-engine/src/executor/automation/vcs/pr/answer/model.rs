@@ -532,7 +532,8 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// with its source app. Landing judges branch policy against these.
     pub(in crate::executor::automation::vcs) contexts: Vec<StatusCheck>,
     /// The workflow run behind each of `contexts`, in the same order. It names
-    /// runs in a refusal and never decides one.
+    /// runs in a refusal and never decides one. It is kept apart from the checks
+    /// because recovery compares those between two reads.
     context_runs: Vec<Option<u64>>,
     /// [ORB-16185] Required check runs no workflow produced, with the check
     /// run and app identities this same head-bound observation reported.
@@ -693,36 +694,40 @@ impl RequiredChecks {
             })
     }
 
-    /// A failed run and a separate passed run of one check among the contexts
-    /// `selected` accepts. Both have the same name, app and workflow, and
-    /// belong to different workflow runs. Of several passes, the newest run.
-    pub(in crate::executor::automation::vcs) fn separate_pass(
+    /// The first of `failures` with a separate pass of it, when each has one.
+    /// A failure without its own pass blocks whatever another check shows, so
+    /// it leaves nothing to explain.
+    pub(in crate::executor::automation::vcs) fn separate_pass<'a>(
         &self,
-        selected: impl Fn(&StatusCheck) -> bool,
+        failures: impl IntoIterator<Item = &'a StatusCheck>,
     ) -> Option<SeparatePass> {
-        let runs: Vec<_> = self
-            .contexts
-            .iter()
-            .zip(&self.context_runs)
-            .filter_map(|(check, run)| Some((check, (*run)?)))
-            .filter(|(check, _)| check.check_identity.is_some() && selected(check))
+        let passes: Option<Vec<_>> = failures
+            .into_iter()
+            .map(|failure| self.pass_beside(failure))
             .collect();
-        runs.iter()
-            .filter(|(check, _)| check.state == Some(CheckState::Failed))
-            .find_map(|(failure, failed)| {
-                runs.iter()
-                    .filter(|(check, run)| {
-                        run != failed
-                            && check.owed_state == Some(CheckState::Passed)
-                            && check.name == failure.name
-                            && check.check_identity == failure.check_identity
-                    })
-                    .map(|(_, passed)| SeparatePass {
-                        failed: *failed,
-                        passed: *passed,
-                    })
-                    .max_by_key(|pass| pass.passed)
-            })
+        passes?.into_iter().next()
+    }
+
+    /// The failed run and the newest separate passed run of exactly the check
+    /// `failure` reports: the same name, app and workflow.
+    fn pass_beside(&self, failure: &StatusCheck) -> Option<SeparatePass> {
+        failure.check_identity.as_ref()?;
+        let runs = || {
+            self.contexts
+                .iter()
+                .zip(&self.context_runs)
+                .filter(|(check, _)| {
+                    check.name == failure.name && check.check_identity == failure.check_identity
+                })
+        };
+        let (_, failed) = runs().find(|(check, _)| check.state == Some(CheckState::Failed))?;
+        let failed = (*failed)?;
+        runs()
+            .filter(|(check, _)| check.owed_state == Some(CheckState::Passed))
+            .filter_map(|(_, run)| *run)
+            .filter(|run| *run != failed)
+            .max()
+            .map(|passed| SeparatePass { failed, passed })
     }
 
     /// Whether this head's complete check history shows no failed run of
