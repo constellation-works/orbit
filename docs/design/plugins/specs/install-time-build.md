@@ -11,7 +11,7 @@ paths: ["crates/orbit-exec/src/build_sandbox/**", "crates/orbit-tools/src/plugin
 related_features: [plugins, policy-sandbox]
 related_artifacts: [ORB-12878, ORB-12843, ORB-12874, ORB-12816]
 created_date: 2026-10-04
-updated_date: 2026-12-12
+updated_date: 2026-12-22
 last_validated: 2026-11-15
 ---
 
@@ -443,12 +443,13 @@ Where the implementation makes a decision above more precise:
 - **Live build validation.** The install-boundary fixtures run on Linux and macOS when
   the build sandbox is available. On Linux only a nested namespace refusal reported by
   the failed capability probe (`Bubblewrap capability probe failed: ` plus a recognized
-  namespace refusal) makes each test return after printing
+  namespace refusal), or the probe's refusal of a `/` that is not root-owned or is writable
+  by group or others, makes each test return after printing
   `DEFERRED: agent lane sandbox cannot nest Bubblewrap: <test>: <reason>`, which
   the isolated-child launcher repeats past output capture — and only while
   `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. Any other unavailable prerequisite
-  (a missing or unsuitable Bubblewrap, a probe that could not execute, or any other
-  probe failure) fails the test with `plugin build sandbox is unavailable
+  (a missing or unsuitable Bubblewrap, any other probe that could not execute, or any
+  other probe failure) fails the test with `plugin build sandbox is unavailable
   (<test>): <reason>`, as does every unavailable probe when
   `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` is set; the hosted
   `Linux plugin build sandbox gate` in `ci.yml` sets it and also rejects any `SKIP:` or
