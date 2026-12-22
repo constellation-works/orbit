@@ -34,8 +34,12 @@ impl ExecuteCore for WorkspaceRemoveArgs {
         let leftover = result.left_task_store;
         if let Some(partition) = leftover.as_ref() {
             let name = quote_posix_arg_if_needed(&result.workspace);
+            let bundles = partition.task_bundles.map_or_else(
+                || "unreadable, task bundle count unknown".to_string(),
+                |count| format!("{count} task bundle(s)"),
+            );
             text.push_str(&format!(
-                "\nkept task-store partition {} ({} task bundle(s)); its task ids stay taken. \
+                "\nkept task-store partition {} ({}); its task ids stay taken. \
                  To delete this data, run `orbit workspace teardown {} --confirm` before \
                  removal; after removal, teardown needs the checkout registered again with \
                  `orbit workspace init --name {}`. \
@@ -49,7 +53,7 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                  preserves the partition and binding as unreachable; restore \
                  access and run doctor again.",
                 partition.path.display(),
-                partition.task_bundles,
+                bundles,
                 name,
                 name,
             ));

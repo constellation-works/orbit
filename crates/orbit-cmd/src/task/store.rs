@@ -28,6 +28,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::doctor::{
     TaskStorePartition, TaskStorePartitions, UnreachableTaskStorePartition,
+    UnreadableTaskStorePartition,
 };
 use orbit_registry::workspace_registry;
 use orbit_runtime::UNBOUND_DATA_DIR_PARTITION_ID;
@@ -70,6 +71,16 @@ impl RemovedTaskStores {
             .map(|partition| partition.task_bundles)
             .sum()
     }
+}
+
+/// A partition directory `workspace remove` leaves on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftTaskStore {
+    /// The partition directory itself.
+    pub path: PathBuf,
+    /// Task bundles directly inside it; `None` when the directory could not be
+    /// read completely, so it may hold any number.
+    pub task_bundles: Option<usize>,
 }
 
 /// A task partition kept by `workspace remove`: the checkout it was bound to
@@ -120,7 +131,7 @@ pub fn task_store_partition_path(global_root: &Path, partition_id: &str) -> Path
 }
 
 /// Classify every task-store partition on this host as claimed, removable,
-/// confirmed stale, unowned-but-populated, or unreachable.
+/// confirmed stale, unowned-but-populated, unreachable, or unreadable.
 ///
 /// `None` means the directory has never been created (fresh host, no task ever
 /// committed) — nothing to diagnose rather than nothing orphaned.
@@ -137,6 +148,7 @@ pub fn inspect_task_store_partitions(
     let mut stale = Vec::new();
     let mut unowned = Vec::new();
     let mut unreachable = Vec::new();
+    let mut unreadable = Vec::new();
     for path in partitions {
         let Some(id) = partition_id_of(&path).map(str::to_owned) else {
             continue;
@@ -145,7 +157,15 @@ pub fn inspect_task_store_partitions(
             continue;
         }
 
-        let task_bundles = count_task_bundles(&path);
+        // A scan that could not finish proves neither emptiness nor what a
+        // deletion would cost, whatever the checkout evidence says.
+        let task_bundles = match count_task_bundles(&path) {
+            Ok(task_bundles) => task_bundles,
+            Err(reason) => {
+                unreadable.push(UnreadableTaskStorePartition { path, reason });
+                continue;
+            }
+        };
         let partition = TaskStorePartition { path, task_bundles };
         // An empty partition costs nothing to delete, so any binding that is
         // not a live claim reclaims it; only bundles need stronger evidence.
@@ -169,11 +189,15 @@ pub fn inspect_task_store_partitions(
         stale,
         unowned,
         unreachable,
+        unreadable,
     }))
 }
 
 /// Delete every empty unclaimed partition and every partition whose bound
 /// checkout is confirmed gone, retiring any registry rows that name it.
+///
+/// A partition whose bundle inventory could not be read completely is kept
+/// along with its binding, whatever its checkout evidence says.
 ///
 /// A partition that still holds bundles is deleted only when its checkout is
 /// absent beneath a populated, readable immediate parent. An unclaimed
@@ -369,7 +393,7 @@ pub fn retain_task_store_on_catalog_remove(
     catalog_workspace_id: &str,
     slug: &str,
     catalog_checkout: Option<&WorkspaceCheckout>,
-) -> Result<Option<TaskStorePartition>, OrbitError> {
+) -> Result<Option<LeftTaskStore>, OrbitError> {
     let leftover = leftover_task_partition(global_root, catalog_workspace_id);
     if let Some(partition) = &leftover {
         // The registry sanitizes the slug, so keep the display name beside the
@@ -384,13 +408,13 @@ pub fn retain_task_store_on_catalog_remove(
     Ok(leftover)
 }
 
-fn leftover_task_partition(global_root: &Path, partition_id: &str) -> Option<TaskStorePartition> {
+fn leftover_task_partition(global_root: &Path, partition_id: &str) -> Option<LeftTaskStore> {
     let path = task_store_partition_path(global_root, partition_id);
     if !path.is_dir() {
         return None;
     }
-    let task_bundles = count_task_bundles(&path);
-    Some(TaskStorePartition { path, task_bundles })
+    let task_bundles = count_task_bundles(&path).ok();
+    Some(LeftTaskStore { path, task_bundles })
 }
 
 fn ensure_checkout_evidence(
@@ -629,13 +653,20 @@ fn task_store_partitions(global_root: &Path) -> Result<Option<Vec<PathBuf>>, Orb
             )));
         }
     };
-    Ok(Some(
-        entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect(),
-    ))
+    let mut partitions = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|error| OrbitError::Io(format!("read {}: {error}", workspaces_dir.display())))?
+            .path();
+        match std::fs::metadata(&path) {
+            Ok(metadata) if !metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // A failed stat stays listed, so the bundle scan reports it
+            // instead of the host looking fully claimed.
+            Ok(_) | Err(_) => partitions.push(path),
+        }
+    }
+    Ok(Some(partitions))
 }
 
 /// Task-store partition id a partition directory is named for.
@@ -646,18 +677,29 @@ pub fn partition_id_of(partition: &Path) -> Option<&str> {
 /// Task bundles directly under one partition: subdirectories named for a task
 /// id, counting a `<task-id>.deleted` tombstone as data the way
 /// `orbit task reindex` does when it rebuilds the index from these directories.
-fn count_task_bundles(partition: &Path) -> usize {
-    std::fs::read_dir(partition)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter(|entry| {
-            entry.file_name().to_str().is_some_and(|name| {
-                is_valid_orb_task_id(name.strip_suffix(".deleted").unwrap_or(name))
-            })
-        })
-        .count()
+///
+/// Fails, naming the path, when the listing, any entry, or any task-named
+/// entry's type cannot be read: a partial count must never pass for empty.
+fn count_task_bundles(partition: &Path) -> Result<usize, String> {
+    let entries =
+        std::fs::read_dir(partition).map_err(|error| filesystem_failure(partition, &error))?;
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry.map_err(|error| filesystem_failure(partition, &error))?;
+        let is_task_named = entry.file_name().to_str().is_some_and(|name| {
+            is_valid_orb_task_id(name.strip_suffix(".deleted").unwrap_or(name))
+        });
+        if !is_task_named {
+            continue;
+        }
+        let path = entry.path();
+        let metadata =
+            std::fs::metadata(&path).map_err(|error| filesystem_failure(&path, &error))?;
+        if metadata.is_dir() {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 /// Whether `partition_id`'s partition holds *another* checkout's task state,

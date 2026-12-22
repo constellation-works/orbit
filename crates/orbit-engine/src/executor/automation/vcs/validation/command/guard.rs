@@ -201,8 +201,10 @@ fn shown_diagnostic(lines: &[String]) -> Option<&String> {
         .or_else(|| lines.first())
 }
 
-/// A `canon check: FAIL:` line names a finding with no baseline entry or over
-/// its baseline allowance.
+/// A `canon check: FAIL:` line names a failure `docs/standards/check.sh`
+/// reports: a finding with no baseline entry or over its baseline allowance,
+/// or a vendored-standards integrity failure (a checksum, lock or managed-block
+/// mismatch, or an unlisted file), which it reports before any baseline check.
 fn is_canon_failure(line: &str) -> bool {
     line.trim_start()
         .to_ascii_lowercase()

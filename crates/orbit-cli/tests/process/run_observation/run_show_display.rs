@@ -1840,17 +1840,35 @@ fn readiness_isolates_unreadable_delivery_history() {
     assert!(text.contains("jrun-readable-hold"), "{text}");
 }
 
-/// A run that excluded a backlog task names the command that carries its
-/// detail, on the table and the piped form; a run without exclusions does not.
-/// The command names only a well-formed task ID, never other stored text.
-fn run_show_points_excluded_backlog_tasks_at_their_detail() {
+/// A run that excluded backlog tasks prints each entry's recorded detail on the
+/// table and the piped form, so the remedy it was refused with survives a
+/// workspace whose ship mode has changed since. An entry with no recorded
+/// detail falls back to its current-state readiness pointer; a run without
+/// exclusions prints neither.
+fn run_show_prints_each_exclusions_recorded_detail() {
     let fixture = Fixture::terminal();
     let id = "jrun-excluded-backlog";
     seed_run_with_state(&fixture, id, "success");
     let rt = fixture.runtime();
     let mut state = fixture.write_state(&rt, id, "fixture_job", json!({}));
     state.pipeline["list_backlog"] = json!({
-        "excluded": [{"id": "UXS-00000", "reason": "pr_forge_remote_missing"}],
+        "excluded": [
+            {
+                "id": "UXS-00000",
+                "reason": "pr_forge_remote_missing",
+                "detail": concat!(
+                    "PR delivery needs a Git remote on a forge host.\n",
+                    "Switch this workspace to local delivery ",
+                    "with `orbit workspace ship-mode local`.",
+                ),
+            },
+            {
+                "id": "UXS-00001",
+                "reason": "delivery_job_unavailable",
+                "detail": "delivery job `fixture_job` is not installed",
+            },
+            {"id": "UXS-00002", "reason": "pr_forge_remote_missing"},
+        ],
     });
     fixture.store(&rt, id, &state);
     for format in ["table", "auto"] {
@@ -1861,30 +1879,41 @@ fn run_show_points_excluded_backlog_tasks_at_their_detail() {
             .expect("spawn orbit");
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8_lossy(&output.stdout);
+        for expected in [
+            "Excluded backlog tasks (3):",
+            "Excluded task UXS-00000: pr_forge_remote_missing",
+            "PR delivery needs a Git remote on a forge host.",
+            "Switch this workspace to local delivery with `orbit workspace ship-mode local`.",
+            "Excluded task UXS-00001: delivery_job_unavailable",
+            "delivery job `fixture_job` is not installed",
+            "Excluded task UXS-00002: pr_forge_remote_missing",
+            "current state: orbit run readiness UXS-00002 --json",
+        ] {
+            assert!(
+                text.contains(expected),
+                "{format}: missing {expected}: {text}"
+            );
+        }
         assert!(
-            text.contains("Excluded task UXS-00000: pr_forge_remote_missing"),
-            "{format}: {text}"
-        );
-        assert!(
-            text.contains("orbit run readiness UXS-00000 --json"),
-            "{format}: {text}"
+            !text.contains("orbit run readiness UXS-00000")
+                && !text.contains("orbit run readiness UXS-00001"),
+            "{format}: an entry with a recorded detail must not point at readiness: {text}"
         );
     }
 
-    let malformed = json!({"id": "UXS-1 extra words", "reason": "pr_forge_remote_missing"});
-    state.pipeline["list_backlog"] = json!({"excluded": [malformed.clone()]});
-    fixture.store(&rt, id, &state);
-    let text = fixture.text(&["run", "show", id, "--no-reconcile"]);
-    assert!(text.contains("Excluded backlog tasks (1):"), "{text}");
-    assert!(!text.contains("orbit run readiness"), "{text}");
-
+    // The readiness command names only a well-formed task ID.
     state.pipeline["list_backlog"] = json!({
-        "excluded": [malformed, {"id": "UXS-00002", "reason": "pr_forge_remote_missing"}],
+        "excluded": [
+            {"id": "UXS-1 extra words", "reason": "pr_forge_remote_missing"},
+            {"id": "UXS-00003", "reason": "pr_forge_remote_missing"},
+        ],
     });
     fixture.store(&rt, id, &state);
     let text = fixture.text(&["run", "show", id, "--no-reconcile"]);
+    assert!(text.contains("Excluded backlog tasks (2):"), "{text}");
+    assert_eq!(text.matches("orbit run readiness").count(), 1, "{text}");
     assert!(
-        text.contains("orbit run readiness UXS-00002 --json"),
+        text.contains("orbit run readiness UXS-00003 --json"),
         "{text}"
     );
 
@@ -1949,8 +1978,8 @@ fn run_show_contracts() {
             run_show_reports_the_failed_step_before_a_later_skip as fn(),
         ),
         (
-            "run_show_points_excluded_backlog_tasks_at_their_detail",
-            run_show_points_excluded_backlog_tasks_at_their_detail as fn(),
+            "run_show_prints_each_exclusions_recorded_detail",
+            run_show_prints_each_exclusions_recorded_detail as fn(),
         ),
         (
             "stale_workspace_auto_no_reconcile_preserves_state_and_default_reconciles",

@@ -163,6 +163,9 @@ pub(super) enum OpenAccess {
     Write,
     /// An observation command: no stale-run reconciliation on open.
     ReadOnly,
+    /// A [`Self::ReadOnly`] report that opens write-free while a migration is
+    /// pending.
+    Report,
     /// An inspection report: no store, registry or layout creation or
     /// migration on open.
     Observational,

@@ -1,5 +1,6 @@
 //! Carried ledger and open-task footprint reconciliation for `comment-hygiene`.
 
+use chrono::{DateTime, Utc};
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_types::task::{TaskStatus, TaskType};
 use serde_json::{Value, json};
@@ -47,11 +48,24 @@ impl AttemptOutcome {
 #[derive(Debug, Clone)]
 pub(super) struct AttemptRow {
     pub(super) attempted_on: String,
+    /// Absent from date-only rows.
+    attempted_at: Option<DateTime<Utc>>,
     pub(super) outcome: AttemptOutcome,
     pub(super) reason: Option<String>,
     pub(super) checked_through: Option<String>,
     /// Ordering tie-breaker: higher value means a newer predecessor task.
     recency_rank: usize,
+}
+
+impl AttemptRow {
+    /// Whether an escalation filed at `filed_at` answers this attempt. A
+    /// date-only row is answered by one filed on its date or later.
+    pub(super) fn is_answered_by(&self, filed_at: DateTime<Utc>) -> bool {
+        match self.attempted_at {
+            Some(attempted_at) => filed_at >= attempted_at,
+            None => filed_at.format("%Y-%m-%d").to_string() >= self.attempted_on,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -62,8 +76,8 @@ pub(super) struct LedgerResolution {
     pub(super) v1_layered_task_ids: Vec<String>,
     pub(super) skipped_without_ledger_task_ids: Vec<String>,
     pub(super) carried_state: BTreeMap<String, Vec<AttemptRow>>,
-    /// Path to the latest creation date among its completed escalation tasks.
-    pub(super) completed_escalations: BTreeMap<String, String>,
+    /// Path to the latest creation time among its completed escalation tasks.
+    pub(super) completed_escalations: BTreeMap<String, DateTime<Utc>>,
     pub(super) dropped_untracked_paths: usize,
     pub(super) notes: String,
 }
@@ -144,7 +158,6 @@ pub(super) fn load_carried_ledger(
                 .any(|tag| tag == COMMENT_HYGIENE_ESCALATION_TAG)
         });
     for escalation in escalations {
-        let filed_on = escalation.created_at.format("%Y-%m-%d").to_string();
         for path in escalation
             .context_files
             .iter()
@@ -153,10 +166,8 @@ pub(super) fn load_carried_ledger(
             let latest = resolution
                 .completed_escalations
                 .entry(path.to_string())
-                .or_default();
-            if filed_on > *latest {
-                latest.clone_from(&filed_on);
-            }
+                .or_insert(escalation.created_at);
+            *latest = (*latest).max(escalation.created_at);
         }
     }
     // Newest first, with deterministic ID tie-break so later-created tasks win
@@ -451,6 +462,16 @@ fn parse_attempt_row(row: &Value, recency_rank: usize, label: &str) -> Result<At
         .filter(|value| is_iso_date(value))
         .ok_or_else(|| format!("{label} must have a YYYY-MM-DD `attempted_on` date"))?
         .to_string();
+    let attempted_at = match object.get("attempted_at") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+                .ok_or_else(|| format!("{label} has a non-RFC 3339 `attempted_at` time"))?
+                .with_timezone(&Utc),
+        ),
+    };
     let outcome_raw = object
         .get("outcome")
         .and_then(Value::as_str)
@@ -471,6 +492,7 @@ fn parse_attempt_row(row: &Value, recency_rank: usize, label: &str) -> Result<At
         .map(ToOwned::to_owned);
     Ok(AttemptRow {
         attempted_on,
+        attempted_at,
         outcome,
         reason,
         checked_through,

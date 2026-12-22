@@ -72,11 +72,17 @@ template:
     `file:plugin/.codex-plugin/plugin.json`, `file:plugin/plugin.json`,
     `file:plugin/mcp.json`, `file:plugin/.mcp.json`,
     `file:scripts/release/smoke-npm-install.sh`, and
-    `file:scripts/plugins/smoke-plugin-install.sh` onto that canonical task.
+    `file:scripts/plugins/smoke-plugin-install.sh` onto that canonical task,
+    whether it is created or reused.
     If one exists, update only that canonical task with the fresh candidate,
-    survey evidence, and breaking-change candidates. If it lacks the
-    `no-diff-expected` tag, add only that tag and keep its existing tags and
-    other fields. Do not change it to done.
+    survey evidence, and breaking-change candidates, and keep its identity,
+    status and every other field. Add only what it lacks: the
+    `no-diff-expected` tag if missing, and each selector above that is missing
+    from its `context_files`. Keep its existing tags and selectors. Send
+    `context_files` as the deduplicated union of its existing selectors and the
+    full list above, because an update replaces the list: a task that still has
+    only the former four selectors must end with all fourteen plus its own.
+    Do not change it to done.
     Report the selected or newly-created
     task ID, and any pre-existing duplicate candidates, in this probe's
     `execution_summary`.
@@ -108,8 +114,8 @@ template:
   - The unfinished-work gate reports sorted blocking task IDs and exempts only open tasks carrying the exact auto-task:release-prep provenance tag.
   - A blocked or no-release pass changes no repository or release state and completes with evidence in execution_summary.
   - An eligible pass records the latest reachable v* tag, commit survey, candidate semver bump, and breaking-change candidates with exact evidence.
-  - An eligible pass creates or updates exactly one canonical Prepare v<X.Y.Z> release task carrying the release and no-diff-expected tags (adding only no-diff-expected to an existing task that lacks it) and reports its task ID.
-  - The canonical release task carries the full release runbook context selectors (`file:CHANGELOG.md`, `file:Cargo.toml`, `file:Cargo.lock`, `file:desktop/Cargo.toml`, `file:desktop/Cargo.lock`, `file:npm/package.json`, `file:server.json`, `file:plugin/.claude-plugin/plugin.json`, `file:plugin/.codex-plugin/plugin.json`, `file:plugin/plugin.json`, `file:plugin/mcp.json`, `file:plugin/.mcp.json`, `file:scripts/release/smoke-npm-install.sh`, and `file:scripts/plugins/smoke-plugin-install.sh`.
+  - An eligible pass creates or updates exactly one canonical Prepare v<X.Y.Z> release task carrying the release and no-diff-expected tags (on an existing task, adding only the missing tag and missing release selectors) and reports its task ID.
+  - The canonical release task carries the full release runbook context selectors (`file:CHANGELOG.md`, `file:Cargo.toml`, `file:Cargo.lock`, `file:desktop/Cargo.toml`, `file:desktop/Cargo.lock`, `file:npm/package.json`, `file:server.json`, `file:plugin/.claude-plugin/plugin.json`, `file:plugin/.codex-plugin/plugin.json`, `file:plugin/plugin.json`, `file:plugin/mcp.json`, `file:plugin/.mcp.json`, `file:scripts/release/smoke-npm-install.sh`, and `file:scripts/plugins/smoke-plugin-install.sh`), and a reused task keeps its identity and its own selectors.
   - The canonical task stops before commits, tags, pushes, publishing, branch promotion, version bumps, or CHANGELOG edits, and points to RELEASING.md.
   - Repeated passes do not duplicate the open probe or the canonical release-preparation task.
   task_type: chore

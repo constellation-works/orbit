@@ -3515,8 +3515,10 @@ if ! super_chains_into "$common_src" security 'crate::test_env' named-path; then
   fail=1
 fi
 # A crate-root re-export would give either module's items a `crate::Name`
-# spelling that the two checks above cannot trace back to it.
-if dependency_matches -nU '^\s*(pub(\([^)]*\))?\s+)?use\s[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
+# spelling that the two checks above cannot trace back to it. A root `use` whose
+# path starts at the standard library (`use std::fs as std_fs;`, `use std::{fs,
+# io};`) names the external crate, not the local module, so it is not one.
+if dependency_matches -nUP '^\s*(pub(\([^)]*\))?\s+)?use\s+(?!(::\s*)?(std|core|alloc)\s*::)[^;]*\b(fs|test_env)\b' "$common_src/lib.rs"; then
   echo "orbit-common lib.rs must not re-export fs or test_env at the crate root"
   fail=1
 fi

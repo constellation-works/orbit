@@ -190,6 +190,11 @@ its warning fixture stay through the compatibility window ending no earlier than
 
 - Cost: existing stores retain the space occupied by historical memory rows.
 
+**Closed 2026-12-22** [ORB-32896]. The compatibility window has ended. The `crew_memory.enabled`
+entry, its warning fixture and its config and maintenance rows are removed. A config that still
+sets the key loads with the unknown-setting warning that applies to any unknown key. The
+retirement decision above stands.
+
 ## Task References
 
 - [ORB-23105] — designs crew memory (this folder)
@@ -199,5 +204,6 @@ its warning fixture stay through the compatibility window ending no earlier than
 - [ORB-23687] — orders the recent proposal board so decided proposals stay ahead of expiries
 - [ORB-26494] — analyses the 2026-11-21 live readout
 - [ORB-26501] — removes the external surface and keeps the machinery dormant
+- [ORB-32896] — removes the deprecated `crew_memory.enabled` entry after its compatibility window
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

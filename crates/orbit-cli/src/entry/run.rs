@@ -215,6 +215,9 @@ pub(crate) fn run(env: orbit_common::Env) {
     if let Some(warning) = orbit_core::app::workspace::workspace_forward_warning(&core) {
         eprintln!("warning: {warning}");
     }
+    if let Some(warning) = orbit_core::app::workspace::pending_migration_warning(&core) {
+        eprintln!("warning: {warning}");
+    }
     let context = DispatchContext::with_core(
         &core,
         root_override.as_deref(),
@@ -293,6 +296,7 @@ fn pin_generation(
                 || matches!(
                     runtime_need,
                     RuntimeNeed::ReadOnly
+                        | RuntimeNeed::Report
                         | RuntimeNeed::Inspection
                         | RuntimeNeed::PluginReadOnly
                         | RuntimeNeed::HostReadOnly
@@ -417,6 +421,14 @@ fn bootstrap(
                 actor.clone(),
             ),
         },
+        (RuntimeNeed::Report, PreOpenRoute::Selected(selection)) => {
+            RegisteredRuntimeFactory::initialize_report_with_overrides(
+                env,
+                root_override,
+                selection,
+                actor.clone(),
+            )
+        }
         (RuntimeNeed::Inspection, PreOpenRoute::Selected(selection)) => {
             RegisteredRuntimeFactory::initialize_observational_with_overrides(
                 env,

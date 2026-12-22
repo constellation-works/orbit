@@ -118,6 +118,22 @@ pub(super) struct Stat {
     pub(super) value: Value,
 }
 
+/// The peer evidence behind an implementer row's escaped-regression
+/// expectation.
+pub(super) struct EscapeSupport {
+    /// Other rows' row-task observations in the `(tier, size)` buckets the
+    /// row's tasks fall in, each bucket counted once.
+    pub(super) peer_tasks: usize,
+    /// Peer observations a bucket needs before its rate is used alone.
+    pub(super) min_peer_tasks: usize,
+    /// The row's tasks whose bucket has fewer.
+    pub(super) thin_tasks: usize,
+    /// Whether any thin bucket's rate borrowed from a broader pool.
+    pub(super) adjusted: bool,
+    /// Whether any task's bucket had no peers at all.
+    pub(super) fallback: bool,
+}
+
 /// A term rated per 100 of its own units rather than the row's.
 pub(super) struct Denominator {
     pub(super) units: usize,
@@ -154,8 +170,8 @@ pub(super) struct RowInput<'a> {
     pub(super) provisional: Option<usize>,
     pub(super) tallies: BTreeMap<&'static str, Tally<'a>>,
     pub(super) stats: Vec<Stat>,
-    /// Whether an implementer escape expectation used a broader reference.
-    pub(super) escaped_regressions_fallback: Option<bool>,
+    /// Implementers only: what the escape expectation rests on.
+    pub(super) escaped_regressions_support: Option<EscapeSupport>,
     /// Implementer reference counts for the row's tier mix; other roles
     /// retain their uncentred score when absent.
     pub(super) expected: Option<BTreeMap<&'static str, f64>>,
@@ -273,8 +289,14 @@ impl Scored<'_> {
                 "value": stat.value,
             })).collect::<Vec<_>>(),
         });
-        if let Some(fallback) = self.input.escaped_regressions_fallback {
-            payload["escaped_regressions_fallback"] = json!(fallback);
+        if let Some(support) = &self.input.escaped_regressions_support {
+            payload["escaped_regressions_fallback"] = json!(support.fallback);
+            payload["escaped_regressions_support"] = json!({
+                "peer_tasks": support.peer_tasks,
+                "min_peer_tasks": support.min_peer_tasks,
+                "thin_tasks": support.thin_tasks,
+                "adjusted": support.adjusted,
+            });
         }
         if !self.input.denominators.is_empty() {
             payload["term_units"] = json!(
