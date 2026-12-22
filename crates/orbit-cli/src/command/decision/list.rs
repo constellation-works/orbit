@@ -9,7 +9,10 @@ use crate::output::common::table::{Column, Table};
 pub(super) fn render(outcome: Outcome) -> CommandOut {
     let value = outcome.into_answer()?;
     let rendered = list_blocks(&value);
-    Ok(Payload::blocks(value, rendered).into())
+    let records = value["requests"].as_array().cloned().unwrap_or_default();
+    Ok(Payload::blocks(value, rendered)
+        .with_records(records)
+        .into())
 }
 
 pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
@@ -45,12 +48,11 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
             text(&request["expires_at"]),
         ]);
     }
-    let mut blocks = vec![Block::table(table)];
     if value["truncated"].as_bool() == Some(true) {
-        blocks.push(Block::text(format!(
+        table = table.trailing_notice(format!(
             "showing {} of {} matching requests; use --offset or --limit for more",
             value["count"], value["total"],
-        )));
+        ));
     }
     for warning in value["warnings"]
         .as_array()
@@ -58,7 +60,7 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
         .flatten()
         .filter_map(Value::as_str)
     {
-        blocks.push(Block::text(format!("warning: {warning}")));
+        table = table.trailing_notice(format!("warning: {warning}"));
     }
-    blocks
+    vec![Block::table(table)]
 }

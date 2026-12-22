@@ -142,7 +142,8 @@ fn render(value: &Value) -> CommandOut {
         .as_array()
         .ok_or_else(|| OrbitError::Execution("search response missing results".into()))?;
     // Every note is already in the document. A terminal also reads it on
-    // stderr, ahead of the table; `json` and `ndjson` do not repeat it.
+    // stderr, ahead of the table, as does `ndjson`, whose records are the
+    // hits alone; `json` does not repeat it.
     let mut blocks: Vec<Block> = value["notes"]
         .as_array()
         .into_iter()
@@ -151,7 +152,9 @@ fn render(value: &Value) -> CommandOut {
         .map(|note| Block::terminal_notice(format!("note: {note}")))
         .collect();
     blocks.push(Block::table(search_table(results)));
-    Ok(Payload::blocks(value.clone(), blocks).into())
+    Ok(Payload::blocks(value.clone(), blocks)
+        .with_records(results.clone())
+        .into())
 }
 
 fn search_table(results: &[Value]) -> crate::output::common::table::Table {

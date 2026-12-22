@@ -5,7 +5,7 @@ use orbit_core::app::run::exec;
 use serde_json::json;
 
 use super::format::summarize_error_message;
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::parse::parse_since;
 
 #[derive(Args)]
@@ -79,7 +79,8 @@ impl ExecuteCore for RunSettlementsArgs {
                 Cell::new(summarize_error_message(settlement.reason.as_deref())),
             ]);
         }
-        Ok(Payload::blocks(doc, vec![Block::table(table)]).into())
+        let records = doc["settlements"].as_array().cloned().unwrap_or_default();
+        Ok(Payload::enveloped_list(doc, records, table).into())
     }
 }
 
