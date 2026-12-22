@@ -112,6 +112,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | DrainVerb::ClaimBind
             | DrainVerb::ClaimSettle
             | DrainVerb::ClaimEffort
+            | DrainVerb::ClaimObserve
             | DrainVerb::Claims => ActionPolicy {
                 declared: verb.spec().params,
                 ..NO_REDACTION

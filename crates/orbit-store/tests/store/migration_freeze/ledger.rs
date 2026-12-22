@@ -901,6 +901,10 @@ fn legacy_db_adopts_versioned_ledger() {
             ("migration.v0118".to_string(), "caller_reports".to_string()),
             ("migration.v0119".to_string(), "audit_steps".to_string()),
             ("migration.v0120".to_string(), "audit_call_keys".to_string()),
+            (
+                "migration.v0121".to_string(),
+                "run_memory_pressure".to_string()
+            ),
         ]
     );
 }

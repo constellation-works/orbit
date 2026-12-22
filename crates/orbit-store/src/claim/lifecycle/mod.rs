@@ -5,6 +5,7 @@ mod evidence;
 mod inspect;
 mod late_effort;
 mod leaf_evidence;
+mod leaf_observation;
 mod mutate;
 mod releases;
 mod retention;
