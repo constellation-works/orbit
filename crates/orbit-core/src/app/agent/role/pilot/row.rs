@@ -342,7 +342,7 @@ fn row_input<'a>(
         .into_iter()
         .chain(warning_stats)
         .collect(),
-        escaped_regressions_fallback: None,
+        escaped_regressions_support: None,
         expected: None,
         denominators,
         sample_units,

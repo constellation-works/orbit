@@ -2,7 +2,7 @@
 title: Agent Scorecards — Design
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-19
+updated_date: 2026-12-22
 last_validated: 2026-12-11
 status: Draft
 feature: agent-scorecards
@@ -294,6 +294,8 @@ A row with no supported outcome to score is `unjudged`: a reviewer row none of w
 
 Every ranked row carries `interval`: `p10` and `p90`, the 10th and 90th percentiles of a resample of that row's own units. The row's units are drawn with replacement, 1,000 draws from a fixed seed, so the same facts always give the same interval. Each draw is rescored with the fleet references held as they are: the term expectations (§5), each term's own denominator (§4.1), the smoothing constant and the fleet average (§4.2). Only the row's units vary (a pilot row's settled-only warning tasks vary too, as described below), the same unit-level resampling the model rank uses within tiers ([model ranking design §4.4](../model-ranking/2_design.md)); the ranking's own tier strata do not apply here. A unit with no tallied term count contributes zero, so the draws use the row's full `units`. A pilot row's warning terms are rated per settled assessment (§4.1), and warnings settle independently of the assessed cohort: an older assessment, a rejected, archived or unlanded task, or a task whose latest assessment belongs to another model or effort can settle in the window without being one of the row's assessed units. Those tasks are resampled as a second stratum beside the assessed units: each draw redraws the assessed units (`units` of them, as above) and then redraws the settled-only tasks (as many as the row has), each carrying its own warning counts and settled-assessment exposure. The settled tasks that are also assessed units stay in the first stratum with their exposure, so one task is never counted twice. The second stratum only adds warning counts and denominators; it never changes `units`, the point score or the minimum-support rule. The interval is a sampling band for the row's own evidence. Scores, ranks, smoothing and minimum support are unchanged by it.
 
+The interval therefore covers only how the row's own units could have fallen. It does not cover uncertainty in any reference rate: tier expectations, the escaped-regression peer rates (§5.2), thin or not, or the fleet average. Two rows, or one row in two windows, can have intervals that do not overlap only because their references differ.
+
 `interval` is null on a row with no rank: below support, unjudged, or a row with no units. A tier view's row (the dashboard's tier ranking) carries no interval, because the all-tier interval describes the all-tier score.
 
 ### 4.4 Windows and late evidence
@@ -487,15 +489,36 @@ actual size:
   by-type rules and admitted tags below. Fleet medians include all rows,
   including the row being compared. Tasks enter buckets by that **cell
   median**, never by their own lines changed: `[0, 2)`, `[2, 4)`, `[4, 8)`, and
-  so on. For each row and bucket, the expected rate is the severity-weighted
-  escapes per row-task observation among the other rows in that bucket; the
-  expected count sums those rates over the row's tasks. Missing medians use an
-  unknown-size bucket. If a bucket has no peer observations, use the other rows'
-  rate across the same tier, then across all tiers if that tier has no peers.
-  With no peers anywhere, use a zero reference (an explicit conservative prior,
-  not an observed rate). The row's boolean `escaped_regressions_fallback` is true when any task used a fallback. Leave-one-out
-  expectations need not conserve fleet totals. By-type cells (§5.2 below) use
-  their `(tier, type)` cell rates for this term like every other.
+  so on. For each row and bucket, the peers are the other rows'
+  row-task observations in that bucket; the expected count sums the bucket's
+  rate (below) over the row's tasks. Missing medians use an unknown-size bucket.
+  Leave-one-out expectations need not conserve fleet totals. By-type cells
+  (§5.2 below) use their `(tier, type)` cell rates for this term like every
+  other.
+- **Peer-support floor [ORB-40492].** A bucket with at least 30 peer
+  observations (the K of §4.2 and the sparse tiers) uses its peers' rate alone.
+  A thinner bucket fills the shortfall from a broader pool, so one or two peer
+  tasks cannot set the expectation. With `n` peers carrying `c`
+  severity-weighted escapes, its rate is `(c + (30 − n) × r) / 30`, where `r`
+  is the rate of the broader pool: the other rows' work in the same tier, all
+  sizes. A tier with fewer than 30 peers is filled the same way from the other
+  rows' work in all tiers, which is used as it stands. A broader pool holding
+  no more observations than the narrower one is the same evidence and is
+  skipped. The rate is continuous at 30 and equals `r` with no bucket peers.
+  With no peers anywhere it is zero (an explicit conservative prior, not an
+  observed rate). Every pool leaves the whole row out.
+- The reference stays inside the window, so a tier whose peers differ between
+  two windows still moves the expectation, less the more of it is borrowed from
+  wider work. A tier borrowing from all tiers is pulled toward a mix that may
+  be easier or harder than its own work.
+- Each row carries `escaped_regressions_support`: `peer_tasks` (peer
+  observations in the row's buckets, each bucket once; borrowed evidence is not
+  counted), `min_peer_tasks` (30), `thin_tasks` (the row's tasks in a bucket
+  below it) and `adjusted` (whether any such rate borrowed from a broader
+  pool). `escaped_regressions_fallback` remains true when any task's bucket had
+  no peers. The dashboard marks a row with `thin_tasks` above zero as
+  `thin peer support`, in the ranking and its detail. A tier view's ranking
+  score comes from the by-type cells and is not marked.
 - **Counted once across review layers.** A pre-landing review gate and delivery
   review can both see a task. A `no_test` link whose `sites` name a path that a
   finding of a `reject` (not a false reject) or `accept_with_fixes` on the row's

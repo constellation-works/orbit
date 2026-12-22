@@ -61,6 +61,13 @@
     "rows": [
       {
         "crew": "unpriced",
+        "escaped_regressions_fallback": false,
+        "escaped_regressions_support": {
+          "peer_tasks": 11,
+          "min_peer_tasks": 30,
+          "thin_tasks": 7,
+          "adjusted": true
+        },
         "model": "model-e",
         "rank": 1,
         "units": 24,
