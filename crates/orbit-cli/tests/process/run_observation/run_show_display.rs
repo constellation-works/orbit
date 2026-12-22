@@ -1840,6 +1840,42 @@ fn readiness_isolates_unreadable_delivery_history() {
     assert!(text.contains("jrun-readable-hold"), "{text}");
 }
 
+/// A run that excluded a backlog task names the command that carries its
+/// detail, on the table and the piped form; a run without exclusions does not.
+fn run_show_points_excluded_backlog_tasks_at_their_detail() {
+    let fixture = Fixture::terminal();
+    let id = "jrun-excluded-backlog";
+    seed_run_with_state(&fixture, id, "success");
+    let rt = fixture.runtime();
+    let mut state = fixture.write_state(&rt, id, "fixture_job", json!({}));
+    state.pipeline["list_backlog"] = json!({
+        "excluded": [{"id": "UXS-00000", "reason": "pr_forge_remote_missing"}],
+    });
+    fixture.store(&rt, id, &state);
+    for format in ["table", "auto"] {
+        let output = fixture
+            .orbit()
+            .args(["run", "show", id, "--no-reconcile", "--format", format])
+            .output()
+            .expect("spawn orbit");
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("Excluded task UXS-00000: pr_forge_remote_missing"),
+            "{format}: {text}"
+        );
+        assert!(
+            text.contains("orbit run readiness UXS-00000 --json"),
+            "{format}: {text}"
+        );
+    }
+
+    seed_run_with_state(&fixture, "jrun-no-exclusions", "success");
+    let plain = fixture.text(&["run", "show", "jrun-no-exclusions", "--no-reconcile"]);
+    assert!(!plain.contains("Excluded backlog tasks"), "{plain}");
+    assert!(!plain.contains("orbit run readiness"), "{plain}");
+}
+
 #[test]
 fn run_show_contracts() {
     if !isolated_run_observation("run_observation::run_show_display::run_show_contracts") {
@@ -1893,6 +1929,10 @@ fn run_show_contracts() {
         (
             "run_show_reports_the_failed_step_before_a_later_skip",
             run_show_reports_the_failed_step_before_a_later_skip as fn(),
+        ),
+        (
+            "run_show_points_excluded_backlog_tasks_at_their_detail",
+            run_show_points_excluded_backlog_tasks_at_their_detail as fn(),
         ),
         (
             "stale_workspace_auto_no_reconcile_preserves_state_and_default_reconciles",
