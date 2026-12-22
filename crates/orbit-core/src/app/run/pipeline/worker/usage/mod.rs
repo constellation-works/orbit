@@ -1,4 +1,5 @@
 pub(super) mod sampler;
+pub(super) mod stall;
 pub(super) mod tree;
 // Only macOS starts the watchdog (Linux contains a worker with its cgroup
 // scope), but the module compiles on Linux too, so Linux CodeQL extraction

@@ -53,6 +53,7 @@ mod provider_crew_outages;
 mod provider_limit_observations;
 mod routine_breakers;
 mod routine_cursors;
+mod run_memory_pressure;
 mod run_resource_minutes;
 mod script_grant;
 mod task_commit_journal;
@@ -1076,6 +1077,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "audit_call_keys",
         compat: MigrationCompatibility::Additive,
         apply: audit_call_key::apply_audit_call_keys,
+    },
+    Migration {
+        version: 121,
+        name: "run_memory_pressure",
+        compat: MigrationCompatibility::Additive,
+        apply: run_memory_pressure::apply_run_memory_pressure,
     },
 ];
 

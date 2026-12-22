@@ -707,3 +707,7 @@ v120 audit_call_keys
 + ["index","idx_audit_call_keys_scope_time","audit_call_keys","CREATE INDEX idx_audit_call_keys_scope_time\n                ON audit_call_keys (origin, run_id, workspace_id, claimed_at)"]
 + ["table","audit_call_keys","audit_call_keys","CREATE TABLE audit_call_keys (\n                origin TEXT NOT NULL,\n                run_id TEXT NOT NULL,\n                workspace_id TEXT NOT NULL,\n                call_key TEXT NOT NULL,\n                execution_id TEXT NOT NULL,\n                tool_name TEXT NOT NULL,\n                input_digest TEXT NOT NULL,\n                claimed_at TEXT NOT NULL,\n                PRIMARY KEY (origin, run_id, workspace_id, call_key)\n            ) WITHOUT ROWID"]
 
+v121 run_memory_pressure
++ ["index","sqlite_autoindex_run_memory_pressure_1","run_memory_pressure",null]
++ ["table","run_memory_pressure","run_memory_pressure","CREATE TABLE run_memory_pressure (\n            workspace_id TEXT NOT NULL,\n            run_id TEXT NOT NULL,\n            stalled_since TEXT,\n            observed_at TEXT,\n            report_attempted_at TEXT,\n            reported_stall INTEGER NOT NULL DEFAULT 0,\n            PRIMARY KEY (workspace_id, run_id),\n            FOREIGN KEY (workspace_id, run_id) REFERENCES job_runs(workspace_id, run_id)\n                ON DELETE CASCADE\n        )"]
+

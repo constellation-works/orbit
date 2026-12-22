@@ -30,6 +30,12 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 #[cfg(target_os = "linux")]
 const PROBE_DIAGNOSTIC_ENV: &str = "ORBIT_TEST_PLUGIN_BUILD_PROBE_DIAGNOSTIC";
 
+/// The probe result on a host whose `/` is not root-owned, as inside a worker
+/// sandbox that maps it to the worker's user: no plan can be compiled there.
+#[cfg(target_os = "linux")]
+const HOST_ROOT_REFUSAL: &str = "Bubblewrap capability probe could not execute: \
+     sandbox host root must be root-owned and not writable by group or others";
+
 fn commit_source() -> String {
     format!("git+https://example.test/demo.git#{COMMIT}")
 }
@@ -566,8 +572,9 @@ fn probe_build_profile() -> Result<(), String> {
     orbit_exec::probe_build_sandbox(false).map(|_| ())
 }
 
-/// A nested namespace refusal may be deferred when live execution is optional;
-/// every other unavailable prerequisite fails, as does any required probe.
+/// A nested namespace refusal or a refused host root may be deferred when live
+/// execution is optional; every other unavailable prerequisite fails, as does
+/// any required probe.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn build_profile_available(test: &str) -> bool {
     match probe_build_profile() {
@@ -591,12 +598,16 @@ fn build_profile_available(test: &str) -> bool {
 fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) -> bool {
     // Only a failed capability probe reached namespace setup. Selection and
     // spawn failures must not acquire a deferral even if their text happens
-    // to contain a namespace-refusal phrase.
+    // to contain a namespace-refusal phrase. The host root refusal stops the
+    // probe before it spawns, so it is matched as the whole probe result.
     let capability_failure = reason.split_once("Bubblewrap capability probe failed: ");
     let nested_refusal = capability_failure
         .is_some_and(|(_, detail)| orbit_types::workflow::is_bubblewrap_namespace_refusal(detail));
+    let root_refusal = reason
+        .split_once(": ")
+        .is_some_and(|(_, detail)| detail == HOST_ROOT_REFUSAL);
     assert!(
-        !required && nested_refusal,
+        !required && (nested_refusal || root_refusal),
         "plugin build sandbox is unavailable ({test}): {reason}"
     );
     orbit_exec::report_bwrap_deferral(test, reason);
@@ -604,13 +615,14 @@ fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) ->
 }
 
 /// A live plugin-build test run on a host whose probe refuses: only a nested
-/// namespace refusal reported by the capability probe defers, and only while
-/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. Each case runs the real
+/// namespace refusal reported by the capability probe, or the probe's host root
+/// refusal, defers, and only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is
+/// unset. Each case runs the real
 /// `a_consented_build_installs_its_output_with_a_record` in a child process
 /// with the real flag and the diagnostic shape the Linux probe wraps.
 #[cfg(target_os = "linux")]
 #[test]
-fn build_profile_defers_only_optional_namespace_refusals() {
+fn build_profile_defers_only_optional_host_refusals() {
     use orbit_exec::{BUNDLED_BWRAP_PATH, HOST_BWRAP_PATH};
 
     const LIVE_TEST: &str = "a_consented_build_installs_its_output_with_a_record";
@@ -643,6 +655,15 @@ fn build_profile_defers_only_optional_namespace_refusals() {
                     .to_string(),
             ),
             true,
+        ),
+        (wrapped(HOST_ROOT_REFUSAL.to_string()), true),
+        (
+            wrapped(
+                "Bubblewrap capability probe could not execute: sandbox host root symlink must \
+                 be root-owned"
+                    .to_string(),
+            ),
+            false,
         ),
         (
             wrapped(format!(

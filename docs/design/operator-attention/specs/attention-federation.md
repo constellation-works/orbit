@@ -36,7 +36,7 @@ is authoritative for, from its catalog role for each workspace
 
 | Checkout role on the answering host | Kinds derived |
 |---|---|
-| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`, `drain_breaker_open`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
+| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`, `drain_breaker_open`, its own `run_failed` / `run_stuck`, `run_stuck` for a claimed run another machine reports stalled on memory, its own `host_unhealthy` |
 | **Replica** | its own `run_failed` / `run_stuck`, its own `host_unhealthy`, and `routine_tripped` for the routines its workspace defines |
 
 Task, decision, review, claim, notice, resident, standing-drain and friction records on a replica are not authoritative, so a
@@ -46,8 +46,11 @@ owner. `routine_tripped` reads host-local scheduler state (`routine_breakers`), 
 host that executes them, so a follower reports its own leaf runs; when that run fails and
 settles to the owner, the owner's `blocked` item carries the task-level consequence.
 
-By construction no two hosts report the same condition, so merging needs no de-duplication
-beyond the folding rule inside one host.
+One condition is reported by two hosts: a claimed run stalled on its memory limit, by the
+follower running it and by the owner from the follower's report. A read of the owner alone must
+show it, because a selector naming the owner's machine never reads the follower. Both items
+carry the executing machine and the same `refs`, so they have the same id and merging keeps
+one. No other condition is reported twice.
 
 ## Three scopes
 

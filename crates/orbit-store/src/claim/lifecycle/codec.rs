@@ -32,6 +32,11 @@ pub(super) const LATE_LEAF_CREW: &str = "distributed-late-leaf-crew-v1";
 /// effort row. Older readers never touch this family.
 pub(super) const LATE_LEAF_MODEL: &str = "distributed-late-leaf-model-v1";
 
+/// The executing machine's newest report of a live claimed leaf, one row per
+/// claim keyed by claim id, replaced by each report. Older readers never touch
+/// this family.
+pub(super) const LEAF_OBSERVATION: &str = "distributed-leaf-observation-v1";
+
 pub(in crate::claim) const RECEIPT: &str = "distributed-claim-mutation-v1";
 
 /// A friction mutation's recorded friction, keyed by its receipt id.

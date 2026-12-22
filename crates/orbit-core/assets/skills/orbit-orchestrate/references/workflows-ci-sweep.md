@@ -1,14 +1,23 @@
 # Pilot and file CI sweep repairs
 
+## Contents
+
+- [Sweep filing and pilot admission](#sweep-filing-and-pilot-admission)
+- [Withheld and settled outcomes](#withheld-and-settled-outcomes)
+
 ## Sweep filing and pilot admission
 
 CI-sweep filing is deliberately non-executable: `file_ci_failure_tasks` always
 creates `proposed` tasks. The CI job invokes `task_pilot_pipeline` for each new task
 and retries matching tasks a prior pilot left proposed, carrying explicit promotion
-authority into its deterministic apply boundary. Invalid or empty selectors, pilot
-failure, duplicates, already-landed work, conflicts, holding warnings and a
-`no-auto-approve` tag leave that task proposed without blocking other pilot
-children.
+authority into its deterministic apply boundary.
+
+Invalid or empty selectors, pilot failure, duplicates, already-landed work, conflicts, holding warnings and a
+`no-auto-approve` or `no-drain` tag leave that task proposed without blocking
+other pilot children.
+
+The [withheld and settled outcomes](#withheld-and-settled-outcomes) name the
+classification each one records and the operator's next step.
 
 A `blocked_by` finding, or a holding utility or surface finding, holds unless it
 names prerequisites and every one is done (in this workspace, or in another
@@ -66,3 +75,27 @@ evidence. A Linux owner then leaves an `os:macos` repair in its backlog for a ma
 pull-drain follower instead of blocking on it. To reroute a task, retag it with
 `orbit.task.update` (see
 [task authoring](../../orbit/references/task-authoring-create.md#host-os-routing)).
+
+## Withheld and settled outcomes
+
+Admission checks run in the order of the table below. The first match sets the
+classification the task records; later matches stay in the evidence. A task that
+no check withholds is promoted when its pilot named selectors and the run carried
+promotion authority.
+
+| Classification | Why the task stays proposed | Operator action |
+| --- | --- | --- |
+| `no-auto-approve` or `no-drain` | The filer tagged the task out of automatic approval. `no-drain` implies this opt-out, so it holds the sweep as well as drain approval. The classification is the tag's own name. | Read the pilot assessment. Approve the task by moving it to `backlog` (`orbit tool run orbit.task.update --input '{"workspace":"<selector>","id":"<task-id>","status":"backlog"}'`), or remove the tag so a later sweep run can promote it. |
+| `stable_tier_breaking` | The change is a breaking change to a stable tier, and the stable-tier hold has not cleared it. | Follow the `pilot_hold` attention item, whose summary names the next step ([attention reading](../../orbit/references/attention-reading.md)). |
+| `release_publication_or_operator_action_needed` | The only correct repair is a release action the pilot named, such as publishing or tagging a version the repository already records. Automation never performs it. The task stays proposed in quarantine, holding the red run, the pilot's finding and the selectors it withheld. | Perform the named release action. Once it fixes the failure, archive the task with a `covered_by` relation, as [CI findings](recovery-ci-findings.md) describes for a hand fix. |
+| `release_promotion_or_hotfix_needed` | The failure is release-only (no integration-branch run shares its cluster), and the pilot found the repair already on the integration branch. Automation performs neither promotion nor hotfix. The task stays proposed in quarantine with the covering repair as evidence. | Promote the verified integration-branch repair to the release branch, or prepare an authorized hotfix. Once the release carries the fix, archive the task with a `covered_by` relation. |
+| `already_landed` | The pilot cites a covering repair already on the base branch. Automation does not archive the task. | Confirm the covering evidence, then archive the task with a `covered_by` relation to the covering task or PR. |
+| `duplicate` | The pilot names an existing task that covers the same failure. Automation does not archive the task. | Reject the proposal with a link to the covering task, as [CI findings](recovery-ci-findings.md) describes for proven duplicates. |
+| `warnings` | At least one holding finding remains. Each entry records its `field`: `start_prerequisites`, `blocked_by`, `adr_conflicts`, `contract_conflicts`, `utility_warnings`, `surface_warnings` or `validation_tool_warnings`. Advisory findings (`holds_promotion: false`) are not listed. | Fix what each finding names in the task, then run `orbit task repilot <task-id>`. A comment alone does not clear a hold; see [pilot warning holds](workflows-pilot-holds.md). |
+| `pilot_verified_no_diff` | The pilot verified that the finding is already fixed and cited commits as proof. Promotion never happens. After the pilot write, automation archives the task with a system comment, and this is the only withheld outcome it archives. That happens only when every cited commit exists and at least one is an ancestor of the base branch that relates to the finding. Commits the finding itself names do not count. | If the task stays proposed, check the cited commits. Archive it when the fix is on the base branch, or re-scope it when the pilot is wrong. CI-sweep tasks never receive `no-diff-expected`, so a no-diff verdict never leads to approval. |
+| `no_actionable_selectors` | The pilot returned no non-empty selectors, or a disposition other than `selectors`, such as `host_operational`. | For missing selectors, name the files the fix touches in `context_files`, then run `orbit task repilot <task-id>`. For a host-operational disposition, follow the host-operational guidance in [pilot admission](orchestration-pilot-admission.md). |
+| `promotion_not_authorized` | The pilot results were applied, but the run carried no CI-sweep promotion authority. A standalone `orbit run task-pilot <task-id>` never promotes. | Nothing in the task needs repair. The next sweep run retries a task a prior pilot left proposed, with authority. Or approve it yourself after reading the assessment, as in the first row. |
+
+Two outcomes settle the task as `superseded` without a promotion decision: an
+operator rejected or archived it before admission, or another active task-pilot
+run was already preparing it (`piloted_elsewhere`).
