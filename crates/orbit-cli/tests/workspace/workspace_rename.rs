@@ -1357,6 +1357,7 @@ fn start_standalone_dashboard(home: &Path, cwd: &Path) -> StandaloneDashboard {
             "127.0.0.1",
             "--port",
             &port.to_string(),
+            "--no-open",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
