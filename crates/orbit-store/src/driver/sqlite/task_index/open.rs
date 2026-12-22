@@ -73,8 +73,8 @@ pub(in crate::driver::sqlite::task_index) fn assert_readable_schema(
         return Err(OrbitError::StoreWritableOpenOwed(format!(
             "task registry '{}' requires a writable migration: the database is read-only, and \
              observing it found registry ledger version {version} instead of version \
-             {SUPPORTED_REGISTRY_VERSION}. Open the registry once from writable storage, then \
-             retry the observation",
+             {SUPPORTED_REGISTRY_VERSION}. Run `orbit task list` once from writable storage to \
+             apply it, then retry",
             path.display()
         )));
     }
@@ -99,8 +99,8 @@ pub(in crate::driver::sqlite::task_index) fn assert_readable_schema(
     Err(OrbitError::StoreWritableOpenOwed(format!(
         "task registry '{}' requires writable additive setup/recovery: \
          the database is read-only, and observing it found schema version {user_version}{action_keys} instead of version \
-         {PRE_LEDGER_COMPATIBLE} with task action keys. Open the registry once from writable \
-         storage, then retry the observation",
+         {PRE_LEDGER_COMPATIBLE} with task action keys. Run `orbit task list` once from writable \
+         storage to apply it, then retry",
         path.display()
     )))
 }

@@ -244,6 +244,66 @@ fn reporting_commands_join_a_foreign_generation_without_recording_an_image_diges
 }
 
 #[test]
+fn reports_under_their_own_generation_leave_pending_migrations_in_place() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+    let export = workspace.temp.path().join("tasks.tar.zst");
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    for args in [
+        &["config", "show"][..],
+        &["config", "get", "workflow.base_branch"],
+        &["config", "keys"],
+        &["config", "path"],
+        &["--workspace", "access", "config", "show"],
+        &["job", "list"],
+        &["tool", "list"],
+        &["audit", "list"],
+        &["workspace", "source-remote", "show"],
+        &["workspace", "publication", "show"],
+        &["task", "export", "--output", export.to_str().unwrap()],
+        &["task", "locks", "contention"],
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "orbit {args:?}: {stderr}");
+        assert!(
+            stderr.contains("orbit migrate --confirm"),
+            "orbit {args:?}: {stderr}"
+        );
+        let after = fs::read_to_string(&marker).expect("layout marker");
+        assert_eq!(after.trim(), "0", "orbit {args:?} upgraded the layout");
+    }
+    workspace.ok(&["migrate", "--confirm"]);
+
+    let registry = rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry");
+    let ledger = || -> i64 {
+        registry
+            .query_row(
+                "SELECT count(*) FROM schema_meta WHERE key LIKE 'migration.%'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("registry ledger")
+    };
+    registry
+        .execute(
+            "DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta \
+             WHERE key LIKE 'migration.%')",
+            [],
+        )
+        .expect("make a registry migration pending");
+    let pending = ledger();
+    let output = workspace.output(&workspace.repo, &["config", "show"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("orbit task list"), "{stderr}");
+    assert_eq!(ledger(), pending, "the report migrated the registry");
+}
+
+#[test]
 fn settlement_hydration_is_refused_at_admission_under_a_foreign_generation() {
     let workspace = Workspace::new();
     let _generation = workspace.foreign_generation();

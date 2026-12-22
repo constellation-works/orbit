@@ -55,6 +55,10 @@ pub enum RuntimeNeed {
     PipelineWorker,
     /// Read an existing workspace without stale-run reconciliation on open.
     ReadOnly,
+    /// A [`Self::ReadOnly`] report that must not migrate (STD-01 §R31): while
+    /// a layout, task-registry or host-store migration is pending it opens
+    /// write-free and names the command that applies it.
+    Report,
     /// Audit an existing workspace with a write-free open: no store or
     /// registry is created or migrated, and no layout upgraded, before the
     /// report runs (STD-01 §R31). A missing or outdated store fails the open
@@ -675,7 +679,7 @@ pub(super) fn tool_operation(
     let runtime_need = match &command.command {
         ToolSubcommand::Run(args) => tool_call_runtime_need(args, env),
         ToolSubcommand::List(_) | ToolSubcommand::Show(_) | ToolSubcommand::Doctor(_) => {
-            RuntimeNeed::ReadOnly
+            RuntimeNeed::Report
         }
         ToolSubcommand::Add(_)
         | ToolSubcommand::Remove(_)

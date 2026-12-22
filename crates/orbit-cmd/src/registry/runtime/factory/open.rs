@@ -137,6 +137,25 @@ impl RegisteredRuntimeFactory {
         .map(|opened| command_core(opened, actor))
     }
 
+    /// [`Self::initialize_read_only_with_overrides`] for a report that must not
+    /// migrate (STD-01 §R31): a pending layout, task-registry or host-store
+    /// migration is left in place and the open is write-free.
+    pub fn initialize_report_with_overrides(
+        env: &Env,
+        root_override: Option<&Path>,
+        workspace_selector: Option<&str>,
+        actor: ActorIdentity,
+    ) -> Result<orbit_core::Core, OrbitError> {
+        Self::initialize_with_overrides_mode(
+            env,
+            root_override,
+            workspace_selector,
+            OpenAccess::Report,
+            false,
+        )
+        .map(|opened| command_core(opened, actor))
+    }
+
     /// Construct a workspace runtime for an inspection report that audits
     /// existing state without creating, migrating or repairing any of it
     /// first (`orbit doctor`, STD-01 §R31). A store that is missing or needs
@@ -330,12 +349,16 @@ impl RegisteredRuntimeFactory {
         let identity = inspect_machine_identity(global_root)?;
         Self::open_registered_checkout_read_only_with_identity(
             env,
-            global_root,
+            OrbitRuntimeRoots {
+                global_root: global_root.to_path_buf(),
+                shared_root: checkout.orbit_dir.clone(),
+                local_root: checkout.orbit_dir.clone(),
+            },
             workspace,
             checkout,
-            &checkout.orbit_dir,
             &identity,
             None,
+            OpenAccess::ReadOnly,
         )
     }
 
@@ -474,6 +497,8 @@ impl RegisteredRuntimeFactory {
             let global_root = roots.global_root.clone();
             let runtime = if access == OpenAccess::Observational {
                 Opening::initialize_observational(env, roots, binding)
+            } else if access == OpenAccess::Report {
+                Opening::initialize_report(env, roots, binding)
             } else if read_only {
                 Opening::initialize_read_only(env, roots, binding)
             } else {
@@ -514,12 +539,16 @@ impl RegisteredRuntimeFactory {
         } else if read_only {
             Self::open_registered_checkout_read_only_with_identity(
                 env,
-                &global_root,
+                OrbitRuntimeRoots {
+                    global_root: global_root.clone(),
+                    shared_root: selected.checkout.orbit_dir.clone(),
+                    local_root,
+                },
                 &selected.workspace,
                 &selected.checkout,
-                &local_root,
                 &identity,
                 Some(&registry),
+                access,
             )
         } else {
             Self::open_registered_checkout_with_identity_and_local_root(
@@ -597,30 +626,30 @@ impl RegisteredRuntimeFactory {
 
     fn open_registered_checkout_read_only_with_identity(
         env: &Env,
-        global_root: &Path,
+        roots: OrbitRuntimeRoots,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        local_root: &Path,
         identity: &MachineIdentityState,
         registry: Option<&WorkspaceRegistry>,
+        access: OpenAccess,
     ) -> Result<Opening, OrbitError> {
-        crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, &checkout.orbit_dir)?;
+        crate::workspace_rebind::refuse_pending_checkout_rebind(
+            &roots.global_root,
+            &checkout.orbit_dir,
+        )?;
         let binding = workspace_runtime_binding(workspace, checkout)?;
-        Opening::bound_read_only(
-            env,
-            &OrbitRuntimeRoots {
-                global_root: global_root.to_path_buf(),
-                shared_root: checkout.orbit_dir.clone(),
-                local_root: local_root.to_path_buf(),
-            },
-            binding,
-        )
-        .map(|runtime| {
+        let global_root = roots.global_root.clone();
+        let opened = if access == OpenAccess::Report {
+            Opening::initialize_report(env, roots, Some(binding))
+        } else {
+            Opening::bound_read_only(env, &roots, binding)
+        };
+        opened.map(|runtime| {
             attach_registry_context(
                 runtime
                     .with_coordination_write_owner(replica_owner_for_checkout(checkout))
                     .with_workspace_explicitly_selected(true),
-                global_root,
+                &global_root,
                 identity,
                 registry,
             )
