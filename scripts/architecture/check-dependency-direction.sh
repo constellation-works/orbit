@@ -1854,9 +1854,9 @@ done
 
 # [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
 # `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
-# path through it is the reversed `app -> bootstrap` edge. Only that path is
-# checked here: their other `crate::bootstrap` and `crate::composition` imports are
-# outside this change.
+# path through it is the reversed `app -> bootstrap` edge. The host app's other
+# `crate::bootstrap` and `crate::composition` imports stay outside this check; the
+# doctor app's composition path is checked below [ORB-40290].
 for kit_app in host doctor; do
   if [[ ! -d "$core_src/app/$kit_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$kit_app" >&2
@@ -1867,6 +1867,14 @@ for kit_app in host doctor; do
     fail=1
   fi
 done
+
+# [ORB-40290] The doctor app receives its store opener through `app::doctor::Host`,
+# which the composition tier implements. No production path in it names
+# `crate::composition`; the `crate::Core` the app is allowed stays accepted.
+if ! super_chains_into "$core_src/app" doctor 'crate::composition' named-path; then
+  echo "orbit-core app::doctor must receive its store opener through app::doctor::Host, not crate::composition"
+  fail=1
+fi
 
 # Skill owns discovery flows; bootstrap may call the skill app, never the reverse.
 if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; then

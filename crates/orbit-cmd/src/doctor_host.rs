@@ -9,7 +9,7 @@ use orbit_core::app::doctor::{
 };
 use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit;
-use orbit_core::app::routine::RoutineStatusReport;
+use orbit_core::app::routine::{RoutineStatusReport, StoreOpener};
 use orbit_types::identity::CrewEnvVar;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,6 +49,10 @@ impl Host for DoctorHost {
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError> {
         crate::registry_routines::routine_statuses(env, global_root)
+    }
+
+    fn store_opener(&self) -> StoreOpener {
+        orbit_core::app::workspace::store_opener()
     }
 
     fn crew_source_environment_warnings(

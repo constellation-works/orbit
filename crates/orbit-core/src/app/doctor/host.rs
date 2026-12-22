@@ -1,6 +1,7 @@
 //! The doctor's port to the reads above this crate: the host registry, MCP
 //! client files, the registered workspaces' routines, the browser kit, the
-//! task-store partitions and the managed services' environments.
+//! task-store partitions, the managed services' environments and the store
+//! opener the database probes use.
 //!
 //! The composition tier implements [`Host`] and a surface passes it in its
 //! [`Command`](super::Command); the checks that read it stay here.
@@ -11,7 +12,7 @@ use orbit_types::identity::CrewEnvVar;
 use std::path::{Path, PathBuf};
 
 use super::{OrphanTaskStoreRemoval, WorkspaceDoctorResult};
-use crate::app::routine::RoutineStatusReport;
+use crate::app::routine::{RoutineStatusReport, StoreOpener};
 
 pub use orbit_runtime::host::service_environment::CrewSourceWarnings;
 
@@ -41,6 +42,10 @@ pub trait Host: Send + Sync {
         env: &orbit_common::Env,
         global_root: &Path,
     ) -> Result<RoutineStatusReport, OrbitError>;
+
+    /// The opener for the databases the probes open by path. A probe takes a
+    /// fresh handle through it, so a missing or replaced file is seen as it is.
+    fn store_opener(&self) -> StoreOpener;
 
     /// Declared crew sources missing from the current shell or a managed
     /// service, split into those verified absent and those this process could
