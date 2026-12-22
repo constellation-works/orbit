@@ -86,26 +86,20 @@ impl JobRuns {
         run_id: &str,
         update: &mut dyn FnMut(JobRunState, &mut PipelineState) -> Result<(), OrbitError>,
     ) -> Result<RunStateUpdate, OrbitError> {
-        self.store.write(|tx| {
-            let runs = tx.job_run();
-            let Some((state, raw_pipeline_state)) =
-                runs.get_with_pipeline_state(&self.workspace_id, run_id)?
-            else {
-                return Ok(RunStateUpdate::NotFound);
-            };
-            let Some(raw_pipeline_state) = raw_pipeline_state else {
-                return Ok(RunStateUpdate::NoState);
-            };
-            refuse_unsupported_stored_checkpoint(&raw_pipeline_state)?;
-            let mut pipeline_state = parse(&raw_pipeline_state)?;
-            update(state, &mut pipeline_state)?;
-            pipeline_state
-                .checkpoint_write_supported()
-                .map_err(OrbitError::Store)?;
-            pipeline_state.compact_for_terminal(state);
-            runs.put_pipeline_state_json(&self.workspace_id, run_id, &serialize(&pipeline_state)?)?;
-            Ok(RunStateUpdate::Updated)
-        })
+        self.change_run_state(run_id, None, update)
+    }
+
+    /// [`Self::update_run_state`] for a run that may have no state yet:
+    /// `update` then starts from `initial`, in the same transaction. Nothing
+    /// is stored before `update` succeeds, so no reader sees `initial` alone.
+    /// Never returns [`RunStateUpdate::NoState`].
+    pub fn update_or_initialize_run_state(
+        &self,
+        run_id: &str,
+        initial: &PipelineState,
+        update: &mut dyn FnMut(JobRunState, &mut PipelineState) -> Result<(), OrbitError>,
+    ) -> Result<RunStateUpdate, OrbitError> {
+        self.change_run_state(run_id, Some(initial), update)
     }
 
     /// [ORB-20158] Resume a deliberately parked `running` run under `pid`.
@@ -148,6 +142,37 @@ impl JobRuns {
             run.pid_start_time = pid_start_time;
             runs.put(&self.workspace_id, &run, None)?;
             Ok(true)
+        })
+    }
+
+    fn change_run_state(
+        &self,
+        run_id: &str,
+        initial: Option<&PipelineState>,
+        update: &mut dyn FnMut(JobRunState, &mut PipelineState) -> Result<(), OrbitError>,
+    ) -> Result<RunStateUpdate, OrbitError> {
+        self.store.write(|tx| {
+            let runs = tx.job_run();
+            let Some((state, raw_pipeline_state)) =
+                runs.get_with_pipeline_state(&self.workspace_id, run_id)?
+            else {
+                return Ok(RunStateUpdate::NotFound);
+            };
+            let mut pipeline_state = match (raw_pipeline_state, initial) {
+                (Some(raw), _) => {
+                    refuse_unsupported_stored_checkpoint(&raw)?;
+                    parse(&raw)?
+                }
+                (None, Some(initial)) => initial.clone(),
+                (None, None) => return Ok(RunStateUpdate::NoState),
+            };
+            update(state, &mut pipeline_state)?;
+            pipeline_state
+                .checkpoint_write_supported()
+                .map_err(OrbitError::Store)?;
+            pipeline_state.compact_for_terminal(state);
+            runs.put_pipeline_state_json(&self.workspace_id, run_id, &serialize(&pipeline_state)?)?;
+            Ok(RunStateUpdate::Updated)
         })
     }
 }

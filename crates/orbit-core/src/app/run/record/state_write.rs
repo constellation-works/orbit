@@ -1,12 +1,10 @@
-//! The one create-or-update run-state write the run controls share.
+//! The one create-or-update run-state write the run controls and the run's
+//! own seeding and finalization share.
 //!
-//! Cancellation, admissions-stop and graceful drain-cancel each need
-//! "mutate the pipeline state row transactionally; if the row does not
-//! exist yet, create an empty one and try again". They used to hand-write
-//! that loop (and its race-test hook) per control; this is the single
-//! implementation, in the initialise-then-retry form: the caller's closure
-//! only ever runs inside `update_run_state`'s transaction, so a worker
-//! checkpoint that lands during initialisation is merged, never replaced.
+//! Each needs "change the pipeline state transactionally, starting from an
+//! empty one when the run has none yet". The read, the empty state and the
+//! change share one store transaction: a worker checkpoint that lands first is
+//! merged, never replaced, and no reader sees the empty state alone.
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::{JobRunState, PipelineState, RunStateUpdate};
@@ -15,9 +13,9 @@ use serde_json::Value;
 use crate::runtime::Stored;
 
 // One-shot, thread-local seam at the write boundary: deterministic tests
-// can commit worker progress before the update transaction, or between
-// the `NoState` result and initialisation. No production hook exists, and
-// taking it before invocation permits a follow-up interleaving.
+// can commit worker progress before the update transaction. No production
+// hook exists, and taking it before invocation permits a follow-up
+// interleaving.
 #[cfg(test)]
 thread_local! {
     static RUN_STATE_WRITE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
@@ -27,22 +25,22 @@ thread_local! {
 /// Whether [`update_or_create_run_state`] initialises a
 /// missing pipeline state row before applying the caller's update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RunStateCreation {
-    /// Initialise an empty state from `job_id`/`input` and retry the
-    /// transaction; never returns [`RunStateUpdate::NoState`].
+pub(in crate::app::run) enum RunStateCreation {
+    /// Start from an empty state built from `job_id`/`input`; never returns
+    /// [`RunStateUpdate::NoState`].
     CreateIfMissing,
     /// Keep the "no state row → do nothing" behaviour: return
     /// [`RunStateUpdate::NoState`] without initialising.
     PreserveMissing,
 }
 
-/// Apply `update` to `run_id`'s pipeline state in the store's
-/// transaction, initialising an empty state from `job_id`/`input`
-/// first when the run has none yet and `creation` allows it.
+/// Apply `update` to `run_id`'s pipeline state in one store transaction,
+/// starting from an empty state built from `job_id`/`input` when the run has
+/// none yet and `creation` allows it.
 ///
 /// A missing run is a not-found error either way. On success the
 /// result is [`RunStateUpdate::Updated`].
-pub(super) fn update_or_create_run_state(
+pub(in crate::app::run) fn update_or_create_run_state(
     rt: &Stored,
     run_id: &str,
     job_id: &str,
@@ -50,35 +48,28 @@ pub(super) fn update_or_create_run_state(
     creation: RunStateCreation,
     update: &mut dyn FnMut(JobRunState, &mut PipelineState) -> Result<(), OrbitError>,
 ) -> Result<RunStateUpdate, OrbitError> {
-    loop {
-        #[cfg(test)]
-        run_run_state_write_hook();
-        match rt.stores().jobs().update_run_state(run_id, update)? {
-            RunStateUpdate::Updated => return Ok(RunStateUpdate::Updated),
-            RunStateUpdate::NotFound => {
-                return Err(OrbitError::not_found(
-                    NotFoundKind::JobRun,
-                    run_id.to_string(),
-                ));
-            }
-            RunStateUpdate::NoState if creation == RunStateCreation::PreserveMissing => {
-                return Ok(RunStateUpdate::NoState);
-            }
-            RunStateUpdate::NoState => {
-                #[cfg(test)]
-                run_run_state_write_hook();
-                let state = PipelineState::new(
-                    run_id.to_string(),
-                    job_id.to_string(),
-                    input
-                        .cloned()
-                        .unwrap_or_else(|| Value::Object(Default::default())),
-                );
-                // Insert-if-absent: `false` means a worker initialised
-                // first, and the retry applies `update` to its document.
-                rt.stores().jobs().initialize_run_state(run_id, &state)?;
-            }
+    #[cfg(test)]
+    run_run_state_write_hook();
+    let jobs = rt.stores().jobs();
+    let outcome = match creation {
+        RunStateCreation::CreateIfMissing => {
+            let initial = PipelineState::new(
+                run_id.to_string(),
+                job_id.to_string(),
+                input
+                    .cloned()
+                    .unwrap_or_else(|| Value::Object(Default::default())),
+            );
+            jobs.update_or_initialize_run_state(run_id, &initial, update)?
         }
+        RunStateCreation::PreserveMissing => jobs.update_run_state(run_id, update)?,
+    };
+    match outcome {
+        RunStateUpdate::NotFound => Err(OrbitError::not_found(
+            NotFoundKind::JobRun,
+            run_id.to_string(),
+        )),
+        outcome => Ok(outcome),
     }
 }
 

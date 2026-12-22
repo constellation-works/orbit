@@ -61,6 +61,31 @@ impl SupervisedRuns for JobRuns {
     }
 }
 
+/// [`JobRuns`] for the worker finishing its own run: its diagnostic step is
+/// recorded only while the run has not ended. Supervisors and reconciliation
+/// explain a run after it ended, so they use [`JobRuns`] itself.
+pub(in crate::app::run) struct LiveRunSteps<'a>(pub(in crate::app::run) &'a JobRuns);
+
+impl SupervisedRuns for LiveRunSteps<'_> {
+    fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
+        self.0.get_job_run(run_id)
+    }
+
+    fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
+        self.0.read_run_state(run_id)
+    }
+
+    fn complete_job_run_step(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+        held_cause: Option<orbit_types::workflow::HeldStepCause>,
+    ) -> Result<bool, OrbitError> {
+        self.0
+            .complete_live_job_run_step(run_id, params, held_cause)
+    }
+}
+
 /// One pipeline audit row, as its callers describe it.
 pub(crate) struct PipelineAuditRow<'a> {
     pub(crate) tool_name: &'a str,
