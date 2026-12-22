@@ -708,28 +708,6 @@ impl RequiredChecks {
         passes?.into_iter().next()
     }
 
-    /// The failed run and the newest separate passed run of exactly the check
-    /// `failure` reports: the same name, app and workflow.
-    fn pass_beside(&self, failure: &StatusCheck) -> Option<SeparatePass> {
-        failure.check_identity.as_ref()?;
-        let runs = || {
-            self.contexts
-                .iter()
-                .zip(&self.context_runs)
-                .filter(|(check, _)| {
-                    check.name == failure.name && check.check_identity == failure.check_identity
-                })
-        };
-        let (_, failed) = runs().find(|(check, _)| check.state == Some(CheckState::Failed))?;
-        let failed = (*failed)?;
-        runs()
-            .filter(|(check, _)| check.owed_state == Some(CheckState::Passed))
-            .filter_map(|(_, run)| *run)
-            .filter(|run| *run != failed)
-            .max()
-            .map(|passed| SeparatePass { failed, passed })
-    }
-
     /// Whether this head's complete check history shows no failed run of
     /// `check`. Branch protection accepts a skipped or neutral required
     /// result; that acceptance stands only when no run of the check failed
@@ -789,6 +767,28 @@ impl RequiredChecks {
                 required_name == name
                     && (workflow.is_none() || required_workflow.as_deref() == workflow)
             })
+    }
+
+    /// The failed run and the newest separate passed run of exactly the check
+    /// `failure` reports: the same name, app and workflow.
+    fn pass_beside(&self, failure: &StatusCheck) -> Option<SeparatePass> {
+        failure.check_identity.as_ref()?;
+        let runs = || {
+            self.contexts
+                .iter()
+                .zip(&self.context_runs)
+                .filter(|(check, _)| {
+                    check.name == failure.name && check.check_identity == failure.check_identity
+                })
+        };
+        let (_, failed) = runs().find(|(check, _)| check.state == Some(CheckState::Failed))?;
+        let failed = (*failed)?;
+        runs()
+            .filter(|(check, _)| check.owed_state == Some(CheckState::Passed))
+            .filter_map(|(_, run)| *run)
+            .filter(|run| *run != failed)
+            .max()
+            .map(|passed| SeparatePass { failed, passed })
     }
 }
 
