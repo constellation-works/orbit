@@ -438,10 +438,10 @@ export function fetchAndRenderAgents() {
       window: activeWindow,
       execution: activeExecution,
       live: activeLive,
-      onCount: (text, title) => {
+      onCount: (value, word, title) => {
         const node = $("agents-count-rank");
         if (!node) return;
-        node.textContent = text;
+        setRoleCountText(node, value, word);
         setBadgeDescription(node, title || "");
       },
     });
@@ -503,21 +503,36 @@ function setRoleCount(forRole, payload) {
   const node = $(`agents-count-${forRole}`);
   if (!node) return;
   if (!payload) {
-    node.textContent = "";
+    if (node.childNodes.length) node.replaceChildren();
     setBadgeDescription(node, "");
     return;
   }
   if (payload.status === "not_computed") {
-    node.textContent = "—";
+    setRoleCountText(node, "—", null);
     setBadgeDescription(node, "Not computed yet");
     return;
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
   const ranked = rows.filter((row) => row.rank != null).length;
-  node.textContent = `${ranked} ranked`;
+  setRoleCountText(node, `${ranked}`, " ranked");
   const unjudged = rows.filter((row) => row.unjudged).length;
   setBadgeDescription(node, `${plural(ranked, "ranked row")}; ${rows.length - ranked - unjudged} below ${payload.min_support} ${payload.unit}`
     + (unjudged ? `; ${unjudged} unjudged` : ""));
+}
+
+// The count keeps its value and word apart so phone widths can show the
+// value alone (agents.css) while the full wording stays on screen above
+// 640px and in the button's accessible description. Either part may be
+// empty: Rank's unqualified state is a word with no number. An unchanged
+// count leaves the DOM alone, so a poll never shifts the strip (STD-07 R5).
+function setRoleCountText(node, value, word) {
+  const currentValue = node.querySelector(".agents-role-count-value")?.textContent ?? "";
+  const currentWord = node.querySelector(".agents-role-count-word")?.textContent ?? "";
+  if (currentValue === (value ?? "") && currentWord === (word ?? "")) return;
+  node.replaceChildren(
+    ...(value ? [el("span", { class: "agents-role-count-value", text: value })] : []),
+    ...(word ? [el("span", { class: "agents-role-count-word", text: word })] : []),
+  );
 }
 
 function rows() {
@@ -801,6 +816,12 @@ function termUnit(term) {
 // left out of the score.
 function provisionalTerm(term, row) {
   return Array.isArray(row.provisional_terms) && row.provisional_terms.includes(term.key);
+}
+
+// Why the server left a term out of the row's score altogether: its evidence
+// cannot measure it, so the term has no rate either.
+function withheldReason(term, row) {
+  return (row.withheld_terms && row.withheld_terms[term.key]) || null;
 }
 
 function contribution(term, row) {
@@ -1104,14 +1125,18 @@ function rankingNode(ranking) {
     const cells = columns.shown.map((term) => {
       const provisional = provisionalTerm(term, row);
       const noReviews = noReviewedDeliveries(term, row);
+      const withheld = withheldReason(term, row);
       const td = el("td", {
         class: provisional ? "agents-num agents-term-provisional" : "agents-num",
-        text: noReviews ? "—" : number(row.per_100 && row.per_100[term.key]),
-        title: noReviews ? `${term.label}: no reviewed deliveries; not scored` : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
-          + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
+        text: noReviews || withheld ? "—" : number(row.per_100 && row.per_100[term.key]),
+        title: noReviews ? `${term.label}: no reviewed deliveries; not scored`
+          : withheld ? `${term.label}: not scored. ${withheld}`
+            : `${term.label}: ${number(row.counts && row.counts[term.key])} (${number(row.per_100 && row.per_100[term.key])} per 100 ${termUnit(term)})`
+              + (provisional ? `; provisional, too few ${termUnit(term)} to score` : ""),
       });
       td.dataset.term = term.key;
       if (noReviews) td.setAttribute("aria-label", `${term.label}: no reviewed deliveries`);
+      if (withheld) td.setAttribute("aria-label", `${term.label}: not scored. ${withheld}`);
       return td;
     });
     const score = el("td", { class: "agents-score-col" }, row.unjudged
@@ -1256,6 +1281,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
+    if (withheldReason(axis, each)) return "withheld";
     if (provisionalTerm(axis, each)) return "provisional";
     if (axis.key === "missed_scope_blocks" && scorecard.sources?.missed_scope_blocks?.available === false) return "unmeasured";
     if (!(units(axis, each) > 0)) return "no units";
@@ -1490,10 +1516,14 @@ function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {})
     const ownUnits = row.term_units && typeof row.term_units[term.key] === "number" ? row.term_units[term.key] : null;
     if (ownUnits != null) {
       const provisional = provisionalTerm(term, row);
+      const withheld = withheldReason(term, row);
       const context = el("small", {
         class: provisional ? "agents-term-context agents-term-provisional" : "agents-term-context",
-        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored" : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
+        text: noReviewedDeliveries(term, row) ? "no reviewed deliveries · not scored"
+          : withheld ? "withheld · not scored"
+            : `${number(row.counts && row.counts[term.key])} of ${plural(ownUnits, termUnit(term).replace(/s$/, ""), termUnit(term))}${provisional ? " · provisional, not scored" : ""}`,
       });
+      if (withheld) context.title = withheld;
       label.append(context);
     }
     const item = el("li", {}, [
@@ -1579,7 +1609,7 @@ function howNode() {
     el("p", { text: role === "implementers"
       ? `The raw score starts at 100, then adds weight × (actual − expected) per 100 ${unit}, except first-pass accepts, review rejects and reviewer repairs, which use reviewed deliveries. Review expectations use only the row's reviewed tier mix, and no reviewed deliveries contributes nothing. A row with fewer than ${scorecard.review_min_support ?? 30} reviewed deliveries has those three terms provisional: counted, rated and shown, but left out of the raw score. Expected counts use the fleet's rates on the corresponding tier mix. Sparse tiers retain their own observations while conservatively exchanging evidence with the nearest supported assessed tier, or with the supported-tier pool when no neighbour is available; if no tier is supported, they use a borrowing-weighted fleet pool. Landings count one each at every complexity. Tasks tagged no-diff-expected when an attempt was admitted are not implementer work and count nowhere here.`
       : `Each term's count becomes a rate per 100 ${unit}. The raw score is the sum of weight × rate over the terms; positive weights are credit and negative weights are problems.` }),
-    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count is size-adjusted: the rate among the other rows for the same tier and expected-size bucket, falling back to other rows in the tier, then other rows overall, or zero without peers; the row's own escapes and observations are never in its expectation. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
+    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count is size-adjusted: the rate among the other rows for the same tier and expected-size bucket. With fewer than 30 peer tasks in a bucket, the shortfall is filled at the other rows' rate for the tier, itself filled from all tiers when the tier is also below 30; zero without peers. A row resting on such thin support is marked. The row's own escapes and observations are never in its expectation, and the score interval does not cover uncertainty in these peer rates. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
       el("p", { text: "Diff economy is the median landed-task ratio of lines changed to the fleet median for that tier and type. Above 1 means larger diffs for comparable work. Missing data or a zero reference median is unavailable. It is shown, not scored; normalizing regressions by a crew's own diff would reward bloat. All tiers keeps the tier-mix score. A selected tier ranks its crew scores from the cell matrix, pulled toward 100 with 30 tasks of reference evidence, and hides rows without work in that tier. Detail evidence remains for all tiers." })] : []),
     ...ownUnitText(),
     el("p", { class: "agents-formula", text: `score = min(raw, (${unit} × raw + ${SMOOTHING} × fleet average) ÷ (${unit} + ${SMOOTHING}))` }),

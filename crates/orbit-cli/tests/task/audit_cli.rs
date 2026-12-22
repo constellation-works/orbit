@@ -726,7 +726,31 @@ fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
         )
         .unwrap();
     }
+    for (key, tool) in [
+        ("report-add", "orbit.friction.add"),
+        ("report-list", "orbit.friction.list"),
+    ] {
+        db.execute(
+            "INSERT INTO caller_reports (
+                execution_id, timestamp, report_scope, report_key, command, tool_name,
+                role, status, exit_code, duration_ms, working_directory, pid
+            ) VALUES (?1, ?2, 'jrun-1', ?1, 'tool', ?3, 'codex', 'failure', 1, 5, ?4, 1234)",
+            params![key, &now, tool, fixture.repo.to_str().unwrap()],
+        )
+        .unwrap();
+    }
     drop(db);
+
+    let reported =
+        |tool: &str| fixture.json(&["audit", "list", "--reported", "--tool", tool, "--json"]);
+    assert_eq!(
+        reported("orbit.friction:add"),
+        reported("orbit.friction.add")
+    );
+    assert_eq!(
+        reported("orbit.friction:add").as_array().map(Vec::len),
+        Some(1)
+    );
 
     let list_family = fixture.json(&["audit", "list", "--tool", "orbit.friction:add", "--json"]);
     let list_operation = fixture.json(&["audit", "list", "--tool", "orbit.friction.add", "--json"]);
@@ -818,4 +842,135 @@ fn audit_cli_family_action_tool_filters_normalize_list_export_and_stats() {
     assert_eq!(stats_unknown["total"], 0);
     assert_eq!(stats_unknown["policy_denied_count"], 0);
     assert_eq!(stats_unknown["denied_by_operation"], json!([]));
+}
+
+#[test]
+fn audit_cli_resolve_is_the_operators_and_settles_only_a_held_call() {
+    let fixture = Fixture::new();
+    let resolve = ["audit", "resolve", "no-such-call", "--finding", "made"];
+    let refused = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let refused = String::from_utf8_lossy(&refused);
+    assert!(
+        refused.contains("operator"),
+        "only an operator settles a call: {refused}"
+    );
+
+    let unknown = fixture
+        .command(&[&resolve[..], &["--note", "checked the bundle"]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let unknown = String::from_utf8_lossy(&unknown);
+    assert!(
+        unknown.contains("no call with execution id 'no-such-call'"),
+        "{unknown}"
+    );
+    let blank = fixture
+        .command(&[&resolve[..], &["--note", "  "]].concat())
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&blank).contains("--note is required"),
+        "a finding needs what the owner checked"
+    );
+    let settled = fixture.command_events("audit", "resolve");
+    assert!(
+        settled.iter().all(|row| row["status"] != "success"),
+        "no attempt here settled anything: {settled:?}"
+    );
+}
+
+/// A completed call whose effect has no receipt is listed by `audit stats`
+/// with that step, and the operator's finding settles it once.
+#[test]
+fn audit_cli_lists_a_completed_call_held_by_an_unknown_effect_until_resolved() {
+    let fixture = Fixture::new();
+    let added = fixture
+        .task_events()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subcommand"] == "add")
+        .cloned()
+        .expect("the fixture's task add is audited");
+    let execution_id = added["execution_id"].as_str().unwrap().to_string();
+    let db = Connection::open(fixture.root.join("orbit.db")).unwrap();
+    db.execute(
+        "INSERT INTO audit_steps
+             (execution_id, step, recorded_at, kind, code_path, target, outcome)
+         VALUES (?1, 1000, ?2, 'pull_request_close', 'audited.rs:1', 'pull request #7', 'prepared')",
+        params![execution_id, chrono::Utc::now().to_rfc3339()],
+    )
+    .unwrap();
+    drop(db);
+
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    let held = stats["held_calls"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{stats}");
+    assert_eq!(held[0]["execution_id"], execution_id.as_str());
+    let unknown: Vec<_> = held[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["outcome"] == "prepared")
+        .collect();
+    assert_eq!(unknown.len(), 1, "{stats}");
+    assert_eq!(unknown[0]["kind"], "pull_request_close");
+    assert_eq!(unknown[0]["receipt"], Value::Null);
+    let text = fixture
+        .command(&["audit", "stats"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("Calls with an unknown step: 1")
+            && text.contains("pull_request_close pull request #7 (unknown, no receipt)"),
+        "{text}"
+    );
+
+    let resolve = |finding: &str| {
+        fixture
+            .command(&[
+                "audit",
+                "resolve",
+                &execution_id,
+                "--finding",
+                finding,
+                "--note",
+                "pull request #7 is still open",
+            ])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+    };
+    let resolved = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&resolved).starts_with(&format!("Resolved {execution_id}")),
+        "{}",
+        String::from_utf8_lossy(&resolved)
+    );
+    let again = resolve("not-made").success().get_output().stdout.clone();
+    assert!(
+        String::from_utf8_lossy(&again).contains("already resolved"),
+        "{}",
+        String::from_utf8_lossy(&again)
+    );
+    resolve("made").failure();
+    let stats = fixture.json(&["audit", "stats", "--json"]);
+    assert_eq!(stats["held_calls"], json!([]), "{stats}");
 }

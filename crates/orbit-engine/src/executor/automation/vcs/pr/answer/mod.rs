@@ -15,12 +15,12 @@ pub use model::{
 };
 pub(in crate::executor::automation::vcs) use model::{
     MergeCapabilities, PullRequestSummary, RequiredChecks, RequiredChecksQuota,
-    ReviewedMergeOutcome,
+    ReviewedMergeOutcome, SeparatePass,
 };
 pub(crate) use model::{ReviewDecision, StatusCheck};
 pub(in crate::executor::automation::vcs::pr) use read::poll_token;
 pub(in crate::executor::automation::vcs) use read::{
     read_pr_status, read_pr_status_before, read_pr_status_final, read_pr_status_final_before,
-    read_pr_wait_identity, read_required_checks, read_required_checks_observed,
-    read_required_checks_with_base, read_required_checks_with_policy,
+    read_required_checks, read_required_checks_observed, read_required_checks_with_base,
+    read_required_checks_with_policy,
 };

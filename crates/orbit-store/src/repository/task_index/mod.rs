@@ -20,10 +20,12 @@
 //! filtered selection, and the workspace-scoped status projection.
 //! `index::snapshot` reuses freshness rows until a registry commit invalidates them.
 //! `change_stamps` reuses task change stamps until a registry commit invalidates them.
+//! `audit_step` reads and prunes the steps reserved calls committed here.
 //! `tests` contains the registry unit tests, split to mirror the source modules.
 
 mod action;
 mod allocator;
+mod audit_step;
 mod binding;
 mod change_stamps;
 mod decision_snapshots;

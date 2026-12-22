@@ -23,6 +23,34 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         return;
     }
     let fixture = Fixture::new();
+    let text = |args: &[&str]| {
+        String::from_utf8(
+            fixture
+                .command(args)
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone(),
+        )
+        .unwrap()
+    };
+    let empty = text(&["task", "recheck-blocked"]);
+    assert!(
+        empty.contains(
+            "no task is blocked by a missing provider launcher or transient infrastructure"
+        ),
+        "{empty}"
+    );
+    let empty_confirmed = text(&["task", "recheck-blocked", "--confirm"]);
+    assert!(
+        empty_confirmed.contains("0 infra-blocked task(s); 0 returned to backlog"),
+        "{empty_confirmed}"
+    );
+    assert!(
+        empty_confirmed.contains("0 transient-infra-blocked task(s); 0 returned to backlog"),
+        "{empty_confirmed}"
+    );
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
     let runtime = orbit_core::runtime::with_actor(
@@ -110,6 +138,17 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         Value::Null
     );
     assert_eq!(ids.iter().map(|id| read(id)).collect::<Vec<_>>(), before);
+    let preview_text = text(&["task", "recheck-blocked"]);
+    assert!(
+        preview_text.contains(
+            "2 infra-blocked task(s); 1 cleared — run with --confirm to return them to backlog"
+        ),
+        "{preview_text}"
+    );
+    assert!(
+        preview_text.contains("no task is blocked by transient infrastructure"),
+        "{preview_text}"
+    );
     let confirmed = fixture.json(&["task", "recheck-blocked", "--confirm", "--json"]);
     assert_eq!(confirmed["requeued"], 1);
     assert_eq!(read(&ids[0])["status"], "backlog");
@@ -138,6 +177,15 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     assert_eq!(
         fixture.json(&["task", "recheck-blocked", "--confirm", "--json"])["requeued"],
         0
+    );
+    let confirmed_text = text(&["task", "recheck-blocked", "--confirm"]);
+    assert!(
+        confirmed_text.contains("1 infra-blocked task(s); 0 returned to backlog"),
+        "{confirmed_text}"
+    );
+    assert!(
+        confirmed_text.contains("0 transient-infra-blocked task(s); 0 returned to backlog"),
+        "{confirmed_text}"
     );
     assert_eq!(read(&ids[0]), after);
     assert_eq!(

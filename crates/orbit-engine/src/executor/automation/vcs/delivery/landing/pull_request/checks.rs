@@ -7,6 +7,7 @@ use serde_json::json;
 use std::time::Duration;
 
 use super::poll::{LandingPoll, Step};
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
@@ -21,10 +22,11 @@ use crate::executor::automation::vcs::delivery::landing::record::{
 };
 use crate::executor::automation::vcs::delivery::landing::run::transport_failure;
 use crate::executor::automation::vcs::delivery::{BlockedCheckWait, checked_pr_state};
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, ReviewDecision};
 use crate::executor::automation::vcs::pr::current_gate::read_current_gates;
+use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::review::OwedHostedChecks;
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
@@ -37,7 +39,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         let context = self.context;
         let pr_number = &self.pr_number;
         let checked = checked_pr_state(
-            self.host,
+            &read_view(self.host),
             &self.workspace,
             pr_number,
             status,
@@ -223,7 +225,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             CheckRecoveryStep::Stop(evidence) => return Err(self.stop(false, &evidence)?),
             CheckRecoveryStep::LogsUnavailable(reason) => {
                 self.diagnostic["log_read_gap"] = json!({"reason": reason});
-                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+                let now = now_ms()?;
                 let deadline_ms = if self.max_wait_seconds == 0 {
                     now
                 } else {
@@ -254,7 +256,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 }
             }
             CheckRecoveryStep::ReadDeferred(read) => {
-                let now = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+                let now = now_ms()?;
                 match landing_read_wait(
                     &read,
                     &mut self.recovery.throttled_read_waits,
@@ -290,7 +292,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         status: &PullRequestStatus,
     ) -> Result<Step, OrbitError> {
         let current = read_current_gates(
-            self.host,
+            &read_view(self.host),
             json!({"workspace_path":self.workspace,"pr":self.pr_number,
                 "head_sha":status.head_sha,"head_branch":status.head_branch,
                 "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,

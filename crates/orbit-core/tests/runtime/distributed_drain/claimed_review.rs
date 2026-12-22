@@ -128,7 +128,21 @@ impl ReviewedLeaf {
         follower_config: &str,
         launch: impl FnOnce(&Pair, &str) -> String,
     ) -> Self {
-        let pair = Pair::with_configs(owner_config, follower_config, &[None]);
+        Self::admit_pair(
+            Pair::with_configs(owner_config, follower_config, &[None]),
+            launch,
+        )
+    }
+
+    /// [`Self::admit`] on a pair whose hosts can serve a run broker.
+    pub(super) fn admit_for_broker() -> Self {
+        Self::admit_pair(
+            Pair::with_configs_for_broker(&before_pr_owner(REVIEW_CREW), "", &[None]),
+            |pair, drain| pair.launched_leaf(drain, 1, std::process::id()),
+        )
+    }
+
+    fn admit_pair(pair: Pair, launch: impl FnOnce(&Pair, &str) -> String) -> Self {
         let drain = pair.run_drain();
         let leaf = launch(&pair, &drain);
         let task = pair.claimed_task(&leaf);

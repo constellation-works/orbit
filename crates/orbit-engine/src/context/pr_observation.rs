@@ -39,6 +39,10 @@ pub enum Query<'a> {
     },
     /// Includes the caller's policy, base, deadline and final-pass options.
     RequiredChecks(Value),
+    /// The check runs reported on one commit.
+    CommitCheckRuns(Value),
+    /// The gates the base branch's policy sets for one head.
+    CurrentGates(Value),
 }
 
 /// Existing status-only readers implement only [`Self::observe`]. The

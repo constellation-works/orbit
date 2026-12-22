@@ -102,8 +102,14 @@ finding earns its severity weight.
 
 For Implementers, escaped regressions have a
 coefficient of -0.5 on the actual-minus-expected rate, compared with the expected
-rate: the rate among the other rows for the same tier and expected-size bucket,
-falling back to other rows in the tier, then other rows overall, or zero without
-peers. Each escape is weighted by severity. For Reviewers, missed regressions
+rate. The expected rate is the peer rows' escape rate, leaving the row itself
+out of every pool (leave-one-row-out). Thirty or more peer tasks in the same
+tier and expected-size bucket use their rate alone.
+
+A thinner same-bucket pool fills the shortfall up to 30 peer tasks from broader
+leave-one-row-out pools — first other rows in the tier, then other rows
+overall — even when the bucket already has observations. A row with no peers
+uses an expected rate of zero. Each escape is weighted by severity. For
+Reviewers, missed regressions
 have a coefficient of -2 on the actual rate; each missed link is weighted by
 severity.

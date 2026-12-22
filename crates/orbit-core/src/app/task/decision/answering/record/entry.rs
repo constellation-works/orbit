@@ -122,6 +122,12 @@ pub(crate) fn answer_decision_request_as_human_admitted(
     ),
 ) -> Result<DecisionRequest, OrbitError> {
     let (admit, after_commit) = hooks;
+    if rt.base().decision_process_confined() {
+        return Err(OrbitError::decision_refused(
+            DecisionRefusalCode::CallerNotAllowed,
+            "Answer this decision from an unconfined operator session.".to_string(),
+        ));
+    }
     if let Err(error) = rt.stored().ensure_coordination_task_write_permitted() {
         // Replicas cannot inspect authoritative requests, so direct every answer
         // to the owner. A claimed worker can still identify plugin requests

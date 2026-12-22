@@ -302,47 +302,140 @@ pub(crate) fn wait_pipeline_runs_readout(
             &system_clock
         }
     };
-    let started_payload = json!({
-        "actor": actor,
-        "run_ids": run_ids,
-        "timeout_seconds": timeout_seconds,
-    });
-    record_pipeline_audit(
-        rt.stored(),
-        "pipeline.wait.started",
-        None,
-        actor,
-        AuditEventStatus::Success,
-        started_payload,
-        None,
-    )?;
+    record_pipeline_wait_started(rt.stored(), actor, run_ids, timeout_seconds)?;
 
     let timeout = Duration::from_secs(timeout_seconds);
     let poll = Duration::from_secs(poll_interval_seconds.max(PIPELINE_WAIT_MIN_POLL_SECONDS));
 
     loop {
         let exits_seen = worker_exits_seen();
-        // One stale-run pass per poll tick; the cheap check then reads
-        // awaited states without repeating per-run owner probes.
-        reconcile_stale_job_runs(rt, None)?;
-        if pipeline_wait_runs_settled(rt.stored(), run_ids)? {
-            let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt.stored(), run_ids, false)?,
-            };
-            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
+        if let Some(result) = check_pipeline_wait(rt, run_ids, false, actor)? {
             return Ok(result);
         }
-
         let elapsed = clock.elapsed();
-        if elapsed >= timeout {
-            let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt.stored(), run_ids, true)?,
-            };
-            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
+        if elapsed >= timeout
+            && let Some(result) = check_pipeline_wait(rt, run_ids, true, actor)?
+        {
             return Ok(result);
         }
-
         clock.sleep(poll.min(timeout.saturating_sub(elapsed)), exits_seen);
+    }
+}
+
+/// One status check of an in-process wait: a stale-run pass, then
+/// [`settle_pipeline_wait`]. A wait run in a sandboxed caller has the host
+/// make each check ([`wait_pipeline_runs_through_broker`]), which answers
+/// from the stored run state alone.
+pub(crate) fn check_pipeline_wait(
+    rt: &Run,
+    run_ids: &[String],
+    deadline_passed: bool,
+    actor: Option<&str>,
+) -> Result<Option<PipelineWaitReadout>, OrbitError> {
+    // One stale-run pass per check; the cheap check then reads awaited states
+    // without repeating per-run owner probes.
+    reconcile_stale_job_runs(rt, None)?;
+    settle_pipeline_wait(rt.stored(), run_ids, deadline_passed, actor)
+}
+
+/// Whether every awaited run is settled, from the stored run state. A
+/// settled wait, or one whose deadline has passed, gets its answer and its
+/// `pipeline.wait.finished` record; any other check answers `None` and
+/// writes nothing.
+pub(crate) fn settle_pipeline_wait(
+    rt: &Stored,
+    run_ids: &[String],
+    deadline_passed: bool,
+    actor: Option<&str>,
+) -> Result<Option<PipelineWaitReadout>, OrbitError> {
+    let settled = pipeline_wait_runs_settled(rt, run_ids)?;
+    if !settled && !deadline_passed {
+        return Ok(None);
+    }
+    let result = PipelineWaitReadout {
+        results: collect_pipeline_wait_entries(rt, run_ids, !settled)?,
+    };
+    record_pipeline_wait_finished(rt, actor, &result)?;
+    Ok(Some(result))
+}
+
+/// A wait whose every status check the run's broker makes on the host. Only
+/// the sleeping loop runs here: this process writes nothing and decides
+/// nothing from its own reading of the stores. A busy broker is retried at the
+/// next poll; a broker that is gone ends the wait with its error, and so does
+/// one still busy at the deadline.
+#[cfg(unix)]
+pub(crate) fn wait_pipeline_runs_through_broker(
+    rt: &Run,
+    socket: &Path,
+    run_ids: &[String],
+    timeout_seconds: u64,
+    poll_interval_seconds: u64,
+) -> Result<PipelineWaitResult, OrbitError> {
+    use crate::runtime::plugin::broker::{PipelineWaitCheck, pipeline_wait_check};
+    let clock = system_pipeline_wait_clock(rt.base().environment().virtual_pipeline_wait);
+    let timeout = Duration::from_secs(timeout_seconds);
+    let poll = Duration::from_secs(poll_interval_seconds.max(PIPELINE_WAIT_MIN_POLL_SECONDS));
+    let cwd = std::env::current_dir()?;
+    // The broker serves only the run's own workspace; naming this one lets it
+    // refuse a wait opened anywhere else instead of answering for the run's.
+    let workspace = rt.base().workspace_id()?;
+    let mut first = true;
+    loop {
+        let exits_seen = worker_exits_seen();
+        let elapsed = clock.elapsed();
+        let deadline_passed = elapsed >= timeout;
+        let input = json!({
+            "run_ids": run_ids,
+            "timeout_seconds": timeout_seconds,
+            "first": first,
+            "deadline_passed": deadline_passed,
+        });
+        let remaining = timeout.saturating_sub(elapsed);
+        match pipeline_wait_check(socket, input, &cwd, &workspace, remaining)? {
+            PipelineWaitCheck::Busy(error) if deadline_passed => return Err(error),
+            PipelineWaitCheck::Busy(_) => {}
+            PipelineWaitCheck::Answer(answer) => {
+                first = false;
+                if let Some(result) = brokered_wait_answer(answer)? {
+                    return Ok(result);
+                }
+                if deadline_passed {
+                    return Err(OrbitError::Execution(
+                        "the run's broker answered a wait past its deadline as unsettled"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        // The check itself took time: sleep only what is left of the poll
+        // and of the wait, measured now.
+        let checked = clock.elapsed();
+        let poll_left = poll.saturating_sub(checked.saturating_sub(elapsed));
+        clock.sleep(poll_left.min(timeout.saturating_sub(checked)), exits_seen);
+    }
+}
+
+/// The host's answer to one status check: the wait's result once it settled.
+#[cfg(unix)]
+fn brokered_wait_answer(answer: Value) -> Result<Option<PipelineWaitResult>, OrbitError> {
+    let malformed = |detail: &str| {
+        OrbitError::Execution(format!(
+            "the run's broker answered a wait status check without {detail}"
+        ))
+    };
+    match answer.get("settled").and_then(Value::as_bool) {
+        Some(false) => Ok(None),
+        Some(true) => {
+            let result = answer
+                .get("result")
+                .cloned()
+                .ok_or_else(|| malformed("its result"))?;
+            serde_json::from_value(result)
+                .map(Some)
+                .map_err(|_| malformed("a readable result"))
+        }
+        None => Err(malformed("`settled`")),
     }
 }
 
@@ -366,7 +459,10 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
 /// [`collect_pipeline_wait_entries`], so it counts as settled.
 /// The full entry list is built once by the caller, when this returns
 /// true or the deadline passes.
-fn pipeline_wait_runs_settled(rt: &Stored, run_ids: &[String]) -> Result<bool, OrbitError> {
+pub(crate) fn pipeline_wait_runs_settled(
+    rt: &Stored,
+    run_ids: &[String],
+) -> Result<bool, OrbitError> {
     for run_id in run_ids {
         let Some(state) = get_job_run_state_backend(rt, run_id)? else {
             continue;
@@ -461,6 +557,29 @@ fn collect_pipeline_wait_entries(
             })
         })
         .collect()
+}
+
+/// The `pipeline.wait.started` record a wait writes once, before its first
+/// status check.
+pub(crate) fn record_pipeline_wait_started(
+    rt: &Stored,
+    actor: Option<&str>,
+    run_ids: &[String],
+    timeout_seconds: u64,
+) -> Result<(), OrbitError> {
+    record_pipeline_audit(
+        rt,
+        "pipeline.wait.started",
+        None,
+        actor,
+        AuditEventStatus::Success,
+        json!({
+            "actor": actor,
+            "run_ids": run_ids,
+            "timeout_seconds": timeout_seconds,
+        }),
+        None,
+    )
 }
 
 fn record_pipeline_wait_finished(

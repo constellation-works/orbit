@@ -474,6 +474,98 @@ fn explicit_root_allows_a_managed_child_to_round_trip_a_scratch_task_artifact() 
     sentinel.assert_unchanged(&before);
 }
 
+/// A `backlog` task is ready for a drain at once, so a managed run may not file
+/// one into its own registry by hand, as a bug reproduction with only `HOME`
+/// moved to scratch would. A disposable `--root` is a different registry, and a
+/// caller outside a managed run is unaffected.
+#[test]
+fn a_managed_run_cannot_file_a_backlog_task_into_its_own_registry() {
+    let sentinel = Sentinel::new();
+    let run = ScratchRun::new();
+    let add = [
+        "task",
+        "add",
+        "--title",
+        "Hand reproduction",
+        "--description",
+        "Filed from inside a managed run.",
+        "--complexity",
+        "low",
+        "--json",
+    ];
+    let backlog = [&add[..], &["--status", "backlog"]].concat();
+    let listed = || -> Value {
+        let output = run_ok(
+            &mut isolated_orbit(&sentinel.work, &sentinel.home),
+            &["task", "list", "--json"],
+            "list sentinel tasks",
+        );
+        serde_json::from_slice(&output.stdout).expect("task list JSON")
+    };
+
+    let output = managed_orbit(&run.work, &run.home, &sentinel)
+        .args(&backlog)
+        .output()
+        .expect("run orbit");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "a managed backlog create must be refused:\n{stderr}"
+    );
+    for part in [sentinel.workspace_id.as_str(), "orbit.task.add", "--root"] {
+        assert!(stderr.contains(part), "refusal omits `{part}`:\n{stderr}");
+    }
+    assert_eq!(listed(), serde_json::json!([]), "nothing may be stored");
+
+    let created = run_ok(
+        &mut managed_orbit(&run.work, &run.home, &sentinel),
+        &add,
+        "add a managed task without a status",
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).expect("task add JSON");
+    assert_eq!(created["status"], "proposed");
+
+    let root_arg = run.root.to_string_lossy().into_owned();
+    let work_arg = run.work.to_string_lossy().into_owned();
+    for args in [
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "scratch-host",
+            "--task-prefix",
+            "SCR",
+        ][..],
+        &["workspace", "init", "--name", "scratch-workspace"][..],
+    ] {
+        run_ok(
+            managed_orbit(&run.work, &run.home, &sentinel).args(["--root", &root_arg]),
+            args,
+            "initialize the disposable root",
+        );
+    }
+    let created = run_ok(
+        managed_orbit(&run.work, &run.home, &sentinel).args([
+            "--root",
+            &root_arg,
+            "--workspace",
+            &work_arg,
+        ]),
+        &backlog,
+        "add a backlog task under a disposable root",
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).expect("task add JSON");
+    assert_eq!(created["status"], "backlog");
+
+    let created = run_ok(
+        &mut isolated_orbit(&sentinel.work, &sentinel.home),
+        &backlog,
+        "add a backlog task outside a managed run",
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).expect("task add JSON");
+    assert_eq!(created["status"], "backlog");
+}
+
 /// Initialization, creation, and mutation all route to the fixture's own
 /// authority and leave the ambient sentinel byte-for-byte unchanged.
 #[test]

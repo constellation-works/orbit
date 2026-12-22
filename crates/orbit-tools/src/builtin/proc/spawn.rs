@@ -93,7 +93,13 @@ impl Tool for ProcSpawnTool {
         // A managed CLI worker already runs under Bubblewrap (Linux) or
         // sandbox-exec (macOS). Its children inherit that OS boundary. Adding
         // Landlock here would narrow reads again and refuse macOS outright.
-        let exec_result = run_process(&ctx.env, &request, &NoSandbox)?;
+        // The host records the child before it starts, once every check
+        // above has admitted it.
+        let mut start = || run_process(&ctx.env, &request, &NoSandbox);
+        let exec_result = match &ctx.orbit_host {
+            Some(host) => host.run_child_process(&request.program, &mut start)?,
+            None => start()?,
+        };
 
         let mut result = serde_json::to_value(&exec_result)
             .map_err(|e| OrbitError::Execution(format!("serialize exec result: {e}")))?;

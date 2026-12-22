@@ -115,6 +115,7 @@ fn worker_projection_argument(
         Some("comments") => argument == "pilot_artifacts",
         Some("terminal_transitions" | "defect_filings") => argument == "since",
         Some("tags") => argument == "tags",
+        Some("call_state") => argument == "key",
         Some("search") => matches!(argument, "query" | "tags"),
         Some("filtered") => matches!(
             argument,

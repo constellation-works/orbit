@@ -319,12 +319,12 @@ pub(in crate::app::task::pilot) fn prepare_comment_hygiene_batch(
         if let Some(rows) = ledger.carried_state.get(path)
             && !rows.is_empty()
         {
-            // An escalation filed on or after the latest attempt answered
-            // these rows, so the path is selectable again.
+            // An escalation filed after the latest attempt answered these
+            // rows, so the path is selectable again.
             let escalation_done = ledger
                 .completed_escalations
                 .get(path)
-                .is_some_and(|filed_on| *filed_on >= rows[0].attempted_on);
+                .is_some_and(|filed_at| rows[0].is_answered_by(*filed_at));
             if rows.len() >= 2
                 && rows[0].outcome.is_skip_or_partial()
                 && rows[1].outcome.is_skip_or_partial()

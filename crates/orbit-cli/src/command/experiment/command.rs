@@ -36,6 +36,13 @@ impl ExecuteCore for ExperimentCommand {
             | ExperimentVerb::Abandon
             | ExperimentVerb::Show => support::experiment_blocks(&value),
         };
-        Ok(Payload::blocks(value, blocks).into())
+        let records = matches!(spec.verb, ExperimentVerb::List)
+            .then(|| value["experiments"].as_array().cloned().unwrap_or_default());
+        let payload = Payload::blocks(value, blocks);
+        Ok(match records {
+            Some(records) => payload.with_records(records),
+            None => payload,
+        }
+        .into())
     }
 }

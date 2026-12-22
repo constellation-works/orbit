@@ -36,6 +36,9 @@ _NPM_CHECKER = Path(__file__).with_name("check_npm_package.py")
 if not _NPM_CHECKER.is_file():
     _NPM_CHECKER = Path(__file__).parents[1] / "release/check_npm_package.py"
 validate_npm_evidence = runpy.run_path(str(_NPM_CHECKER))["validate_evidence"]
+# The file the process-observation probe runs, fixed before a fixture can
+# point __file__ at a copied repository.
+_HARNESS_PATH = Path(__file__).resolve()
 
 
 # Process table for hosts with no /proc (macOS). libproc reports pid, parent,
@@ -190,6 +193,10 @@ def darwin_snapshot(with_cmdline=True):
     got = lib.proc_listpids(1, 0, pids, ctypes.sizeof(pids))
     if got <= 0:
         DARWIN_DENIED.append("process listing failed")
+        return None
+    if got >= ctypes.sizeof(pids):
+        # A full buffer may have dropped entries.
+        DARWIN_DENIED.append("process listing truncated")
         return None
     found = {}
     for pid in pids[:got // 4]:
@@ -1641,13 +1648,27 @@ def discovery_scratch(prefix):
             shutil.rmtree(tmp)
 
 
-def require_discovery_evidence(evidence, description):
-    if (evidence.get("exit_code") != 0 or evidence.get("cleanup_verified") is not True
+def unverified_only_by_observation(evidence):
+    """Whether unreadable process state is all that keeps cleanup unverified."""
+    workers = evidence.get("detached_workers")
+    return (evidence.get("observation_complete") is False and evidence.get("open_descendants") == 0
+            and isinstance(workers, list) and all(worker.get("exited") is True for worker in workers))
+
+
+def require_discovery_evidence(evidence, description, *, observation_refused=False):
+    verified = (evidence.get("cleanup_verified") is True
+                or (observation_refused and unverified_only_by_observation(evidence)))
+    if (evidence.get("exit_code") != 0 or not verified
             or evidence.get("output_truncated") or not evidence.get("stdout", "").strip()):
         raise ValueError(f"{description} failed or cleanup/output was unverified: {evidence.get('stderr', '')}")
 
 
-def cargo_inventory_errors(repo, inventory, *, list_cases=False, offline=False):
+def cargo_inventory_errors(repo, inventory, *, list_cases=False, offline=False, observation_refused=False):
+    """Check each Cargo selection against metadata and, on request, its listing.
+
+    `observation_refused` lets the read-only metadata query be judged on its
+    output. Its cleanup stays unverified and its scratch is kept; listings,
+    which run build tools, get no such allowance."""
     scenarios = [item for item in inventory["scenarios"] if is_cargo_test(item.get("command", []))]
     errors = []
     with discovery_scratch(prefix="orbit-qa-cargo-inventory-") as tmp:
@@ -1657,7 +1678,8 @@ def cargo_inventory_errors(repo, inventory, *, list_cases=False, offline=False):
              *(["--offline"] if offline else [])],
             cwd=repo, env=env))
         try:
-            require_discovery_evidence(metadata, "Cargo inventory metadata")
+            require_discovery_evidence(metadata, "Cargo inventory metadata",
+                                       observation_refused=observation_refused)
             packages = {item["name"]: item["targets"]
                         for item in parse_json(metadata, "Cargo inventory metadata")["packages"]}
         except (ValueError, KeyError) as error:
@@ -2458,6 +2480,45 @@ sys.exit(77 if denied else 0)
     else:
         finalize_result(evidence, [], "capability-probe")
     return {"capability": capability, **evidence}
+
+
+_PROBE_REFUSED_EXIT = 77
+
+
+def probe_process_observation():
+    """Read the process table once, as cleanup supervision does.
+
+    Exit 77 for a refused read. A failed, empty or truncated listing is a
+    failed probe, never a missing capability."""
+    try:
+        table = _proc_snapshot()
+    except ProcessObservationUnavailable as error:
+        print(error, file=sys.stderr)
+        refusals = (os.strerror(errno.EPERM), os.strerror(errno.EACCES))
+        return _PROBE_REFUSED_EXIT if str(error).endswith(refusals) else 1
+    if os.getpid() not in table:
+        print("process listing omits the probe itself", file=sys.stderr)
+        return 1
+    return 0
+
+
+def inspect_process_observation_capability():
+    """Probe whether this environment allows process observation; None off macOS.
+
+    A plain subprocess: the probe spawns nothing, and supervising it would need
+    the very capability it asks about."""
+    if platform.system() != "Darwin":
+        return None
+    command = [sys.executable, str(_HARNESS_PATH), "--probe-process-observation"]
+    evidence = {"capability": "process-observation", "command": command, "exit_code": None,
+                "stdout": "", "stderr": ""}
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        evidence.update(exit_code=completed.returncode, stdout=completed.stdout, stderr=completed.stderr)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        evidence["stderr"] = str(error)
+    evidence["outcome"] = {0: "PASS", _PROBE_REFUSED_EXIT: "NOT_RUN"}.get(evidence["exit_code"], "FAIL")
+    return evidence
 
 
 def scenario_sandbox_probe(scenario, temp, env, repo, probes):
@@ -3356,6 +3417,177 @@ def record_native_execution(command, repo, directory):
     return native_shell_status(evidence)
 
 
+def signal_identity_self_test():
+    """Signals reach only the observed incarnation; every identity here is mocked."""
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory(prefix="orbit-qa-signal-identity-") as directory:
+        temp = Path(directory)
+        # Deterministic PID-reuse regression: the incarnation changes
+        # between identity observation and signaling. No numeric signal
+        # may reach the replacement. An unchanged Linux identity is
+        # signalled only through the pidfd bound to that incarnation.
+        # Non-Linux has no identity-bound handle: the same fixture sends
+        # nothing and reports the signal unsupported, even if pidfd APIs
+        # are patched onto the process.
+        host_signal = _pidfd_supported()
+        fake_pid = 424242
+        original_info = {"pid": fake_pid, "ppid": 1, "pgrp": fake_pid, "sid": fake_pid,
+                         "starttime": 11, "state": "S", "cwd": str(temp), "cmdline": "worker"}
+        replacement_info = {**original_info, "starttime": 22, "cwd": "/unrelated"}
+
+        def sequenced_identity(infos):
+            calls = {"count": 0}
+
+            def fake_identity(_pid):
+                index = min(calls["count"], len(infos) - 1)
+                calls["count"] += 1
+                return infos[index]
+
+            return fake_identity
+
+        def assert_direct_identity(label, infos, platform_override, expected, expected_sends):
+            sent = []
+            killed = []
+            patches = [
+                mock.patch.dict(globals(), {"_proc_identity": sequenced_identity(infos)}),
+                mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
+                mock.patch.object(signal, "pidfd_send_signal",
+                                  side_effect=lambda fd, sig: sent.append((fd, sig)), create=True),
+                mock.patch.object(os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))),
+            ]
+            if platform_override is not None:
+                patches.append(mock.patch("sys.platform", platform_override))
+            started = []
+            try:
+                for patch in patches:
+                    patch.start()
+                    started.append(patch)
+                confirmed = _signal_confirmed(original_info, signal.SIGTERM)
+            finally:
+                for patch in reversed(started):
+                    patch.stop()
+            if confirmed is not expected or killed or len(sent) != expected_sends:
+                raise AssertionError(
+                    f"{label} identity signal: confirmed={confirmed} killed={killed} sent={sent}")
+
+        assert_direct_identity("replacement", [original_info, replacement_info], None, False, 0)
+        assert_direct_identity(
+            "unchanged", [original_info, original_info], None, host_signal, 1 if host_signal else 0)
+        # Patched pidfd APIs must not make a non-Linux host signal.
+        assert_direct_identity(
+            "unchanged-unsupported", [original_info, original_info], "darwin", False, 0)
+
+        # Run the embedded supervisor head in a child so its subreaper
+        # prctl and signal handlers stay out of this process.
+        supervisor_driver = (
+            "import json, os, signal, sys\n"
+            "mode = sys.argv[1]\n"
+            "head = sys.argv[2]\n"
+            "sys.argv = ['supervisor', '-1', '-1', '[]']\n"
+            "ns = {'__name__': 'qa-supervisor-fixture'}\n"
+            "exec(head, ns)\n"
+            "original = {'pid': 424242, 'ppid': 1, 'pgrp': 424242, 'sid': 424242,"
+            " 'starttime': 11, 'state': 'S', 'cwd': '/root', 'cmdline': 'worker'}\n"
+            "replacement = {**original, 'starttime': 22, 'cwd': '/unrelated'}\n"
+            "infos = [original, replacement] if mode == 'replacement' else [original, original]\n"
+            "calls = {'count': 0}\n"
+            "def fake_identity(_pid):\n"
+            "    index = min(calls['count'], len(infos) - 1)\n"
+            "    calls['count'] += 1\n"
+            "    return infos[index]\n"
+            "ns['identity'] = fake_identity\n"
+            "sent = []\n"
+            "killed = []\n"
+            "os.pidfd_open = lambda pid, flags: 9999\n"
+            "signal.pidfd_send_signal = lambda fd, sig: sent.append((fd, sig))\n"
+            "os.kill = lambda pid, sig: killed.append((pid, sig))\n"
+            "if mode == 'unchanged-darwin':\n"
+            "    sys.platform = 'darwin'\n"
+            "confirmed = ns['signal_confirmed'](original, signal.SIGTERM)\n"
+            "print(json.dumps({'confirmed': confirmed, 'killed': killed, 'sent': sent}))\n")
+        supervisor_head = _PROCESS_SUPERVISOR.split("def reap(", 1)[0]
+        for label, mode, expected, expected_sends in (
+                ("replacement", "replacement", False, 0),
+                ("unchanged", "unchanged", host_signal, 1 if host_signal else 0),
+                ("unchanged-unsupported", "unchanged-darwin", False, 0)):
+            completed = subprocess.run(
+                [sys.executable, "-c", supervisor_driver, mode, supervisor_head],
+                capture_output=True, text=True, timeout=10)
+            if completed.returncode != 0:
+                raise AssertionError(f"supervisor {label} driver failed: {completed.stderr}")
+            observed = json.loads(completed.stdout.strip().splitlines()[-1])
+            if (observed.get("confirmed") is not expected or observed.get("killed")
+                    or len(observed.get("sent") or []) != expected_sends):
+                raise AssertionError(f"supervisor {label} identity signal: {observed}")
+
+        settle_killed = []
+        settle_sent = []
+        with (mock.patch.dict(globals(), {
+                "_proc_identity": sequenced_identity([original_info, replacement_info]),
+                "_proc_snapshot": lambda: {fake_pid: original_info}}),
+              mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
+              mock.patch.object(signal, "pidfd_send_signal",
+                                side_effect=lambda fd, sig: settle_sent.append((fd, sig)), create=True),
+              mock.patch.object(os, "kill", side_effect=lambda pid, sig: settle_killed.append((pid, sig)))):
+            identity_settlement = settle_detached_workers_under(temp, deadline_s=0.2, kill_grace_s=0.2)
+        identity_workers = identity_settlement.get("workers") or []
+        if (settle_killed or settle_sent or len(identity_workers) != 1
+                or identity_workers[0].get("starttime") != 11
+                or identity_workers[0].get("exited") is not True):
+            raise AssertionError(
+                f"replacement incarnation was signalled or misrecorded: "
+                f"killed={settle_killed} sent={settle_sent} settlement={identity_settlement}")
+
+        def assert_unchanged_settlement(case_name, platform_override, supported):
+            sent = []
+            killed = []
+            patches = [
+                mock.patch.dict(globals(), {
+                    "_proc_identity": sequenced_identity([original_info, original_info]),
+                    "_proc_snapshot": lambda: {fake_pid: original_info},
+                }),
+                mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
+                mock.patch.object(signal, "pidfd_send_signal",
+                                  side_effect=lambda fd, sig: sent.append((fd, sig)), create=True),
+                mock.patch.object(os, "kill",
+                                  side_effect=lambda pid, sig: killed.append((pid, sig))),
+            ]
+            if platform_override is not None:
+                patches.append(mock.patch("sys.platform", platform_override))
+            started = []
+            try:
+                for patch in patches:
+                    patch.start()
+                    started.append(patch)
+                settlement = settle_detached_workers_under(
+                    temp, deadline_s=0.2, kill_grace_s=0.2)
+            finally:
+                for patch in reversed(started):
+                    patch.stop()
+            workers = settlement.get("workers") or []
+            available = settlement.get("identity_signal_available")
+            exited = bool(workers) and workers[0].get("exited") is True
+            if supported:
+                honest = (
+                    available is True and sent and not killed and not exited
+                    and len(workers) == 1 and workers[0].get("starttime") == 11
+                    and all(item[0] == 9999 for item in sent))
+            else:
+                honest = (
+                    available is False and not sent and not killed and not exited
+                    and len(workers) == 1 and workers[0].get("starttime") == 11)
+            if not honest:
+                raise AssertionError(
+                    f"{case_name} identity settlement: available={available} "
+                    f"killed={killed} sent={sent} workers={workers}")
+
+        assert_unchanged_settlement(
+            "settle-signal-identity-unchanged", None, host_signal)
+        assert_unchanged_settlement(
+            "settle-signal-identity-unchanged-unsupported", "darwin", False)
+
+
 def process_self_test():
     from unittest import mock
 
@@ -3490,180 +3722,6 @@ def process_self_test():
             raise AssertionError(failure)
 
         try:
-            # Deterministic PID-reuse regression: the incarnation changes
-            # between identity observation and signaling. No numeric signal
-            # may reach the replacement. An unchanged Linux identity is
-            # signalled only through the pidfd bound to that incarnation.
-            # Non-Linux has no identity-bound handle: the same fixture sends
-            # nothing and reports the signal unsupported, even if pidfd APIs
-            # are patched onto the process.
-            host_signal = _pidfd_supported()
-            fake_pid = 424242
-            original_info = {"pid": fake_pid, "ppid": 1, "pgrp": fake_pid, "sid": fake_pid,
-                             "starttime": 11, "state": "S", "cwd": str(temp), "cmdline": "worker"}
-            replacement_info = {**original_info, "starttime": 22, "cwd": "/unrelated"}
-
-            def sequenced_identity(infos):
-                calls = {"count": 0}
-
-                def fake_identity(_pid):
-                    index = min(calls["count"], len(infos) - 1)
-                    calls["count"] += 1
-                    return infos[index]
-
-                return fake_identity
-
-            def assert_direct_identity(label, infos, platform_override, expected, expected_sends):
-                sent = []
-                killed = []
-                patches = [
-                    mock.patch.dict(globals(), {"_proc_identity": sequenced_identity(infos)}),
-                    mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
-                    mock.patch.object(signal, "pidfd_send_signal",
-                                      side_effect=lambda fd, sig: sent.append((fd, sig)), create=True),
-                    mock.patch.object(os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))),
-                ]
-                if platform_override is not None:
-                    patches.append(mock.patch("sys.platform", platform_override))
-                started = []
-                try:
-                    for patch in patches:
-                        patch.start()
-                        started.append(patch)
-                    confirmed = _signal_confirmed(original_info, signal.SIGTERM)
-                finally:
-                    for patch in reversed(started):
-                        patch.stop()
-                if confirmed is not expected or killed or len(sent) != expected_sends:
-                    raise AssertionError(
-                        f"{label} identity signal: confirmed={confirmed} killed={killed} sent={sent}")
-                ownership_cases.append({"name": f"signal-identity-{label}", "pid": fake_pid,
-                                        "starttime": 11, "signaled": expected})
-
-            assert_direct_identity("replacement", [original_info, replacement_info], None, False, 0)
-            assert_direct_identity(
-                "unchanged", [original_info, original_info], None, host_signal, 1 if host_signal else 0)
-            # Patched pidfd APIs must not make a non-Linux host signal.
-            assert_direct_identity(
-                "unchanged-unsupported", [original_info, original_info], "darwin", False, 0)
-
-            # Run the embedded supervisor head in a child so its subreaper
-            # prctl and signal handlers stay out of this process.
-            supervisor_driver = (
-                "import json, os, signal, sys\n"
-                "mode = sys.argv[1]\n"
-                "head = sys.argv[2]\n"
-                "sys.argv = ['supervisor', '-1', '-1', '[]']\n"
-                "ns = {'__name__': 'qa-supervisor-fixture'}\n"
-                "exec(head, ns)\n"
-                "original = {'pid': 424242, 'ppid': 1, 'pgrp': 424242, 'sid': 424242,"
-                " 'starttime': 11, 'state': 'S', 'cwd': '/root', 'cmdline': 'worker'}\n"
-                "replacement = {**original, 'starttime': 22, 'cwd': '/unrelated'}\n"
-                "infos = [original, replacement] if mode == 'replacement' else [original, original]\n"
-                "calls = {'count': 0}\n"
-                "def fake_identity(_pid):\n"
-                "    index = min(calls['count'], len(infos) - 1)\n"
-                "    calls['count'] += 1\n"
-                "    return infos[index]\n"
-                "ns['identity'] = fake_identity\n"
-                "sent = []\n"
-                "killed = []\n"
-                "os.pidfd_open = lambda pid, flags: 9999\n"
-                "signal.pidfd_send_signal = lambda fd, sig: sent.append((fd, sig))\n"
-                "os.kill = lambda pid, sig: killed.append((pid, sig))\n"
-                "if mode == 'unchanged-darwin':\n"
-                "    sys.platform = 'darwin'\n"
-                "confirmed = ns['signal_confirmed'](original, signal.SIGTERM)\n"
-                "print(json.dumps({'confirmed': confirmed, 'killed': killed, 'sent': sent}))\n")
-            supervisor_head = _PROCESS_SUPERVISOR.split("def reap(", 1)[0]
-            for label, mode, expected, expected_sends in (
-                    ("replacement", "replacement", False, 0),
-                    ("unchanged", "unchanged", host_signal, 1 if host_signal else 0),
-                    ("unchanged-unsupported", "unchanged-darwin", False, 0)):
-                completed = subprocess.run(
-                    [sys.executable, "-c", supervisor_driver, mode, supervisor_head],
-                    capture_output=True, text=True, timeout=10)
-                if completed.returncode != 0:
-                    raise AssertionError(f"supervisor {label} driver failed: {completed.stderr}")
-                observed = json.loads(completed.stdout.strip().splitlines()[-1])
-                if (observed.get("confirmed") is not expected or observed.get("killed")
-                        or len(observed.get("sent") or []) != expected_sends):
-                    raise AssertionError(f"supervisor {label} identity signal: {observed}")
-                ownership_cases.append({"name": f"supervisor-signal-identity-{label}", "pid": fake_pid,
-                                        "starttime": 11, "signaled": expected})
-
-            settle_killed = []
-            settle_sent = []
-            with (mock.patch.dict(globals(), {
-                    "_proc_identity": sequenced_identity([original_info, replacement_info]),
-                    "_proc_snapshot": lambda: {fake_pid: original_info}}),
-                  mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
-                  mock.patch.object(signal, "pidfd_send_signal",
-                                    side_effect=lambda fd, sig: settle_sent.append((fd, sig)), create=True),
-                  mock.patch.object(os, "kill", side_effect=lambda pid, sig: settle_killed.append((pid, sig)))):
-                identity_settlement = settle_detached_workers_under(temp, deadline_s=0.2, kill_grace_s=0.2)
-            identity_workers = identity_settlement.get("workers") or []
-            if (settle_killed or settle_sent or len(identity_workers) != 1
-                    or identity_workers[0].get("starttime") != 11
-                    or identity_workers[0].get("exited") is not True):
-                raise AssertionError(
-                    f"replacement incarnation was signalled or misrecorded: "
-                    f"killed={settle_killed} sent={settle_sent} settlement={identity_settlement}")
-            ownership_cases.append({"name": "settle-signal-identity-replacement", "pid": fake_pid,
-                                    "starttime": 11, "signaled": False,
-                                    "record": identity_workers[0]})
-
-            def assert_unchanged_settlement(case_name, platform_override, supported):
-                sent = []
-                killed = []
-                patches = [
-                    mock.patch.dict(globals(), {
-                        "_proc_identity": sequenced_identity([original_info, original_info]),
-                        "_proc_snapshot": lambda: {fake_pid: original_info},
-                    }),
-                    mock.patch.object(os, "pidfd_open", return_value=9999, create=True),
-                    mock.patch.object(signal, "pidfd_send_signal",
-                                      side_effect=lambda fd, sig: sent.append((fd, sig)), create=True),
-                    mock.patch.object(os, "kill",
-                                      side_effect=lambda pid, sig: killed.append((pid, sig))),
-                ]
-                if platform_override is not None:
-                    patches.append(mock.patch("sys.platform", platform_override))
-                started = []
-                try:
-                    for patch in patches:
-                        patch.start()
-                        started.append(patch)
-                    settlement = settle_detached_workers_under(
-                        temp, deadline_s=0.2, kill_grace_s=0.2)
-                finally:
-                    for patch in reversed(started):
-                        patch.stop()
-                workers = settlement.get("workers") or []
-                available = settlement.get("identity_signal_available")
-                exited = bool(workers) and workers[0].get("exited") is True
-                if supported:
-                    honest = (
-                        available is True and sent and not killed and not exited
-                        and len(workers) == 1 and workers[0].get("starttime") == 11
-                        and all(item[0] == 9999 for item in sent))
-                else:
-                    honest = (
-                        available is False and not sent and not killed and not exited
-                        and len(workers) == 1 and workers[0].get("starttime") == 11)
-                if not honest:
-                    raise AssertionError(
-                        f"{case_name} identity settlement: available={available} "
-                        f"killed={killed} sent={sent} workers={workers}")
-                ownership_cases.append({
-                    "name": case_name, "pid": fake_pid, "starttime": 11,
-                    "signaled": bool(supported), "record": workers[0]})
-
-            assert_unchanged_settlement(
-                "settle-signal-identity-unchanged", None, host_signal)
-            assert_unchanged_settlement(
-                "settle-signal-identity-unchanged-unsupported", "darwin", False)
-
             complete_root = Path(env["TMPDIR"]) / "complete-root"
             complete_root.mkdir()
             complete_ready = Path(env["TMPDIR"]) / "complete-ready"
@@ -4558,12 +4616,41 @@ def website_install_evidence_self_test():
         serving.join(timeout=5)
 
 
-def self_test():
-    runpy.run_path(str(Path(__file__).with_name("qa_full_sweep_regression.py")))["self_test"]()
-    process_self_test()
-    builtin_init_self_test()
-    npm_package_self_test()
-    plugin_install_self_test()
+def self_test_cases():
+    """Every fixture case as (name, needs process observation, case)."""
+    regression = runpy.run_path(str(Path(__file__).with_name("qa_full_sweep_regression.py")))
+    return [
+        *regression["self_test_cases"](),
+        ("signal_identity_self_test", False, signal_identity_self_test),
+        ("process_self_test", True, process_self_test),
+        ("builtin_init_self_test", False, builtin_init_self_test),
+        ("npm_package_self_test", True, npm_package_self_test),
+        ("plugin_install_self_test", True, plugin_install_self_test),
+        ("contract_self_test", False, contract_self_test),
+        ("browser_boundary_self_test", False, browser_boundary_self_test),
+        ("website_build_self_test", True, website_build_self_test),
+        ("website_install_evidence_self_test", True, website_install_evidence_self_test),
+        ("hosted_evidence_self_test", False, hosted_evidence_self_test),
+    ]
+
+
+def self_test(observation_refused=False):
+    """Run the fixture cases; return the names left NOT_RUN.
+
+    Only a refused observation probe leaves a case out, and only a case that
+    needs that observation."""
+    not_run = []
+    for name, needs_observation, case in self_test_cases():
+        if observation_refused and needs_observation:
+            print(f"qa-full-sweep: NOT_RUN {name}: needs process observation", flush=True)
+            not_run.append(name)
+        else:
+            case()
+    return not_run
+
+
+def contract_self_test():
+    """Output, evidence and decision contracts over synthetic records."""
     grouped = "Usage: orbit task <COMMAND>\n\nTasks:\n  add  Create task\nHealth:\n  recheck-blocked\n               Requeue\nOptions:\n  --json\nExamples:\n  orbit task add\n"
     if cli_help_children(grouped) != ["add", "recheck-blocked"]:
         raise AssertionError("grouped CLI help omitted commands or admitted examples")
@@ -4716,6 +4803,9 @@ def self_test():
             continue
         raise AssertionError(f"wrong or empty exit-zero output passed: {stdout!r}")
 
+
+def browser_boundary_self_test():
+    """Browser inputs, candidate identity and the shell wrapper's forwarding."""
     with tempfile.TemporaryDirectory(prefix="orbit-qa-browser-self-test-") as tmp:
         temp = Path(tmp)
         browser_cache = temp / "browsers"
@@ -4829,6 +4919,9 @@ def self_test():
         if forwarded[-len(wrapper_args):] != wrapper_args:
             raise AssertionError(f"shell dropped or rewrote declared kit inputs: {forwarded!r}")
 
+
+def website_build_self_test():
+    """The website installs and builds in a scratch copy."""
     with tempfile.TemporaryDirectory(prefix="orbit-qa-website-self-test-") as tmp:
         temp = Path(tmp)
         repo = temp / "candidate"
@@ -4873,8 +4966,10 @@ def self_test():
             raise AssertionError(f"failed website install earned a build pass: {failed!r}")
         if (failed_temp / "website-validation/website/dist").exists():
             raise AssertionError("website build ran after dependency preparation failed")
-    website_install_evidence_self_test()
 
+
+def hosted_evidence_self_test():
+    """Hosted macOS certificates are refused unless every content check holds."""
     with tempfile.TemporaryDirectory(prefix="orbit-qa-platform-self-test-") as tmp:
         repo = Path(tmp)
         identity_paths = [
@@ -5103,6 +5198,8 @@ def main():
     parser.add_argument("--build-candidate", action="store_true")
     parser.add_argument("--platform-evidence", action="append", type=Path, default=[])
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--probe-process-observation", action="store_true",
+                        help="read the process table once; exit 77 when the read is refused")
     parser.add_argument("--list-cli-paths", action="store_true",
                         help="discover executable help paths without claiming behavioral coverage")
     parser.add_argument("--native-execution-dir", type=Path)
@@ -5116,6 +5213,8 @@ def main():
             parser.error("--record-native-command requires a command")
     else:
         args = parser.parse_args(argv)
+    if args.probe_process_observation:
+        raise SystemExit(probe_process_observation())
     if args.static and (not args.check or args.check_cargo_selections or args.run_commands
                         or args.self_test or args.list_cli_paths or args.record_native_command):
         parser.error("--static requires --check without execution or case listing")
@@ -5145,16 +5244,26 @@ def main():
         return
     if args.check_cargo_selections and not args.check:
         parser.error("--check-cargo-selections requires --check")
+    observation = inspect_process_observation_capability()
+    observation_gap = observation if observation and observation["outcome"] != "PASS" else None
+    # Only the --check guard may pass with a refused probe; a sweep records it.
+    observation_refused = bool(args.check and observation_gap and observation_gap["outcome"] == "NOT_RUN")
+    if args.check and observation_gap:
+        print(f"qa-full-sweep: {observation_gap['outcome']} process observation probe\n"
+              f"  command: {shlex.join(observation_gap['command'])}\n"
+              f"  exit: {observation_gap['exit_code']}\n"
+              f"  error: {observation_gap['stderr'].strip()}", flush=True)
     errors.extend(cargo_inventory_errors(repo, inventory,
                                          list_cases=args.check_cargo_selections or args.run_commands,
-                                         offline=args.static))
+                                         offline=args.static,
+                                         observation_refused=observation_refused))
     if args.check:
         if errors:
             print("\n".join(errors))
             raise SystemExit(1)
-        if not args.static:
-            self_test()
-        print("qa-full-sweep inventory: ok")
+        not_run = [] if args.static else self_test(observation_refused)
+        gap = f" ({len(not_run)} process-observation cases NOT_RUN)" if not_run else ""
+        print(f"qa-full-sweep inventory: ok{gap}")
         return
     output = (args.output or repo / ".orbit/tmp/qa-full-sweep/qa-full-sweep-report.json").resolve()
     browser_evidence_dir = (args.browser_evidence_dir or
@@ -5405,6 +5514,23 @@ def main():
                             "outcome":"NOT_RUN", "assertions":[], "candidate_id":candidate_id})
     full_pass, decision_failures = scenario_decision(inventory, results, candidate_id)
     full_pass = full_pass and not errors
+    capability_gaps = [{"scenario": row["scenario"],
+                        "missing_capabilities": row["missing_capabilities"],
+                        **({"capability_probe": row["capability_probe"]}
+                           if row.get("capability_probe") else {})}
+                       for row in results if row.get("missing_capabilities")]
+    if observation_gap:
+        reason = (f"process-observation: preflight {observation_gap['outcome']}: "
+                  f"{observation_gap['stderr'].strip()}")
+        full_pass = False
+        decision_failures.append(reason)
+        # Only a permission refusal (NOT_RUN, exit 77) is a capability gap.
+        # A failed probe (FAIL: failed, empty or truncated listing, timeout)
+        # is not: it stays INCOMPLETE via findings and retains its evidence
+        # in process_observation_probe below, naming no missing capability.
+        if observation_gap["outcome"] == "NOT_RUN":
+            capability_gaps.append({"scenario": "process-observation", "missing_capabilities": [reason],
+                                    "capability_probe": observation_gap})
     changed_hashes = changed_file_hashes(repo, candidate)
     report = {
         "schema_version": 2, "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -5424,11 +5550,8 @@ def main():
                             "observation_errors": detached_worker_settlement.get("observation_errors") or [],
                             "unverified_commands": unverified_commands},
         "results": results, "findings": decision_failures,
-        "capability_gaps": [{"scenario": row["scenario"],
-                             "missing_capabilities": row["missing_capabilities"],
-                             **({"capability_probe": row["capability_probe"]}
-                                if row.get("capability_probe") else {})}
-                            for row in results if row.get("missing_capabilities")],
+        "capability_gaps": capability_gaps,
+        "process_observation_probe": observation_gap,
         "post_publish_handoff": {"npm_freshness":"PENDING", "website_freshness":"PENDING",
                                   "part_of_pre_release_decision":False},
         "decision":"PASS" if full_pass else "INCOMPLETE"

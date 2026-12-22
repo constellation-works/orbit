@@ -21,6 +21,7 @@ use std::time::Duration;
 use crate::app::run::SupervisedRuns;
 use crate::app::run::pipeline::wait::{sleep_until_worker_exit, worker_exits_seen};
 use crate::app::run::pipeline::worker::command::WorkerCommandConfig;
+use crate::app::run::pipeline::worker::log::configure_pipeline_worker_stdio;
 use crate::app::run::pipeline::worker::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
 use crate::app::run::pipeline::worker::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::runtime::event_bus::EventLog;
@@ -548,5 +549,119 @@ fn assert_reaped(pid: u32) {
     assert_eq!(
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
+    );
+}
+
+/// Inside a reserved call, a worker's start is a step of that call named by
+/// its run id: recorded before the spawn and settled by whether a process
+/// started. The worker's own work is its run's, not the call's.
+#[test]
+fn a_reserved_calls_worker_start_is_its_step_named_by_the_run() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_reserved_calls_worker_start_is_its_step_named_by_the_run,
+    )) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let paths = WorkspacePaths::new(
+        root.path().to_path_buf(),
+        root.path().join(".orbit"),
+        root.path().join("global"),
+    );
+    let database = Store::open_in_memory().unwrap();
+    database
+        .write(|tx| {
+            tx.audit_reservation().insert(&AuditReservationParams {
+                execution_id: "call".to_string(),
+                tool_name: "orbit.run.ship".to_string(),
+                entry_point: "mcp".to_string(),
+                role: "codex".to_string(),
+                workspace_id: None,
+                task_id: None,
+                job_run_id: None,
+                activity_id: None,
+                pid: std::process::id(),
+                pid_start_time: None,
+                peer_pid: None,
+                host: None,
+                target: Some(AUDIT_RESERVATION_NO_TARGET.to_string()),
+                destination_workspace_id: None,
+            })
+        })
+        .unwrap();
+    let runs = orbit_runtime::JobRuns::shared(database.clone(), "worker-step-fixture");
+    let supervisor = PipelineWorkerSupervisor::new(
+        runs.clone(),
+        database.clone(),
+        paths.clone(),
+        EventLog::default(),
+        WorkerCommandConfig::for_paths(&paths, &orbit_common::Env::capture()),
+        Arc::new(StoreHost(runs.clone())),
+    );
+    let logs = root.path().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let start = |program: &str| {
+        let run = runs
+            .insert_job_run("worker-step-fixture", 1, Utc::now(), None, None)
+            .unwrap();
+        let mut command = Command::new(program);
+        let log = configure_pipeline_worker_stdio(
+            &mut command,
+            &logs,
+            &run.run_id,
+            &orbit_common::Env::capture(),
+        )
+        .unwrap();
+        let exits = worker_exits_seen();
+        let _steps = orbit_store::AuditStepScope::record_for("call");
+        let started = supervisor.spawn_process(&run.run_id, None, command, log);
+        if started.is_ok() {
+            sleep_until_worker_exit(exits, Duration::from_secs(30));
+        }
+        (run.run_id, started.map_err(|error| format!("{error:?}")))
+    };
+
+    let (started_run, started) = start("true");
+    let pid = started.expect("the worker starts");
+    let (refused_run, refused) = start("/nonexistent/orbit-worker-for-steps");
+    refused.expect_err("a missing worker program does not start");
+
+    let steps = database.read().unwrap().audit_step().list("call").unwrap();
+    let recorded: Vec<_> = steps
+        .iter()
+        .map(|step| {
+            (
+                step.kind.as_str(),
+                step.target.clone().unwrap_or_default(),
+                step.outcome,
+            )
+        })
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            (
+                "worker_run",
+                format!("run {started_run}"),
+                AuditStepOutcome::Committed
+            ),
+            (
+                "worker_run",
+                format!("run {refused_run}"),
+                AuditStepOutcome::Aborted
+            ),
+        ],
+        "{steps:?}"
+    );
+    assert_eq!(
+        steps[0].receipt.as_deref(),
+        Some(format!("started as pid {pid}").as_str())
+    );
+    assert!(
+        steps[1]
+            .receipt
+            .as_deref()
+            .is_some_and(|receipt| receipt.starts_with("not started")),
+        "{steps:?}"
     );
 }

@@ -15,7 +15,7 @@ use super::prerequisite::{
 };
 use super::workflow_dependency::job_names;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 fn git(
     process_env: &dyn VcsEnvironment,

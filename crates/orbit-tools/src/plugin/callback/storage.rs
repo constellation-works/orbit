@@ -207,6 +207,15 @@ pub(super) fn random_token() -> Result<String, OrbitError> {
     token::random_hex(TOKEN_BYTES)
 }
 
+/// A fresh scope for one session's invocation reports: random, so two
+/// sessions never share one, and independent of the session's token.
+pub(super) fn random_report_scope() -> Result<String, OrbitError> {
+    Ok(format!(
+        "plugin-session-{}",
+        token::random_hex(REPORT_SCOPE_BYTES)?
+    ))
+}
+
 pub(super) fn is_token_hex(value: &str) -> bool {
     value.len() == TOKEN_HEX_LEN
         && value

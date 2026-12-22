@@ -7,10 +7,10 @@ use std::time::Duration;
 use super::auto_fix::{
     AutoFix, AutoFixPull, CiRerunRecovery, defer_throttled_read, owed_read_wait, recover_ci_rerun,
 };
+use crate::context::retry_wait::fixed_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
-use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
     Observe,

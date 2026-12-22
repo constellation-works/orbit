@@ -647,11 +647,12 @@ and requires inspection. It never reconstructs success from the agent's result.
 #### Recovery authority is host-only
 
 `PipelineState.rebase_recovery_checkpoints` lives in the run row of
-`<global>/orbit.db`, and a managed leaf holds modify grants on that database and
-its WAL/SHM sidecars so `orbit.task.*` and audit tools keep working inside the
-sandbox. Those grants also cover the recovery rows, so the rows are progress
-data, not authority: a leaf can write bytes that look exactly like a host
-checkpoint, and authenticating them against the same store proves nothing.
+`<global>/orbit.db`. The rows are progress data, not authority. A managed leaf
+once held modify grants on that database and its WAL/SHM sidecars, so it could
+write bytes that looked exactly like a host checkpoint, and authenticating them
+against the same store proved nothing. A leaf now holds no grant on any Orbit
+store: its `orbit.task.*` and audit calls reach the host through the run's
+broker. The separate certificate below stays the record a resume trusts.
 
 After [F2026-09-063], the record a resume trusts is a separate certificate the
 host writes to `<global>/state/recovery-authority/authority.db`. That root
@@ -660,9 +661,9 @@ subtree deny for it after every convenience grant, alongside the Git-metadata
 denies. The subtree form covers the database together with its `-wal` and `-shm`
 sidecars, and Bubblewrap binds the root read-only, so it is unwritable through
 its own path, unreachable through a symlink alias a leaf builds in its worktree,
-and unrenameable as a mountpoint. Removing the `orbit.db` grants was rejected as
-the fix: it would break admitted leaf writes without making the remaining
-evidence authentic.
+and unrenameable as a mountpoint. Removing the `orbit.db` grants alone was
+rejected as that fix: at the time it would have broken admitted leaf writes
+without making the remaining evidence authentic.
 
 The trusted root is established before any filesystem effect. The configured
 global root must be absolute and traversal-free and must already exist; it is

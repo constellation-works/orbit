@@ -35,7 +35,7 @@
 //! `[acts.council_ceiling]` ([`super::council_line`]), unless the operator
 //! set `acts.council_runs = "host"`.
 
-use orbit_common::fs::git::{CurrentBranchStatus, current_branch, run_git};
+use orbit_common::fs::git::{CheckoutGit, CurrentBranchStatus, current_branch, run_git};
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
@@ -92,6 +92,8 @@ struct RegisteredCwd {
 struct RegisteredRoot {
     root: PathBuf,
     workspace: String,
+    /// The repository checkout the root belongs to, as registered.
+    repo_root: PathBuf,
 }
 
 /// One checkout registered on this host: this runtime's own, then each
@@ -112,6 +114,7 @@ fn checkout_roots(repo_root: &Path, orbit_dir: &Path, workspace: &str) -> Vec<Re
     let named = |root: PathBuf| RegisteredRoot {
         root,
         workspace: workspace.to_string(),
+        repo_root: repo_root.to_path_buf(),
     };
     if let Ok(root) = repo_root.canonicalize() {
         roots.push(named(root));
@@ -179,6 +182,7 @@ fn registered_roots(rt: &Base) -> Vec<RegisteredRoot> {
                 roots.push(RegisteredRoot {
                     root,
                     workspace: checkout.workspace.clone(),
+                    repo_root: checkout.repo_root.clone(),
                 });
             }
         }
@@ -265,6 +269,26 @@ pub(crate) fn free_form_cwd_in_own_checkout(rt: &Base, requested: &str) -> Resul
         .filter(|registered| physical.starts_with(&registered.root))
         .max_by_key(|registered| registered.root.components().count())
         .is_some_and(|innermost| own.contains(&innermost.root)))
+}
+
+/// The checkout the physical directory `requested` sits in, verified as a
+/// checkout of the repository registered for the innermost root holding it
+/// ([`CheckoutGit::verify`]); or why it could not be.
+pub(crate) fn free_form_checkout_git(rt: &Base, requested: &str) -> Result<CheckoutGit, String> {
+    let physical = Path::new(requested)
+        .canonicalize()
+        .map_err(|error| format!("`cwd` '{requested}' is not readable: {error}"))?;
+    let registered = registered_roots(rt)
+        .into_iter()
+        .filter(|registered| physical.starts_with(&registered.root))
+        .max_by_key(|registered| registered.root.components().count())
+        .ok_or_else(|| {
+            format!(
+                "`cwd` '{}' is outside every registered checkout",
+                physical.display()
+            )
+        })?;
+    CheckoutGit::verify(&registered.repo_root, &physical)
 }
 
 /// The names the host's operator lets a line ask for: the global
@@ -708,7 +732,8 @@ fn still_allowed(
     line: &ScriptStepLine,
     allowed: &ActAllowCitation,
 ) -> Result<(), Refusal> {
-    let live = live_allowed_line(rt, &line.command, &line.cwd).map_err(|why| {
+    let checkout = || free_form_checkout_git(rt, &line.cwd);
+    let live = live_allowed_line(rt, &line.command, &line.cwd, checkout).map_err(|why| {
         refuse(
             script_refusal::ACT_UNAVAILABLE,
             format!(

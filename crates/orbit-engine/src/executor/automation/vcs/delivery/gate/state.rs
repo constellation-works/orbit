@@ -4,9 +4,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::context::HostEnvironment;
+use super::configured_gate::describe_failure;
 use crate::executor::automation::vcs::delivery::workflow_failure;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
 };
@@ -16,7 +17,6 @@ use crate::executor::automation::vcs::pr::current_gate::{
 use crate::executor::automation::vcs::pr::merge_state::{
     BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
 };
-use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
     PendingCheckTarget, PrMergeState, classify_pr_state, diagnostics,
 };
@@ -470,8 +470,8 @@ impl std::fmt::Display for CheckWaitRefusal {
 /// never reaches the pending dispatch that could arm auto-merge.
 /// `None` performs the bounded immediate read used by zero-wait completion;
 /// a watch always passes its original absolute deadline.
-pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment + ?Sized>(
-    host: &H,
+pub(in crate::executor::automation::vcs) fn checked_pr_state(
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     status: &PullRequestStatus,
@@ -564,7 +564,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     if let Some(deadline_ms) = deadline_ms {
         required_input["deadline_ms"] = json!(deadline_ms);
     }
-    let response = read_view(host).required_checks(required_input);
+    let response = view.required_checks(required_input);
     let required = RequiredChecks::observe_response(response, &mut unreported.required_observation)
         .map_err(|error| {
             // [ORB-21412] A persistently unavailable required-checks read is
@@ -624,9 +624,15 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
             }
             Some(CheckState::Passed) => {}
             Some(CheckState::Failed) => {
+                let separate_pass = required.separate_pass(
+                    required
+                        .failed_checks()
+                        .filter(|failure| failure.check.is_same_check(check)),
+                );
                 failed = Some(format!(
-                    "required check '{}' failed",
-                    check.name.as_deref().unwrap_or_default()
+                    "required check '{}' {}",
+                    check.name.as_deref().unwrap_or_default(),
+                    describe_failure("failed", separate_pass)
                 ));
             }
             None => {
@@ -647,7 +653,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     }
     if matches!(state, PrMergeState::Mergeable) {
         return super::configured_gate::enforce(
-            host,
+            view,
             workspace,
             pr,
             status,
@@ -663,7 +669,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     {
         return Ok(state);
     }
-    let missing = unreported_required_checks(host, workspace, pr, status, deadline_ms);
+    let missing = unreported_required_checks(view, workspace, pr, status, deadline_ms);
     if let Ok(assessment) = &missing
         && !assessment.failed_workflow_runs.is_empty()
     {
@@ -762,8 +768,8 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
 /// reported at all, and those it reported still running, from the same
 /// authenticated current-gates read a base update is held to. A check the
 /// head reported, in any state, is not missing.
-fn unreported_required_checks<H: HostEnvironment + ?Sized>(
-    host: &H,
+fn unreported_required_checks(
+    view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     status: &PullRequestStatus,
@@ -778,7 +784,7 @@ fn unreported_required_checks<H: HostEnvironment + ?Sized>(
         return Err(CurrentGatesError::NoHeadAndBase);
     };
     read_current_gates(
-        host,
+        view,
         json!({
             "workspace_path":workspace.to_string_lossy(),"pr":pr,"head_sha":head,
             "head_branch":branch,"base_branch":base,"deadline_ms":deadline_ms,

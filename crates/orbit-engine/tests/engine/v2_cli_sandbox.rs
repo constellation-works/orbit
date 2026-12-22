@@ -33,6 +33,8 @@ struct RecordingHost {
     worktree: PathBuf,
     sandbox: Option<ResolvedSandbox>,
     broker_runs: Mutex<Vec<PluginBrokerRun>>,
+    /// Fails every broker start, as a host whose broker socket cannot bind.
+    refuse_broker: bool,
     denial_activities: Mutex<Vec<String>>,
     /// Refuses worker registration once the provider has published its
     /// grandchild's pid to this file, so the refusal lands while it is alive.
@@ -88,6 +90,9 @@ impl_test_host! {
             run: &PluginBrokerRun,
         ) -> Result<Option<Box<dyn PluginBrokerHandle>>, OrbitError> {
             self.broker_runs.lock().unwrap().push(run.clone());
+            if self.refuse_broker {
+                return Err(OrbitError::Execution("broker socket refused".into()));
+            }
             Ok(None)
         }
 
@@ -446,6 +451,7 @@ fn pipeline_step_dispatches_its_catalog_activity_to_policy_and_broker() {
             mask: None,
         }),
         broker_runs: Mutex::new(Vec::new()),
+        refuse_broker: false,
         denial_activities: Mutex::new(Vec::new()),
         refuse_registration_after: None,
         panic_on_registration: false,
@@ -707,6 +713,7 @@ fn auth_probe_obeys_leaf_sandbox_and_requires_a_successful_model_response() {
             mask: None,
         }),
         broker_runs: Mutex::new(vec![]),
+        refuse_broker: false,
         denial_activities: Mutex::new(vec![]),
         refuse_registration_after: None,
         panic_on_registration: false,
@@ -781,6 +788,7 @@ fn auth_probe_uses_declared_provider_for_custom_named_launcher() {
             worktree: root.clone(),
             sandbox: None,
             broker_runs: Mutex::new(vec![]),
+            refuse_broker: false,
             denial_activities: Mutex::new(vec![]),
             refuse_registration_after: None,
             panic_on_registration: false,
@@ -836,6 +844,7 @@ fn auth_probe_refused_registration_ends_the_grandchild() {
         worktree: root.clone(),
         sandbox: None,
         broker_runs: Mutex::new(Vec::new()),
+        refuse_broker: false,
         denial_activities: Mutex::new(Vec::new()),
         refuse_registration_after: Some(grandchild.0.clone()),
         panic_on_registration: false,
@@ -876,6 +885,7 @@ fn dispatch_registration_failure_ends_the_provider_group() {
             worktree: root.clone(),
             sandbox: None,
             broker_runs: Mutex::new(Vec::new()),
+            refuse_broker: false,
             denial_activities: Mutex::new(Vec::new()),
             refuse_registration_after: Some(grandchild.0.clone()),
             panic_on_registration,
@@ -922,6 +932,105 @@ fn dispatch_registration_failure_ends_the_provider_group() {
         }
         grandchild.assert_ended();
     }
+}
+
+/// The agent sandbox grants no Orbit store, so a sandboxed provider changes
+/// one only through its run's broker. A host that cannot start that broker
+/// must refuse the launch before the provider exists, not start it without
+/// `ORBIT_PLUGIN_BROKER`.
+#[test]
+fn sandboxed_launch_is_refused_before_spawn_when_its_broker_cannot_start() {
+    use orbit_engine::activity_job::cli_runner::run_cli_backend;
+
+    let Some(kind) =
+        platform_sandbox("sandboxed_launch_is_refused_before_spawn_when_its_broker_cannot_start")
+    else {
+        return;
+    };
+    // Bubblewrap mounts a private tmpfs over /tmp, so a provider that did
+    // start would leave its marker on disk elsewhere.
+    let dir = tempfile::Builder::new()
+        .prefix("obroker")
+        .tempdir_in("/var/tmp")
+        .unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let started = root.join("provider-started");
+    let command = root.join("codex");
+    fs::write(
+        &command,
+        format!(
+            "#!/bin/sh\n\
+             : > '{started}'\n\
+             cat > /dev/null\n\
+             printf '%s\\n' '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{}},\"error\":null}}'\n",
+            started = started.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+    let host = RecordingHost {
+        command,
+        worktree: root.clone(),
+        sandbox: Some(ResolvedSandbox {
+            kind,
+            fs_profile: ResolvedFsProfile {
+                name: "broker-refusal".into(),
+                read: vec!["/**".into()],
+                modify: vec![format!("{}/**", root.display())],
+            },
+            workspace_write_scope: None,
+            allow_fallback: false,
+            managed_worktree: false,
+            runtime_write_authority: Vec::new(),
+            mask: None,
+        }),
+        broker_runs: Mutex::new(Vec::new()),
+        refuse_broker: true,
+        denial_activities: Mutex::new(Vec::new()),
+        refuse_registration_after: None,
+        panic_on_registration: false,
+    };
+    let spec: AgentLoopSpec = serde_json::from_value(json!({
+        "instruction": "review fixture",
+        "provider": "codex",
+        "tool_disallow_list": ["proc.*"],
+        "wall_clock_timeout_seconds": 30
+    }))
+    .unwrap();
+    let audit = V2AuditWriter::with_disk_sinks(
+        &root.join("audit"),
+        Store::open_in_memory().unwrap(),
+        "ws-sandbox",
+        "broker-refusal",
+        "codex".to_string(),
+        None,
+    )
+    .unwrap();
+
+    let outcome = run_cli_backend(
+        &host,
+        &spec,
+        "agent_review_repair",
+        "broker-refusal",
+        audit,
+        &json!({"prompt": "review"}),
+        None,
+    );
+
+    assert!(
+        matches!(&outcome, Err(DispatchError::CliInvocationFailed(message))
+            if message.contains("broker") && message.contains("broker socket refused")),
+        "a broker that cannot start must refuse the sandboxed launch: {outcome:?}"
+    );
+    assert_eq!(
+        host.broker_runs.lock().unwrap().len(),
+        1,
+        "the host is asked for this run's broker exactly once"
+    );
+    assert!(
+        !started.exists(),
+        "the provider must not be spawned without its run's broker"
+    );
 }
 
 /// Writes a provider stand-in that starts a sleeping grandchild, publishes

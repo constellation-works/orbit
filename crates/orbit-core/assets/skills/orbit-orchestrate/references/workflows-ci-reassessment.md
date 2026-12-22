@@ -2,11 +2,13 @@
 
 ## Completed CI repair reassessment
 
-When open-owner lookup misses, filing examines completed exact-key owners only
-when there are at most eight. With more than eight, it examines none and reports
-`unresolved` with `completed_owner_lookup_budget_exhausted`. Across the examined
-owners it attempts at most 32 assessments per snapshot, bounding metadata lookup
-before task hydration.
+When open-owner lookup misses, filing examines the completed exact-key owners the
+lookup returns only when there are at most eight. With more than eight, it
+examines none and reports `unresolved` with
+`completed_owner_lookup_budget_exhausted`. The lookup is not capped: it may
+return more than eight rows and runs even when no owner is examined. Each
+snapshot allows at most 32 owner hydration and assessment attempts across the
+examined owners; that limit does not cap returned rows.
 
 Each owner may carry `ci-repair-assessment.json` (schema version 1) in its task
 artifacts. Completion, ancestry, a shared key/test/path, task summaries and pilot

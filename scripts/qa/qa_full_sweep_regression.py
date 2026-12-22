@@ -2,6 +2,8 @@
 
 import copy
 import contextlib
+import ctypes
+import errno
 import importlib.util
 import io
 import hashlib
@@ -10,6 +12,7 @@ import os
 from pathlib import Path
 import runpy
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,20 +20,31 @@ import time
 from unittest import mock
 
 
-# Substitute the repository/capability adapters, then invoke the actual public
-# sweep entrypoint. Command execution, classification, import, retention and
-# final sign-off all run in the harness under test.
-DRIVER = '''
+# Every stand-in driver loads the harness under test the same way.
+LOAD_QA = '''
 import importlib.util, json, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("qa", sys.argv[1])
 qa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qa)
+'''
+
+STUB_SOURCE = ('qa.candidate_source = lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,\n'
+               '                                "status": [], "changed_paths": [], "diff_sha256": "fixture"}\n')
+
+STUB_REPOSITORY = '''
 repo = Path(sys.argv[2])
 qa.__file__ = str(repo / "scripts/qa/test-qa-full-sweep.py")
 qa.validate_inventory = lambda *_: ([], {"cli": []})
-qa.candidate_source = lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,
-                                "status": [], "changed_paths": [], "diff_sha256": "fixture"}
+''' + STUB_SOURCE
+
+RUN_MAIN = '''
+sys.argv = [sys.argv[1], "--repo-root", str(repo), "--orbit-bin", str(repo / "bin/orbit"),
+            "--output", str(repo / ".orbit/tmp/report.json"), *sys.argv[3:]]
+qa.main()
+'''
+
+DRIVER = LOAD_QA + STUB_REPOSITORY + '''
 _mode = json.loads((repo / "mode.json").read_text())
 if not _mode.startswith("builtin-"):
     qa.run_builtins = lambda *_: ([], None)
@@ -50,10 +64,7 @@ if _mode == "local-scan-denied":
 qa.platform.system = lambda: "Darwin"
 qa.inspect_browser_capability = lambda *_: ({"command": ["probe"], "exit_code": 0,
                                             "stdout": "fixture browser", "stderr": ""}, "fixture browser")
-sys.argv = [sys.argv[1], "--repo-root", str(repo), "--orbit-bin", str(repo / "bin/orbit"),
-            "--output", str(repo / ".orbit/tmp/report.json"), *sys.argv[3:]]
-qa.main()
-'''
+''' + RUN_MAIN
 
 CARGO = '''
 import json, sys
@@ -176,66 +187,172 @@ if _os.environ.get("QA_SWEEP_RACY_CLEANUP") == "1":
 '''
 
 
+# Bodies of the executables a fixture repository puts on PATH.
+FAKE_ORBIT = "print('fixture orbit')\n"
+
+
+FAKE_GIT = "print('" + "a" * 40 + "')\n"
+
+
+SWEEP_DIRECTORIES = ("bin", "scripts/qa", ".orbit/tmp")
+
+
+# The one cargo-test scenario most sweeps run against the CARGO stand-in.
+BOUNDARY_COMMAND = ["cargo", "test", "-p", "fixture", "--test", "boundary", "boundary::", "--", "--show-output"]
+
+
+BOUNDARY_SCENARIO = {"id": "rust", "required": True, "capability": "local", "kind": "cargo-test",
+                     "command": BOUNDARY_COMMAND, "assertions": ["original-boundary"],
+                     "required_tests": ["boundary::contracts"], "required_rows": ["original_boundary"]}
+
+
+def script(path, body):
+    """Write an executable Python fixture command and return its path."""
+    path.write_text(f"#!{sys.executable}\n" + body)
+    path.chmod(0o755)
+    return path
+
+
+def shell_orbit(path):
+    """A shell stand-in for the public orbit binary."""
+    path.write_text("#!/bin/sh\necho 'fixture orbit'\n")
+    path.chmod(0o755)
+    return path
+
+
+def copy_harness(repo, harness):
+    (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
+
+
+def write_inventory(repo, inventory):
+    (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps(inventory))
+
+
+def set_mode(repo, mode):
+    (repo / "mode.json").write_text(json.dumps(mode))
+
+
+@contextlib.contextmanager
+def fixture_repo(scratch, label, harness=None, directories=SWEEP_DIRECTORIES, **commands):
+    """A disposable repository: `commands` become bin/ executables, `harness` is copied in."""
+    with tempfile.TemporaryDirectory(prefix=f"qa-{label}-", dir=scratch) as tmp:
+        repo = Path(tmp)
+        for directory in directories:
+            (repo / directory).mkdir(parents=True, exist_ok=True)
+        for name, body in commands.items():
+            script(repo / "bin" / name, body)
+        if harness:
+            copy_harness(repo, harness)
+        yield repo
+
+
+def fixture_env(repo, **extra):
+    """This process's environment with the fixture's bin/ first on PATH."""
+    return {**os.environ, "PATH": f"{repo / 'bin'}:{os.environ['PATH']}", **extra}
+
+
+def run_child(argv, cwd, env=None, timeout=60):
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def run_driver(driver, harness, repo, *options, timeout=60, **env):
+    """Run a stand-in driver over the fixture repository."""
+    return run_child([sys.executable, str(driver), str(harness), str(repo), *options],
+                     repo, fixture_env(repo, **env), timeout)
+
+
+def read_report(path, child, label):
+    assert path.is_file(), (label, child.returncode, child.stdout, child.stderr)
+    return json.loads(path.read_text())
+
+
+def record_native(argv, records, command, cwd, env):
+    """Run the public native recorder; return the process and its retained record."""
+    child = run_child([*argv, "--native-execution-dir", str(records), "--record-native-command", *command], cwd, env)
+    paths = list(records.glob("*.json"))
+    assert paths, (records.name, child.returncode, child.stdout, child.stderr)
+    return child, json.loads(paths[0].read_text())
+
+
+def proc_state(pid):
+    """The process's Linux state letter, or "gone" when it cannot be read."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return "gone"
+
+
+def scenario_row(report, name):
+    return next(result for result in report["results"] if result["scenario"] == name)
+
+
+def expect(actual, context, **fields):
+    """Each named field has its expected value; None and booleans must match by identity."""
+    for key, value in fields.items():
+        found = actual[key]
+        same = found is value if value is None or isinstance(value, bool) else found == value
+        assert same, (context, key, found, actual)
+
+
+def verdict(report, name, outcome, context=None, decision="INCOMPLETE"):
+    """Check the report decision and the named row's outcome; return the row."""
+    result = scenario_row(report, name)
+    assert report["decision"] == decision and result["outcome"] == outcome, (context, name, report)
+    return result
+
+
+def suite_summary(passed, failed=0):
+    """A libtest result line."""
+    return (f"test result: {'FAILED' if failed else 'ok'}. {passed} passed; {failed} failed; "
+            "0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+
+
+def one_test_suite(name, result="ok"):
+    return f"running 1 test\ntest {name} ... {result}\n" + suite_summary(int(result == "ok"), int(result != "ok"))
+
+
+def cleanup_refusal(refused=True):
+    """Make the host refuse the final process-group sweep."""
+    if not refused:
+        return contextlib.nullcontext()
+    return mock.patch("os.killpg", side_effect=PermissionError("fixture cleanup refusal"))
+
+
+@contextlib.contextmanager
+def sleeper():
+    """A live descendant that is always killed on the way out."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        yield child
+    finally:
+        child.kill()
+        child.wait(timeout=5)
+
+
 def scratch_cleanup_race_self_test(harness, scratch):
     """A cleanup failure in the harness scratch dir must not lose the report."""
-    with tempfile.TemporaryDirectory(prefix="qa-scratch-cleanup-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
-            (repo / directory).mkdir(parents=True, exist_ok=True)
+    with fixture_repo(scratch, "scratch-cleanup", harness, cargo=CARGO, orbit=FAKE_ORBIT, git=FAKE_GIT) as repo:
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace("qa.main()", RACY_CLEANUP_HOOK + "qa.main()", 1))
-        cargo = repo / "bin/cargo"
-        cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-        cargo.chmod(0o755)
-        orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\nprint('fixture orbit')\n")
-        orbit.chmod(0o755)
-        git = repo / "bin/git"
-        git.write_text(f"#!{sys.executable}\nprint('" + "a" * 40 + "')\n")
-        git.chmod(0o755)
-        (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
-        command = ["cargo", "test", "-p", "fixture", "--test", "boundary", "boundary::", "--", "--show-output"]
-        rust = {"id": "rust", "required": True, "capability": "local", "kind": "cargo-test",
-                "command": command, "assertions": ["original-boundary"],
-                "required_tests": ["boundary::contracts"], "required_rows": ["original_boundary"]}
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps({"scenarios": [rust]}))
-        (repo / "mode.json").write_text(json.dumps("complete"))
-        child = subprocess.run([sys.executable, str(driver), str(harness), str(repo), "--run-commands"],
-                               cwd=repo,
-                               env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}",
-                                    "QA_SWEEP_RACY_CLEANUP": "1"},
-                               capture_output=True, text=True, timeout=60)
-        report_path = repo / ".orbit/tmp/report.json"
-        if not report_path.is_file():
-            raise AssertionError(f"scratch cleanup failure lost the report: {child.stdout}\n{child.stderr}")
-        report = json.loads(report_path.read_text())
+        write_inventory(repo, {"scenarios": [BOUNDARY_SCENARIO]})
+        set_mode(repo, "complete")
+        child = run_driver(driver, harness, repo, "--run-commands", QA_SWEEP_RACY_CLEANUP="1")
+        report = read_report(repo / ".orbit/tmp/report.json", child, "scratch cleanup failure lost the report")
         cleanup = report.get("scratch_cleanup", {})
         expected = "tmp/.tmpRACY/home/.orbit/cache/host-resource-pressure.json"
-        if expected not in cleanup.get("leftover_paths", []):
-            raise AssertionError(f"report omits scratch leftovers: {cleanup}")
-        if not cleanup.get("warning"):
-            raise AssertionError(f"report records no scratch cleanup warning: {cleanup}")
-        result = next(item for item in report["results"] if item["scenario"] == "rust")
-        if child.returncode != 0 or report["decision"] != "PASS" or result["outcome"] != "PASS":
-            raise AssertionError(f"scratch cleanup warning failed a passing sweep: {child.returncode} {report['decision']} {result}")
+        assert expected in cleanup.get("leftover_paths", []), f"report omits scratch leftovers: {cleanup}"
+        assert cleanup.get("warning"), f"report records no scratch cleanup warning: {cleanup}"
+        result = scenario_row(report, "rust")
+        assert child.returncode == 0 and report["decision"] == "PASS" and result["outcome"] == "PASS", (
+            f"scratch cleanup warning failed a passing sweep: {child.returncode} {report['decision']} {result}")
 
 
 # Auxiliary commands run under the sweep scratch root but never become scenario
 # rows. The driver replaces only the run() primitive: the browser preflight is a
 # controlled observation (no browser starts), while the candidate version and
 # builtin setup run for real and are then marked unverified after exit zero.
-AUXILIARY_CLEANUP_DRIVER = '''
-import importlib.util, json, sys
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("qa", sys.argv[1])
-qa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qa)
-repo = Path(sys.argv[2])
-qa.__file__ = str(repo / "scripts/qa/test-qa-full-sweep.py")
-qa.validate_inventory = lambda *_: ([], {"cli": []})
+AUXILIARY_CLEANUP_DRIVER = LOAD_QA + STUB_REPOSITORY + '''
 qa.cargo_inventory_errors = lambda *_, **__: []
-qa.candidate_source = lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,
-                                "status": [], "changed_paths": [], "diff_sha256": "fixture"}
 _mode = json.loads((repo / "mode.json").read_text())
 if _mode["target"] != "builtin-setup":
     qa.run_builtins = lambda *_: ([], None)
@@ -256,80 +373,51 @@ def _observed_run(argv, **kwargs):
         evidence["outcome"] = "FAIL"
     return evidence
 qa.run = _observed_run
-sys.argv = [sys.argv[1], "--repo-root", str(repo), "--orbit-bin", str(repo / "bin/orbit"),
-            "--output", str(repo / ".orbit/tmp/report.json"), *sys.argv[3:]]
-qa.main()
-'''
+''' + RUN_MAIN
 
 
 def auxiliary_cleanup_self_test(harness, scratch):
     """Unverified cleanup in a non-row command retains the sweep root through the public main."""
-    matches = {
-        "browser-probe": lambda argv: argv[:1] == ["node"],
-        "built-version": lambda argv: argv[-1:] == ["--version"],
-        "builtin-setup": lambda argv: argv[:2] == ["git", "init"],
+    targets = {  # target: (identifies its command, extra sweep options)
+        "browser-probe": (lambda argv: argv[:1] == ["node"], None),
+        "built-version": (lambda argv: argv[-1:] == ["--version"], ["--build-candidate"]),
+        "builtin-setup": (lambda argv: argv[:2] == ["git", "init"], ["--build-candidate"]),
     }
-    arguments = {
-        "browser-probe": [],
-        "built-version": ["--build-candidate"],
-        "builtin-setup": ["--build-candidate"],
-    }
-    for target in matches:
+    for target, (matches, options) in targets.items():
         for verified in (False, True):
-            with tempfile.TemporaryDirectory(prefix="qa-auxiliary-cleanup-", dir=scratch) as tmp:
-                repo = Path(tmp)
-                for directory in ["bin", "scripts/qa", ".orbit/tmp", "browsers"]:
-                    (repo / directory).mkdir(parents=True, exist_ok=True)
+            with fixture_repo(scratch, "auxiliary-cleanup", harness, (*SWEEP_DIRECTORIES, "browsers"),
+                              cargo=CARGO, orbit=FAKE_ORBIT) as repo:
                 driver = repo / "driver.py"
                 driver.write_text(AUXILIARY_CLEANUP_DRIVER)
-                (repo / "mode.json").write_text(json.dumps({"target": target, "verified": verified}))
-                (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
-                (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text('{"scenarios": []}')
+                set_mode(repo, {"target": target, "verified": verified})
+                write_inventory(repo, {"scenarios": []})
                 playwright = repo / "playwright.mjs"
                 playwright.write_text("// capability seam, no browser launched\n")
-                cargo = repo / "bin/cargo"
-                cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-                cargo.chmod(0o755)
-                orbit = repo / "bin/orbit"
-                orbit.write_text(f"#!{sys.executable}\nprint('fixture orbit')\n")
-                orbit.chmod(0o755)
-                options = (["--playwright-module", str(playwright), "--playwright-browsers-path",
-                            str(repo / "browsers")] if target == "browser-probe" else arguments[target])
-                child = subprocess.run(
-                    [sys.executable, str(driver), str(harness), str(repo), *options],
-                    cwd=repo, env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                    capture_output=True, text=True, timeout=120)
-                report_path = repo / ".orbit/tmp/report.json"
-                if not report_path.is_file():
-                    raise AssertionError(f"{target} sweep did not produce a report: {child.stdout}\n{child.stderr}")
-                report = json.loads(report_path.read_text())
+                child = run_driver(driver, harness, repo, timeout=120, *(options or [
+                    "--playwright-module", str(playwright), "--playwright-browsers-path", str(repo / "browsers")]))
+                report = read_report(repo / ".orbit/tmp/report.json", child, f"{target} sweep")
                 state = report["scratch_cleanup"]
                 root = Path(state["root"])
                 unverified = state.get("unverified_commands")
+                context = (target, child.returncode, state)
+                assert child.returncode == 0 and state["retained"] is (not verified), context
                 if verified:
-                    if child.returncode != 0 or state["retained"] is not False or root.exists() or unverified != []:
-                        raise AssertionError(f"verified {target} cleanup did not remove the root: {child.returncode} {state}")
+                    assert not root.exists() and unverified == [], context
                     continue
-                if child.returncode != 0 or state["retained"] is not True or not root.is_dir():
-                    raise AssertionError(f"unverified {target} cleanup released the scratch root: {child.returncode} {state}")
-                if not any(matches[target](item.get("command", [])) for item in unverified or []):
-                    raise AssertionError(f"report omits the unverified {target} command: {state}")
+                assert root.is_dir(), context
+                assert any(matches(item.get("command", [])) for item in unverified or []), (
+                    f"report omits the unverified {target} command: {state}")
 
 
 def sweep_entrypoint(repo, harness):
     """Write a fixture copy of the public sweep entrypoint that substitutes only repository adapters."""
     entrypoint = repo / "scripts/qa/test-qa-full-sweep.py"
-    entrypoint.write_text(f'''
-import importlib.util
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("qa", {str(harness)!r})
-qa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qa)
+    entrypoint.write_text(LOAD_QA.replace("sys.argv[1]", repr(str(harness))) + '''
 qa.__file__ = __file__
-qa.validate_inventory = lambda *_: ([], {{"cli": []}})
+qa.validate_inventory = lambda *_: ([], {"cli": []})
 qa.cargo_inventory_errors = lambda *_, **__: []
-qa.candidate_source = lambda *_: {{"candidate_id": "fixture", "head": "a" * 40,
-                                  "status": [], "changed_paths": [], "diff_sha256": "fixture"}}
+qa.candidate_source = lambda *_: {"candidate_id": "fixture", "head": "a" * 40,
+                                  "status": [], "changed_paths": [], "diff_sha256": "fixture"}
 qa.main()
 ''')
     return entrypoint
@@ -337,24 +425,18 @@ qa.main()
 
 def report_output_self_test(harness, scratch):
     """Both public entrypoints keep default reports in ignored scratch storage."""
-    with tempfile.TemporaryDirectory(prefix="qa-report-output-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        (repo / "scripts/qa").mkdir(parents=True)
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text('{"scenarios": []}')
+    with fixture_repo(scratch, "report-output", directories=["scripts/qa"]) as repo:
+        write_inventory(repo, {"scenarios": []})
         wrapper = repo / "scripts/qa/qa-full-sweep.sh"
         wrapper.write_bytes(harness.with_name("qa-full-sweep.sh").read_bytes())
         entrypoint = sweep_entrypoint(repo, harness)
-        binary = repo / "orbit"
-        binary.write_text("#!/bin/sh\necho 'fixture orbit'\n")
-        binary.chmod(0o755)
+        binary = shell_orbit(repo / "orbit")
         for entry in ([sys.executable, str(entrypoint)], ["bash", str(wrapper)]):
             for explicit in (False, True):
                 output = repo / (".orbit/tmp/explicit/report.json" if explicit else
                                  ".orbit/tmp/qa-full-sweep/qa-full-sweep-report.json")
-                child = subprocess.run(
-                    [*entry, "--orbit-bin", str(binary),
-                     *(["--output", str(output)] if explicit else [])],
-                    cwd=repo, capture_output=True, text=True, timeout=60)
+                child = run_child([*entry, "--orbit-bin", str(binary),
+                                   *(["--output", str(output)] if explicit else [])], repo)
                 assert child.returncode == 0 and output.is_file(), (
                     entry, explicit, child.returncode, child.stdout, child.stderr)
                 report = json.loads(output.read_text())
@@ -365,20 +447,15 @@ def report_output_self_test(harness, scratch):
 
 def managed_asset_manifest_self_test(harness, scratch):
     """A report names the searched manifest root when none resolves, and digests each manifest it finds."""
-    with tempfile.TemporaryDirectory(prefix="qa-managed-assets-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        (repo / "scripts/qa").mkdir(parents=True)
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text('{"scenarios": []}')
+    with fixture_repo(scratch, "managed-assets", directories=["scripts/qa"]) as repo:
+        write_inventory(repo, {"scenarios": []})
         entrypoint = sweep_entrypoint(repo, harness)
-        binary = repo / "orbit"
-        binary.write_text("#!/bin/sh\necho 'fixture orbit'\n")
-        binary.chmod(0o755)
+        binary = shell_orbit(repo / "orbit")
 
         def managed_assets_for(name):
             output = repo / ".orbit/tmp" / f"{name}.json"
-            child = subprocess.run(
-                [sys.executable, str(entrypoint), "--orbit-bin", str(binary), "--output", str(output)],
-                cwd=repo, capture_output=True, text=True, timeout=60)
+            child = run_child(
+                [sys.executable, str(entrypoint), "--orbit-bin", str(binary), "--output", str(output)], repo)
             assert child.returncode == 0 and output.is_file(), (
                 name, child.returncode, child.stdout, child.stderr)
             managed = json.loads(output.read_text())["managed_assets"]
@@ -418,8 +495,7 @@ def builtin_readback_self_test(harness, scratch):
         pass
 
     for mode in ("valid", "wrong-workspace", "malformed-workspace", "unchanged-artifact"):
-        with tempfile.TemporaryDirectory(prefix="qa-readback-", dir=scratch) as tmp:
-            root = Path(tmp)
+        with fixture_repo(scratch, "readback", directories=[]) as root:
             captured = []
             def finalize(*args, **kwargs):
                 result = original_finalize(*args, **kwargs)
@@ -450,16 +526,16 @@ def builtin_readback_self_test(harness, scratch):
                 pass
             else:
                 raise AssertionError("fixture did not reach artifact readback")
-            workspace = next(row for row in captured if "workspace" in row["command"] and "show" in row["command"])
-            artifact = next(row for row in captured if "artifact" in row["command"] and "get" in row["command"])
+            def captured_command(*words):
+                return next(row for row in captured if all(word in row["command"] for word in words))
+
+            workspace, artifact = captured_command("workspace", "show"), captured_command("artifact", "get")
             assert workspace["outcome"] == ("FAIL" if mode in ("wrong-workspace", "malformed-workspace") else "PASS"), (mode, workspace)
             assert artifact["outcome"] == ("FAIL" if mode == "unchanged-artifact" else "PASS"), (mode, artifact)
 
 
 def discovery_cleanup_self_test(harness, scratch):
-    spec = importlib.util.spec_from_file_location("qa_discovery_control", harness)
-    qa = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(qa)
+    qa = load_harness(harness, "qa_discovery_control")
     inventory = {"scenarios": [{"id": "fixture", "capability": "local",
                                 "command": ["cargo", "test", "-p", "fixture", "--test", "boundary"],
                                 "required_tests": ["fixture::case"]}]}
@@ -490,112 +566,364 @@ def discovery_cleanup_self_test(harness, scratch):
             assert list(Path(tmp).glob("orbit-qa-*" if target != "help" else "qa-control-*")), target
             assert "selected_tests" not in output.getvalue(), (target, output.getvalue())
 
+        # A refused probe lets metadata be judged on its output when unreadable
+        # observation is its only cleanup defect. The scratch is still kept.
+        unobserved = {"exit_code": 0, "stderr": "", "cleanup_verified": False, "observation_complete": False,
+                      "open_descendants": 0, "detached_workers": [],
+                      "stdout": json.dumps({"packages": [{"name": "fixture", "targets": [
+                          {"name": "boundary", "kind": ["test"]}]}]})}
+        for change, refused, accepted in [
+            ({}, True, True), ({}, False, False), ({"exit_code": 1}, True, False),
+            ({"observation_complete": True}, True, False), ({"observation_complete": None}, True, False),
+            ({"open_descendants": 1}, True, False), ({"detached_workers": [{"exited": False}]}, True, False),
+            ({"stdout": ""}, True, False), ({"output_truncated": True}, True, False),
+        ]:
+            qa._LOCAL_COMMAND_CLEANUP.clear()
+            diagnostics = io.StringIO()
+            with mock.patch.object(qa, "run", lambda argv, **kwargs: {**unobserved, **change, "command": argv}), \
+                 mock.patch.object(tempfile, "tempdir", tmp), contextlib.redirect_stderr(diagnostics):
+                errors = qa.cargo_inventory_errors(Path(tmp), inventory, observation_refused=refused)
+            assert (not errors) is accepted, (change, refused, errors)
+            assert "retained" in diagnostics.getvalue(), (change, diagnostics.getvalue())
 
-def self_test():
+
+FIXTURE_PID = 10_000_001  # Above every host's process ID range.
+
+
+def fake_darwin_proc(source, processes, listing="complete"):
+    """The harness's own libproc table source over a scripted libproc.
+
+    `processes` maps a PID to its ppid, uid, cwd and the proc_pidinfo flavors
+    it refuses (3 full info, 9 working directory, 13 short info)."""
+    namespace = {}
+    exec(source, namespace)  # noqa: S102 - the harness's constant source
+
+    class Libproc:
+        def proc_listpids(self, _kind, _info, buffer, size):
+            if buffer is None:
+                return -1 if listing == "failed" else 4 * len(processes)
+            if listing == "empty":
+                return 0
+            for index, pid in enumerate(processes):
+                buffer[index] = pid
+            return size if listing == "truncated" else 4 * len(processes)
+
+        def proc_pidinfo(self, pid, flavor, _argument, buffer, size):
+            process = processes.get(pid)
+            if process is None or flavor in process.get("refuse", ()):
+                ctypes.set_errno(errno.ESRCH if process is None else errno.EPERM)
+                return 0
+            if flavor == 13:
+                struct.pack_into("=IIII", buffer, 0, pid, process["ppid"], pid, 2)
+                struct.pack_into("=I", buffer, 36, process["uid"])
+            elif flavor == 3:
+                struct.pack_into("=I", buffer, 4, 2)
+                struct.pack_into("=II", buffer, 16, process["ppid"], process["uid"])
+                struct.pack_into("=I", buffer, 100, pid)
+                struct.pack_into("=QQ", buffer, 120, 1, 0)
+            else:
+                cwd = process["cwd"].encode() + b"\0"
+                struct.pack_into(f"{len(cwd)}s", buffer, 152, cwd)
+            return size
+
+    library = Libproc()
+    namespace.update(_libproc_handle=lambda: library, darwin_cmdline=lambda _pid: "fixture",
+                     DARWIN_REFUSAL_RETRY_SECONDS=0)
+    return namespace
+
+
+def fixture_process(ppid=1, uid=None, cwd="/", refuse=()):
+    return {"ppid": ppid, "uid": os.geteuid() if uid is None else uid, "cwd": cwd, "refuse": set(refuse)}
+
+
+def load_harness(harness, name="qa_observation_control"):
+    spec = importlib.util.spec_from_file_location(name, harness)
+    qa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(qa)
+    return qa
+
+
+@contextlib.contextmanager
+def scripted_table(qa, namespace):
+    """Read identities from a scripted libproc, on any host."""
+    isdir = os.path.isdir
+    with mock.patch.object(qa, "_DARWIN_PROC", namespace), \
+         mock.patch("os.path.isdir", lambda path: path != "/proc" and isdir(path)):
+        yield
+
+
+def planted_probe(harness, scenario):
+    """Run the harness's real probe entrypoint against a scripted process table."""
+    qa = load_harness(harness)
+    processes = {os.getpid(): fixture_process()}
+    if scenario == "refused":
+        processes[FIXTURE_PID] = fixture_process(refuse={9})
+    listing = scenario if scenario in ("failed", "empty", "truncated") else "complete"
+    with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes, listing)):
+        qa.main()
+
+
+def observation_rejection_self_test(harness, scratch):
+    """A refused, failed or lost process read stays unknown and signals nothing."""
+    qa = load_harness(harness)
+    with fixture_repo(scratch, "observation-rejection", directories=[]) as root:
+        root = root.resolve()
+        stranger = os.geteuid() + 1
+        cases = {
+            "unrelated": (fixture_process(uid=stranger, refuse={3}), "complete", 0),
+            "descendant": (fixture_process(ppid=os.getpid(), uid=stranger, refuse={3}), "complete", 77),
+            "own-user-worker": (fixture_process(refuse={3}), "complete", 77),
+            "owned-root-cwd": (fixture_process(cwd=str(root), refuse={9}), "complete", 77),
+            "failed-listing": (fixture_process(), "failed", 1),
+            "empty-listing": (fixture_process(), "empty", 1),
+            "truncated-listing": (fixture_process(), "truncated", 1),
+        }
+        for name, (process, listing, probe_status) in cases.items():
+            processes = {os.getpid(): fixture_process(), FIXTURE_PID: process}
+            with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes, listing)), \
+                 contextlib.redirect_stderr(io.StringIO()), mock.patch.object(os, "kill") as kill:
+                assert qa.probe_process_observation() == probe_status, name
+                settlement = qa.settle_detached_workers_under(root, deadline_s=0, kill_grace_s=0)
+            clean = probe_status == 0
+            assert settlement["observation_complete"] is clean, (name, settlement)
+            assert (qa.settlement_unverified_reason(settlement) is None) is clean, (name, settlement)
+            assert not kill.called and settlement["workers"] == [], (name, settlement)
+
+        # A worker seen once and then unreadable has not exited.
+        processes = {os.getpid(): fixture_process(), FIXTURE_PID: fixture_process(cwd=str(root))}
+        real_snapshot = qa._proc_snapshot
+
+        def seen_then_refused():
+            table = real_snapshot()
+            processes[FIXTURE_PID]["refuse"].add(3)
+            return table
+
+        with scripted_table(qa, fake_darwin_proc(qa._DARWIN_PROC_TABLE, processes)), \
+             mock.patch.object(qa, "_proc_snapshot", seen_then_refused), \
+             mock.patch.object(qa, "_pidfd_supported", lambda: True), \
+             mock.patch.object(os, "pidfd_open", create=True) as pidfd, \
+             mock.patch.object(os, "kill") as kill:
+            settlement = qa.settle_detached_workers_under(root, deadline_s=0, kill_grace_s=0)
+        assert [worker["exited"] for worker in settlement["workers"]] == [False], settlement
+        assert settlement["observation_complete"] is False, settlement
+        assert not kill.called and not pidfd.called, settlement
+
+
+# The public --check over two planted cases, so its exit status shows what a
+# probe result lets it skip.
+GAP_CHECK_DRIVER = '''
+import runpy, sys
+from pathlib import Path
+qa = runpy.run_path(sys.argv[1])["load_harness"](sys.argv[2])
+probe, planted = Path(sys.argv[3]), sys.argv[4]
+
+def observing():
+    print("observing case ran")
+    if planted == "later-refusal":
+        raise qa.ProcessObservationUnavailable("later read refused: Operation not permitted")
+
+def other():
+    print("other case ran")
+    if planted == "other-failure":
+        raise AssertionError("planted failure")
+
+qa.platform.system = lambda: "Darwin"
+qa._HARNESS_PATH = probe
+qa.validate_inventory = lambda *_: ([], {"cli": []})
+qa.cargo_inventory_errors = lambda *_, **__: []
+qa.self_test_cases = lambda: [("observing_case", True, observing), ("other_case", False, other)]
+sys.argv = [sys.argv[2], "--repo-root", str(Path.cwd()), "--check"]
+qa.main()
+'''
+
+
+def observation_gap_self_test(harness, scratch):
+    """Only a refused probe skips observation cases, and only --check passes with it."""
+    with fixture_repo(scratch, "observation-gap", directories=["scripts/qa"]) as repo:
+        repo = repo.resolve()
+        write_inventory(repo, {"scenarios": []})
+        driver = repo / "gap-driver.py"
+        driver.write_text(GAP_CHECK_DRIVER)
+        probes = {}
+        for scenario in ("healthy", "refused", "failed", "empty", "truncated"):
+            probes[scenario] = repo / f"probe-{scenario}.py"
+            probes[scenario].write_text(
+                "import runpy\n"
+                f"runpy.run_path({str(Path(__file__).resolve())!r})['planted_probe']"
+                f"({str(harness)!r}, {scenario!r})\n")
+
+        def check(scenario, planted="none"):
+            return run_child([sys.executable, str(driver), str(Path(__file__).resolve()), str(harness),
+                              str(probes[scenario]), planted], repo)
+
+        child = check("refused")
+        assert child.returncode == 0, (child.stdout, child.stderr)
+        for expected in ("NOT_RUN observing_case", "NOT_RUN process observation probe",
+                         f"{probes['refused']} --probe-process-observation",
+                         f"working directory for process {FIXTURE_PID} failed: Operation not permitted",
+                         "other case ran", "1 process-observation cases NOT_RUN"):
+            assert expected in child.stdout, (expected, child.stdout)
+        assert "observing case ran" not in child.stdout, child.stdout
+        assert check("refused", "other-failure").returncode == 1
+        for scenario in ("healthy", "failed", "empty", "truncated"):
+            child = check(scenario)
+            assert child.returncode == 0 and "observing case ran" in child.stdout, (scenario, child.stdout)
+            assert "NOT_RUN" not in child.stdout, (scenario, child.stdout)
+        assert check("healthy", "later-refusal").returncode == 1
+
+        # A sweep never passes with the gap, even with nothing else missing.
+        # A refused probe is a capability gap; a failed probe is not: it
+        # stays INCOMPLETE with its evidence in process_observation_probe
+        # and findings, naming no missing capability.
+        entrypoint = sweep_entrypoint(repo, harness)
+        entrypoint.write_text(entrypoint.read_text().replace(
+            "qa.main()", "qa.platform.system = lambda: 'Darwin'\n"
+            "qa._HARNESS_PATH = Path(__import__('os').environ['QA_PLANTED_PROBE'])\nqa.main()"))
+        binary = shell_orbit(repo / "orbit")
+        for scenario in ("healthy", "refused", "failed", "empty", "truncated"):
+            output = repo / f".orbit/tmp/{scenario}.json"
+            child = run_child([sys.executable, str(entrypoint), "--orbit-bin", str(binary), "--output", str(output)],
+                              repo, {**os.environ, "QA_PLANTED_PROBE": str(probes[scenario])})
+            assert child.returncode == 0, (scenario, child.stdout, child.stderr)
+            report = json.loads(output.read_text())
+            gaps = [gap for gap in report["capability_gaps"] if gap["scenario"] == "process-observation"]
+            probe = report["process_observation_probe"]
+            findings = [finding for finding in report["findings"]
+                        if finding.startswith("process-observation: preflight")]
+            if scenario == "healthy":
+                assert report["decision"] == "PASS" and not gaps and probe is None, report
+                assert not findings, report
+                continue
+            assert report["decision"] == "INCOMPLETE" and len(findings) == 1, report
+            assert probe["command"][-1] == "--probe-process-observation", probe
+            assert probe["stderr"].strip() and probe["stderr"].strip() in findings[0], report
+            if scenario == "refused":
+                assert len(gaps) == 1, report
+                assert gaps[0]["capability_probe"] == probe, gaps
+                assert probe["outcome"] == "NOT_RUN" and probe["exit_code"] == 77, probe
+                assert "Operation not permitted" in probe["stderr"], probe
+                assert gaps[0]["missing_capabilities"][0] in report["findings"], report
+                assert findings[0].startswith("process-observation: preflight NOT_RUN:"), report
+            else:
+                assert not gaps, report
+                assert probe["outcome"] == "FAIL" and probe["exit_code"] == 1, probe
+                assert findings[0].startswith("process-observation: preflight FAIL:"), report
+
+
+def self_test_cases():
+    """Every regression as (name, needs process observation, case).
+
+    A case needs observation when it asserts verified cleanup of a real
+    supervised command, or reads the live process table."""
     harness = Path(os.environ.get("QA_SWEEP_HARNESS_UNDER_TEST", Path(__file__).with_name("test-qa-full-sweep.py"))).resolve()
     scratch = Path(__file__).resolve().parents[2] / ".orbit/tmp"
     scratch.mkdir(parents=True, exist_ok=True)
-    discovery_cleanup_self_test(harness, scratch)
-    builtin_readback_self_test(harness, scratch)
-    report_output_self_test(harness, scratch)
-    managed_asset_manifest_self_test(harness, scratch)
-    candidate_build_report_self_test(harness, scratch)
-    native_emitter_cleanup_self_test(harness, scratch)
-    native_recorder_prefix_self_test(harness, scratch)
-    process_observation_denial_self_test(harness, scratch)
-    darwin_process_observation_self_test(harness, scratch)
-    dashboard_builtin_self_test(harness, scratch)
-    website_install_redaction_self_test(harness, scratch)
-    retired_cases_orphan_proof_self_test(harness, scratch)
-    source_identity_self_test(harness, scratch)
-    scratch_cleanup_race_self_test(harness, scratch)
-    auxiliary_cleanup_self_test(harness, scratch)
-    builtin_refusal_self_test(harness, scratch)
-    builtin_refusal_self_test(harness, scratch, wire=True)
-    builtin_refusal_self_test(harness, scratch, nested=True)
-    with tempfile.TemporaryDirectory(prefix="qa-evidence-regression-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        for directory in ["bin", "scripts/qa", "scripts/ci", ".orbit/tmp", "browsers"]:
-            (repo / directory).mkdir(parents=True, exist_ok=True)
+    def case(function, needs_observation, **options):
+        name = "_".join([function.__name__, *options])
+        return name, needs_observation, lambda: function(harness, scratch, **options)
+
+    return [
+        case(discovery_cleanup_self_test, False),
+        case(builtin_readback_self_test, False),
+        case(observation_rejection_self_test, False),
+        case(observation_gap_self_test, False),
+        case(report_output_self_test, False),
+        case(managed_asset_manifest_self_test, False),
+        case(candidate_build_report_self_test, True),
+        case(native_emitter_cleanup_self_test, False),
+        case(native_recorder_prefix_self_test, True),
+        case(process_observation_denial_self_test, True),
+        case(darwin_process_observation_self_test, True),
+        case(dashboard_builtin_self_test, True),
+        case(website_install_redaction_self_test, True),
+        case(retired_cases_orphan_proof_self_test, True),
+        case(source_identity_self_test, True),
+        case(scratch_cleanup_race_self_test, True),
+        case(auxiliary_cleanup_self_test, True),
+        case(builtin_refusal_self_test, True),
+        case(builtin_refusal_self_test, True, wire=True),
+        case(builtin_refusal_self_test, True, nested=True),
+        case(evidence_regression_self_test, True),
+    ]
+
+
+def evidence_regression_self_test(harness, scratch):
+    """Drive the public sweep and recorder through every evidence outcome."""
+    layout = (*SWEEP_DIRECTORIES, "scripts/ci", "browsers", "website", ".github/workflows")
+    skip = "SKIP: sandbox-exec cannot apply a profile: "
+    orbit_body = ("import sys\nif 'init' in sys.argv:\n"
+                  f"    print('{skip}init refused', file=sys.stderr)\n"
+                  "    raise SystemExit(1)\n" + FAKE_ORBIT)
+    npm_body = ("import sys\nprint('prepared')\nif 'ci' in sys.argv:\n"
+                f"    print('{skip}preparation refused', file=sys.stderr)\n")
+    with fixture_repo(scratch, "evidence-regression", harness, layout,
+                      cargo=CARGO, orbit=orbit_body, npm=npm_body, git=FAKE_GIT) as repo:
         driver = repo / "driver.py"
         driver.write_text("PROC_DENIAL = " + repr(PROC_DENIAL) + "\n" + DRIVER)
-        cargo = repo / "bin/cargo"
-        cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-        cargo.chmod(0o755)
-        orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\nimport sys\nif 'init' in sys.argv:\n    print('SKIP: sandbox-exec cannot apply a profile: init refused', file=sys.stderr)\n    raise SystemExit(1)\nprint('fixture orbit')\n")
-        orbit.chmod(0o755)
-        npm = repo / "bin/npm"
-        npm.write_text(f"#!{sys.executable}\nimport sys\nprint('prepared')\nif 'ci' in sys.argv:\n    print('SKIP: sandbox-exec cannot apply a profile: preparation refused', file=sys.stderr)\n")
-        npm.chmod(0o755)
-        (repo / "website").mkdir()
         (repo / "website/package.json").write_text('{}')
         (repo / "CHANGELOG.md").write_text('fixture changelog')
         browser = repo / "browser.py"
         browser.write_text(BROWSER)
-        git = repo / "bin/git"
-        git.write_text(f"#!{sys.executable}\nprint('" + "a" * 40 + "')\n")
-        git.chmod(0o755)
-        (repo / ".github/workflows").mkdir(parents=True)
-        (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
         module = repo / "module.js"
         module.write_text("fixture browser module")
         listing = repo / "scripts/ci/check-ci-macos.sh"
         listing.write_text("#!/bin/sh\nprintf 'check-ci-macos: matched 2 tests\\n'\n")
         listing.chmod(0o755)
-        command = ["cargo", "test", "-p", "fixture", "--test", "boundary", "boundary::", "--", "--show-output"]
-        rust = {"id": "rust", "required": True, "capability": "local", "kind": "cargo-test",
-                "command": command, "assertions": ["original-boundary"],
-                "required_tests": ["boundary::contracts"], "required_rows": ["original_boundary"]}
+        command = BOUNDARY_COMMAND
+        rust = BOUNDARY_SCENARIO
         native = {"id": "macos-platform", "required": True, "capability": "macos", "kind": "command",
                   "command": ["./scripts/ci/check-ci-macos.sh"],
                   "assertions": ["macos-required-workflow-is-current", "macos-check-ran-on-matching-revision"]}
         browsers = [{"id": name, "required": True, "capability": "browser", "kind": "command",
-                     "command": [sys.executable, str(browser), name, "{evidence_dir}", "{playwright_module}"], "assertions": [name]}
-                    for name in ["first", "second"]]
+                     "command": [sys.executable, str(browser), name, "{evidence_dir}", "{playwright_module}"],
+                     "assertions": [name]} for name in ["first", "second"]]
+        report_path = repo / ".orbit/tmp/report.json"
+        row = scenario_row
 
         def sweep(scenarios, mode, extra=()):
-            (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps({"scenarios": scenarios}))
-            (repo / "mode.json").write_text(json.dumps(mode))
+            write_inventory(repo, {"scenarios": scenarios})
+            set_mode(repo, mode)
             if mode.startswith("hosted") or mode.startswith("native-"):
                 workflow = repo / ".github/workflows/ci-macos.yml"
-                workflow.write_text("python3 scripts/qa/test-qa-full-sweep.py --record-native-command " + " ".join(command) + "\n")
-                execution = {"command": command, "executed_command": [*command, "--", "--show-output"] if "--" not in command else command, "source_revision": "a" * 40, "source_status": [], "source_stable": True, "exit_code": 0,
-                             "cleanup_verified": True,
-                             "stdout": "running 1 test\ntest boundary::contracts ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s", "stderr": "     Running tests/boundary.rs (target/debug/deps/boundary-fixture)\n"}
+                workflow.write_text("python3 scripts/qa/test-qa-full-sweep.py --record-native-command "
+                                    + " ".join(command) + "\n")
+                execution = {
+                    "command": command,
+                    "executed_command": [*command, "--", "--show-output"] if "--" not in command else command,
+                    "source_revision": "a" * 40, "source_status": [], "source_stable": True, "exit_code": 0,
+                    "cleanup_verified": True, "stdout": one_test_suite("boundary::contracts"),
+                    "stderr": "     Running tests/boundary.rs (target/debug/deps/boundary-fixture)\n"}
                 if mode.startswith("native-"):
                     execution.update(json.loads((repo / "transcript.json").read_text()))
                 if mode == "hosted-skip":
                     execution["stderr"] = "DEFERRED: ps denied: Operation not permitted"
                 if mode == "hosted-listing":
                     execution["stdout"] = "boundary::contracts: test\n1 test, 0 benchmarks"
-                hosted = {"schema_version": 1, "evidence_type": "orbit-macos-platform", "platform": "macos",
-                          "source_revision": "a" * 40, "command": native["command"], "outcome": "PASS",
-                          "assertions": native["assertions"], "execution": [execution],
-                          "producer": {"system": "github-actions", "repository": "fixture/orbit", "run_id": "123",
-                                       "run_attempt": "1", "workflow_ref": "fixture/orbit/.github/workflows/ci-macos.yml@refs/heads/agent-main",
-                                       "workflow_sha": "b" * 40},
-                          "source_identity": {str(path.relative_to(repo)): hashlib.sha256(path.read_bytes()).hexdigest()
-                                              for path in [listing, repo / "scripts/qa/qa-full-sweep-inventory.json",
-                                                           repo / "scripts/qa/test-qa-full-sweep.py", workflow]}}
+                identified = [listing, repo / "scripts/qa/qa-full-sweep-inventory.json",
+                              repo / "scripts/qa/test-qa-full-sweep.py", workflow]
+                hosted = {
+                    "schema_version": 1, "evidence_type": "orbit-macos-platform", "platform": "macos",
+                    "source_revision": "a" * 40, "command": native["command"], "outcome": "PASS",
+                    "assertions": native["assertions"], "execution": [execution],
+                    "producer": {"system": "github-actions", "repository": "fixture/orbit", "run_id": "123",
+                                 "run_attempt": "1", "workflow_sha": "b" * 40,
+                                 "workflow_ref": "fixture/orbit/.github/workflows/ci-macos.yml@refs/heads/agent-main"},
+                    "source_identity": {str(path.relative_to(repo)): hashlib.sha256(path.read_bytes()).hexdigest()
+                                        for path in identified}}
                 evidence = repo / ".orbit/tmp/hosted.json"
                 evidence.write_text(json.dumps(hosted))
                 extra = [*extra, "--platform-evidence", str(evidence)]
             # The report path is fixed across cases: a crashed run must not leave
             # the previous case's report to satisfy this case's assertions.
-            report_path = repo / ".orbit/tmp/report.json"
             report_path.unlink(missing_ok=True)
-            child = subprocess.run([sys.executable, str(driver), str(harness), str(repo),
-                                    "--run-commands", *extra], cwd=repo,
-                                   env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                                   capture_output=True, text=True, timeout=60)
-            if child.returncode not in (0, 1) or not report_path.is_file():
-                raise AssertionError(
-                    f"sweep did not produce a report (exit {child.returncode}): {child.stdout}\n{child.stderr}")
+            child = run_driver(driver, harness, repo, "--run-commands", *extra)
+            assert child.returncode in (0, 1) and report_path.is_file(), (
+                f"sweep did not produce a report (exit {child.returncode}): {child.stdout}\n{child.stderr}")
             return json.loads(report_path.read_text())
 
-        def row(report, name):
-            return next(result for result in report["results"] if result["scenario"] == name)
+        def record(records):
+            return record_native([sys.executable, str(driver), str(harness), str(repo)],
+                                 repo / f".orbit/tmp/{records}", command, repo, fixture_env(repo))
 
         def native_claimed(report):
             """The certificate validated, yet earned no credit here.
@@ -612,13 +940,15 @@ def self_test():
                     and report["decision"] == "INCOMPLETE"
                     and report["findings"] == ["macos-platform: missing, failed, or unrun evidence"])
 
+        def native_unrun(report):
+            result = row(report, "macos-platform")
+            assert result["outcome"] == "NOT_RUN" and not result["assertions"], report
+
         # Wrong-shaped but valid JSON must settle scratch and produce a refusal report.
         malformed_path = repo / ".orbit/tmp/malformed.json"
-        malformed_documents = [[], {"schema_version": 2, "candidate": []},
-                               {"schema_version": 2, "candidate": {"id": "fixture-candidate"}, "results": [[]]},
-                               {"schema_version": 2, "candidate": {"id": "fixture-candidate"},
-                                "browser": [], "results": [{"scenario": "first", "outcome": "PASS"}]}]
-        for malformed in malformed_documents:
+        current = {"schema_version": 2, "candidate": {"id": "fixture-candidate"}}
+        for malformed in [[], {"schema_version": 2, "candidate": []}, {**current, "results": [[]]},
+                          {**current, "browser": [], "results": [{"scenario": "first", "outcome": "PASS"}]}]:
             malformed_path.write_text(json.dumps(malformed))
             report = sweep([*browsers], "complete", ["--platform-evidence", str(malformed_path)])
             refusal = row(report, "platform-evidence-import")
@@ -626,223 +956,167 @@ def self_test():
             assert report["scratch_cleanup"]["retained"] is False, report["scratch_cleanup"]
             assert not Path(report["scratch_cleanup"]["root"]).exists(), report["scratch_cleanup"]
 
-        report = sweep([native], "complete")
-        assert row(report, "macos-platform")["outcome"] == "NOT_RUN" and not row(report, "macos-platform")["assertions"], report
+        native_unrun(sweep([native], "complete"))
         report = sweep([rust], "complete")
         assert report["decision"] == "PASS" and row(report, "rust")["passing_rows"] == ["original_boundary"], report
+
         # An exit-zero local command with unverified cleanup must not earn
         # sign-off through the public --run-commands route. The driver runs
         # the real bounded command, then injects cleanup_verified=False as
         # the supervisor observation; raw evidence stays on the row.
         local_started = time.perf_counter()
+        stdout, stderr = "local-command stdout\n", "local-command stderr\n"
+        notice = skip + "Operation not permitted"
+        printing = ("import sys; print('local-command stdout'); "
+                    "print('local-command stderr', file=sys.stderr)")
         local = {"id": "local-command", "required": True, "capability": "local", "kind": "command",
-                 "command": [sys.executable, "-c",
-                             "import sys; print('local-command stdout'); "
-                             "print('local-command stderr', file=sys.stderr)"],
-                 "assertions": ["local-command-ran"]}
-        notice = "SKIP: sandbox-exec cannot apply a profile: Operation not permitted"
-        local_notice = {**local, "command": [sys.executable, "-c",
-                                             "import sys; print('local-command stdout'); "
-                                             "print('local-command stderr', file=sys.stderr); "
-                                             f"print({notice!r}, file=sys.stderr)"]}
-        report = sweep([local], "complete")
-        result = row(report, "local-command")
-        assert report["decision"] == "PASS" and result["outcome"] == "PASS", report
-        assert result["assertions"] == ["local-command-ran"], result
-        assert result["exit_code"] == 0 and result["cleanup_verified"] is True, result
-        assert result["stdout"] == "local-command stdout\n", result
-        assert result["stderr"] == "local-command stderr\n", result
-        assert report["scratch_cleanup"]["retained"] is False, report
-        assert not Path(report["scratch_cleanup"]["root"]).exists(), report
-        report = sweep([local], "local-supervisor-lost")
-        result = row(report, "local-command")
-        assert report["decision"] == "INCOMPLETE" and result["outcome"] == "FAIL", report
-        assert result["exit_code"] is None and result["cleanup_verified"] is False, result
-        assert result["open_descendants"] is None and result["detached_workers"] is None, result
-        assert report["scratch_cleanup"]["retained"] is True, report
-        assert Path(report["scratch_cleanup"]["root"]).is_dir(), report
-        if os.path.isdir("/proc"):
+                 "command": [sys.executable, "-c", printing], "assertions": ["local-command-ran"]}
+        noticed = {**local, "command": [sys.executable, "-c", printing + f"; print({notice!r}, file=sys.stderr)"]}
+        refused = {"exit_code": 0, "cleanup_verified": False, "assertions": []}
+        # (scenario, mode, outcome, row fields, scratch root retained or unchecked)
+        for scenario, mode, outcome, fields, retained in [
+            (local, "complete", "PASS", {"exit_code": 0, "cleanup_verified": True, "stdout": stdout,
+                                         "stderr": stderr, "assertions": ["local-command-ran"]}, False),
+            (local, "local-supervisor-lost", "FAIL",
+             {"exit_code": None, "cleanup_verified": False, "open_descendants": None, "detached_workers": None}, True),
             # A refused process table proves no clean root: the command row
             # fails closed and main() keeps the scratch root.
-            report = sweep([local], "local-scan-denied")
-            result = row(report, "local-command")
-            assert report["decision"] == "INCOMPLETE" and result["outcome"] == "FAIL", report
-            assert result["exit_code"] == 0 and result["cleanup_verified"] is False, result
-            assert "observation incomplete" in result["stderr"], result
+            (local, "local-scan-denied", "FAIL", {"exit_code": 0, "cleanup_verified": False}, True),
+            (local, "local-cleanup-unverified", "FAIL", {**refused, "stdout": stdout, "stderr": stderr}, True),
+            # Cleanup refusal wins over a capability notice: still FAIL, never
+            # PASS or NOT_RUN, with the notice retained as a capability gap.
+            (noticed, "local-cleanup-unverified", "FAIL", {**refused, "stdout": stdout}, None),
+            # The notice alone, with verified cleanup, remains NOT_RUN.
+            (noticed, "complete", "NOT_RUN", {"exit_code": 0, "cleanup_verified": True, "assertions": []}, None),
+        ]:
+            if mode == "local-scan-denied" and not os.path.isdir("/proc"):
+                continue
+            report = sweep([scenario], mode)
+            context = (mode, outcome, report)
+            result = verdict(report, "local-command", outcome, context,
+                             "PASS" if outcome == "PASS" else "INCOMPLETE")
+            expect(result, context, **fields)
+            if scenario is noticed:
+                assert notice in result["missing_capabilities"], context
+                assert "local-command stderr" in result["stderr"] and notice in result["stderr"], context
+            if retained is None:
+                continue
             cleanup = report["scratch_cleanup"]
-            assert cleanup["retained"] is True and cleanup["observation_complete"] is False, report
-            assert "observation incomplete" in cleanup["warning"], report
-            assert Path(cleanup["root"]).is_dir(), report
-        report = sweep([local], "local-cleanup-unverified")
-        result = row(report, "local-command")
-        assert report["decision"] == "INCOMPLETE" and result["outcome"] == "FAIL", report
-        assert result["assertions"] == [], result
-        assert result["exit_code"] == 0 and result["cleanup_verified"] is False, result
-        assert result["stdout"] == "local-command stdout\n", result
-        assert result["stderr"] == "local-command stderr\n", result
-        assert report["scratch_cleanup"]["retained"] is True, report
-        assert Path(report["scratch_cleanup"]["root"]).is_dir(), report
-        # Cleanup refusal wins over a capability notice: still FAIL, never
-        # PASS or NOT_RUN, with the notice retained as a capability gap.
-        report = sweep([local_notice], "local-cleanup-unverified")
-        result = row(report, "local-command")
-        assert report["decision"] == "INCOMPLETE" and result["outcome"] == "FAIL", report
-        assert result["assertions"] == [], result
-        assert result["exit_code"] == 0 and result["cleanup_verified"] is False, result
-        assert result["stdout"] == "local-command stdout\n", result
-        assert "local-command stderr" in result["stderr"] and notice in result["stderr"], result
-        assert notice in result["missing_capabilities"], result
-        # The notice alone, with verified cleanup, remains NOT_RUN.
-        report = sweep([local_notice], "complete")
-        result = row(report, "local-command")
-        assert report["decision"] == "INCOMPLETE" and result["outcome"] == "NOT_RUN", report
-        assert result["assertions"] == [], result
-        assert result["exit_code"] == 0 and result["cleanup_verified"] is True, result
-        assert notice in result["missing_capabilities"], result
+            expect(cleanup, context, retained=retained)
+            assert Path(cleanup["root"]).is_dir() if retained else not Path(cleanup["root"]).exists(), context
+            if mode == "local-scan-denied":
+                assert "observation incomplete" in result["stderr"], context
+                assert cleanup["observation_complete"] is False, context
+                assert "observation incomplete" in cleanup["warning"], context
         print(f"qa local-command cleanup rows: {time.perf_counter() - local_started:.3f}s", flush=True)
+
         for mode in ["seatbelt", "ps"]:
-            report = sweep([rust], mode)
-            result = row(report, "rust")
-            assert report["decision"] == "INCOMPLETE" and result["outcome"] == "NOT_RUN", report
-            assert result["missing_capabilities"] and not result["assertions"], result
-            assert result["exit_code"] == 0, result
-        for mode in ["nonzero-notice", "suite-notice", "truncated-notice"]:
-            report = sweep([rust], mode)
-            result = row(report, "rust")
-            assert report["decision"] == "INCOMPLETE" and result["outcome"] == "FAIL", (mode, result)
-            assert result["missing_capabilities"] and not result["assertions"], result
-            notice = "SKIP: sandbox-exec cannot apply a profile: Operation not permitted"
-            assert notice in result["missing_capabilities"] and notice in result["stderr"], result
-            if mode == "nonzero-notice":
-                assert result["exit_code"] == 101, result
-                assert "test boundary::contracts ... FAILED" in result["stdout"], result
-                assert "test result: FAILED. 0 passed; 1 failed;" in result["stdout"], result
-            elif mode == "suite-notice":
-                assert result["exit_code"] == 0, result
-                assert "test boundary::contracts ... FAILED" in result["stdout"], result
-                assert "cargo test reported failing outer tests" in result["stderr"], result
-            else:
-                assert result["exit_code"] == 0 and result["output_truncated"], result
-                assert "command output was truncated" in result["stderr"], result
-        report = sweep([rust], "missing-row")
-        assert report["decision"] == "INCOMPLETE" and row(report, "rust")["outcome"] == "FAIL", report
-        report = sweep([rust], "stale")
-        assert row(report, "inventory-guard")["outcome"] == "FAIL" and report["decision"] == "INCOMPLETE", report
-        report = sweep([native], "complete")
-        assert row(report, "macos-platform")["outcome"] == "NOT_RUN" and not row(report, "macos-platform")["assertions"], report
+            result = verdict(sweep([rust], mode), "rust", "NOT_RUN", mode)
+            assert result["missing_capabilities"] and not result["assertions"], (mode, result)
+            assert result["exit_code"] == 0, (mode, result)
+        for mode, fields, stdout_parts, stderr_part in [
+            ("nonzero-notice", {"exit_code": 101},
+             ["test boundary::contracts ... FAILED", "test result: FAILED. 0 passed; 1 failed;"], ""),
+            ("suite-notice", {"exit_code": 0},
+             ["test boundary::contracts ... FAILED"], "cargo test reported failing outer tests"),
+            ("truncated-notice", {"exit_code": 0, "output_truncated": True}, [], "command output was truncated"),
+        ]:
+            result = verdict(sweep([rust], mode), "rust", "FAIL", mode)
+            assert result["missing_capabilities"] and not result["assertions"], (mode, result)
+            assert notice in result["missing_capabilities"] and notice in result["stderr"], (mode, result)
+            expect(result, mode, **fields)
+            assert all(part in result["stdout"] for part in stdout_parts), (mode, result)
+            assert stderr_part in result["stderr"], (mode, result)
+        verdict(sweep([rust], "missing-row"), "rust", "FAIL", "missing-row")
+        verdict(sweep([rust], "stale"), "inventory-guard", "FAIL", "stale")
+        native_unrun(sweep([native], "complete"))
         builtin = {"id": "isolated-cli-lifecycle", "required": True, "kind": "builtin", "capability": "local",
                    "assertions": ["global-init-persists-isolated-root"]}
         report = sweep([builtin], "builtin-skip", ["--build-candidate"])
-        builtin_row = row(report, "isolated-cli-lifecycle")
-        assert builtin_row["outcome"] == "FAIL" and builtin_row["exit_code"] == 1, report
-        assert builtin_row["missing_capabilities"] and report["decision"] == "INCOMPLETE", builtin_row
-        assert "SKIP: sandbox-exec cannot apply a profile: init refused" in builtin_row["stderr"], builtin_row
+        builtin_row = verdict(report, "isolated-cli-lifecycle", "FAIL", "builtin-skip")
+        assert builtin_row["exit_code"] == 1 and builtin_row["missing_capabilities"], builtin_row
+        assert skip + "init refused" in builtin_row["stderr"], builtin_row
         website = {"id": "website-build", "required": True, "kind": "command", "capability": "website-build",
                    "command": ["npm", "--prefix", "website", "run", "build"], "assertions": ["website-built"]}
         report = sweep([website], "website-preparation-skip", ["--website-build"])
-        assert row(report, "website-build")["outcome"] == "NOT_RUN" and report["decision"] == "INCOMPLETE", report
+        verdict(report, "website-build", "NOT_RUN", "website-preparation-skip")
         report = sweep([native], "hosted-complete")
         # A well-formed certificate with invented producer fields and copied
         # source hashes earns no import credit; it stays a digest-bound claim.
         assert native_claimed(report), report
         hosted_bytes = (repo / ".orbit/tmp/hosted.json").read_bytes()
-        assert row(report, "macos-platform")["native_certificate_sha256"] == hashlib.sha256(hosted_bytes).hexdigest(), report
+        digest = row(report, "macos-platform")["native_certificate_sha256"]
+        assert digest == hashlib.sha256(hosted_bytes).hexdigest(), report
         for mode in ["hosted-skip", "hosted-listing"]:
             report = sweep([native], mode)
             # Rejected evidence earns no credit: the certificate stays unclaimed
             # and the import row fails (a valid one would be a digest-bound claim).
             assert report["decision"] == "INCOMPLETE" and not native_claimed(report), (mode, report)
             assert row(report, "platform-evidence-import")["outcome"] == "FAIL", (mode, report)
+
         # Capture a real subprocess through the workflow recorder CLI. The
         # fixture Cargo/Git executables provide deterministic host adapters.
-        (repo / "mode.json").write_text(json.dumps("complete"))
-        records = repo / ".orbit/tmp/native-records"
-        child = subprocess.run([sys.executable, str(driver), str(harness), str(repo),
-                                "--native-execution-dir", str(records), "--record-native-command", *command],
-                               cwd=repo, env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                               capture_output=True, text=True, timeout=60)
+        set_mode(repo, "complete")
+        child, recorded = record("native-records")
         assert child.returncode == 0, child.stderr
-        recorded = json.loads(next(records.glob("*.json")).read_text())
         assert recorded["command"] == command and recorded["source_revision"] == "a" * 40, recorded
         assert recorded["stdout"].splitlines()[-1].startswith("test result: ok. 1 passed;"), recorded
+
         # Retain and replay the successful hosted command's full test_env
         # stdout, including the failed child and the parent's refusal checks.
-        actual = json.loads(Path(__file__).parents[1].joinpath("fixtures").joinpath("qa-native-test-env.json").read_text())
-        original_command = command
-        command = ["cargo", "test", "--no-fail-fast", "-p", "orbit-common", "--test", "test_env", "--locked"]
-        for mode in ["success", "multiple-success", "nocapture", "directory-target", "outer-failure", "early-target-failure", "nonzero", "missing-target",
-                     "wrong-target", "extra-target", "zero", "incomplete-rows", "child-only",
-                     "ambiguous", "truncated", "seatbelt", "ps", "unstable", "wrong-revision", "missing-status",
-                     "unverified-cleanup"]:
-            execution = {"stdout": actual["stdout"], "stderr": actual["stderr"], "exit_code": 0,
-                         "executed_command": [*command, "--", "--show-output"]}
-            if mode == "outer-failure":
-                execution["stdout"] = execution["stdout"].replace(
-                    "test reexec_guard_rejects_missing_ignored_and_failed_children ... ok",
-                    "test reexec_guard_rejects_missing_ignored_and_failed_children ... FAILED")
-                before, table = execution["stdout"].rsplit("successes:\n", 1)
-                table = table.replace("    reexec_guard_rejects_missing_ignored_and_failed_children\n", "").replace(
-                    "test result: ok. 11 passed; 0 failed; 6 ignored;",
-                    "failures:\n    reexec_guard_rejects_missing_ignored_and_failed_children\n\ntest result: FAILED. 10 passed; 1 failed; 6 ignored;")
-                execution["stdout"] = before + "successes:\n" + table
-            elif mode == "multiple-success":
-                execution["stdout"] = "running 1 test\ntest earlier ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n" + execution["stdout"]
-                execution["stderr"] = "     Running tests/earlier.rs (target/debug/deps/earlier)\n" + execution["stderr"]
-                command = ["cargo", "test", "-p", "orbit-common", "--locked"]
-                execution["executed_command"] = [*command, "--", "--show-output"]
-            elif mode == "nocapture":
-                command = [*command, "--", "--nocapture"]
-                execution["executed_command"] = [*command[:-1], "--show-output"]
-            elif mode == "early-target-failure":
-                execution["stdout"] = "running 1 test\ntest earlier ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n" + execution["stdout"]
-                execution["stderr"] = "     Running tests/earlier.rs (target/debug/deps/earlier)\n" + execution["stderr"]
-                command = ["cargo", "test", "-p", "orbit-common", "--locked"]
-                execution["executed_command"] = [*command, "--", "--show-output"]
-            elif mode == "nonzero":
-                execution["exit_code"] = 101
-            elif mode == "directory-target":
-                execution["stderr"] = execution["stderr"].replace("tests/test_env.rs", "tests/test_env/main.rs")
-            elif mode == "missing-target":
-                execution["stderr"] = ""
-            elif mode == "wrong-target":
-                execution["stderr"] = execution["stderr"].replace("tests/test_env.rs", "tests/unrelated.rs").replace("/test_env-", "/unrelated-")
-            elif mode == "extra-target":
-                execution["stderr"] += "     Running tests/unreported.rs (target/debug/deps/unreported)\n"
-            elif mode == "zero":
-                execution["stdout"] = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
-            elif mode == "incomplete-rows":
-                execution["stdout"] = execution["stdout"].replace("test inherited_authority_is_removed_from_a_child_command ... ok\n", "")
-            elif mode == "child-only":
-                execution["stdout"] = execution["stdout"].rsplit("test result: ok. 11 passed;", 1)[0]
-            elif mode == "ambiguous":
-                execution["stdout"] = "running 1 test\nrunning 1 test\ntest unrelated ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
-            elif mode == "truncated":
-                execution["output_truncated"] = True
-            elif mode == "seatbelt":
-                execution["stdout"] += "SKIP: sandbox-exec cannot apply a profile: actual refusal\n"
-            elif mode == "ps":
-                execution["stderr"] += "DEFERRED: ps denied: Operation not permitted\n"
-            elif mode == "unstable":
-                execution["source_stable"] = False
-            elif mode == "wrong-revision":
-                execution["source_revision"] = "c" * 40
-            elif mode == "missing-status":
-                execution["exit_code"] = None
-                execution["outcome"] = "FAIL"
-            elif mode == "unverified-cleanup":
-                execution["cleanup_verified"] = False
-                execution["stderr"] = execution["stderr"] + "detached worker settlement failed: fixture settlement refusal"
+        actual = json.loads((Path(__file__).parents[1] / "fixtures/qa-native-test-env.json").read_text())
+        test_env = ["cargo", "test", "--no-fail-fast", "-p", "orbit-common", "--test", "test_env", "--locked"]
+        package = ["cargo", "test", "-p", "orbit-common", "--locked"]
+        out, err = actual["stdout"], actual["stderr"]
+        outer = "reexec_guard_rejects_missing_ignored_and_failed_children"
+        before, table = out.replace(f"test {outer} ... ok", f"test {outer} ... FAILED").rsplit("successes:\n", 1)
+        table = table.replace(f"    {outer}\n", "").replace(
+            "test result: ok. 11 passed; 0 failed; 6 ignored;",
+            f"failures:\n    {outer}\n\ntest result: FAILED. 10 passed; 1 failed; 6 ignored;")
+
+        def with_earlier(result):
+            return {"stdout": one_test_suite("earlier", result) + out,
+                    "stderr": "     Running tests/earlier.rs (target/debug/deps/earlier)\n" + err}
+
+        accepted = ["success", "multiple-success", "nocapture", "directory-target"]
+        # mode: (recorded command, fields that differ from the successful hosted capture)
+        for mode, (command, changes) in {
+            "success": (test_env, {}),
+            "multiple-success": (package, with_earlier("ok")),
+            "nocapture": ([*test_env, "--", "--nocapture"],
+                          {"executed_command": [*test_env, "--", "--show-output"]}),
+            "directory-target": (test_env, {"stderr": err.replace("tests/test_env.rs", "tests/test_env/main.rs")}),
+            "outer-failure": (test_env, {"stdout": before + "successes:\n" + table}),
+            "early-target-failure": (package, with_earlier("FAILED")),
+            "nonzero": (test_env, {"exit_code": 101}),
+            "missing-target": (test_env, {"stderr": ""}),
+            "wrong-target": (test_env, {"stderr": err.replace("tests/test_env.rs", "tests/unrelated.rs")
+                                        .replace("/test_env-", "/unrelated-")}),
+            "extra-target": (test_env, {"stderr": err + "     Running tests/unreported.rs "
+                                                        "(target/debug/deps/unreported)\n"}),
+            "zero": (test_env, {"stdout": "running 0 tests\n" + suite_summary(0)}),
+            "incomplete-rows": (test_env, {"stdout": out.replace(
+                "test inherited_authority_is_removed_from_a_child_command ... ok\n", "")}),
+            "child-only": (test_env, {"stdout": out.rsplit("test result: ok. 11 passed;", 1)[0]}),
+            "ambiguous": (test_env, {"stdout": "running 1 test\n" + one_test_suite("unrelated")}),
+            "truncated": (test_env, {"output_truncated": True}),
+            "seatbelt": (test_env, {"stdout": out + skip + "actual refusal\n"}),
+            "ps": (test_env, {"stderr": err + "DEFERRED: ps denied: Operation not permitted\n"}),
+            "unstable": (test_env, {"source_stable": False}),
+            "wrong-revision": (test_env, {"source_revision": "c" * 40}),
+            "missing-status": (test_env, {"exit_code": None, "outcome": "FAIL"}),
+            "unverified-cleanup": (test_env, {
+                "cleanup_verified": False,
+                "stderr": err + "detached worker settlement failed: fixture settlement refusal"}),
+        }.items():
+            execution = {"stdout": out, "stderr": err, "exit_code": 0,
+                         "executed_command": [*command, "--", "--show-output"], **changes}
             (repo / "transcript.json").write_text(json.dumps(execution))
             # Run the public recorder first; feed its actual retained command
             # bytes to the public platform import, which shares emitter rules.
-            records = repo / f".orbit/tmp/native-{mode}"
-            (repo / "mode.json").write_text(json.dumps(f"native-{mode}"))
-            child = subprocess.run([sys.executable, str(driver), str(harness), str(repo),
-                                    "--native-execution-dir", str(records), "--record-native-command", *command],
-                                   cwd=repo, env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                                   capture_output=True, text=True, timeout=60)
-            recorded = json.loads(next(records.glob("*.json")).read_text())
-            assert recorded["stdout"] == execution["stdout"], recorded
+            set_mode(repo, f"native-{mode}")
+            _, recorded = record(f"native-{mode}")
+            assert recorded["stdout"] == execution["stdout"], (mode, recorded)
             # Adapt only fields whose negative control concerns the emitter's
             # completeness/identity, rather than recorder subprocess behavior.
             for key in ["output_truncated", "source_stable", "source_revision", "cleanup_verified"]:
@@ -854,50 +1128,51 @@ def self_test():
                 recorded["stderr"] = execution["stderr"]
             (repo / "transcript.json").write_text(json.dumps(recorded))
             report = sweep([native], f"native-{mode}")
-            assert native_claimed(report) == (mode in ["success", "multiple-success", "nocapture", "directory-target"]), (mode, report)
+            assert native_claimed(report) == (mode in accepted), (mode, report)
             if mode == "unverified-cleanup":
                 assert "cleanup was not verified" in row(report, "platform-evidence-import")["stderr"], (mode, report)
                 assert recorded["exit_code"] == 0 and recorded["stdout"], recorded
             if mode in ["outer-failure", "early-target-failure"]:
                 assert "failing outer tests" in row(report, "platform-evidence-import")["stderr"], (mode, report)
-            if mode in ["success", "multiple-success", "nocapture", "directory-target"]:
+            if mode in accepted:
                 retained = row(report, "macos-platform")["native_evidence"]["execution"][0]
-                assert "test result: FAILED. 0 passed; 1 failed;" in retained["stdout"], retained
-                assert retained["test_counts"] == {"passed": 12 if mode == "multiple-success" else 11, "failed": 0, "ignored": 6, "suites": 2 if mode == "multiple-success" else 1}, retained
-                assert "reexec_guard_rejects_missing_ignored_and_failed_children" in retained["passing_tests"], retained
-            command = ["cargo", "test", "--no-fail-fast", "-p", "orbit-common", "--test", "test_env", "--locked"]
+                assert "test result: FAILED. 0 passed; 1 failed;" in retained["stdout"], (mode, retained)
+                several = mode == "multiple-success"
+                counts = {"passed": 12 if several else 11, "failed": 0, "ignored": 6, "suites": 2 if several else 1}
+                assert retained["test_counts"] == counts, (mode, retained)
+                assert outer in retained["passing_tests"], (mode, retained)
+
         forwarded = actual["forwarded_output"]
         command = forwarded["command"]
         owner = "baseline_hold_tick::a_hold_check_runs_off_the_tick_and_ticks_meanwhile_fire_routines_and_auto_tasks_scenarios"
-        for mode in ["complete", "unframed", "unowned", "missing-end", "wrong-end", "notice"]:
-            execution = {"stdout": forwarded["stdout"], "stderr": forwarded["stderr"], "exit_code": 0,
-                         "executed_command": command}
-            if mode == "unframed":
-                execution["stdout"] = forwarded["unframed_stdout"]
-            elif mode == "unowned":
-                execution["stdout"] = execution["stdout"].replace("qa-child-output-begin: " + owner, "qa-child-output-begin: unrelated").replace("qa-child-output-end: " + owner, "qa-child-output-end: unrelated")
-            elif mode == "missing-end":
-                execution["stdout"] = execution["stdout"].rsplit("qa-child-output-end:", 1)[0]
-            elif mode == "wrong-end":
-                execution["stdout"] = execution["stdout"].replace("qa-child-output-end: " + owner, "qa-child-output-end: unrelated")
-            elif mode == "notice":
-                execution["stdout"] = execution["stdout"].replace("qa-child-output-begin: " + owner, "qa-child-output-begin: " + owner + "\nSKIP: sandbox-exec cannot apply a profile: real child refusal")
-            (repo / "transcript.json").write_text(json.dumps(execution))
+        framed = forwarded["stdout"]
+        begin, end = "qa-child-output-begin: ", "qa-child-output-end: "
+        for mode, output in {
+            "complete": framed,
+            "unframed": forwarded["unframed_stdout"],
+            "unowned": framed.replace(begin + owner, begin + "unrelated").replace(end + owner, end + "unrelated"),
+            "missing-end": framed.rsplit("qa-child-output-end:", 1)[0],
+            "wrong-end": framed.replace(end + owner, end + "unrelated"),
+            "notice": framed.replace(begin + owner, begin + owner + "\n" + skip + "real child refusal"),
+        }.items():
+            (repo / "transcript.json").write_text(json.dumps(
+                {"stdout": output, "stderr": forwarded["stderr"], "exit_code": 0, "executed_command": command}))
             report = sweep([native], "native-forwarded-" + mode)
             assert native_claimed(report) == (mode == "complete"), (mode, report)
             if mode == "complete":
                 retained = row(report, "macos-platform")["native_evidence"]["execution"][0]
                 assert retained["test_counts"] == {"passed": 1, "failed": 0, "ignored": 0, "suites": 1}, retained
-                assert retained["stdout"] == forwarded["stdout"], retained
-        command = original_command
+                assert retained["stdout"] == framed, retained
+
+        command = BOUNDARY_COMMAND
         # Compile once, then capture actual libtest bytes with one and two
         # threads. Replay through both the public recorder/import and sweep.
         source = repo / "frames.rs"
         source.write_text(LIBTEST_FRAMES)
         binary = repo / "frames"
-        compiled = subprocess.run(["rustc", "--test", str(source), "-o", str(binary)],
-                                  capture_output=True, text=True, timeout=60)
+        compiled = run_child(["rustc", "--test", str(source), "-o", str(binary)], None)
         assert compiled.returncode == 0, compiled.stderr
+        owned, unrelated = "boundary::contracts", "unrelated"
         for threads in [1, 2]:
             captures = {}
             for failure in [False, True]:
@@ -906,48 +1181,38 @@ def self_test():
                 env["RUST_TEST_THREADS"] = str(threads)
                 if failure:
                     env["QA_FRAME_FAIL"] = "1"
-                child = subprocess.run([str(binary), "--show-output"], env=env,
-                                       capture_output=True, text=True, timeout=60)
+                child = run_child([str(binary), "--show-output"], None, env)
                 assert child.returncode == (101 if failure else 0), child.stderr
-                serial_prefix = "test boundary::contracts ... qa-child-output-begin:"
-                assert (serial_prefix in child.stdout) == (threads == 1), child.stdout
+                assert (f"test {owned} ... qa-child-output-begin:" in child.stdout) == (threads == 1), child.stdout
                 captures[failure] = child
             for mode in ["complete", "outer-failure", "wrong-owner", "missing-end", "wrong-end",
                          "missing-outer-row", "missing-row", "notice", "truncated", "unstable"]:
                 child = captures[mode == "outer-failure"]
-                execution = {"stdout": child.stdout,
-                             "stderr": "     Running tests/boundary.rs (target/debug/deps/boundary-fixture)\n" + child.stderr,
-                             # Even a claimed zero exit must not hide a real failed outer test.
-                             "exit_code": 0, "executed_command": command}
-                if mode == "wrong-owner":
-                    execution["stdout"] = execution["stdout"].replace("output-begin: boundary::contracts", "output-begin: unrelated").replace("output-end: boundary::contracts", "output-end: unrelated")
-                elif mode == "missing-end":
-                    execution["stdout"] = execution["stdout"].replace("qa-child-output-end: boundary::contracts", "")
-                elif mode == "wrong-end":
-                    execution["stdout"] = execution["stdout"].replace("output-end: boundary::contracts", "output-end: unrelated")
-                elif mode == "missing-outer-row":
-                    # Remove only the final outer completion, keeping child results intact.
-                    completion = "ok\n" if threads == 1 else "test boundary::contracts ... ok\n"
-                    offset = execution["stdout"].rfind(completion)
-                    assert offset >= 0, execution
-                    execution["stdout"] = execution["stdout"][:offset] + execution["stdout"][offset + len(completion):]
-                elif mode == "missing-row":
-                    execution["stderr"] = execution["stderr"].replace("qa-scenario-pass: original_boundary\n", "")
-                elif mode == "notice":
-                    execution["stdout"] = execution["stdout"].replace("qa-child-output-begin: boundary::contracts", "qa-child-output-begin: boundary::contracts\nSKIP: sandbox-exec cannot apply a profile: real child refusal")
-                elif mode == "truncated":
-                    execution["output_truncated"] = True
-                elif mode == "unstable":
-                    execution["source_stable"] = False
+                output = child.stdout
+                errors = "     Running tests/boundary.rs (target/debug/deps/boundary-fixture)\n" + child.stderr
+                # Remove only the final outer completion, keeping child results intact.
+                completion = "ok\n" if threads == 1 else f"test {owned} ... ok\n"
+                head, found, tail = output.rpartition(completion)
+                assert found or mode != "missing-outer-row", (threads, output)
+                changes = {
+                    "wrong-owner": {"stdout": output.replace(f"output-begin: {owned}", f"output-begin: {unrelated}")
+                                    .replace(f"output-end: {owned}", f"output-end: {unrelated}")},
+                    "missing-end": {"stdout": output.replace(end + owned, "")},
+                    "wrong-end": {"stdout": output.replace(f"output-end: {owned}", f"output-end: {unrelated}")},
+                    "missing-outer-row": {"stdout": head + tail},
+                    "missing-row": {"stderr": errors.replace("qa-scenario-pass: original_boundary\n", "")},
+                    "notice": {"stdout": output.replace(begin + owned, f"{begin}{owned}\n{skip}real child refusal")},
+                    "truncated": {"output_truncated": True},
+                    "unstable": {"source_stable": False},
+                }.get(mode, {})
+                # Even a claimed zero exit must not hide a real failed outer test.
+                execution = {"stdout": output, "stderr": errors, "exit_code": 0,
+                             "executed_command": command, **changes}
                 (repo / "transcript.json").write_text(json.dumps(execution))
-                (repo / "mode.json").write_text(json.dumps("native-libtest"))
-                records = repo / f".orbit/tmp/libtest-{threads}-{mode}"
-                recorded_child = subprocess.run([sys.executable, str(driver), str(harness), str(repo),
-                                                "--native-execution-dir", str(records), "--record-native-command", *command],
-                                               cwd=repo, env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                                               capture_output=True, text=True, timeout=60)
-                recorded = json.loads(next(records.glob("*.json")).read_text())
-                assert recorded["stdout"] == execution["stdout"] and recorded["stderr"] == execution["stderr"], recorded
+                set_mode(repo, "native-libtest")
+                recorded_child, recorded = record(f"libtest-{threads}-{mode}")
+                assert recorded["stdout"] == execution["stdout"], (threads, mode, recorded)
+                assert recorded["stderr"] == execution["stderr"], (threads, mode, recorded)
                 for key in ["output_truncated", "source_stable"]:
                     if key in execution:
                         recorded[key] = execution[key]
@@ -958,11 +1223,12 @@ def self_test():
                     assert recorded_child.returncode == 0, recorded_child.stderr
                     retained = row(report, "macos-platform")["native_evidence"]["execution"][0]
                     assert retained["stdout"] == child.stdout, retained
-                    assert retained["passing_tests"] == ["boundary::contracts"], retained
-                    assert retained["outer_suites"][0]["child_owners"] == ["boundary::contracts"], retained
+                    assert retained["passing_tests"] == [owned], retained
+                    assert retained["outer_suites"][0]["child_owners"] == [owned], retained
                     assert retained["test_counts"] == {"passed": 1, "failed": 0, "ignored": 0, "suites": 1}, retained
                     assert row(report, "rust")["stdout"] == child.stdout, report
                     assert row(report, "rust")["passing_rows"] == ["original_boundary"], report
+
         browser_args = ["--playwright-module", str(module), "--playwright-browsers-path", str(repo / "browsers")]
         report = sweep(browsers, "complete", browser_args)
         assert report["decision"] == "PASS", report
@@ -980,36 +1246,34 @@ def self_test():
                       "capability": "local", "kind": "builtin", "assertions": []}
         report = sweep([*browsers, provenance], "complete", browser_args)
         imported_path = repo / ".orbit/tmp/reimport.json"
+
         def reimport(body, scenarios):
             imported_path.write_text(json.dumps(body))
-            return sweep([*scenarios, provenance], "complete",
-                         ["--platform-evidence", str(imported_path)])
+            return sweep([*scenarios, provenance], "complete", ["--platform-evidence", str(imported_path)])
 
         replay = reimport(report, browsers)
         assert replay["decision"] == "PASS", replay
         assert all(row(replay, name).get("imported_from") for name in ["first", "second"]), replay
-        for mode in ["candidate", "row-candidate", "unknown", "command", "module-command", "directory-command", "assertions",
-                     "missing-manifest", "empty-manifest", "missing-bytes", "tampered-bytes"]:
+        alterations = {  # mode: edit of the report and its first row
+            "candidate": lambda altered, result: altered["candidate"].update(id="stale-candidate"),
+            "row-candidate": lambda altered, result: result.update(candidate_id="stale-candidate"),
+            "unknown": lambda altered, result: altered["results"].append(
+                {**result, "scenario": "undeclared-behavior"}),
+            "command": lambda altered, result: result["command"].__setitem__(2, "different-behavior"),
+            "module-command": lambda altered, result: result["command"].__setitem__(-1, "different-browser-module"),
+            "directory-command": lambda altered, result: result["command"].__setitem__(
+                -2, "different-evidence-directory"),
+            "assertions": lambda altered, result: result.update(assertions=["different-guarantee"]),
+            "missing-manifest": lambda altered, result: result.pop("retained_evidence"),
+            "empty-manifest": lambda altered, result: result["retained_evidence"].update(files=[]),
+            "missing-bytes": None,  # these two damage the retained bytes on disk
+            "tampered-bytes": None,
+        }
+        for mode, alter in alterations.items():
             altered = copy.deepcopy(report)
             result = row(altered, "first")
-            if mode == "candidate":
-                altered["candidate"]["id"] = "stale-candidate"
-            elif mode == "row-candidate":
-                result["candidate_id"] = "stale-candidate"
-            elif mode == "unknown":
-                altered["results"].append({**result, "scenario": "undeclared-behavior"})
-            elif mode == "command":
-                result["command"][2] = "different-behavior"
-            elif mode == "module-command":
-                result["command"][-1] = "different-browser-module"
-            elif mode == "directory-command":
-                result["command"][-2] = "different-evidence-directory"
-            elif mode == "assertions":
-                result["assertions"] = ["different-guarantee"]
-            elif mode == "missing-manifest":
-                result.pop("retained_evidence")
-            elif mode == "empty-manifest":
-                result["retained_evidence"]["files"] = []
+            if alter:
+                alter(altered, result)
             else:
                 retained = result["retained_evidence"]
                 target = Path(retained["directory"]) / retained["files"][0]["path"]
@@ -1022,7 +1286,7 @@ def self_test():
             assert replay["decision"] == "INCOMPLETE", (mode, replay)
             assert not any(item["outcome"] == "PASS" and item["scenario"] == "first"
                            for item in replay["results"]), (mode, replay)
-            if mode in ["missing-bytes", "tampered-bytes"]:
+            if not alter:
                 target.write_bytes(original)
         # Native schema-v2 rows retain the schema-v1 provenance validation.
         native_report = sweep([native, provenance], "hosted-complete")
@@ -1031,32 +1295,29 @@ def self_test():
         # The claim keeps the original certificate digest, not the report's.
         assert (row(replay, "macos-platform")["native_certificate_sha256"]
                 == row(native_report, "macos-platform")["native_certificate_sha256"]), replay
-        for mode in ["wrong-command", "missing-provenance", "missing-digest", "promoted-pass"]:
+        for mode, alter in {
+            "wrong-command": lambda result: result.update(command=["./wrong-command"]),
+            "missing-provenance": lambda result: result["native_evidence"]["producer"].update(run_id=""),
+            "missing-digest": lambda result: result.pop("native_certificate_sha256"),
+            # A report row cannot promote its claim to a PASS.
+            "promoted-pass": lambda result: result.update(outcome="PASS", assertions=native["assertions"]),
+        }.items():
             altered = copy.deepcopy(native_report)
-            result = row(altered, "macos-platform")
-            if mode == "wrong-command":
-                result["command"] = ["./wrong-command"]
-            elif mode == "missing-provenance":
-                result["native_evidence"]["producer"]["run_id"] = ""
-            elif mode == "missing-digest":
-                result.pop("native_certificate_sha256")
-            else:
-                # A report row cannot promote its claim to a PASS.
-                result.update(outcome="PASS", assertions=native["assertions"])
+            alter(row(altered, "macos-platform"))
             replay = reimport(altered, [native])
             assert replay["decision"] == "INCOMPLETE", (mode, replay)
-            if mode == "promoted-pass":
-                assert native_claimed(replay), (mode, replay)
-            else:
-                assert not native_claimed(replay), (mode, replay)
+            assert native_claimed(replay) == (mode == "promoted-pass"), (mode, replay)
+            if mode != "promoted-pass":
                 assert row(replay, "platform-evidence-import")["outcome"] == "FAIL", (mode, replay)
         for mode in ["overwrite", "missing"]:
             report = sweep(browsers, mode, browser_args)
-            assert report["decision"] == "INCOMPLETE" and row(report, "first")["retained_evidence_error"], report
+            assert report["decision"] == "INCOMPLETE", (mode, report)
+            assert row(report, "first")["retained_evidence_error"], (mode, report)
         report = sweep(browsers, "seatbelt", browser_args)
         assert all(row(report, name)["outcome"] == "NOT_RUN" for name in ["first", "second"]), report
         # Repeated invocations also retain earlier report bytes.
         assert all(Path(directory).is_dir() for directory in directories), directories
+
         # UX measurement selection: a Node exit alone is not measurement
         # evidence. Only an executed (not skipped/missing/failed) required
         # browser case earns PASS; absent kit stays NOT_RUN.
@@ -1068,61 +1329,55 @@ def self_test():
             "if (mode === 'ux-executed') test('ux browser case executes', () => {});\n"
             "else if (mode === 'ux-skipped') test('ux browser case executes', { skip: true }, () => {});\n"
             "else if (mode === 'ux-missing') test('renamed browser case', () => {});\n"
-            "else if (mode === 'ux-failed') test('ux browser case executes', () => { throw new Error('genuine failure'); });\n"
-            "else if (mode === 'ux-launch-failed') test('ux browser case executes', (t) => { t.skip('Chromium launch failed'); });\n"
+            "else if (mode === 'ux-failed') test('ux browser case executes', () => "
+            "{ throw new Error('genuine failure'); });\n"
+            "else if (mode === 'ux-launch-failed') test('ux browser case executes', (t) => "
+            "{ t.skip('Chromium launch failed'); });\n"
             "else if (mode === 'ux-truncated') {\n"
             "  test('ux browser case executes', { skip: true }, () => {});\n"
             "  test('large diagnostics', () => console.log('x'.repeat(1_048_576 + 64)));\n"
             "}\n")
+        case = "ux browser case executes"
         ux = {"id": "ux-measurement-browser", "required": True, "capability": "browser", "kind": "command",
               "command": ["node", "--test", "--test-reporter=tap", "ux-fixture.mjs"],
-              "assertions": ["ux-browser-case-executed"], "required_cases": ["ux browser case executes"],
+              "assertions": ["ux-browser-case-executed"], "required_cases": [case],
               "behavior": ["normal", "failure"]}
         report = sweep([ux], "ux-executed", browser_args)
-        ux_row = row(report, "ux-measurement-browser")
-        assert report["decision"] == "PASS" and ux_row["outcome"] == "PASS", report
-        assert ux_row["executed_cases"] == ["mock case runs without a browser", "ux browser case executes"], ux_row
+        ux_row = verdict(report, "ux-measurement-browser", "PASS", "ux-executed", "PASS")
+        assert ux_row["executed_cases"] == ["mock case runs without a browser", case], ux_row
         assert ux_row["retained_evidence"]["files"], ux_row
-        for mode, expected in [("ux-skipped", "NOT_RUN"), ("ux-launch-failed", "NOT_RUN"),
-                               ("ux-missing", "FAIL"), ("ux-failed", "FAIL"), ("ux-truncated", "FAIL")]:
-            report = sweep([ux], mode, browser_args)
-            ux_row = row(report, "ux-measurement-browser")
-            assert report["decision"] == "INCOMPLETE" and ux_row["outcome"] == expected, (mode, ux_row)
+        for mode, outcome, fields, stderr_part in [
+            ("ux-skipped", "NOT_RUN", {"skipped_cases": [case]}, ""),
+            ("ux-launch-failed", "NOT_RUN", {"skipped_cases": [case]}, ""),
+            ("ux-missing", "FAIL", {}, "did not execute the required browser cases"),
+            ("ux-failed", "FAIL", {"failed_cases": [case]}, ""),
+            ("ux-truncated", "FAIL", {"exit_code": 0, "output_truncated": True}, "command output was truncated"),
+        ]:
+            ux_row = verdict(sweep([ux], mode, browser_args), "ux-measurement-browser", outcome, mode)
             assert not ux_row["assertions"], (mode, ux_row)
-            if mode in ("ux-skipped", "ux-launch-failed"):
-                assert ux_row["skipped_cases"] == ["ux browser case executes"], (mode, ux_row)
+            expect(ux_row, mode, **fields)
+            assert stderr_part in ux_row["stderr"], (mode, ux_row)
+            if outcome == "NOT_RUN":
                 assert ux_row["missing_capabilities"], (mode, ux_row)
-            if mode == "ux-missing":
-                assert "did not execute the required browser cases" in ux_row["stderr"], ux_row
             if mode == "ux-failed":
-                assert ux_row["exit_code"] != 0 and ux_row["failed_cases"] == ["ux browser case executes"], ux_row
-            if mode == "ux-truncated":
-                assert ux_row["exit_code"] == 0 and ux_row["output_truncated"], ux_row
-                assert "command output was truncated" in ux_row["stderr"], ux_row
+                assert ux_row["exit_code"] != 0, ux_row
         # A capability skip cannot hide a second required case that disappeared.
-        report = sweep([{**ux, "required_cases": ["ux browser case executes", "absent browser case"]}],
-                       "ux-skipped", browser_args)
-        ux_row = row(report, "ux-measurement-browser")
-        assert report["decision"] == "INCOMPLETE" and ux_row["outcome"] == "FAIL", report
+        report = sweep([{**ux, "required_cases": [case, "absent browser case"]}], "ux-skipped", browser_args)
+        ux_row = verdict(report, "ux-measurement-browser", "FAIL", "absent browser case")
         assert ux_row["exit_code"] == 0 and not ux_row["assertions"], ux_row
         assert "did not execute the required browser cases: ['absent browser case']" in ux_row["stderr"], ux_row
-        assert ux_row["skipped_cases"] == ["ux browser case executes"], ux_row
+        assert ux_row["skipped_cases"] == [case], ux_row
         retained = Path(ux_row["retained_evidence"]["directory"]) / "harness-result.json"
         raw = json.loads(retained.read_text())
         assert raw["exit_code"] == 0 and raw["stdout"] == ux_row["stdout"], raw
-        assert "ux browser case executes # SKIP" in raw["stdout"], raw
-        report = sweep([ux], "ux-executed")
-        assert row(report, "ux-measurement-browser")["outcome"] == "NOT_RUN", report
-        assert report["decision"] == "INCOMPLETE", report
+        assert f"{case} # SKIP" in raw["stdout"], raw
+        verdict(sweep([ux], "ux-executed"), "ux-measurement-browser", "NOT_RUN", "no browser kit")
 
 
 
 def builtin_refusal_self_test(harness, scratch, wire=False, cases=None, nested=False):
     """Public main rejects incomplete refusals and fabricated wire/index evidence."""
-    with tempfile.TemporaryDirectory(prefix="qa-builtin-refusal-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
-            (repo / directory).mkdir(parents=True, exist_ok=True)
+    with fixture_repo(scratch, "builtin-refusal", harness, cargo=CARGO, git=FAKE_GIT) as repo:
         driver = repo / "driver.py"
         hook = """
 from unittest import mock
@@ -1183,14 +1438,7 @@ if mode.startswith("builtin-wire-") and mode != "builtin-wire-valid":
     qa.run = answer_in_process
 """
         driver.write_text(DRIVER.replace("qa.main()", hook + "\nqa.main()", 1))
-        cargo = repo / "bin/cargo"
-        cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-        cargo.chmod(0o755)
-        git = repo / "bin/git"
-        git.write_text(f"#!{sys.executable}\nprint('" + "a" * 40 + "')\n")
-        git.chmod(0o755)
-        orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\n" + r"""
+        orbit = script(repo / "bin/orbit", r"""
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -1216,28 +1464,28 @@ if args[:2] == ["mcp", "serve"]:
     }
     envelopes = {key: {"jsonrpc": "2.0", "id": key, "result": value} for key, value in responses.items()}
     case = mode.removeprefix("builtin-wire-")
-    if case == "missing-init":
-        del envelopes[1]
-    elif case in ("init-error", "task-rpc-error", "cross-rpc-refusal"):
-        key = 1 if case == "init-error" else 4 if case == "task-rpc-error" else 5
+    rpc_error = {"init-error": 1, "task-rpc-error": 4, "cross-rpc-refusal": 5}
+    wrong_field = {"wrong-id": "id", "wrong-title": "title", "wrong-criteria": "acceptance_criteria"}
+    if case in rpc_error:
+        key = rpc_error[case]
         envelopes[key] = {"jsonrpc": "2.0", "id": key, "error": {"code": -32602, "message": "QAF-1 refused"}}
+    elif case in wrong_field:
+        task[wrong_field[case]] = "wrong QAF-1"
+    elif case == "missing-init":
+        del envelopes[1]
     elif case == "task-error":
         responses[4].update(responses[5])
     elif case == "task-missing":
         responses[4] = {"content": [{"type": "text", "text": "QAF-1"}]}
         envelopes[4]["result"] = responses[4]
-    elif case in ("wrong-id", "wrong-title", "wrong-criteria"):
-        task[{"wrong-id": "id", "wrong-title": "title", "wrong-criteria": "acceptance_criteria"}[case]] = "wrong QAF-1"
     elif case == "bad-version":
         responses[1]["protocolVersion"] = "1900-01-01"
     elif case == "missing-capabilities":
         del responses[1]["capabilities"]
     elif case == "bad-capabilities":
         responses[1]["capabilities"] = {"tools": None}
-    elif case == "bad-jsonrpc":
-        envelopes[1]["jsonrpc"] = "1.0"
-    elif case == "task-bad-jsonrpc":
-        envelopes[4]["jsonrpc"] = "1.0"
+    elif case in ("bad-jsonrpc", "task-bad-jsonrpc"):
+        envelopes[1 if case == "bad-jsonrpc" else 4]["jsonrpc"] = "1.0"
     elif case == "duplicate-init":
         print(json.dumps(envelopes[1]))
     elif case == "cross-success":
@@ -1251,14 +1499,10 @@ if args[:2] == ["mcp", "serve"]:
     raise SystemExit(0)
 if "search" in args and "reindex" in args:
     case = mode.removeprefix("builtin-wire-")
-    body = {"chunks": 3, "tasks": 1}
-    if case == "empty-reindex": body = {}
-    elif case == "unrelated-reindex": body = {"unrelated": 1}
-    elif case == "zero-reindex": body = {"chunks": 0, "tasks": 0}
-    elif case == "boolean-reindex": body = {"chunks": True, "tasks": True}
-    elif case == "string-reindex": body = {"chunks": "3", "tasks": "1"}
-    elif case == "empty-stdout": raise SystemExit(0)
-    print(json.dumps(body))
+    if case == "empty-stdout": raise SystemExit(0)
+    print(json.dumps({"empty-reindex": {}, "unrelated-reindex": {"unrelated": 1},
+                      "zero-reindex": {"chunks": 0, "tasks": 0}, "boolean-reindex": {"chunks": True, "tasks": True},
+                      "string-reindex": {"chunks": "3", "tasks": "1"}}.get(case, {"chunks": 3, "tasks": 1})))
     raise SystemExit(0)
 if "init" in args and "workspace" not in args:
     if root.name == "migration-root" and not mode.startswith(("builtin-wire-", "builtin-probe-")):
@@ -1306,8 +1550,6 @@ elif "log" in args:
 print(json.dumps(body))
 """)
         orbit.write_text(orbit.read_text().replace('os.environ["QA_REFUSAL_REPO"]', repr(str(repo))))
-        orbit.chmod(0o755)
-        (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
         inventory = json.loads(harness.with_name("qa-full-sweep-inventory.json").read_text())
         names = ({"mcp-wire-boundary"} if wire else
                  {"workspace-boundary", "config-transaction", "machine-identity-transaction"})
@@ -1315,38 +1557,28 @@ print(json.dumps(body))
         if nested:
             names = {"definition-policy-boundary", "distributed-drain-owner-roundtrip", "workflow-process-boundary"}
             scenarios = [item for item in inventory["scenarios"] if item["id"] == "definition-policy-boundary"]
-            scenarios.extend({"id": name, "required": True, "kind": "cargo-test", "capability": "local",
-                              "command": ["cargo", "test", "-p", "fixture", "--test", "boundary", "boundary::"],
-                              "assertions": ["original-boundary"], "required_tests": ["boundary::contracts"],
-                              "required_rows": ["original_boundary"]}
+            scenarios.extend({**BOUNDARY_SCENARIO, "id": name, "command": BOUNDARY_COMMAND[:7]}
                              for name in sorted(names - {"definition-policy-boundary"}))
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps({"scenarios": scenarios}))
         if wire:
             # Keep unrelated built-ins out of the inventory while executing the
             # real main -> run_builtins -> finalizer -> scenario decision path.
-            search = next(item for item in inventory["scenarios"] if item["id"] == "search-observability-boundary")
-            scenarios.append(search)
-            (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps({"scenarios": scenarios}))
-        modes = (["wire-" + case for case in [
-            "valid", "cross-rpc-refusal", "task-error", "task-rpc-error", "task-missing",
-            "wrong-id", "wrong-title", "wrong-criteria", "missing-init", "init-error",
-            "bad-version", "missing-capabilities", "bad-capabilities", "bad-jsonrpc",
-            "task-bad-jsonrpc", "duplicate-init", "wrong-init-id", "both-result-error",
-            "cross-success", "empty-reindex", "unrelated-reindex", "zero-reindex",
-            "boolean-reindex", "string-reindex", "empty-stdout"]] if wire else
-            ["complete", "timeout", "lost-result", "unverified-cleanup", "zero"])
+            scenarios.append(next(item for item in inventory["scenarios"]
+                                  if item["id"] == "search-observability-boundary"))
+        write_inventory(repo, {"scenarios": scenarios})
+        wire_cases = """valid cross-rpc-refusal task-error task-rpc-error task-missing wrong-id wrong-title
+            wrong-criteria missing-init init-error bad-version missing-capabilities bad-capabilities bad-jsonrpc
+            task-bad-jsonrpc duplicate-init wrong-init-id both-result-error cross-success empty-reindex
+            unrelated-reindex zero-reindex boolean-reindex string-reindex empty-stdout""".split()
+        modes = (["wire-" + case for case in wire_cases] if wire else
+                 ["complete", "timeout", "lost-result", "unverified-cleanup", "zero"])
         valid_unrelated = None
         if nested:
             modes = ["probe-unavailable", "probe-available-eperm"]
             if os.environ.get("QA_SWEEP_NATIVE_PROBES") == "1":
                 modes = ["probe-native"]
         for mode in (modes if cases is None else ["wire-" + case for case in cases]):
-            (repo / "mode.json").write_text(json.dumps("builtin-" + mode))
-            child = subprocess.run([sys.executable, str(driver), str(harness), str(repo), "--build-candidate",
-                                    *(["--run-commands"] if nested else [])],
-                                   cwd=repo, env={**os.environ,
-                                                 "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                                   capture_output=True, text=True, timeout=60)
+            set_mode(repo, "builtin-" + mode)
+            child = run_driver(driver, harness, repo, "--build-candidate", *(["--run-commands"] if nested else []))
             assert child.returncode == 0, (mode, child.stdout, child.stderr)
             report = json.loads((repo / ".orbit/tmp/report.json").read_text())
             if nested:
@@ -1376,7 +1608,7 @@ print(json.dumps(body))
                 case = mode.removeprefix("wire-")
                 reindex_bad = case in {"empty-reindex", "unrelated-reindex", "zero-reindex", "boolean-reindex", "string-reindex", "empty-stdout"}
                 mcp_good = case in {"valid", "cross-rpc-refusal"} or reindex_bad
-                mcp = next(item for item in report["results"] if item["scenario"] == "mcp-wire-boundary")
+                mcp = scenario_row(report, "mcp-wire-boundary")
                 search = next(item for item in report["results"] if item["scenario"] == "search-observability-boundary"
                               and "reindex" in item.get("command", []))
                 assert (mcp["outcome"] == "PASS") == mcp_good, (case, mcp)
@@ -1404,10 +1636,7 @@ print(json.dumps(body))
 
 def candidate_build_report_self_test(harness, scratch):
     """Failed builds and unavailable binaries retain reports without running built-ins."""
-    with tempfile.TemporaryDirectory(prefix="qa-candidate-build-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
-            (repo / directory).mkdir(parents=True, exist_ok=True)
+    with fixture_repo(scratch, "candidate-build", harness, cargo=CARGO, orbit=FAKE_ORBIT) as repo:
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace("qa.main()", '''
 def builtins(*args):
@@ -1417,21 +1646,13 @@ def builtins(*args):
 qa.run_builtins = builtins
 qa.main()
 ''', 1))
-        cargo = repo / "bin/cargo"
-        cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-        cargo.chmod(0o755)
         orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\nprint('fixture orbit')\n")
-        orbit.chmod(0o755)
-        (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
         assertions = ["binary-built-from-current-source", "source-stable-through-build", "binary-hash-recorded"]
-        inventory = {"scenarios": [
-            {"id": "source-binary-provenance", "kind": "builtin", "capability": "local",
-             "required": True, "assertions": assertions},
-            {"id": "fixture-builtin", "kind": "builtin", "capability": "local",
-             "required": True, "assertions": ["fixture-builtins-ran"]},
-        ]}
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps(inventory))
+        builtin = {"kind": "builtin", "capability": "local", "required": True}
+        write_inventory(repo, {"scenarios": [
+            {"id": "source-binary-provenance", **builtin, "assertions": assertions},
+            {"id": "fixture-builtin", **builtin, "assertions": ["fixture-builtins-ran"]},
+        ]})
         for mode, options in [
             ("build-failed", ["--build-candidate"]),
             ("build-failed-with-binary", ["--build-candidate"]),
@@ -1439,145 +1660,85 @@ qa.main()
             ("external-unverified", []),
             ("complete", ["--build-candidate"]),
         ]:
-            (repo / "mode.json").write_text(json.dumps(mode))
+            set_mode(repo, mode)
             # Distinct outputs ensure an earlier report cannot hide a crash.
             output = repo / f".orbit/tmp/{mode}.json"
-            child = subprocess.run(
-                [sys.executable, str(driver), str(harness), str(repo), "--output", str(output), *options],
-                cwd=repo, env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}",
-                               "TMPDIR": str(repo / ".orbit/tmp")},
-                capture_output=True, text=True, timeout=60)
-            assert output.is_file(), (mode, child.returncode, child.stdout, child.stderr)
-            report = json.loads(output.read_text())
+            child = run_driver(driver, harness, repo, "--output", str(output), *options,
+                               TMPDIR=str(repo / ".orbit/tmp"))
+            report = read_report(output, child, mode)
             assert child.returncode == 0, (mode, child.stderr)
-            provenance = next(row for row in report["results"] if row["scenario"] == "source-binary-provenance")
-            builtin = next(row for row in report["results"] if row["scenario"] == "fixture-builtin")
+            provenance = scenario_row(report, "source-binary-provenance")
+            fixture_builtin = scenario_row(report, "fixture-builtin")
             if mode == "complete":
                 assert report["decision"] == "PASS" and provenance["outcome"] == "PASS", report
                 assert provenance["assertions"] == assertions, provenance
                 assert report["binary"]["sha256"] == hashlib.sha256(orbit.read_bytes()).hexdigest(), report
                 assert report["binary"]["version"] == "fixture orbit", report
-                assert builtin["outcome"] == "PASS" and (repo / "builtin-invoked").is_file(), report
-            else:
-                assert report["decision"] == "INCOMPLETE" and provenance["outcome"] == "FAIL", report
-                assert not provenance["assertions"], provenance
-                assert builtin["outcome"] == "NOT_RUN" and not (repo / "builtin-invoked").exists(), report
-                if mode.startswith("build-failed"):
-                    command = provenance["command"]
-                    assert command[:-1] == ["cargo", "build", "--locked", "-p", "orbit-cli", "--bin", "orbit", "--target-dir"], command
-                    assert command[-1].endswith("/candidate-target"), command
-                    assert provenance["exit_code"] == 42, provenance
-                    assert provenance["stdout"] == "fixture candidate build stdout\n", provenance
-                    assert provenance["stderr"].startswith("fixture candidate build stderr\n"), provenance
-                    assert report["binary"]["sha256"] is None, report
-                elif mode == "external-missing":
-                    assert provenance["exit_code"] == 127 and report["binary"]["sha256"] is None, report
+                assert fixture_builtin["outcome"] == "PASS" and (repo / "builtin-invoked").is_file(), report
+                continue
+            assert report["decision"] == "INCOMPLETE" and provenance["outcome"] == "FAIL", (mode, report)
+            assert not provenance["assertions"], (mode, provenance)
+            assert fixture_builtin["outcome"] == "NOT_RUN" and not (repo / "builtin-invoked").exists(), (mode, report)
+            if mode.startswith("build-failed"):
+                command = provenance["command"]
+                assert command[:-1] == ["cargo", "build", "--locked", "-p", "orbit-cli", "--bin", "orbit",
+                                        "--target-dir"], (mode, command)
+                assert command[-1].endswith("/candidate-target"), (mode, command)
+                assert provenance["exit_code"] == 42, (mode, provenance)
+                assert provenance["stdout"] == "fixture candidate build stdout\n", (mode, provenance)
+                assert provenance["stderr"].startswith("fixture candidate build stderr\n"), (mode, provenance)
+                assert report["binary"]["sha256"] is None, (mode, report)
+            elif mode == "external-missing":
+                assert provenance["exit_code"] == 127 and report["binary"]["sha256"] is None, report
 
 
 def retired_cases_orphan_proof_self_test(harness, scratch):
-    """Reject retired-case command_tests/command_rows without an executable command through the public sweep entrypoint."""
-    with tempfile.TemporaryDirectory(prefix="qa-retired-cases-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
-            (repo / directory).mkdir(parents=True, exist_ok=True)
+    """Reject retired-case command_tests/command_rows without an executable command through the public sweep
+    entrypoint."""
+    with fixture_repo(scratch, "retired-cases", cargo=CARGO, orbit=FAKE_ORBIT) as repo:
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace(
             'qa.validate_inventory = lambda *_: ([], {"cli": []})',
-            'qa.source_contracts = lambda *_: {kind: set() for kind in ["cli", "job", "activity", "mcp", "api", "dashboard"]}'
+            'qa.source_contracts = lambda *_: '
+            '{kind: set() for kind in ["cli", "job", "activity", "mcp", "api", "dashboard"]}'
         ))
-        (repo / "mode.json").write_text(json.dumps("complete"))
-        cargo = repo / "bin/cargo"
-        cargo.write_text(f"#!{sys.executable}\n" + CARGO)
-        cargo.chmod(0o755)
-        orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\nprint('fixture orbit')\n")
-        orbit.chmod(0o755)
-        command = ["cargo", "test", "-p", "fixture", "--test", "boundary", "boundary::", "--", "--show-output"]
-
-        def run_sweep(case, mode="complete"):
-            (repo / "mode.json").write_text(json.dumps(mode))
-            scenario = {
-                "id": "rust", "required": True, "capability": "local", "kind": "cargo-test",
-                "command": command, "assertions": ["original-boundary"],
-                "required_tests": ["boundary::contracts"], "required_rows": ["original_boundary"],
-                "behavior": ["normal", "failure"], "retired_cases": [case],
-            }
-            inventory = {
+        report_path = repo / ".orbit/tmp/report.json"
+        retired = {"retired": "old::admission",
+                   "guarantee": "Generation admission still refuses incompatible participants",
+                   "disposition": "verified-equivalent"}
+        named = {**retired, "reason": "The separately named command checks generation admission"}
+        orphan = {**named, "command_tests": ["admission::never_executed"]}
+        executable = {**named, "command": BOUNDARY_COMMAND, "command_tests": ["boundary::contracts"]}
+        commandless = {**retired, "reason": "The same behavioral row runs inside the primary scenario",
+                       "required_rows": ["original_boundary"]}
+        # (label, retired case, mode, sweep exit, decision, inventory guard outcome)
+        for label, case, mode, exit_code, decision, guard_outcome in [
+            ("orphan command_tests", orphan, "complete", 1, "INCOMPLETE", "FAIL"),
+            ("null command", {**orphan, "command": None}, "complete", 1, "INCOMPLETE", "FAIL"),
+            ("commandless rows", commandless, "complete", 0, "PASS", "PASS"),
+            ("executable command", executable, "complete", 0, "PASS", "PASS"),
+            ("refused capability", executable, "seatbelt", None, "INCOMPLETE", None),
+        ]:
+            set_mode(repo, mode)
+            write_inventory(repo, {
                 "surface_contracts": {"cli_top_level": [], "job_assets": [], "sha256": {}},
                 "feature_families": [],
-                "scenarios": [scenario],
+                "scenarios": [{**BOUNDARY_SCENARIO, "behavior": ["normal", "failure"], "retired_cases": [case]}],
                 "required_capability_gaps": {},
-            }
-            (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps(inventory))
-            report_path = repo / ".orbit/tmp/report.json"
+            })
             report_path.unlink(missing_ok=True)
-            child = subprocess.run(
-                [sys.executable, str(driver), str(harness), str(repo), "--run-commands"],
-                cwd=repo,
-                env={**os.environ, "PATH": f"{cargo.parent}:{os.environ['PATH']}"},
-                capture_output=True, text=True, timeout=60,
-            )
-            if child.returncode not in (0, 1) or not report_path.is_file():
-                raise AssertionError(
-                    f"sweep did not produce a report (exit {child.returncode}): {child.stdout}\n{child.stderr}")
+            child = run_driver(driver, harness, repo, "--run-commands")
+            assert child.returncode in (0, 1) and report_path.is_file(), (
+                f"{label}: sweep did not produce a report (exit {child.returncode}): {child.stdout}\n{child.stderr}")
             report = json.loads(report_path.read_text())
-            guard = next(r for r in report["results"] if r["scenario"] == "inventory-guard")
-            return child, report, guard
-
-        orphan_case = {
-            "retired": "old::admission",
-            "guarantee": "Generation admission still refuses incompatible participants",
-            "disposition": "verified-equivalent",
-            "reason": "The separately named command checks generation admission",
-            "command_tests": ["admission::never_executed"],
-        }
-        child, report, guard = run_sweep(orphan_case)
-        assert child.returncode == 1, (child.returncode, child.stderr)
-        assert report["decision"] == "INCOMPLETE", report
-        assert guard["outcome"] == "FAIL", guard
-        assert "command_tests or command_rows require an executable command" in guard["stderr"], guard
-
-        null_command_case = {
-            "retired": "old::admission",
-            "guarantee": "Generation admission still refuses incompatible participants",
-            "disposition": "verified-equivalent",
-            "reason": "The separately named command checks generation admission",
-            "command": None,
-            "command_tests": ["admission::never_executed"],
-        }
-        child, report, guard = run_sweep(null_command_case)
-        assert child.returncode == 1, (child.returncode, child.stderr)
-        assert report["decision"] == "INCOMPLETE", report
-        assert guard["outcome"] == "FAIL", guard
-        assert "command_tests or command_rows require an executable command" in guard["stderr"], guard
-
-        commandless_case = {
-            "retired": "old::admission",
-            "guarantee": "Generation admission still refuses incompatible participants",
-            "disposition": "verified-equivalent",
-            "reason": "The same behavioral row runs inside the primary scenario",
-            "required_rows": ["original_boundary"],
-        }
-        child, report, guard = run_sweep(commandless_case)
-        assert child.returncode == 0, (child.returncode, child.stderr)
-        assert report["decision"] == "PASS", report
-        assert guard["outcome"] == "PASS", guard
-
-        valid_command_case = {
-            "retired": "old::admission",
-            "guarantee": "Generation admission still refuses incompatible participants",
-            "disposition": "verified-equivalent",
-            "reason": "The separately named command checks generation admission",
-            "command": command,
-            "command_tests": ["boundary::contracts"],
-        }
-        child, report, guard = run_sweep(valid_command_case)
-        assert child.returncode == 0, (child.returncode, child.stderr)
-        assert report["decision"] == "PASS", report
-        assert guard["outcome"] == "PASS", guard
-
-        child, report, guard = run_sweep(valid_command_case, mode="seatbelt")
-        assert report["decision"] == "INCOMPLETE", report
+            guard = scenario_row(report, "inventory-guard")
+            assert report["decision"] == decision, (label, report)
+            if guard_outcome is None:
+                continue
+            assert child.returncode == exit_code, (label, child.returncode, child.stderr)
+            assert guard["outcome"] == guard_outcome, (label, guard)
+            if guard_outcome == "FAIL":
+                assert "command_tests or command_rows require an executable command" in guard["stderr"], (label, guard)
 
 
 SOURCE_MUTATION = '''
@@ -1613,25 +1774,20 @@ def source_identity_self_test(harness, scratch):
     The same-byte `link` retarget and the file-to-symlink swap keep every
     followed byte identical, so only the entry's own identity can fail them.
     """
-    stub = ('qa.candidate_source = lambda *_: {"candidate_id": "fixture-candidate", "head": "a" * 40,\n'
-            '                                "status": [], "changed_paths": [], "diff_sha256": "fixture"}\n')
-    assert stub in DRIVER, "driver no longer stubs candidate_source"
-    with tempfile.TemporaryDirectory(prefix="qa-source-identity-", dir=scratch) as tmp:
-        root = Path(tmp)
+    assert STUB_SOURCE in DRIVER, "driver no longer stubs candidate_source"
+    with fixture_repo(scratch, "source-identity", directories=[]) as root:
         repo = root / "repo"
-        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
+        for directory in SWEEP_DIRECTORIES:
             (repo / directory).mkdir(parents=True)
         driver = root / "driver.py"
-        driver.write_text(DRIVER.replace(stub, ""))
+        driver.write_text(DRIVER.replace(STUB_SOURCE, ""))
         mutation = root / "mutate.py"
         mutation.write_text(SOURCE_MUTATION)
-        orbit = repo / "bin/orbit"
-        orbit.write_text(f"#!{sys.executable}\nprint('fixture orbit')\n")
-        orbit.chmod(0o755)
-        (repo / "mode.json").write_text(json.dumps("complete"))
+        script(repo / "bin/orbit", FAKE_ORBIT)
+        set_mode(repo, "complete")
         (repo / ".gitignore").write_text(".orbit/\nbin/\nmode.json\n")
-        (repo / "scripts/qa/test-qa-full-sweep.py").write_bytes(harness.read_bytes())
-        (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text("{}")
+        copy_harness(repo, harness)
+        write_inventory(repo, {})
 
         def git(*argv):
             subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -1661,26 +1817,22 @@ def source_identity_self_test(harness, scratch):
                     "retired": "old::probe", "guarantee": "Probe still runs",
                     "disposition": "verified-equivalent", "reason": "The command mutates its inputs",
                     "command": probe}]
-            (repo / "scripts/qa/qa-full-sweep-inventory.json").write_text(json.dumps({
+            write_inventory(repo, {
                 "surface_contracts": {"cli_top_level": [], "job_assets": [], "sha256": {}},
-                "feature_families": [], "scenarios": [scenario], "required_capability_gaps": {}}))
+                "feature_families": [], "scenarios": [scenario], "required_capability_gaps": {}})
             report_path = repo / "out/report.json"
             report_path.parent.mkdir(exist_ok=True)
-            child = subprocess.run([sys.executable, str(driver), str(harness), str(repo), "--run-commands",
-                            "--output", str(report_path)],
-                           cwd=repo, env={**os.environ}, capture_output=True, text=True, timeout=120)
-            if not report_path.is_file():
-                raise AssertionError(f"sweep did not produce a report: {child.stdout}\n{child.stderr}")
-            report = json.loads(report_path.read_text())
-            rows = [row for row in report["results"] if row["scenario"] == "probe"]
-            return report, rows
+            child = run_child([sys.executable, str(driver), str(harness), str(repo), "--run-commands",
+                               "--output", str(report_path)], repo, timeout=120)
+            report = read_report(report_path, child, (kind, where))
+            return report, [row for row in report["results"] if row["scenario"] == "probe"]
 
         for where in ["scenario", "retired-case"]:
-            report, rows = sweep("control", where)
-            assert report["decision"] == "PASS" and all(row["outcome"] == "PASS" for row in rows), (where, report)
-            report, rows = sweep("excluded-output", where)
-            assert report["decision"] == "PASS" and all(row["outcome"] == "PASS" for row in rows), (
-                "declared report/evidence output must not change the candidate", where, report)
+            for kind in ["control", "excluded-output"]:
+                # Declared report/evidence output must not change the candidate.
+                report, rows = sweep(kind, where)
+                assert report["decision"] == "PASS" and all(row["outcome"] == "PASS" for row in rows), (
+                    kind, where, report)
             for kind in ["chmod", "new-dangling", "dangling-retarget", "retarget", "file-to-symlink"]:
                 report, rows = sweep(kind, where)
                 changed = [row for row in rows if row["outcome"] == "FAIL"
@@ -1697,17 +1849,12 @@ def native_emitter_cleanup_self_test(harness, scratch):
     Failed, zero-test, self-skip and truncated records still fail on their
     own guards, and the retained exit code and stdout are not rewritten.
     """
-    with tempfile.TemporaryDirectory(prefix="qa-emitter-cleanup-", dir=scratch) as tmp:
-        repo = Path(tmp)
-        (repo / ".github/workflows").mkdir(parents=True)
+    with fixture_repo(scratch, "emitter-cleanup", directories=[".github/workflows"]) as repo:
         command = ["cargo", "test", "-p", "native", "--lib"]
         workflow = "python3 scripts/qa/test-qa-full-sweep.py --record-native-command " + " ".join(command) + "\n"
         (repo / ".github/workflows/ci-macos.yml").write_text(workflow)
         head = "a" * 40
-        passing = (
-            "running 1 test\n"
-            "test native_boundary ... ok\n"
-            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+        passing = one_test_suite("native_boundary")
         announced = "     Running unittests src/lib.rs (target/debug/deps/native)\n"
         base = {
             "command": command,
@@ -1736,31 +1883,23 @@ def native_emitter_cleanup_self_test(harness, scratch):
         assert retained["exit_code"] == 0 and retained["stdout"] == passing, retained
         on_disk = json.loads(evidence_path.read_text())
         assert on_disk["exit_code"] == 0 and on_disk["stdout"] == passing, on_disk
-        missing = dict(base)
-        missing.pop("cleanup_verified")
-        status, message = emit(missing)
-        assert status == 1 and "cleanup was not verified" in message, (status, message)
-        failed = dict(base, exit_code=101)
-        status, message = emit(failed)
-        assert status == 1 and "failed or names a different revision" in message, (status, message)
-        assert "cleanup was not verified" not in message, message
-        zero = dict(base, stdout=(
-            "running 0 tests\n"
-            "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"))
-        status, message = emit(zero)
-        assert status == 1 and "zero passing tests" in message, (status, message)
-        skipped = dict(base, stderr=announced + "SKIP: sandbox-exec cannot apply a profile: Operation not permitted\n")
-        status, message = emit(skipped)
-        assert status == 1 and "self-skipped" in message, (status, message)
-        truncated = dict(base, output_truncated=True)
-        status, message = emit(truncated)
-        assert status == 1 and "truncated" in message, (status, message)
+        missing = {key: value for key, value in base.items() if key != "cleanup_verified"}
+        skipped = announced + "SKIP: sandbox-exec cannot apply a profile: Operation not permitted\n"
+        for record, refusal in [
+            (missing, "cleanup was not verified"),
+            (dict(base, exit_code=101), "failed or names a different revision"),
+            (dict(base, stdout="running 0 tests\n" + suite_summary(0)), "zero passing tests"),
+            (dict(base, stderr=skipped), "self-skipped"),
+            (dict(base, output_truncated=True), "truncated"),
+        ]:
+            status, message = emit(record)
+            assert status == 1 and refusal in message, (refusal, status, message)
+            assert record is missing or "cleanup was not verified" not in message, (refusal, message)
 
 
 def native_recorder_prefix_self_test(harness, scratch):
     """Exercise recorder arguments, shell status and retained execution evidence."""
-    with tempfile.TemporaryDirectory(prefix="qa-native-prefix-", dir=scratch) as tmp:
-        repo = Path(tmp)
+    with fixture_repo(scratch, "native-prefix", directories=[]) as repo:
         (repo / "Cargo.toml").write_text(
             '[package]\nname = "recorder-prefix"\nversion = "0.0.0"\nedition = "2021"\n'
             '[workspace]\n[[test]]\nname = "boundary"\npath = "boundary.rs"\n')
@@ -1791,13 +1930,9 @@ def native_recorder_prefix_self_test(harness, scratch):
         for name, wrapper_args, libtest_args, expected_args in cases:
             print(f"native recorder prefix regression: {name}", flush=True)
             command = [*wrapper_args, *cargo, *(["--", *libtest_args] if libtest_args else [])]
-            records = repo / name
-            child = subprocess.run(
-                [sys.executable, str(harness), "--repo-root", str(repo),
-                 "--native-execution-dir", str(records), "--record-native-command", *command],
-                cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+            child, recorded = record_native([sys.executable, str(harness), "--repo-root", str(repo)],
+                                            repo / name, command, repo, env)
             assert child.returncode == 0, (name, child.stdout, child.stderr)
-            recorded = json.loads(next(records.glob("*.json")).read_text())
             assert recorded["command"] == command, (name, recorded)
             assert recorded["executed_command"] == [*wrapper_args, *cargo, "--", *expected_args], (name, recorded)
             assert recorded["exit_code"] == 0 and recorded["cleanup_verified"], (name, recorded)
@@ -1806,13 +1941,9 @@ def native_recorder_prefix_self_test(harness, scratch):
             assert "test result: ok. 1 passed; 0 failed;" in recorded["stdout"], (name, recorded)
 
         driver = repo / "status-driver.py"
-        driver.write_text('''
-import importlib.util, json, os, signal, sys, time
-from pathlib import Path
+        driver.write_text(LOAD_QA + '''
+import os, signal, time
 from unittest import mock
-spec = importlib.util.spec_from_file_location("qa", sys.argv[1])
-qa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qa)
 mode = sys.argv[2]
 real_run = qa.run
 def injected_run(*args, **kwargs):
@@ -1902,13 +2033,9 @@ qa.main()
             command = [sys.executable, "-c",
                        "import sys; print('retained stdout'); print('retained stderr', file=sys.stderr); "
                        f"raise SystemExit({code})", "cargo", "test"]
-            records = repo / mode
-            child = subprocess.run(
-                [sys.executable, str(driver), str(harness), mode, "--repo-root", str(repo),
-                 "--native-execution-dir", str(records), "--record-native-command", *command],
-                cwd=repo, env=env, capture_output=True, text=True, timeout=60)
-            assert list(records.glob("*.json")), (mode, child.returncode, child.stdout, child.stderr)
-            recorded = json.loads(next(records.glob("*.json")).read_text())
+            child, recorded = record_native(
+                [sys.executable, str(driver), str(harness), mode, "--repo-root", str(repo)],
+                repo / mode, command, repo, env)
             assert child.returncode == expected_status, (mode, child.returncode, recorded)
             expected_code = (0 if mode in ("unverified-settlement", "incomplete-result", "invalid-workers")
                              else code if mode.startswith("numeric-") else None)
@@ -1985,11 +2112,7 @@ _os.listdir = _denied_listdir
 _os.readlink = _denied_readlink
 """
 
-DENIAL_DRIVER = """
-import importlib.util, os, sys
-spec = importlib.util.spec_from_file_location("qa", sys.argv[1])
-qa = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qa)
+DENIAL_DRIVER = LOAD_QA + """
 # Keep the bounded waits short; the refusal, not a deadline, is under test.
 qa._PROCESS_SUPERVISOR = (PROC_DENIAL + qa._PROCESS_SUPERVISOR
                           .replace("REAP_TERM_SECONDS = 10\\n", "REAP_TERM_SECONDS = 0.5\\n")
@@ -2043,8 +2166,8 @@ def process_observation_denial_self_test(harness, scratch):
     if not os.path.isdir("/proc"):
         print("process observation denial regression: NOT_RUN (no /proc on this host)", flush=True)
         return
-    with tempfile.TemporaryDirectory(prefix="qa-proc-denial-", dir=scratch) as tmp:
-        repo = Path(tmp).resolve()
+    with fixture_repo(scratch, "proc-denial", directories=[]) as repo:
+        repo = repo.resolve()
         driver = repo / "denial-driver.py"
         driver.write_text("PROC_DENIAL = " + repr(PROC_DENIAL) + "\n" + DENIAL_DRIVER)
         for mode in ("denied-scan", "lost-visibility"):
@@ -2057,12 +2180,10 @@ def process_observation_denial_self_test(harness, scratch):
             env = {**os.environ, "TMPDIR": str(root), "QA_DENY_ROOT": str(root), "QA_DENY_MODE": mode}
             pid = None
             try:
-                child = subprocess.run(
-                    [sys.executable, str(driver), str(harness), "--repo-root", str(repo),
-                     "--native-execution-dir", str(records), "--record-native-command", *command],
-                    cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+                child, recorded = record_native(
+                    [sys.executable, str(driver), str(harness), "--repo-root", str(repo)],
+                    records, command, repo, env)
                 pid = int(ready.read_text())
-                recorded = json.loads(next(records.glob("*.json")).read_text())
                 # The command itself succeeded; its cleanup cannot be proven.
                 assert recorded["exit_code"] == 0 and "worker started" in recorded["stdout"], (mode, recorded)
                 assert child.returncode == 1, (mode, child.returncode, recorded)
@@ -2086,13 +2207,7 @@ def process_observation_denial_self_test(harness, scratch):
                     except OSError:
                         pass
                     deadline = time.monotonic() + 5
-                    while time.monotonic() < deadline:
-                        try:
-                            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-                        except OSError:
-                            break
-                        if state == "Z":
-                            break
+                    while time.monotonic() < deadline and proc_state(pid) not in ("gone", "Z"):
                         time.sleep(0.02)
 
 
@@ -2136,8 +2251,7 @@ def darwin_process_observation_self_test(harness, scratch):
         # A refusal that clears on a re-read is transient: a process that
         # is gone by the second read, or readable on it, does not poison the
         # table or the per-pid state.
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
+        with sleeper() as child:
             refusals = {"left": 2}
 
             def refuse_then_read(candidate, with_cmdline=True):
@@ -2153,10 +2267,7 @@ def darwin_process_observation_self_test(harness, scratch):
             refusals["left"] = 2
             seen = qa["_proc_identity"](child.pid)
             assert seen is not None and seen["pid"] == child.pid, "a transient refusal hid the descendant"
-        finally:
             darwin["darwin_identity"] = original_identity
-            child.kill()
-            child.wait(timeout=5)
 
         # A refused process that exits before its short info is read is gone.
         original_short = darwin["_darwin_short_info"]
@@ -2169,8 +2280,7 @@ def darwin_process_observation_self_test(harness, scratch):
             darwin["darwin_identity"] = original_identity
 
         # A live descendant that becomes unreadable is unknown, never gone.
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
+        with sleeper() as child:
             observed = qa["_proc_identity"](child.pid)
             assert observed is not None, "descendant fixture was not observed"
             deny_only(child.pid)
@@ -2183,15 +2293,12 @@ def darwin_process_observation_self_test(harness, scratch):
             assert qa["_proc_state"](child.pid, observed["starttime"]) == "unknown", (
                 "unreadable descendant was reported gone")
             assert child.poll() is None, "unreadable descendant was signalled or exited"
-        finally:
             darwin["darwin_identity"] = original_identity
-            child.kill()
-            child.wait(timeout=5)
 
         # A detached worker under an owned root, owned by this user and
         # unreadable, leaves settlement incomplete and is not signalled.
-        with tempfile.TemporaryDirectory(prefix="qa-darwin-denial-", dir=scratch) as tmp:
-            root = Path(tmp).resolve()
+        with fixture_repo(scratch, "darwin-denial", directories=[]) as root:
+            root = root.resolve()
             ready = root / "worker.ready"
             subprocess.run([sys.executable, "-c", DENIAL_WORKER, str(root), str(ready)],
                            capture_output=True, text=True, timeout=30, check=True)
@@ -2214,8 +2321,7 @@ def darwin_process_observation_self_test(harness, scratch):
 
     # The public supervised-command boundary: this host's unrelated
     # refused processes must not turn an exit-0 command into a failure.
-    with tempfile.TemporaryDirectory(prefix="qa-darwin-run-", dir=scratch) as tmp:
-        temp = Path(tmp)
+    with fixture_repo(scratch, "darwin-run", directories=[]) as temp:
         evidence = qa["run"]([sys.executable, "-c", "print('done')"],
                              cwd=temp, env=qa["isolated_environment"](temp))
         assert evidence["exit_code"] == 0 and evidence["cleanup_verified"] is True, evidence
@@ -2286,32 +2392,21 @@ print("npm warn config //registry.example.test/:_authToken=synthetic-value", fil
 
 def website_install_redaction_self_test(harness, scratch):
     """No report projection of the npm install keeps raw URLs, addresses or credentials."""
-    from unittest import mock
     qa = runpy.run_path(str(harness))
     raw = ("registry.example.test", "192.0.2.7", "hunter2", "synthetic-value")
     notices = {"SKIP:", "DEFERRED:", "skipping"}
     for refuse_cleanup in (False, True):
         print(f"website install redaction regression: cleanup_refused={refuse_cleanup}", flush=True)
-        with tempfile.TemporaryDirectory(prefix="qa-install-", dir=scratch) as tmp:
-            temp = Path(tmp).resolve()
+        with fixture_repo(scratch, "install", directories=["repo/website", "bin", "work"],
+                          npm=INSTALL_REDACTION_NPM) as temp:
+            temp = temp.resolve()
             repo = temp / "repo"
-            (repo / "website").mkdir(parents=True)
             (repo / "website/package.json").write_text("{}")
             (repo / "CHANGELOG.md").write_text("fixture changelog")
-            npm = temp / "bin/npm"
-            npm.parent.mkdir()
-            npm.write_text(f"#!{sys.executable}\n" + INSTALL_REDACTION_NPM)
-            npm.chmod(0o755)
-            env = {**os.environ, "PATH": f"{npm.parent}:{os.environ['PATH']}"}
-            work = temp / "work"
-            work.mkdir()
             qa["_LOCAL_COMMAND_CLEANUP"].clear()
             try:
-                if refuse_cleanup:
-                    with mock.patch("os.killpg", side_effect=PermissionError("fixture cleanup refusal")):
-                        evidence = qa["website_build_evidence"](repo, work, env, ["true"])
-                else:
-                    evidence = qa["website_build_evidence"](repo, work, env, ["true"])
+                with cleanup_refusal(refuse_cleanup):
+                    evidence = qa["website_build_evidence"](repo, temp / "work", fixture_env(temp), ["true"])
                 preparation = evidence["preparation"]
                 projections = {"preparation": preparation,
                                "unverified_commands": qa["unverified_local_commands"](),
@@ -2321,63 +2416,55 @@ def website_install_redaction_self_test(harness, scratch):
                     assert not any(item in text for item in raw), (name, value)
                 # Classification survives: each notice keeps its marker.
                 markers = {marker for marker in notices
-                           if any(item.lower().startswith(marker.lower()) for item in preparation["capability_notices"])}
+                           if any(item.lower().startswith(marker.lower())
+                                  for item in preparation["capability_notices"])}
                 assert markers == notices, preparation["capability_notices"]
                 assert preparation["command"] == ["npm", "--prefix", "website", "ci"], preparation
                 expected_exit = None if refuse_cleanup else 0
                 assert preparation["exit_code"] == expected_exit, preparation
                 assert preparation["cleanup_verified"] is (not refuse_cleanup), preparation
+                unverified = projections["unverified_commands"]
                 if refuse_cleanup:
-                    unverified = projections["unverified_commands"]
                     assert len(unverified) == 1 and unverified[0]["command"] == preparation["command"], unverified
                     assert unverified[0]["exit_code"] == expected_exit, unverified
                     assert "fixture cleanup refusal" in unverified[0]["stderr"], unverified
                 else:
-                    assert projections["unverified_commands"] == [], projections
+                    assert unverified == [], projections
             finally:
                 qa["_LOCAL_COMMAND_CLEANUP"].clear()
 
 
 def dashboard_builtin_self_test(harness, scratch):
     """The dashboard builtin is bounded and reports teardown honestly."""
-    from unittest import mock
     qa = runpy.run_path(str(harness))
-    with tempfile.TemporaryDirectory(prefix="qa-dashboard-", dir=scratch) as tmp:
-        temp = Path(tmp).resolve()
-        work = temp / "workspace"
-        work.mkdir()
-        orbit = temp / "orbit"
-        orbit.write_text(f"#!{sys.executable}\n" + DASHBOARD_ORBIT)
-        orbit.chmod(0o755)
+    with fixture_repo(scratch, "dashboard", directories=["workspace"]) as temp:
+        temp = temp.resolve()
+        orbit = script(temp / "orbit", DASHBOARD_ORBIT)
         holder = temp / "holder.pid"
         assertions = ["healthz-is-ready", "workspace-api-identifies-bound-checkout",
                       "task-api-reads-persisted-task"]
+
+        def boundary(mode, shape="valid"):
+            env = {**os.environ, "TMPDIR": str(temp), "QA_DASHBOARD_HOLDER": str(holder),
+                   "QA_DASHBOARD_MODE": mode, "QA_DASHBOARD_SHAPE": shape}
+            return qa["dashboard_api_boundary"](str(orbit), temp / "home", temp / "workspace", env,
+                                                "QAF-1", "fixture-candidate")
+
         # Each response contract is judged alone: breaking one fails the row
         # even when the workspace path and task ID appear in another field.
         for shape in ("health-starting", "health-prefix", "no-root", "wrong-root",
                       "root-in-other-field", "wrong-task", "task-in-other-field",
                       "tasks-bare-list"):
             print(f"dashboard builtin negative control: {shape}", flush=True)
-            env = {**os.environ, "TMPDIR": str(temp), "QA_DASHBOARD_HOLDER": str(holder),
-                   "QA_DASHBOARD_MODE": "ready", "QA_DASHBOARD_SHAPE": shape}
-            result = qa["dashboard_api_boundary"](str(orbit), temp / "home", work, env,
-                                                  "QAF-1", "fixture-candidate")
+            result = boundary("ready", shape)
             assert result["outcome"] == "FAIL" and result["assertions"] == [], (shape, result)
             assert result["cleanup_verified"] is True, (shape, result)
         for mode in ("ready", "descendant-pipe", "cleanup-refused"):
             print(f"dashboard builtin regression: {mode}", flush=True)
-            env = {**os.environ, "TMPDIR": str(temp), "QA_DASHBOARD_HOLDER": str(holder),
-                   "QA_DASHBOARD_MODE": "ready" if mode == "cleanup-refused" else mode}
             started = time.monotonic()
             try:
-                if mode == "cleanup-refused":
-                    # The host refuses the final process-group sweep.
-                    with mock.patch("os.killpg", side_effect=PermissionError("fixture cleanup refusal")):
-                        result = qa["dashboard_api_boundary"](str(orbit), temp / "home", work, env,
-                                                              "QAF-1", "fixture-candidate")
-                else:
-                    result = qa["dashboard_api_boundary"](str(orbit), temp / "home", work, env,
-                                                          "QAF-1", "fixture-candidate")
+                with cleanup_refusal(mode == "cleanup-refused"):
+                    result = boundary("ready" if mode == "cleanup-refused" else mode)
                 elapsed = time.monotonic() - started
                 # The descendant would hold the pipe for 45 s; supervision ends it.
                 assert elapsed < 40, (mode, elapsed, result)
@@ -2392,10 +2479,7 @@ def dashboard_builtin_self_test(harness, scratch):
                     assert result["cleanup_verified"] is True and result["exit_code"] == 0, (mode, result)
                 if mode == "descendant-pipe":
                     pid = int(holder.read_text())
-                    try:
-                        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-                    except OSError:
-                        state = "gone"
+                    state = proc_state(pid)
                     if not os.path.isdir("/proc"):
                         state = "gone" if subprocess.run(["kill", "-0", str(pid)],
                                                          capture_output=True).returncode else "alive"

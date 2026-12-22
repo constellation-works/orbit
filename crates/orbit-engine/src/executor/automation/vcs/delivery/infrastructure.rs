@@ -10,22 +10,23 @@ use std::path::Path;
 
 use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::candidate::remote_branch_sha_within;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
+use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, RequiredChecks};
-use crate::executor::automation::vcs::pr::read_view;
-use crate::executor::automation::vcs::remote_probe::exact_remote_ref_sha;
 
 pub(super) enum InfrastructureStep {
     None,
     Wait,
 }
 
-/// Task and execution identity for mechanical recovery; this carries no
-/// permission to admit an agent repair.
+/// Task and execution identity for mechanical recovery, with the reader its
+/// completion borrowed; this carries no permission to admit an agent repair.
 pub(super) struct InfrastructureOwner<'a> {
     pub(super) run_id: &'a str,
     pub(super) task_ids: &'a [String],
+    pub(super) pull_requests: &'a ReadView<'a>,
 }
 
 impl InfrastructureOwner<'_> {
@@ -87,22 +88,14 @@ fn exact_remote(
             "infrastructure PR identity changed",
         ));
     }
-    let reference = format!("refs/heads/{}", evidence.head_branch);
-    let remote = deadline.execute(
+    let remote = remote_branch_sha_within(
         process_env,
-        "git",
-        vec![
-            "ls-remote".into(),
-            "--heads".into(),
-            "origin".into(),
-            reference.clone(),
-        ],
         Path::new(workspace),
+        &evidence.head_branch,
+        deadline,
         "infrastructure remote head",
     )?;
-    if exact_remote_ref_sha(&remote.stdout, &reference).as_deref()
-        != Some(evidence.head_sha.as_str())
-    {
+    if remote.as_deref() != Some(evidence.head_sha.as_str()) {
         return Err(stopped(
             &evidence.pr_number,
             "infrastructure remote head changed or was deleted",
@@ -204,7 +197,8 @@ pub(super) fn recover<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         .as_deref()
         .ok_or_else(|| stopped(pr, "missing prerequisite head"))?;
     deadline.remaining()?;
-    let policy = read_view(host)
+    let policy = owner
+        .pull_requests
         .required_checks(json!({"workspace_path":workspace,"pr":pr,"deadline_ms":deadline_ms}))
         .and_then(|response| RequiredChecks::from_response(&response))
         .map_err(|error| {

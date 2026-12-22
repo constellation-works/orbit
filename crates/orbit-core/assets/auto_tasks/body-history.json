@@ -1787,6 +1787,36 @@
         "## The standard",
         "## Use the prepared footprint"
       ],
+      "digest": "259decee0b3c3a82d212fa7b81872d159c1a6aac7d67551dc0143bb168f6281c",
+      "revision": "6afc2c4d72a63b82ece4c5649f814dc5cdc88e22",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "cron": "45 6 * * *"
+        },
+        "tags": [
+          "comment-hygiene"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "# No context_files and proposed on purpose: the batch is known only after",
+        "# backlog. The executing run never writes its own scope.",
+        "# operator) persists the selected file: selectors and it is approved to",
+        "# selection, so the instance waits in proposed — never a backlog",
+        "# whole-tree holder — until pre-admission preparation (task pilot or",
+        "## Attach the ledger",
+        "## Check and record",
+        "## Comment-only diffs",
+        "## Escalate repeat skips",
+        "## Select a batch (preparation, before admission)",
+        "## The standard",
+        "## Use the prepared footprint"
+      ],
       "digest": "5b1cb894892cdba2b2f442a4ac3a428ca70a591ace8afbe4fbdb2269878e843e",
       "revision": "2f3ea1dd3c327f7c9472206c3b137dbbb758c872",
       "settings": {
@@ -3234,6 +3264,35 @@
           "docs"
         ]
       }
+    },
+    {
+      "comments": [
+        "# CONTRIBUTING.md), so the pilot never drops a minted selector with a",
+        "# Preparation keeps these selectors. It does not replace them with the",
+        "# The executing worker selects the batch at run time inside this bound.",
+        "# batch or with a document the brief excludes. A dir:. lock starves on a",
+        "# busy drain, so the minted task locks just this scope. Minting drops a",
+        "# footprint anchor the checkout lacks (for example a repository without",
+        "# promotion-holding warning.",
+        "## Attach the ledger",
+        "## Select a batch",
+        "## Validate and record"
+      ],
+      "digest": "ffd790a13460cc09bdc2db303c055ef07b3700a3af5cf81300946232ef5c34a2",
+      "revision": "6afc2c4d72a63b82ece4c5649f814dc5cdc88e22",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 6 * * *"
+        },
+        "tags": [
+          "doc-duties",
+          "docs"
+        ]
+      }
     }
   ],
   "escape-to-guard": [
@@ -4466,6 +4525,33 @@
     }
   ],
   "host-health": [
+    {
+      "comments": [
+        "## Authority and hosts",
+        "## Bounded completion, report and cursor",
+        "## Dedupe and routing",
+        "## Inputs and service configuration",
+        "## Orbit version and migrations",
+        "## Resolve contract for every filing",
+        "## Safe evidence",
+        "## Windows, signatures and recurrence"
+      ],
+      "digest": "12fdace2658f29f6c9eeb3d40fcdd080f8a4faf175ae8918834efa11a36c7155",
+      "revision": "de6fabe68481011207a2f96d5dcfab1cefb321da",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "10 7 * * 1"
+        },
+        "tags": [
+          "host-health",
+          "no-diff-expected"
+        ]
+      }
+    },
     {
       "comments": [
         "## Authority and hosts",

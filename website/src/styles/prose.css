@@ -301,6 +301,16 @@ starlight-toc h2 {
   text-underline-offset: 0.2em;
 }
 
+/* Dark theme: an aside's code sits on a 12% tint of its accent, which lifts
+   the background. Under the caution aside that background is rgb(98,84,53),
+   where the secondary text grey measures 4.4:1, below WCAG 1.4.3's 4.5:1 for
+   text this size. Code inside an aside takes the Text role instead, which
+   clears 4.5:1 on every aside type. Light theme and code outside asides keep
+   the secondary grey. */
+:root[data-theme='dark'] .sl-markdown-content .starlight-aside code:not(pre code) {
+  color: var(--orbit-text);
+}
+
 .sl-markdown-content table {
   font-size: var(--orbit-text-ui);
   background-color: var(--sl-color-bg-inline-code);

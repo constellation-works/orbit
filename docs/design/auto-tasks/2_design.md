@@ -463,10 +463,12 @@ existing loader.
 Only the rolling run writes ledger rows and it never selects a held path, so
 the escalation task's completion releases the hold, for both definitions. A
 `done` task tagged `<definition>-escalation` that names `file:<path>` releases
-it when its `created_at` date is on or after the path's latest `attempted_on`,
-and no second escalation is filed for those rows. The creation date is used
-because it never moves, and an escalation is filed after the rows it answers.
-A released path that is `skipped` or `partial` again is held again.
+it when its `created_at` is at or after the newest row's `attempted_at`, and no
+second escalation is filed for those rows. The creation time is used because it
+never moves, and an escalation is filed after the rows it answers. A released
+path that is `skipped` or `partial` again, even on the same day, is held again.
+A row without `attempted_at` carries only `attempted_on`, so it is compared by
+date and a same-day escalation releases it.
 
 Unlike `doc-duties`, which locks `dir:docs` plus the tracked top-level
 `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md`

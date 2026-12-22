@@ -97,7 +97,7 @@ main.tasks-layout > .controls {
 #task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: none; }
 
 @media (max-width: 760px) {
-  main.tasks-layout { padding: var(--space-8); }
+  main.tasks-layout { padding-block: var(--space-8); }
   #tasks-body > :is(.row, .group-header) {
     padding-inline: var(--space-12);
     border-inline-width: 0;

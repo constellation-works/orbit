@@ -139,6 +139,17 @@ impl WorkerInvocation {
     }
 }
 
+/// Whether `key` is a well-formed call key: 16 to 64 ASCII letters,
+/// digits, `-` or `_`. A run's broker and a claimed worker's owner accept
+/// only such a key.
+#[must_use]
+pub fn is_call_key(key: &str) -> bool {
+    (16..=64).contains(&key.len())
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 /// Whether `tool` reaches only [`CLAIMED_OWNER_TOOLS`]: an operation or a
 /// `family:action` policy name on the list, or a family whose every action
 /// is.

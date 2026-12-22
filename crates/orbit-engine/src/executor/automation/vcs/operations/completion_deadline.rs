@@ -54,17 +54,21 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 use std::path::Path;
 
-use super::operations::{DEFAULT_TIMEOUT_MS, process};
+use super::{DEFAULT_TIMEOUT_MS, process};
 use crate::context::VcsEnvironment;
 
 #[cfg(feature = "test-support")]
 pub use fixture::with_prerequisite_clock;
 
 #[derive(Clone, Copy)]
-pub(super) struct Deadline(pub(super) u64);
+pub(in crate::executor::automation::vcs) struct Deadline(
+    pub(in crate::executor::automation::vcs) u64,
+);
 
 impl Deadline {
-    pub(super) fn from_input(input: &Value) -> Result<Self, OrbitError> {
+    pub(in crate::executor::automation::vcs) fn from_input(
+        input: &Value,
+    ) -> Result<Self, OrbitError> {
         input["deadline_ms"]
             .as_u64()
             .map(Self)
@@ -73,18 +77,20 @@ impl Deadline {
 
     /// Time to the absolute deadline, without one read's cap: a wait between
     /// reads is bounded by the deadline itself.
-    pub(super) fn remaining_uncapped(self) -> Result<u64, OrbitError> {
+    pub(in crate::executor::automation::vcs) fn remaining_uncapped(
+        self,
+    ) -> Result<u64, OrbitError> {
         self.0
             .checked_sub(now_ms()?)
             .filter(|ms| *ms > 0)
             .ok_or_else(expired)
     }
 
-    pub(super) fn remaining(self) -> Result<u64, OrbitError> {
+    pub(in crate::executor::automation::vcs) fn remaining(self) -> Result<u64, OrbitError> {
         Ok(self.remaining_uncapped()?.min(DEFAULT_TIMEOUT_MS))
     }
 
-    pub(super) fn expired_error(self) -> OrbitError {
+    pub(in crate::executor::automation::vcs) fn expired_error(self) -> OrbitError {
         expired()
     }
 
@@ -92,7 +98,7 @@ impl Deadline {
     /// `pre_timeout` ms and spent `elapsed_ms` wall-clock ms. Checks both the
     /// elapsed wall clock and the completion clock so neither a slow probe nor
     /// a shifted test clock lets the original operation spawn past expiry.
-    pub(super) fn remaining_after(
+    pub(in crate::executor::automation::vcs) fn remaining_after(
         self,
         pre_timeout: u64,
         elapsed_ms: u64,
@@ -111,7 +117,7 @@ impl Deadline {
     /// Run one read bounded by the completion deadline. A read killed because
     /// the deadline arrived is the typed expiry, not a failure of the read; a
     /// read killed at the per-read cap while budget remains keeps its error.
-    pub(super) fn execute(
+    pub(in crate::executor::automation::vcs) fn execute(
         self,
         process_env: &dyn VcsEnvironment,
         program: &str,
@@ -124,7 +130,7 @@ impl Deadline {
 
     /// [`Self::execute`], returning a failed read unchanged when `accept`
     /// recognizes it as an answer rather than a failure.
-    pub(super) fn execute_accepting(
+    pub(in crate::executor::automation::vcs) fn execute_accepting(
         self,
         process_env: &dyn VcsEnvironment,
         program: &str,
@@ -166,7 +172,11 @@ impl Deadline {
     /// by the timeout (a typed `ProcessTimeout`, never its text) below the per-read cap, or at
     /// the cap once the deadline has arrived, is the typed expiry; any other
     /// failure, including a kill at the cap with budget left, is unchanged.
-    pub(super) fn type_killed_read(self, error: OrbitError, last_timeout: u64) -> OrbitError {
+    pub(in crate::executor::automation::vcs) fn type_killed_read(
+        self,
+        error: OrbitError,
+        last_timeout: u64,
+    ) -> OrbitError {
         let killed = matches!(error, OrbitError::ProcessTimeout { .. });
         if killed && (last_timeout < DEFAULT_TIMEOUT_MS || self.remaining().is_err()) {
             expired()
@@ -176,7 +186,7 @@ impl Deadline {
     }
 }
 
-pub(super) fn now_ms() -> Result<u64, OrbitError> {
+pub(in crate::executor::automation::vcs) fn now_ms() -> Result<u64, OrbitError> {
     #[cfg(feature = "test-support")]
     if let Some(now) = fixture::now() {
         return Ok(now);
@@ -203,7 +213,7 @@ fn expired() -> OrbitError {
     }
 }
 
-pub(super) fn probe(label: &str, timeout: u64) {
+pub(in crate::executor::automation::vcs) fn probe(label: &str, timeout: u64) {
     #[cfg(feature = "test-support")]
     fixture::probe(label, timeout);
     #[cfg(not(feature = "test-support"))]

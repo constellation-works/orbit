@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CompletionHold;
 use serde_json::Value;
 
+use super::observation::Observation;
 use super::poll::state::{
     CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
@@ -11,12 +12,12 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
+use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
-use crate::executor::automation::vcs::pr::read_view;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
@@ -61,6 +62,7 @@ pub(super) enum Delivery {
 /// The poll driver's inputs: the step input, the pull request and its
 /// owner tasks, the auto-fix admission and the completion hold rules.
 pub(super) struct CompletionDrive<'a> {
+    pub(super) observation: &'a Observation<'a>,
     pub(super) input: &'a Value,
     pub(super) workspace_path: &'a str,
     pub(super) pr_number: &'a str,
@@ -110,6 +112,7 @@ where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let CompletionDrive {
+        observation,
         input,
         workspace_path,
         pr_number,
@@ -135,7 +138,7 @@ where
     // A second read can cross a millisecond boundary and charge a second no
     // poll spent (one 5s poll recorded as 6s). A persisted deadline is still
     // that host's earlier absolute instant, measured against this same sample.
-    let completion_started_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
+    let completion_started_ms = now_ms()?;
     let completion_deadline_ms = completion_started_ms
         .checked_add(max_wait_seconds.saturating_mul(1000))
         .ok_or_else(|| stopped(pr_number, "completion deadline overflow"))?;
@@ -191,13 +194,10 @@ where
         }
     }
 
-    // Borrow the executing run's reader once. Older hosts supply only the
-    // private operation transport, including existing in-memory fixtures.
-    let pull_requests = read_view(host);
     PollDriver {
-        pull_requests,
         scope: DriveScope {
             host,
+            observation,
             input,
             workspace_path,
             pr_number,
@@ -218,11 +218,7 @@ where
         },
         pin,
         refresh: RefreshState::default(),
-        checks: CheckRecovery::new(HeadLag::new(
-            host.run_settings().execution.delivery.clone(),
-            max_wait_seconds,
-            poll_interval_seconds,
-        )),
+        checks: CheckRecovery::new(HeadLag::new(max_wait_seconds, poll_interval_seconds)),
         merge: MergeState {
             operator_merge_pending: operator_merge_url.is_some(),
             waited_pr_url: operator_merge_url,

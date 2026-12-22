@@ -507,8 +507,8 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         fixed_env: invocation.fixed_env,
     })?;
     // The broker listens before the provider exists and is torn down when it
-    // exits. Its path is exported only when the socket bound; an outer value
-    // the allowlist forwarded never names this run's broker.
+    // exits. A sandboxed provider is not started unless its broker bound; an
+    // outer value the allowlist forwarded never names this run's broker.
     // Everything the broker authorizes with is this run's own record: its
     // tool policy, identity and the sandbox the agent was given.
     let broker_worktree = subprocess_cwd
@@ -540,8 +540,16 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
                 proc_allowed_programs: spec.proc_allowed_programs.clone().unwrap_or_default(),
                 proc_disallowed_programs: spec.proc_disallowed_programs.clone(),
             },
+            envelope: child_env
+                .iter()
+                .filter(|(name, _)| {
+                    orbit_common::security::child_env::is_orbit_identity_name(name)
+                        && name != crate::context::PLUGIN_BROKER_ENV
+                })
+                .cloned()
+                .collect(),
         });
-    let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
+    let plugin_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox)?;
     child_env.retain(|(key, _)| key != crate::context::PLUGIN_BROKER_ENV);
     child_env.extend(plugin_broker.env());
     if isolated_root.is_some() {
@@ -618,7 +626,7 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
             &fallback_invocation.args,
             &fallback_invocation.stdin,
         )?;
-        let fallback_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox);
+        let fallback_broker = RunPluginBroker::start(host, run_id, broker_run.as_ref(), sandbox)?;
         child_env.retain(|(key, _)| {
             key != crate::context::PLUGIN_BROKER_ENV
                 && key != env_vars::ORBIT_ACTIVITY_RESIDENT_CONTINUITY

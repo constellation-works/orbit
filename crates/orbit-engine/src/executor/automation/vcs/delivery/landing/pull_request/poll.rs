@@ -8,12 +8,12 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
-use crate::executor::automation::vcs::completion_deadline::now_ms;
-use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
+use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
 use crate::executor::automation::vcs::delivery::landing::observe::{adopt_base_update, pin_for};
 use crate::executor::automation::vcs::delivery::landing::poll_cadence::{
@@ -25,18 +25,20 @@ use crate::executor::automation::vcs::delivery::landing::record::{
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
 };
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr::check_run::{CommitCheckRuns, OwedCheckRunState};
+use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
 };
-use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
+use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{has_origin, refresh_from_origin};
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
@@ -251,7 +253,12 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         target: &PendingCheckTarget,
     ) -> Result<Option<CommitCheckRuns>, OrbitError> {
         let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
-        match read_commit_check_runs(self.host, &self.workspace, &target.head_sha, deadline) {
+        match read_commit_check_runs(
+            &read_view(self.host),
+            &self.workspace,
+            &target.head_sha,
+            deadline,
+        ) {
             Ok(runs) => {
                 Ok(matches!(target.assess(&runs), PendingChecksVerdict::Pending).then_some(runs))
             }
@@ -406,9 +413,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 &candidate.source_branch,
             );
         }
+        let settings = self.host.run_settings();
         let changed = pull_request_changed_paths(
-            &self.host.run_settings().execution.delivery,
-            &self.workspace,
+            &Checkout::local(&settings.execution.delivery, &self.workspace),
             Some(&candidate.base_branch),
             false,
             Some(&candidate.candidate.commit),

@@ -49,12 +49,13 @@ impl ServerMcpHost {
         env: &Env,
     ) -> Self {
         let host_facts = orbit_cmd::hosts::local_host_facts(&global_root, &process_machine_id);
+        let workspace_runtimes = WorkspaceRuntimeCache::for_host(env, &global_root);
         Self {
             global_root,
             process_machine_id,
             process_machine_name,
             host_facts,
-            workspace_runtimes: WorkspaceRuntimeCache::default(),
+            workspace_runtimes,
             plugin_surface: HostPluginMcpCache::new(orbit_core::app::workspace::store_opener()),
             definitions: Mutex::new(None),
             owner_route_sessions: federated::RoutedSessionPool::default(),

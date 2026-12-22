@@ -619,6 +619,131 @@ fn operator_workflow_is_network_free_labelled_and_fail_closed() {
     assert_eq!(repository_state(&source_repo), source_before);
 }
 
+#[test]
+fn unbound_status_and_publish_name_bind_command() {
+    let temp = tempdir().expect("tempdir");
+    let owner_home = temp.path().join("owner-home");
+    let source_repo = temp.path().join("source");
+    let publication_bare = temp.path().join("publication.git");
+    fs::create_dir_all(&owner_home).expect("owner home");
+    init_source_repo(&source_repo);
+    init_bare_repo(&publication_bare);
+    install_fake_ssh(temp.path());
+
+    orbit(
+        &source_repo,
+        &owner_home,
+        &publication_bare,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "publication-owner",
+            "--task-prefix",
+            "PUB",
+        ],
+    )
+    .success();
+    orbit(
+        &source_repo,
+        &owner_home,
+        &publication_bare,
+        &["workspace", "init", "--name", "orbit-unbound"],
+    )
+    .success();
+
+    for args in [
+        &["task", "publication", "status"][..],
+        &["task", "publication", "status", "--json"][..],
+        &["task", "publication", "publish", "--json"][..],
+    ] {
+        let failure = orbit(&source_repo, &owner_home, &publication_bare, args).failure();
+        assert_output_contains(&failure, "has no publication binding");
+        assert_output_contains(&failure, "orbit workspace publication bind");
+    }
+}
+
+#[test]
+fn unbound_replica_status_names_owner_checkout() {
+    const OWNER_MACHINE_ID: &str = "hm_publication_owner";
+    let temp = tempdir().expect("tempdir");
+    let replica_home = temp.path().join("replica-home");
+    let replica_repo = temp.path().join("replica");
+    let publication_bare = temp.path().join("publication.git");
+    fs::create_dir_all(&replica_home).expect("replica home");
+    init_source_repo(&replica_repo);
+    init_bare_repo(&publication_bare);
+    install_fake_ssh(temp.path());
+
+    orbit(
+        &replica_repo,
+        &replica_home,
+        &publication_bare,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "publication-replica",
+            "--task-prefix",
+            "PUB",
+        ],
+    )
+    .success();
+    orbit(
+        &replica_repo,
+        &replica_home,
+        &publication_bare,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "orbit-replica",
+            "--role",
+            "replica",
+            "--owner",
+            OWNER_MACHINE_ID,
+        ],
+    )
+    .success();
+
+    for args in [
+        &["task", "publication", "status"][..],
+        &["task", "publication", "status", "--json"][..],
+        &["task", "publication", "publish", "--json"][..],
+    ] {
+        let failure = orbit(&replica_repo, &replica_home, &publication_bare, args).failure();
+        assert_output_contains(
+            &failure,
+            "has no publication binding on this replica checkout",
+        );
+        assert_output_contains(&failure, "orbit task publication status");
+        assert_output_contains(&failure, &format!("owner machine '{OWNER_MACHINE_ID}'"));
+        assert_output_excludes(&failure, "run `orbit workspace publication bind` first");
+    }
+
+    // The owner-local restriction the remedy relies on: the replica cannot
+    // bind its own checkout.
+    let bind = orbit(
+        &replica_repo,
+        &replica_home,
+        &publication_bare,
+        &[
+            "workspace",
+            "publication",
+            "bind",
+            "--remote",
+            PUBLICATION_REMOTE,
+            "--publication-id",
+            "pub_replica_probe",
+        ],
+    )
+    .failure();
+    assert_output_contains(
+        &bind,
+        "only the declared owner can manage a publication binding",
+    );
+}
+
 // Model upgraded stores with a raw URL whose transport spelling differs from
 // the publication binding. Exercise publish and restore through the real CLI.
 fn set_equivalent_legacy_pairing(home: &Path, partition: &str) {

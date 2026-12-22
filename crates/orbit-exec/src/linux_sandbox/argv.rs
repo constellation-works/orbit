@@ -2,6 +2,8 @@ use orbit_common::OrbitError;
 use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
 use std::collections::BTreeSet;
 #[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::Arc;
@@ -383,6 +385,26 @@ pub fn compile_linux_bwrap_golden_argv(
     apply_authority(plan, authority, scope)
 }
 
+/// A second descriptor for the object `source` names. It is opened as a path,
+/// so closing it releases no lock this process holds on the file.
+#[cfg(unix)]
+fn reopen_mount_source(source: &File) -> Result<File, OrbitError> {
+    #[cfg(target_os = "linux")]
+    let again = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
+            .open(format!("/proc/self/fd/{}", source.as_raw_fd()))
+    };
+    // Other targets only render the plan for tests.
+    #[cfg(not(target_os = "linux"))]
+    let again = source.try_clone();
+    again.map_err(|error| {
+        OrbitError::Execution(format!("retain Linux runtime grant descriptor: {error}"))
+    })
+}
+
 fn apply_authority(
     mut plan: LinuxBwrapPlan,
     authority: Vec<LinuxBwrapMountAuthority>,
@@ -401,21 +423,43 @@ fn apply_authority(
         })?;
         let rendered = grant.destination.display().to_string();
         let mut replaced = false;
-        for index in 0..plan.args.len().saturating_sub(2) {
-            if plan.args[index] == "--bind"
-                && plan.args[index + 1] == rendered
-                && plan.args[index + 2] == rendered
+        // Bubblewrap consumes a descriptor with the mount that names it, so
+        // every mount after the first opens its own.
+        let mut spent = false;
+        // Arguments after `--` belong to the command, not to Bubblewrap.
+        let options_end = plan
+            .args
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(plan.args.len());
+        for index in 0..options_end.saturating_sub(2) {
+            if plan.args[index + 1] != rendered {
+                continue;
+            }
+            // The grant's own mount, and every mount that repeats it: at
+            // another path, or read-only over itself.
+            let own = plan.args[index + 2] == rendered;
+            let option = match plan.args[index].as_str() {
+                "--bind" => "--bind-fd",
+                "--ro-bind" => "--ro-bind-fd",
+                _ => continue,
+            };
+            plan.args[index] = option.to_string();
+            // The retained File reserves this exact descriptor while Command
+            // builds its pipes. Rendering that descriptor here keeps argv and
+            // child inheritance on one source of truth.
+            #[cfg(unix)]
             {
-                plan.args[index] = "--bind-fd".to_string();
-                // The retained File reserves this exact descriptor while
-                // Command builds its pipes. Rendering that descriptor here
-                // keeps argv and child inheritance on one source of truth.
-                #[cfg(unix)]
-                {
+                if spent {
+                    let again = prepare_mount_source(Arc::new(reopen_mount_source(&source)?))?;
+                    plan.args[index + 1] = again.as_raw_fd().to_string();
+                    plan.mount_sources.push(again);
+                } else {
                     plan.args[index + 1] = source_fd.to_string();
                 }
-                replaced = true;
             }
+            spent = true;
+            replaced |= own && option == "--bind-fd";
         }
         if !replaced {
             return Err(OrbitError::PolicyDenied(format!(

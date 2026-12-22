@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::ledger as schema;
 use super::read_pool::{ReadGuard, ReadPool};
 use crate::contract::ForwardCompatibleOpen;
+use crate::driver::sqlite::commit_step;
 
 /// SQL name of [`unicode_lower`]. The bundled SQLite `lower()` folds ASCII
 /// only, so a query needle lowered in Rust would never match stored
@@ -281,6 +282,11 @@ impl Store {
         self.with_transaction_behavior(TransactionBehavior::Deferred, op)
     }
 
+    /// Run `op` in one write transaction and commit it. When a reserved tool
+    /// call holds an [`AuditStepScope`](commit_step::AuditStepScope)
+    /// on this thread and `op` changed a row, the call's step is inserted in
+    /// the same transaction first, naming the writer that called in.
+    #[track_caller]
     pub(crate) fn with_transaction_behavior<T, F>(
         &self,
         behavior: TransactionBehavior,
@@ -289,6 +295,7 @@ impl Store {
     where
         F: FnOnce(&mut StoreTx<'_>) -> Result<T, OrbitError>,
     {
+        let writer = std::panic::Location::caller();
         if let Some(refusal) = self.refuse_forward_compatible_write("open a write transaction") {
             return Err(refusal);
         }
@@ -298,12 +305,18 @@ impl Store {
         let tx = conn
             .transaction_with_behavior(behavior)
             .map_err(sqlite_store_error)?;
+        let changes_before = tx.total_changes();
 
         let mut store_tx = StoreTx {
             tx,
             lock_modes: self.footprint_lock_modes.clone(),
         };
         let result = op(&mut store_tx)?;
+        if store_tx.tx.total_changes() != changes_before
+            && let Some(execution_id) = commit_step::current()
+        {
+            commit_step::record_step(&store_tx.tx, &execution_id, writer)?;
+        }
         store_tx.tx.commit().map_err(sqlite_store_error)?;
 
         Ok(result)

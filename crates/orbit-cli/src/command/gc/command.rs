@@ -158,16 +158,16 @@ impl ExecuteCore for AuditGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize audit GC report: {error}"))
         })?;
-        let mut lines: Vec<_> = report
-            .tables
-            .iter()
-            .map(|table| {
-                format!(
-                    "table={} scope={} rows={} bytes={} rows_removed={}",
-                    table.table, table.scope, table.rows, table.bytes, table.rows_removed
-                )
-            })
-            .collect();
+        let mut lines = vec![format!(
+            "audit_reservations cleared={} marked_unresolved={}",
+            report.reservations.cleared, report.reservations.marked_unresolved
+        )];
+        lines.extend(report.tables.iter().map(|table| {
+            format!(
+                "table={} scope={} rows={} bytes={} rows_removed={}",
+                table.table, table.scope, table.rows, table.bytes, table.rows_removed
+            )
+        }));
         let blobs = &report.blobs;
         lines.push(format!(
             "blobs={} blob_bytes={} unreferenced={} unreferenced_bytes={} pending={} recent={} \

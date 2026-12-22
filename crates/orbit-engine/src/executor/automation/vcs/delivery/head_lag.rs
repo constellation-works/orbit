@@ -11,19 +11,16 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
-use std::path::Path;
 
-use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
-use crate::executor::automation::vcs::remote_probe::{exact_remote_ref_sha, remote_ref_output};
+use crate::executor::automation::vcs::worktree::Checkout;
 
 const MAX_STALE_HEAD_REREADS: u32 = 3;
 
 const MAX_STALE_HEAD_WAIT_SECONDS: u64 = 60;
 
 pub(super) struct HeadLag {
-    process_env: crate::context::DeliverySettings,
     pub(super) observations: u32,
     /// The candidate the PR head ref was last seen at; once settled there it
     /// cannot lag again, so a later regression is not treated as lag.
@@ -34,13 +31,8 @@ pub(super) struct HeadLag {
 }
 
 impl HeadLag {
-    pub(super) fn new(
-        process_env: crate::context::DeliverySettings,
-        max_wait_seconds: u64,
-        poll_interval_seconds: u64,
-    ) -> Self {
+    pub(super) fn new(max_wait_seconds: u64, poll_interval_seconds: u64) -> Self {
         Self {
-            process_env,
             observations: 0,
             pull_ref_settled_at: None,
             waited_seconds: 0,
@@ -58,7 +50,7 @@ impl HeadLag {
         status: &PullRequestStatus,
         pin: &DeliveryPin,
         reviewed_head_sha: Option<&str>,
-        workspace_path: &str,
+        checkout: &Checkout<'_>,
         pr_number: &str,
         remaining_seconds: u64,
     ) -> Result<Option<u64>, OrbitError> {
@@ -87,13 +79,7 @@ impl HeadLag {
         } else {
             "review_gate_stale"
         };
-        let remote_sha = remote_ref_sha(
-            &self.process_env,
-            workspace_path,
-            &reference,
-            pr_number,
-            error_code,
-        )?;
+        let remote_sha = remote_ref_sha(checkout, &reference, pr_number, error_code)?;
         let ref_lags = remote_sha.as_deref() != Some(candidate);
         let lag_description = if remote_sha.is_none() {
             format!("pull ref '{reference}' is absent")
@@ -137,13 +123,7 @@ impl HeadLag {
                     )
                 })?;
             let branch_ref = format!("refs/heads/{branch}");
-            let branch_sha = remote_ref_sha(
-                &self.process_env,
-                workspace_path,
-                &branch_ref,
-                pr_number,
-                error_code,
-            )?;
+            let branch_sha = remote_ref_sha(checkout, &branch_ref, pr_number, error_code)?;
             if branch_sha.as_deref() != Some(candidate) {
                 return Err(head_lag_error(
                     error_code,
@@ -189,28 +169,22 @@ impl HeadLag {
 /// The SHA `origin` reports for exactly `reference`; `None` when it is absent.
 /// A failed `ls-remote` is an error, never lag.
 fn remote_ref_sha(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &str,
+    checkout: &Checkout<'_>,
     reference: &str,
     pr_number: &str,
     error_code: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let probe = remote_ref_output(
-        process_env,
-        Path::new(workspace_path),
-        &["ls-remote", "origin", reference],
-        "PR head settling",
-    )
-    .map_err(|error| {
-        head_lag_error(
-            error_code,
-            format!(
-                "{error_code}: cannot confirm pull request #{pr_number} remote ref \
+    checkout
+        .remote_ref(reference, "PR head settling")
+        .map_err(|error| {
+            head_lag_error(
+                error_code,
+                format!(
+                    "{error_code}: cannot confirm pull request #{pr_number} remote ref \
                  {reference}: {error}; the task stays in review"
-            ),
-        )
-    })?;
-    Ok(exact_remote_ref_sha(&probe.stdout, reference))
+                ),
+            )
+        })
 }
 
 fn head_lag_error(code: &str, message: String) -> OrbitError {

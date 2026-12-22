@@ -70,13 +70,13 @@ A scan of `ff30cf1259` found about 29,600 of 81,400 production lines outside the
 
 | Module at the root today | Goes to |
 | --- | --- |
-| `landing`, `failure`, `base`, `completion_hold`, `unmet_criteria`, `interrupted_review` | `delivery` |
+| `failure`, `base`, `unmet_criteria`, `interrupted_review` | `delivery` |
 | `absorbed`, `light_delivery`, and `resume` except its two lineage functions | `candidate` |
 | `handoff`, `conventions` except its freshness list, `forge_text`, `delivery_marker`, `attribution`, `retry_lineage`, and the two lineage functions from `resume` | `commit` |
 | `completion_deadline` | `operations` |
 | `remote_probe` | `git` |
 
-Only `landing` moves in [ORB-39854] and only `completion_hold` in [ORB-39855]. Everything else moves in the placement task. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
+`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. The placement task has moved `completion_deadline` and `remote_probe`, and moves everything else. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
 
 These stay at the root as **entry points** for Core, the action dispatcher and the job executor: `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. An entry point may use any subject. No subject may import one. Three modules do today: `base/refresh.rs`, `failure/ownership.rs` and `failure/review_gate.rs` call `review_gate`. They need `git::revision`, `uncommitted_paths` and `commit_reviewer_repairs`. Move the last two into `commit` and let `review_gate` re-export them.
 
@@ -125,7 +125,7 @@ This table is the complete allowlist of direct production dependencies between V
 | 6 | review | candidate, validation, pr | Immutable facts only |
 | 7 | delivery | candidate, review, pr, worktree, commit, checks, operations | Pinned change, decision, merge or local integration, deadlines and refusal codes |
 
-`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removes the one in `completion_hold`, which reads the changed paths, and the placement task removes the rest from the modules moving in.
+`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. The placement task removes the rest from the modules moving in.
 
 ```mermaid
 flowchart TD
@@ -163,11 +163,12 @@ Dashed edges carry immutable values only. Core supplies the concrete adapters fr
 
 Two groups of modules import each other today. The placement task breaks both. Each step below names the import that closes a loop.
 
-**`operations`, `git`, `remote_probe` and `completion_deadline`**
+**`operations`, `git`, `remote_probe` and `completion_deadline`** (done)
 
-1. `git/port.rs` calls `operations` to push a branch. Move `HostWriter` and `publish_with` into `operations`, and update the Core Git adapter's import. `git` keeps the `Writer` trait.
+1. `git/port.rs` calls `operations` to push a branch. Move `HostWriter` and `publish_with` into `operations`, and keep both names in the crate's public `git` module. `git` keeps the `Writer` trait.
 2. `operations` imports `remote_probe` only for `fixed_wait`. Import it from `context::retry_wait`, where it is defined. Do the same in `delivery` and `landing`, which may not import `git`.
 3. `completion_deadline` and `operations` use each other. Move the deadline into `operations`.
+4. `git/integration.rs` takes `orbit_committer_identity` from `commit`. The function needs nothing from `commit`, so move it into `git`.
 
 **`candidate`, `commit`, `resume`, `absorbed`, `conventions` and `handoff`**
 

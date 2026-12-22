@@ -154,7 +154,9 @@ impl Stored {
             status,
             exit_code: i32::from(status != AuditEventStatus::Success),
             duration_ms: 1,
-            working_directory: std::env::current_dir()
+            working_directory: self
+                .base()
+                .working_directory()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| ".".to_string()),
             // A session that arrived over SSH names the machine it came from

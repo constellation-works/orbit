@@ -1,4 +1,4 @@
-Enrol a browser to write on this host's operator dashboard
+Enrol a browser to write on this host's dashboard
 
 Usage: orbit web open [OPTIONS]
 

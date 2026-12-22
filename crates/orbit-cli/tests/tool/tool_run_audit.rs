@@ -258,6 +258,12 @@ fn dry_run_reports_the_same_plugin_callback_allowlist_refusal_as_dispatch() {
         .args(["workspace", "init", "--name", "dry-run-callback"])
         .assert()
         .success();
+    // A backend's host has opened the stores before it spawns the backend,
+    // whose child never creates one.
+    fixture_orbit(&work, &home)
+        .args(["task", "list"])
+        .assert()
+        .success();
     let sessions = home.join(".orbit/state/plugin-callbacks");
     std::fs::create_dir_all(&sessions).expect("callback sessions");
     let token = "b".repeat(64);

@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
+use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex, render_glob_path};
 use regex::Regex;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -433,30 +433,4 @@ pub(super) fn compile_rule_regex(rule: &str) -> Result<Regex, OrbitError> {
             "invalid linux-bwrap filesystem glob `{body}`: {error}"
         ))
     })
-}
-
-/// `path` as the text a glob is matched against.
-///
-/// A backslash is an ordinary byte of a name on Linux and macOS, so only
-/// Windows reads it as `/`; elsewhere `*.env` must still cover `a\b.env`.
-/// Each byte that is not part of UTF-8 text becomes one NUL, which only a
-/// wildcard matches: U+FFFD would not do, since a file can really be named
-/// with it and a rule can spell it.
-pub(super) fn render_glob_path(path: &Path) -> String {
-    let mut text = match path.to_str() {
-        Some(text) => text.to_owned(),
-        None => {
-            let bytes = path.as_os_str().as_encoded_bytes();
-            let mut text = String::with_capacity(bytes.len());
-            for chunk in bytes.utf8_chunks() {
-                text.push_str(chunk.valid());
-                text.extend(chunk.invalid().iter().map(|_byte| '\0'));
-            }
-            text
-        }
-    };
-    if cfg!(windows) {
-        text = text.replace('\\', "/");
-    }
-    text
 }

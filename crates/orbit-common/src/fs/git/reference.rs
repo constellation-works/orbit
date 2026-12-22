@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::command::run_git;
+use super::command::{GitCommandOutput, run_git};
 use crate::OrbitError;
 
 /// What the checkout's HEAD resolves to, distinguishing detached and unresolved states.
@@ -38,11 +38,14 @@ pub fn current_branch(
     env: &crate::Env,
     workspace_path: &Path,
 ) -> Result<CurrentBranchStatus, OrbitError> {
-    let symbolic = run_git(
-        env,
-        workspace_path,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )?;
+    branch_status(|args| run_git(env, workspace_path, args))
+}
+
+/// [`current_branch`] over the Git commands `git` runs.
+pub(super) fn branch_status(
+    git: impl Fn(&[&str]) -> Result<GitCommandOutput, OrbitError>,
+) -> Result<CurrentBranchStatus, OrbitError> {
+    let symbolic = git(&["symbolic-ref", "--quiet", "--short", "HEAD"])?;
     if symbolic.success {
         let branch = symbolic.stdout.trim();
         if branch.is_empty() {
@@ -51,11 +54,7 @@ pub fn current_branch(
         return Ok(CurrentBranchStatus::Named(branch.to_string()));
     }
 
-    let verify_head = run_git(
-        env,
-        workspace_path,
-        &["rev-parse", "--verify", "-q", "HEAD"],
-    )?;
+    let verify_head = git(&["rev-parse", "--verify", "-q", "HEAD"])?;
     if verify_head.success {
         return Ok(CurrentBranchStatus::DetachedHead);
     }
