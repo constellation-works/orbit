@@ -20,7 +20,7 @@ use crate::executor::automation::vcs::delivery::landing::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    completion_hold_stop, describe, hold_pr, stop_pr,
+    completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, quota_failure, transport_failure,
@@ -236,12 +236,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
         );
         if self.waiting_for_checks {
-            crate::executor::automation::vcs::delivery::landing::record::stop_waiting_checks(
-                self.host,
-                self.context,
-                &self.diagnostic,
-                &reason,
-            )
+            stop_waiting_checks(self.host, self.context, &self.diagnostic, &reason)
         } else {
             self.stop(false, &reason)
         }
