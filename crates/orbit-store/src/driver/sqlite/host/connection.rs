@@ -21,6 +21,9 @@ use crate::contract::ForwardCompatibleOpen;
 /// non-ASCII text lowered in SQL.
 pub(crate) const UNICODE_LOWER_SQL: &str = "orbit_unicode_lower";
 
+/// What a refused observational open calls this database.
+pub(super) const OBSERVED_STORE_NAME: &str = "host audit database";
+
 /// SQLite store handle: one writer connection behind a mutex (WAL permits a
 /// single writer) plus a read-only connection pool so reads never queue
 /// behind writes. See `crate::driver::sqlite::host::read_pool` for the pool shape.
@@ -238,16 +241,18 @@ impl Store {
 
     /// Open an existing database for an observational probe, without creating
     /// the database, applying migrations, or changing database pragmas. Use a fresh
-    /// connection so a cached runtime handle cannot hide a replaced path.
+    /// connection so a cached runtime handle cannot hide a replaced path. Reads
+    /// get their own read-only connections from a pool private to this handle,
+    /// so a slow read does not stall the others.
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
         let conn = orbit_common::storage::sqlite::open_existing_store_read_only(
             path,
-            "host audit database",
+            OBSERVED_STORE_NAME,
         )?;
         register_sql_functions(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
-            readers: None,
+            readers: Some(ReadPool::observational(path)),
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),

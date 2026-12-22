@@ -33,6 +33,11 @@
 //!
 //! Reader connections are pinned read-only via `PRAGMA query_only=ON`, so a
 //! misrouted write fails loudly instead of racing the writer connection.
+//! An observational store ([`ReadPool::observational`]) has no writer to run
+//! beside, and its readers are read-only opens that change no pragma. It needs
+//! a pool as much as a writable store does: on one shared connection, a scan
+//! of a large store stalls every other read through that handle, including
+//! ones made while holding the task commit locks.
 //! They carry the same registered SQL functions as the writer, so a query
 //! behaves identically whichever connection serves it.
 //!
@@ -41,7 +46,9 @@
 //!
 //! [`Store`]: crate::Store
 
-use orbit_common::storage::sqlite::{apply_default_pragmas, pragma, sqlite_error};
+use orbit_common::storage::sqlite::{
+    apply_default_pragmas, open_existing_store_read_only, pragma, sqlite_error,
+};
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -51,7 +58,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use super::connection::register_sql_functions;
+use super::connection::{OBSERVED_STORE_NAME, register_sql_functions};
 
 /// Maximum idle reader connections retained by the pool. Readers checked in
 /// beyond this are closed.
@@ -120,8 +127,19 @@ struct Readers {
     retiring: usize,
 }
 
+/// How a pool opens its readers.
+#[derive(Clone, Copy)]
+enum ReaderAccess {
+    /// Beside a writer: the default pragmas, then `query_only`.
+    Writable,
+    /// For an observational store: a read-only open that creates no database
+    /// and changes no pragma.
+    ReadOnly,
+}
+
 pub(crate) struct ReadPool {
     path: PathBuf,
+    access: ReaderAccess,
     readers: Mutex<Readers>,
     /// Signalled when a reader comes back or closes.
     returned: Condvar,
@@ -146,9 +164,20 @@ impl ReadPool {
         pool
     }
 
+    /// A pool for one observational handle. It is never shared: a reader of
+    /// static storage (`immutable=1`) does not see later commits, so a later
+    /// open must not inherit one.
+    pub(crate) fn observational(path: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            access: ReaderAccess::ReadOnly,
+            ..Self::new(path.to_path_buf())
+        })
+    }
+
     fn new(path: PathBuf) -> Self {
         Self {
             path,
+            access: ReaderAccess::Writable,
             readers: Mutex::new(Readers {
                 idle: Vec::new(),
                 open: 0,
@@ -308,6 +337,17 @@ impl ReadPool {
     }
 
     fn open_reader(&self) -> Result<Connection, OrbitError> {
+        let conn = match self.access {
+            ReaderAccess::Writable => self.open_query_only()?,
+            ReaderAccess::ReadOnly => {
+                open_existing_store_read_only(&self.path, OBSERVED_STORE_NAME)?
+            }
+        };
+        register_sql_functions(&conn)?;
+        Ok(conn)
+    }
+
+    fn open_query_only(&self) -> Result<Connection, OrbitError> {
         let conn = Connection::open(&self.path).map_err(|e| {
             sqlite_error(
                 StorageLayer::Store,
@@ -323,7 +363,6 @@ impl ReadPool {
                 format!("failed to set query_only: {e}"),
             )
         })?;
-        register_sql_functions(&conn)?;
         Ok(conn)
     }
 }

@@ -83,6 +83,32 @@ fn observationally_read_only_supported_store_is_not_ready() {
     assert_eq!(std::fs::read(&database).unwrap(), before);
 }
 
+/// `orbit doctor` reads through one read-only handle, and its size scan holds a
+/// read view for many seconds on a large store. Another read on that handle,
+/// such as the task commit boundary's journal check, must not wait for it: the
+/// waiter holds the commit locks every task writer needs.
+#[test]
+fn read_only_store_serves_a_read_while_another_read_is_open() {
+    if !store_readiness_isolated("read_only_store_serves_a_read_while_another_read_is_open") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let store = Store::open_read_only(&database).expect("supported schema remains readable");
+    let held = store.read().expect("open the first read view");
+
+    let other = store.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || sender.send(other.schema_version()));
+    let second = receiver.recv_timeout(std::time::Duration::from_secs(10));
+    // Release the held view before asserting, so a blocked reader can finish.
+    drop(held);
+    reader.join().unwrap().unwrap();
+
+    let version = second.expect("a second read finishes while the first is still open");
+    assert_eq!(version.unwrap(), SUPPORTED_SCHEMA_VERSION);
+}
+
 /// A read-only directory refuses the WAL sidecars, so SQLite reports the
 /// denial natively; the translator, not the message text, must classify it so
 /// the store degrades to observational reads instead of failing the open.
