@@ -1,4 +1,6 @@
 use orbit_common::Env;
+#[cfg(target_os = "macos")]
+use orbit_common::fs::physical::canonicalize_existing_prefix;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -121,8 +123,13 @@ fn resolve_executor_sandbox_on_with_env(
                 // inspection checkout, so their read grants must follow that
                 // checkout. Recovery also needs its own checkout-relative
                 // grants and denies. Other profiles stay anchored at the
-                // registered workspace, whose read denies also cover the
-                // managed worktrees beneath it.
+                // registered workspace.
+                //
+                // A run also reads the registered checkout, so its read denies
+                // apply under every profile. A run working elsewhere gets them
+                // for its own place too: the directory it starts in for reviewer
+                // and recovery runs and for one started outside the checkout,
+                // or the managed worktree holding that directory.
                 let profile_root = if fs_profile == Some("reviewer") || recovery_checkout.is_some()
                 {
                     subprocess_cwd
@@ -137,6 +144,12 @@ fn resolve_executor_sandbox_on_with_env(
                     })
                 };
                 let (mut resolved, mut workspace_write_scope) = resolve_profile(profile_root)?;
+                if let Some(own) = profile_root
+                    && canonicalize_existing_prefix(own)
+                        != canonicalize_existing_prefix(&runtime.base().paths().repo_root)
+                {
+                    append_read_denies(&mut resolved, resolve_profile(None)?.0.read);
+                }
                 // A writer from the active managed worktree takes its `modify`
                 // rules from that worktree, as on Linux: the profile's grants
                 // and every policy deny, `**/.env` included, then apply inside
@@ -148,8 +161,16 @@ fn resolve_executor_sandbox_on_with_env(
                         subprocess_cwd.and_then(|cwd| active_worktree_root(runtime.base(), cwd))
                 {
                     let (worktree_profile, worktree_scope) = resolve_profile(Some(&worktree))?;
+                    append_read_denies(&mut resolved, worktree_profile.read);
                     resolved.modify = worktree_profile.modify;
                     workspace_write_scope = worktree_scope;
+                } else if profile_root.is_none()
+                    && let Some(own) = subprocess_cwd
+                    && !canonicalize_existing_prefix(own).starts_with(canonicalize_existing_prefix(
+                        &runtime.base().paths().repo_root,
+                    ))
+                {
+                    append_read_denies(&mut resolved, resolve_profile(Some(own))?.0.read);
                 }
                 // Same boundary as linux-bwrap: an activity profile with an
                 // empty modify surface stays a non-writer of the source tree
@@ -265,6 +286,15 @@ fn resolve_executor_sandbox_on_with_env(
             }
         }
     }
+}
+
+/// Add the read denies among `rules`, resolved against another directory, to
+/// `resolved`.
+#[cfg(target_os = "macos")]
+fn append_read_denies(resolved: &mut ResolvedFsProfile, rules: Vec<String>) {
+    resolved
+        .read
+        .extend(rules.into_iter().filter(|rule| rule.starts_with('!')));
 }
 
 /// Append recovery and Git denies after every OS-specific convenience grant.

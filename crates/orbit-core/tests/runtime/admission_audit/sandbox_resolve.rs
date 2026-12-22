@@ -77,6 +77,184 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
     }
 }
 
+/// A writer in a managed worktree is denied the same workspace-relative reads
+/// there and in the registered checkout.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_writer_in_a_managed_worktree_is_denied_reads_in_both_checkouts() {
+    let test = "macos_writer_in_a_managed_worktree_is_denied_reads_in_both_checkouts";
+    if !super::isolate(module_path!(), test) {
+        return;
+    }
+    assert_reads_denied_in_both_checkouts(
+        "implementer",
+        ".orbit/state/worktrees/orbit-jrun-read-denies",
+        test,
+    );
+}
+
+/// A reviewer in its own checkout is denied the same workspace-relative reads
+/// there and in the registered checkout.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_reviewer_in_its_own_checkout_is_denied_reads_in_both_checkouts() {
+    let test = "macos_reviewer_in_its_own_checkout_is_denied_reads_in_both_checkouts";
+    if !super::isolate(module_path!(), test) {
+        return;
+    }
+    assert_reads_denied_in_both_checkouts(
+        "reviewer",
+        ".orbit/state/source-inspections-v1/0/checkout",
+        test,
+    );
+}
+
+/// A recovery run is denied the same workspace-relative reads in its checkout
+/// and in the registered checkout.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_recovery_run_is_denied_reads_in_both_checkouts() {
+    let test = "macos_recovery_run_is_denied_reads_in_both_checkouts";
+    if !super::isolate(module_path!(), test) {
+        return;
+    }
+    assert_reads_denied_in_both_checkouts(
+        "implementer",
+        ".orbit/state/recovery-checkouts/orbit-jrun-read-denies",
+        test,
+    );
+}
+
+/// A run started outside the registered checkout is denied the same
+/// workspace-relative reads there and in the checkout.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_run_outside_the_checkout_is_denied_reads_in_both_places() {
+    let test = "macos_run_outside_the_checkout_is_denied_reads_in_both_places";
+    if !super::isolate(module_path!(), test) {
+        return;
+    }
+    assert_reads_denied_in_both_checkouts(
+        "implementer",
+        "../elsewhere/orbit-jrun-read-denies",
+        test,
+    );
+}
+
+/// Run `profile` from `run_dir`, relative to the registered checkout, under the
+/// real `sandbox-exec`, and check what it can read and list in both directories.
+#[cfg(target_os = "macos")]
+fn assert_reads_denied_in_both_checkouts(profile: &str, run_dir: &str, test: &str) {
+    use orbit_types::workflow::ExecutorSandboxKind;
+    use std::process::Stdio;
+
+    let env = orbit_common::Env::capture();
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+        .expect("create tempdir");
+    let global = root.path().join("home/.orbit");
+    let orbit = root.path().join("repo/.orbit");
+    let policies = orbit.join("resources/policies");
+    std::fs::create_dir_all(&global).expect("global orbit dir");
+    std::fs::create_dir_all(&policies).expect("workspace policy dir");
+    std::fs::write(
+        policies.join("default.yaml"),
+        r#"schemaVersion: 2
+kind: Policy
+metadata:
+  name: default
+spec:
+  denyRead:
+    - plain/private/**
+    - "**/.env"
+  denyModify: []
+  fsProfiles:
+    implementer:
+      read:
+        - ./**
+        - "!plain/hidden/**"
+      modify:
+        - ./**
+    reviewer:
+      read:
+        - ./**
+        - "!plain/hidden/**"
+      modify: []
+"#,
+    )
+    .expect("write workspace policy");
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).expect("build runtime");
+    seed_executor(
+        &runtime,
+        "claude",
+        Some(ExecutorSandboxKind::MacosSandboxExec),
+    );
+    let checkout = root
+        .path()
+        .join("repo")
+        .canonicalize()
+        .expect("canonical checkout");
+    let run_dir = checkout.join(run_dir);
+    let notes = ["plain/open", "plain/private", "plain/hidden"];
+    for tree in [&checkout, &run_dir] {
+        for dir in notes {
+            std::fs::create_dir_all(tree.join(dir)).expect("fixture dir");
+            std::fs::write(tree.join(dir).join("note.txt"), "note").expect("fixture file");
+        }
+        std::fs::write(tree.join("plain/open/.env"), "note").expect("fixture env file");
+    }
+
+    let sandbox = EngineHost::new(&runtime)
+        .resolve_executor_sandbox("claude", Some(profile), Some(&run_dir))
+        .expect("resolve the sandbox")
+        .expect("the executor declares a sandbox");
+    let profile_text =
+        orbit_exec::compile_macos_sandbox_profile(&env, &sandbox.fs_profile, "claude")
+            .expect("compile the sandbox");
+    if !orbit_exec::macos_sandbox_test_guard(&env, test) {
+        return;
+    }
+
+    let succeeds = |program: &str, path: &std::path::Path| {
+        let args = [path.display().to_string()];
+        let child = orbit_exec::spawn_under_macos_sandbox(orbit_exec::MacosSandboxSpawnRequest {
+            profile_text: &profile_text,
+            program,
+            args: &args,
+            env: &[],
+            cwd: Some(&run_dir),
+            stdin: Stdio::null(),
+            stdout: Stdio::piped(),
+            stderr: Stdio::piped(),
+            inherited_fds: &[],
+        })
+        .expect("spawn under sandbox-exec");
+        orbit_exec::supervise_child(&env, child, Some(30_000), None)
+            .expect("bounded read")
+            .result
+            .success
+    };
+    let mut wrong = Vec::new();
+    for tree in [&checkout, &run_dir] {
+        for (program, entry, allowed) in [
+            ("/bin/cat", "plain/open/note.txt", true),
+            ("/bin/cat", "plain/open/.env", false),
+            ("/bin/cat", "plain/private/note.txt", false),
+            ("/bin/cat", "plain/hidden/note.txt", false),
+            ("/bin/ls", "plain/open", true),
+            ("/bin/ls", "plain/private", false),
+        ] {
+            let path = tree.join(entry);
+            if succeeds(program, &path) != allowed {
+                wrong.push(format!(
+                    "{program} {}: expected allowed={allowed}",
+                    path.strip_prefix(&checkout).unwrap_or(&path).display()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}\nprofile:\n{profile_text}");
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_registered_host_stores_denied(
     runtime: &orbit_core::runtime::Run,
