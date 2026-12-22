@@ -32,7 +32,6 @@ PATHS = (
     "crates/orbit-core/src/app/update/**",
     "crates/orbit-engine/src/executor/automation/vcs/checks/**",
     "crates/orbit-engine/src/executor/automation/vcs/delivery/**",
-    "crates/orbit-engine/src/executor/automation/vcs/landing/**",
     "crates/orbit-engine/src/executor/automation/vcs/pr/**",
     "crates/orbit-engine/src/executor/automation/vcs/review/**",
     "crates/orbit-exec/src/build_sandbox/**",

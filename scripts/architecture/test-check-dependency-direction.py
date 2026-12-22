@@ -1829,9 +1829,9 @@ class RelativeImportTests(unittest.TestCase):
         vcs = self.root / "crates/orbit-engine/src/executor/automation/vcs"
         self.check_rows([
             ("checks/probe.rs", source + "\n") for source in (
-                "use super::super::landing::Probe;",
-                "use crate::executor::automation::vcs::{landing::Probe};",
-                "use super::super::{git::Probe, landing::{Other}};",
+                "use super::super::delivery::landing::Probe;",
+                "use crate::executor::automation::vcs::{delivery::landing::Probe};",
+                "use super::super::{git::Probe, delivery::landing::{Other}};",
             )
         ], rejected=True, base=vcs)
         self.check_rejected_exact_rows(vcs, [
@@ -1848,24 +1848,25 @@ class RelativeImportTests(unittest.TestCase):
             (f"{consumer}/probe.rs", source.replace("super::super::", parent) + "\n")
             for consumer, parent in consumers
             for source in (
-                "use super::super::landing::checks::Probe;",
-                "fn probe() { super::super::landing::checks::read(); }",
-                "use super::super::{landing::{checks::Probe}};",
-                "use super::super::landing::{ /* note */ checks::Probe};",
-                "use super::super::landing as l;\nuse l::checks::Probe;",
-                "use super::super::{landing as l};\nuse l::{checks::Probe};",
-                "use crate::executor::automation::vcs::landing as l;\nfn probe() { l::checks::read(); }",
-                "use super::super::landing::{self as l};\nuse l::checks::Probe;",
-                "use super::super::landing as l;\nuse l as m;\nuse m::checks::Probe;",
+                "use super::super::delivery::landing::checks::Probe;",
+                "fn probe() { super::super::delivery::landing::checks::read(); }",
+                "use super::super::{delivery::landing::{checks::Probe}};",
+                "use super::super::delivery::landing::{ /* note */ checks::Probe};",
+                "use super::super::delivery::landing as l;\nuse l::checks::Probe;",
+                "use super::super::{delivery::landing as l};\nuse l::{checks::Probe};",
+                "use crate::executor::automation::vcs::delivery::landing as l;\nfn probe() { l::checks::read(); }",
+                "use super::super::delivery::landing::{self as l};\nuse l::checks::Probe;",
+                "use super::super::delivery::landing as l;\nuse l as m;\nuse m::checks::Probe;",
             )
         ], rejected=True, base=vcs)
         self.check_rows([
             ("checks/probe.rs", "use super::super::pr::Probe;\n"
              "// landing::checks is the retired path.\n"
              'const EVIDENCE: &str = "the landing waits";\n'),
-            *[(f"{consumer}/probe.rs", "use super::super::checks::Probe;\n"
-               "use super::super::landing as l;\nuse l::Probe as Other;\n")
-              for consumer in ("delivery", "base")],
+            ("delivery/probe.rs", "use super::super::checks::Probe;\n"
+             "use super::super::delivery::landing as l;\nuse l::Probe as Other;\n"),
+            # Base sits below delivery, so it cannot import landing either.
+            ("base/probe.rs", "use super::super::checks::Probe;\n"),
             # Candidate cannot import landing, even under an alias.
             ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
              "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
@@ -1880,7 +1881,7 @@ class RelativeImportTests(unittest.TestCase):
         above = (
             "use super::delivery::Probe;",
             "use super::checks::Probe;",
-            "use super::landing::Probe;",
+            "use super::delivery::landing::Probe;",
             "use super::base::Probe;",
             "use super::push::Probe;",
             "use super::claim::Probe;",
@@ -1959,7 +1960,7 @@ class RelativeImportTests(unittest.TestCase):
                for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
                for source in named_delivery]
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
-               ("candidate/validate.rs", "use super::super::landing::Probe;\n"),
+               ("candidate/validate.rs", "use super::super::delivery::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
                ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
                ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),

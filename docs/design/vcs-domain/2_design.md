@@ -308,7 +308,7 @@ Every Orbit merge is audited, needs an owner and names the reviewed head. Four c
 | --- | --- | --- |
 | [`git_merge`](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/merge.rs) | Local fast-forward or PR merge | Yes |
 | [`pr_complete`](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/complete/mutation.rs) | PR merge | Yes |
-| [`handoff_land`](../../../crates/orbit-engine/src/executor/automation/vcs/landing/run.rs) | Local fast-forward or PR merge | Yes |
+| [`handoff_land`](../../../crates/orbit-engine/src/executor/automation/vcs/delivery/landing/run.rs) | Local fast-forward or PR merge | Yes |
 | [Core external merge](../../../crates/orbit-core/src/app/task/external_merge/land.rs) | PR merge for the owner sweep, operator `land` and merges that were waiting | No |
 
 The first three use the engine's `pr::Merger` or `git::Integration`. The fourth sends through Core's own forge client, with its own checks and the same audit record. It stays as it is. A claim about "all landing routes" must cover it, and a change to landing policy must be made in both places.

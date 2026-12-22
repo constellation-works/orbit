@@ -18,7 +18,6 @@ mod forge_text;
 pub mod git;
 mod handoff;
 mod interrupted_review;
-mod landing;
 mod light_delivery;
 mod operations;
 mod owed_criteria;
@@ -66,12 +65,13 @@ pub(crate) use delivery::{
     provider_authenticated_published_head, recovery_published_head,
 };
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
-pub(super) use delivery::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
+pub(super) use delivery::{
+    git_merge, pr_checks_watch, pr_complete, pr_open, pr_promote, ship_done_attribution,
+};
+pub use delivery::{handoff_land, landing_wait_gate_cleared};
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(super) use failure::pr_failure_handoff;
 pub use git::fetch_remote_base;
-pub(super) use landing::pr_checks_watch;
-pub use landing::{handoff_land, landing_wait_gate_cleared};
 pub use light_delivery::{judge_light_delivery, judge_light_delivery_with_key};
 pub use operations::PR_MERGE_ATTRIBUTION_FIELD;
 pub use operations::process::{

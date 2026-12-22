@@ -2009,7 +2009,7 @@ its `git_merge` step — the fast-forward is that route's merge, and
 worktree candidate, so a held candidate never reaches the base, the push or
 completion. An owner's landing of a claimed leaf under
 `workflow.distributed_completion = "done"` ([ORB-23365],
-`vcs/landing/record.rs::completion_hold_stop`) decides them against the
+`vcs/delivery/landing/record.rs::completion_hold_stop`) decides them against the
 accepted candidate: a pull request on its first still-unmerged observation,
 with the candidate's objects fetched from its source branch so
 `pull_request_changed_paths` can read the diff; a local candidate against

@@ -2501,16 +2501,17 @@ for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/re
   fi
 done
 
+vcs_path='crate::executor::automation::vcs'
 # Shared hosted-check handling sits below landing. Scan Rust identifiers and
 # use trees so the word landing in unchanged evidence and docs is not an edge.
 # Delivery, base and claim must consume checks directly, never through landing.
-if ! super_chains_into "$vcs_src" checks landing named-path; then
+if ! super_chains_into "$vcs_src" checks "$vcs_path::delivery::landing|delivery::landing" named-path; then
   echo "orbit-engine vcs checks must not reference landing"
   fail=1
 fi
 for consumer in delivery base candidate/claim; do
-  if ! super_chains_into "$vcs_src" "$consumer" 'landing::checks' named-path; then
-    echo "orbit-engine vcs ${consumer} must consume checks directly, not landing::checks"
+  if ! super_chains_into "$vcs_src" "$consumer" "$vcs_path::delivery::landing::checks|delivery::landing::checks" named-path; then
+    echo "orbit-engine vcs ${consumer} must consume checks directly, not delivery::landing::checks"
     fail=1
   fi
 done
@@ -2524,11 +2525,10 @@ module_paths_into() {
 
 # [ORB-25311] Keep the existing path-segment bans on higher workflows, even
 # through re-exports.
-if ! module_paths_into "$vcs_src" pr 'delivery|checks|landing|base|push|claim|candidate'; then
+if ! module_paths_into "$vcs_src" pr 'delivery|checks|base|push|claim|candidate'; then
   echo "orbit-engine vcs pr must not name higher delivery workflows"
   fail=1
 fi
-vcs_path='crate::executor::automation::vcs'
 # Discover both file and directory siblings so new subjects are denied by
 # default. Resolve paths from the VCS root to allow worktree::cleanup and
 # orbit_types::workflow::handoff even when a sibling shares their name.
@@ -2588,7 +2588,7 @@ done
 # Candidate may observe the PR and perform a scoped publication. It cannot
 # call back into delivery, review or landing, including via a crate re-export.
 candidate_forbidden="$vcs_path::*|vcs::*|crate::review_gate|crate::landing_wait_gate_cleared|review_skip_decision|run_review_skip_guard"
-for higher in base delivery landing review review_gate review_skip interrupted_review deferred_sandbox; do
+for higher in base delivery review review_gate review_skip interrupted_review deferred_sandbox; do
   candidate_forbidden+="|$vcs_path::$higher|vcs::$higher"
 done
 if ! super_chains_into "$vcs_src" candidate "$candidate_forbidden" named-path; then
