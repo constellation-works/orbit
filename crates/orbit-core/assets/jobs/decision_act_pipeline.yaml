@@ -1,5 +1,4 @@
-# The run an approved `script` or `free_form` act starts (operator acts
-# §4.3).
+# The run an approved `script` or `free_form` act starts.
 #
 # One step. Its run input is only `request_id`: the step loads the approved
 # act from that decision request and checks that this run is the one the
