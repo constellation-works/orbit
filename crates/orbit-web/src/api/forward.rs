@@ -35,7 +35,8 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;
-use super::routines::{action_capability, authorization_denied, authorized_caller};
+use super::authorization_denied;
+use super::routines::{action_capability, authorized_caller};
 #[cfg(unix)]
 use super::write_caller::FORWARDED_SESSION_HEADER;
 #[cfg(unix)]

@@ -4874,6 +4874,38 @@ class RelativeImportTests(unittest.TestCase):
         finally:
             missing.write_text("")
 
+    def test_orbit_web_api_helpers_and_workspaces_direction(self):
+        # [ORB-40291] api/helpers never names routines, and production code
+        # under api/workspaces never names api::tasks. A missing root fails closed.
+        web = self.root / "crates/orbit-web/src"
+        self.check_rejected_exact_rows(web, [
+            ("api/helpers.rs", "fn probe() { super::routines::authorization_denied(); }\n", 1),
+            ("api/helpers.rs", "use super::{routines};\n", 1),
+            ("api/workspaces/list.rs", "fn probe() { crate::api::tasks::create::binding_token(); }\n", 1),
+            ("api/workspaces/list.rs", "use crate::{api::{tasks::create}};\n", 1),
+            ("api/workspaces/list.rs", "use super::super::tasks::create;\n", 1),
+        ])
+        self.check_files({
+            "api/helpers.rs": "// super::routines is the handler side.\n",
+            "api/workspaces/list.rs": (
+                "use crate::api::blocking;\n"
+                "// crate::api::tasks reads workspace identity from here.\n"
+                'const NOTE: &str = "crate::api::tasks";\n'
+            ),
+        }, rejected=False, base=web)
+        for relative in ("api/helpers.rs", "api/workspaces"):
+            target = web / relative
+            parked = web / "parked"
+            target.rename(parked)
+            try:
+                result = self.run_guard()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("dependency scan path missing", result.stderr)
+                self.assertIn(relative, result.stderr)
+                self.assertNotIn("dependency direction guard passed", result.stdout)
+            finally:
+                parked.rename(target)
+
 
 class RunnerReportingTests(unittest.TestCase):
     """Runner checks that run serially after the concurrent cases.

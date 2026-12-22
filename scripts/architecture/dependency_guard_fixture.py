@@ -181,10 +181,10 @@ CONFIG_FILES = (
 CONFIG_DIRECTORIES = ("crew", "operation", "provider_limit", "layering", "registry")
 
 # The orbit-web module-direction scan [ORB-25492].
-WEB_DIRECTORIES = ("state", "lease")
+WEB_DIRECTORIES = ("state", "lease", "api/workspaces")
 WEB_FILES = (
     "projections.rs", "connect.rs", "host_api_error.rs", "host_tunnels.rs",
-    "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs",
+    "health.rs", "assets.rs", "shutdown.rs", "runtime_memo.rs", "api/helpers.rs",
 )
 
 # The orbit-tools guard enumerates consumers of builtin, checks mcp and

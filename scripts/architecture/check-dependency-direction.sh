@@ -2766,6 +2766,18 @@ if ! module_paths_into "$web_src" host_api_error.rs 'api|serve|state|host_tunnel
   fail=1
 fi
 
+# [ORB-40291] Inside orbit-web api, the shared helpers sit below the handlers
+# that import them, and task handlers read workspace identity and ownership
+# from workspaces, never the reverse.
+if ! module_paths_into "$web_src" api/helpers.rs routines; then
+  echo "orbit-web api/helpers.rs must not name routines; shared responses belong in helpers"
+  fail=1
+fi
+if ! super_chains_into "$web_src" api/workspaces 'crate::api::tasks' named-path; then
+  echo "orbit-web api/workspaces must not name api::tasks; tasks reads workspace identity from workspaces"
+  fail=1
+fi
+
 # [ORB-26098] orbit-tools: `builtin` sits above every other crate-root module.
 # Only `lib.rs` (its re-exports), `registry.rs` (through `register_builtins`)
 # and `github_cli.rs` (the documented re-exports of builtin GitHub builders)

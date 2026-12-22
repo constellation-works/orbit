@@ -3,12 +3,13 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::security::release::sha256_hex;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::api::blocking;
-use crate::state::DashboardState;
+use crate::state::{DashboardState, WsEntry};
 
 /// `GET /api/workspaces` — list every workspace the dashboard can serve, with
 /// the currently-selected default flagged.
@@ -30,6 +31,24 @@ pub(crate) fn entry_is_owned(entry: &crate::state::WsEntry) -> bool {
     entry.checkout_role != Some(WorkspaceCheckoutRole::Replica)
 }
 
+/// Content identity of the exact registered destination, stable across server
+/// restarts. Snapshot generation is checked separately within each request.
+pub(in crate::api) fn binding_token(entry: &WsEntry) -> Option<String> {
+    let binding = entry.binding.as_ref()?;
+    let bytes = serde_json::to_vec(&json!({
+        "workspace": binding.logical_workspace_id,
+        "partition": binding.task_partition_id,
+        "owner": binding.owner_machine_id,
+        "role": binding.checkout_role,
+        "repo_root": binding.repo_root,
+        "orbit_dir": entry.orbit_dir,
+        "ship_mode": binding.ship_mode,
+        "base_branch": binding.base_branch,
+    }))
+    .ok()?;
+    Some(sha256_hex(&bytes))
+}
+
 fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
     // Refresh and pin one snapshot so the listing and its `is_default` flags all
     // reflect the same generation (add/remove/rebind observed atomically).
@@ -42,7 +61,7 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
         .map(|entry| {
             let mut workspace = json!({
                 "id": entry.id,
-                "creation_binding": crate::api::tasks::create::binding_token(entry),
+                "creation_binding": binding_token(entry),
                 "name": entry.name,
                 "root": abbreviate_home(&entry.repo_root, home.as_deref()),
                 "orbit_dir": abbreviate_home(&entry.orbit_dir, home.as_deref()),
