@@ -438,7 +438,7 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .operation-mint-warning { overflow-wrap: anywhere; }
 }
 @media (max-width: 600px) {
-  .operations-layout { display: block; padding: var(--space-8); }
+  .operations-layout { display: block; padding-block: var(--space-8); }
   .operations-layout .panel { margin-bottom: var(--space-8); }
   .operation-grid { grid-template-columns: 1fr; }
   .operation-identity { align-items: flex-start; flex-direction: column; }
