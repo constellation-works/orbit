@@ -20,8 +20,8 @@ use orbit_types::workflow::{
 };
 use std::path::Path;
 
-use super::worktree::Checkout;
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::executor::automation::vcs::worktree::Checkout;
 
 /// What a hold's `paths` rules are matched against.
 pub(crate) enum ChangedPaths {

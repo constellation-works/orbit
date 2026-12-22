@@ -70,13 +70,13 @@ A scan of `ff30cf1259` found about 29,600 of 81,400 production lines outside the
 
 | Module at the root today | Goes to |
 | --- | --- |
-| `landing`, `failure`, `base`, `completion_hold`, `unmet_criteria`, `interrupted_review` | `delivery` |
+| `failure`, `base`, `unmet_criteria`, `interrupted_review` | `delivery` |
 | `absorbed`, `light_delivery`, and `resume` except its two lineage functions | `candidate` |
 | `handoff`, `conventions` except its freshness list, `forge_text`, `delivery_marker`, `attribution`, `retry_lineage`, and the two lineage functions from `resume` | `commit` |
 | `completion_deadline` | `operations` |
 | `remote_probe` | `git` |
 
-Only `landing` moves in [ORB-39854] and only `completion_hold` in [ORB-39855]. Everything else moves in the placement task. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
+`landing` moved in [ORB-39854] and `completion_hold` in [ORB-39855]. Everything else moves in the placement task. In particular, `completion_deadline`, `handoff` and `retry_lineage` must not go into `delivery`. `operations`, `candidate` and `commit` use them, and none of those may import `delivery`.
 
 These stay at the root as **entry points** for Core, the action dispatcher and the job executor: `admission`, `cleanup`, `deferral_probe`, `deferred_sandbox`, `owed_criteria`, `review_gate` and `review_skip`. An entry point may use any subject. No subject may import one. Three modules do today: `base/refresh.rs`, `failure/ownership.rs` and `failure/review_gate.rs` call `review_gate`. They need `git::revision`, `uncommitted_paths` and `commit_reviewer_repairs`. Move the last two into `commit` and let `review_gate` re-export them.
 
@@ -125,7 +125,7 @@ This table is the complete allowlist of direct production dependencies between V
 | 6 | review | candidate, validation, pr | Immutable facts only |
 | 7 | delivery | candidate, review, pr, worktree, commit, checks, operations | Pinned change, decision, merge or local integration, deadlines and refusal codes |
 
-`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removes the one in `completion_hold`, which reads the changed paths, and the placement task removes the rest from the modules moving in.
+`delivery` may not use `git` or `validation`. When it needs a Git fact, such as whether one commit contains another, it asks `candidate` or `worktree`. [ORB-39854] removed those imports from `delivery` and `landing`, and the dependency guard keeps them out. [ORB-39855] removed the one in `completion_hold`, which now reads the changed paths through a `worktree::Checkout`. The placement task removes the rest from the modules moving in.
 
 ```mermaid
 flowchart TD

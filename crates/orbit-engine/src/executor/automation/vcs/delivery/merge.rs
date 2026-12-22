@@ -18,7 +18,7 @@ use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
 };
 use crate::executor::automation::vcs::commit::squash_merge_fields;
-use crate::executor::automation::vcs::completion_hold::{
+use crate::executor::automation::vcs::delivery::completion_hold::{
     evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
 };
 use crate::executor::automation::vcs::delivery::gate::{

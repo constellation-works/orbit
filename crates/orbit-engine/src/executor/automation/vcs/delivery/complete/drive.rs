@@ -12,10 +12,10 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
+use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;

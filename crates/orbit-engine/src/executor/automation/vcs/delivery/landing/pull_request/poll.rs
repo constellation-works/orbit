@@ -12,8 +12,8 @@ use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::completion_deadline::now_ms;
-use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
+use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
 use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
 use crate::executor::automation::vcs::delivery::landing::observe::{adopt_base_update, pin_for};
 use crate::executor::automation::vcs::delivery::landing::poll_cadence::{

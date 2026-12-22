@@ -17,6 +17,7 @@ mod check_annotations;
 mod checkout;
 mod ci_rerun;
 mod completion_observation;
+mod completion_readers;
 mod configured_gate;
 mod conventions;
 mod draft_handoff;

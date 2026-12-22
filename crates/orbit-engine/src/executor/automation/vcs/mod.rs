@@ -7,7 +7,6 @@ mod checks;
 mod cleanup;
 mod commit;
 mod completion_deadline;
-pub(crate) mod completion_hold;
 mod conventions;
 mod deferral_probe;
 mod deferred_sandbox;
@@ -64,7 +63,9 @@ pub(crate) use delivery::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
+pub(crate) use delivery::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
+pub use delivery::{candidate_commit_completion_hold, candidate_completion_hold};
 pub(super) use delivery::{
     git_merge, pr_checks_watch, pr_complete, pr_open, pr_promote, ship_done_attribution,
 };
