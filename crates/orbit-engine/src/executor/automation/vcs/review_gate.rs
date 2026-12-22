@@ -20,6 +20,7 @@ use super::review::landing::Landing;
 use super::review::repair::Repair;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
+pub use super::candidate::interrupted_review_ref;
 pub use super::commit::handoff::implementer_summary;
 pub use super::commit::{
     commit_reviewer_repairs, commits_between, reviewer_repair_message, uncommitted_paths,
@@ -27,8 +28,8 @@ pub use super::commit::{
 pub use super::git::revision;
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
-    carry_interrupted_review, interrupted_review_ref, preserve_interrupted_review,
-    preserve_rescue_candidate, rescue_candidate_ref, review_in_flight,
+    carry_interrupted_review, preserve_interrupted_review, preserve_rescue_candidate,
+    review_in_flight,
 };
 pub use super::review::interruption::ReviewInFlight;
 pub use super::review::landing::LandedFacts;
@@ -38,6 +39,7 @@ pub use super::validation::{
 };
 pub use super::validation::{HostEvidenceRun, run_host_sandbox_test};
 pub use super::validation::{ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target};
+pub use super::worktree::rescue_candidate_ref;
 
 /// The catalog activity a before-PR reviewer runs as.
 pub const REVIEWER_ACTIVITY: &str = "agent_review_repair";

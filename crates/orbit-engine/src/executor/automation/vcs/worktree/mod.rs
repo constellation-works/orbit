@@ -36,8 +36,8 @@ pub use reclaim::WorktreeReclaimReport;
 pub(super) use registration::{
     is_registered_worktree, path_is_registered, registered_worktree_paths,
 };
-pub use rescue::WorktreeGcRecovery;
-pub(in crate::executor::automation::vcs) use rescue::{index_changed_paths, snapshot_drops_staged};
+pub use rescue::{WorktreeGcRecovery, rescue_candidate_ref};
+pub(super) use rescue::{pin_rescue_candidate, refuse_distinct_staged_candidate};
 
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),

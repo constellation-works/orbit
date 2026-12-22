@@ -7,13 +7,16 @@ use std::path::Path;
 use super::checkpoint::{RecoveryCheckpointLookup, recovery_checkpoint_lookup, recovery_run_id};
 use super::divergence::original_base_sha;
 use crate::context::{
-    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostRunSettings, VcsEnvironment,
+    HostEnvironment, RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostRunSettings,
+    VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::candidate::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
 };
-use crate::executor::automation::vcs::commit::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::{
+    HandoffContext, ensure_executing_run_not_terminal, executing_git_run,
+};
 use crate::executor::automation::vcs::git::{
     self, git_output_raw, git_path, git_timeout_error, rebase_in_progress, timeout_recovery_error,
 };
@@ -291,6 +294,49 @@ pub(in crate::executor::automation::vcs) fn abort_owned_rebase(
             "git_rebase: failed to abort an interrupted rebase started by this attempt: {error}"
         ))
     })
+}
+
+/// Abort the rebase this attempt owns, only while the bound run may rewrite.
+///
+/// The caller has already decided that this rebase belongs to the attempt.
+/// The abort is still a branch rewrite: the bound run must be live, and when
+/// the handoff names an executing run that run must be the binding. This is
+/// the same gate `git_rebase` uses. A supervisor timeout is an error. Any
+/// other failed Git exit leaves the rebase in place.
+pub(in crate::executor::automation::vcs) fn abort_owned_handoff_rebase<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
+    host: &H,
+    input: &Value,
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+) -> Result<bool, OrbitError> {
+    let executing = executing_git_run(host, input)?;
+    if let Some(run_id) = executing.as_deref() {
+        ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
+    }
+    // No requested id: an unbound host and a terminal binding are refused
+    // before Git runs, even when the handoff names some other live run.
+    // The requested id is checked next so a live binding cannot abort a
+    // rebase for a different run.
+    host.git_rewriter(None)?;
+    let writer = host.git_rewriter(executing.as_deref())?;
+    let outcome = git::rewrite(
+        writer,
+        process_env,
+        workspace_path,
+        git::Rewrite::Abort,
+        None,
+    )?;
+    if outcome.timed_out {
+        return Err(git_timeout_error(
+            workspace_path,
+            &["rebase", "--abort"],
+            outcome.timeout_ms,
+            &outcome.stderr,
+        ));
+    }
+    Ok(outcome.success)
 }
 
 pub(in crate::executor::automation::vcs) fn rebase_belongs_to_attempt(

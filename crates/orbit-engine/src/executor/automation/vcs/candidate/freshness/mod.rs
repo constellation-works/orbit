@@ -23,5 +23,6 @@ pub(in crate::executor::automation::vcs) use pr_base::{
 pub(crate) use preparation::refreshed_input;
 pub(in crate::executor::automation) use rebase::{prepare_pr_handoff, rebase_pr_branch};
 pub(in crate::executor::automation::vcs) use rebase_recovery::{
-    rebase_belongs_to_attempt, rebase_provenance_summary, recovery_pinned_base, unmerged_paths,
+    abort_owned_handoff_rebase, rebase_belongs_to_attempt, rebase_provenance_summary,
+    recovery_pinned_base, unmerged_paths,
 };
