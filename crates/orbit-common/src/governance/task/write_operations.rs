@@ -524,7 +524,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "hold",
                 ParamType::Object,
-                "Hold (adds no-drain); {} releases it and removes no-drain.",
+                "Hold; {} releases, removes no-drain.",
             ),
             HOLD_REASON_FLAG,
             HOLD_UNTIL_FLAG,
@@ -702,7 +702,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update.",
+                "Retry-safe guarded update; omit ordinarily.",
             ),
             mcp_only("expected_revision", ParamType::String, "Revision."),
             // The schema-extension table replaces the advertised shape.

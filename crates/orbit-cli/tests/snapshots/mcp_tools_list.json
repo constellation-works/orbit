@@ -964,7 +964,7 @@
         },
         "hold": {
           "type": "object",
-          "description": "Hold (adds no-drain); {} releases it and removes no-drain."
+          "description": "Hold; {} releases, removes no-drain."
         },
         "granted_tools": {
           "type": "array",
@@ -1110,7 +1110,7 @@
         },
         "request_id": {
           "type": "string",
-          "description": "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update."
+          "description": "Retry-safe guarded update; omit ordinarily."
         },
         "expected_revision": {
           "type": "string",
