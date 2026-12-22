@@ -6,7 +6,7 @@ mod fetch;
 mod integration;
 mod local;
 mod port;
-mod remote_probe;
+pub(in crate::executor::automation::vcs) mod remote_probe;
 mod scratch;
 mod status;
 mod timeout;
@@ -63,5 +63,3 @@ pub(crate) use timeout::{
 
 #[cfg(feature = "test-support")]
 pub use fetch::with_worktree_setup_fetch_limits;
-#[cfg(feature = "test-support")]
-pub use remote_probe::with_remote_probe_backoff;

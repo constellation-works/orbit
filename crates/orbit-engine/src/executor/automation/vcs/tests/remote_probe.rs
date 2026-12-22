@@ -7,9 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::git::{
-    GitTimeoutBudget, GitTimeoutBudgetGuard, with_remote_probe_backoff,
-};
+use crate::executor::automation::vcs::git::remote_probe::with_remote_probe_backoff;
+use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
 
 const STUB_GIT: &str = r#"#!/bin/sh
 set -eu

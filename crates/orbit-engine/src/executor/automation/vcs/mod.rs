@@ -95,7 +95,7 @@ pub use worktree::{
 #[cfg(feature = "test-support")]
 pub use crate::context::retry_wait::with_vcs_retry_wait;
 #[cfg(feature = "test-support")]
-pub use git::with_remote_probe_backoff;
+pub use git::remote_probe::with_remote_probe_backoff;
 #[cfg(feature = "test-support")]
 pub use git::with_worktree_setup_fetch_limits;
 #[cfg(feature = "test-support")]
