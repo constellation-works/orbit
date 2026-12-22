@@ -7,7 +7,8 @@ use orbit_common::fs::generation::{
 };
 use orbit_common::{Env, OrbitError};
 use orbit_config::{ConfigRoots, ResolvedConfig};
-use orbit_store::migrate::compiled_compatibility;
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_store::migrate::{compiled_compatibility, layout};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -250,6 +251,47 @@ pub(super) fn runtime_config_loader(
     let global_root = global_root.to_path_buf();
     let shared_root = shared_root.to_path_buf();
     Arc::new(move || ResolvedConfig::load(&env, &ConfigRoots::new(&global_root, &shared_root)))
+}
+
+/// The warning for the first migration an existing installation still owes:
+/// the workspace layout, the task registry, then the host store. State that
+/// was never created owes none, and a state that cannot be probed is left for
+/// the open itself to report.
+pub(super) fn pending_migration(roots: &OrbitRuntimeRoots) -> Option<String> {
+    let shared_root = &roots.shared_root;
+    let compiled = compiled_compatibility();
+    if layout::layout_ever_stamped(shared_root)
+        && layout::current_layout_version(shared_root)
+            .is_ok_and(|current| current < layout::SUPPORTED_LAYOUT_VERSION)
+    {
+        return Some(pending_warning(
+            "workspace layout",
+            "orbit migrate --confirm",
+        ));
+    }
+    let registry = task_registry_path(&roots.global_root);
+    if registry.exists()
+        && TaskRegistryStore::open_read_only(&registry)
+            .is_err_and(|error| error.owes_writable_store_open())
+    {
+        return Some(pending_warning("task registry", "orbit task list"));
+    }
+    let store = roots.global_root.join("orbit.db");
+    if store.exists()
+        && super::open_store_read_only(&store)
+            .and_then(|store| store.schema_version())
+            .is_ok_and(|version| version < compiled.store_schema.version)
+    {
+        return Some(pending_warning("host store", "orbit migrate --confirm"));
+    }
+    None
+}
+
+fn pending_warning(subject: &str, remedy: &str) -> String {
+    format!(
+        "a {subject} migration is pending and this report left it unapplied; \
+         run `{remedy}` to apply it"
+    )
 }
 
 fn observe_or_upgrade_layout(

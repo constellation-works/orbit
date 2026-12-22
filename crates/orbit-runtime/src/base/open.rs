@@ -274,6 +274,7 @@ impl Base {
             unregistered_write_owner: None,
             native_record_session: None,
             workspace_forward_warning: None,
+            pending_migration_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,
             delivery_repository: Arc::default(),

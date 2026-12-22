@@ -66,7 +66,7 @@ impl Commands {
                     }
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
-                            ("source-remote-show", RuntimeNeed::ReadOnly)
+                            ("source-remote-show", RuntimeNeed::Report)
                         }
                         WorkspaceSourceRemoteSubcommand::Rebind(_) => {
                             ("source-remote-rebind", RuntimeNeed::Required)
@@ -79,7 +79,7 @@ impl Commands {
                             ("publication-bind", RuntimeNeed::Required)
                         }
                         WorkspacePublicationSubcommand::Show(_) => {
-                            ("publication-show", RuntimeNeed::ReadOnly)
+                            ("publication-show", RuntimeNeed::Report)
                         }
                         WorkspacePublicationSubcommand::Rebind(_) => {
                             ("publication-rebind", RuntimeNeed::Required)
@@ -115,11 +115,11 @@ impl Commands {
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;
                 let (subcommand, runtime_need) = match &command.command {
-                    ConfigSubcommand::Show(_) => ("show", RuntimeNeed::ReadOnly),
-                    ConfigSubcommand::Get(_) => ("get", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Show(_) => ("show", RuntimeNeed::Report),
+                    ConfigSubcommand::Get(_) => ("get", RuntimeNeed::Report),
                     ConfigSubcommand::Set(_) => ("set", RuntimeNeed::Required),
-                    ConfigSubcommand::Keys(_) => ("keys", RuntimeNeed::ReadOnly),
-                    ConfigSubcommand::Path(_) => ("path", RuntimeNeed::ReadOnly),
+                    ConfigSubcommand::Keys(_) => ("keys", RuntimeNeed::Report),
+                    ConfigSubcommand::Path(_) => ("path", RuntimeNeed::Report),
                     ConfigSubcommand::BrowserKit(command) => {
                         return browser_kit_operation(command);
                     }
@@ -268,7 +268,7 @@ impl Commands {
                         "trace",
                         Some("job_run"),
                         args.run_id.as_deref(),
-                        RuntimeNeed::ReadOnly,
+                        RuntimeNeed::Report,
                     ),
                     RunSubcommand::Settlements(args) => (
                         "settlements",
@@ -525,7 +525,7 @@ impl Commands {
                 let runtime_need = match &command.command {
                     TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
                     TaskSubcommand::Operation(TaskInvocation::Contention(_))
-                    | TaskSubcommand::Export(_) => RuntimeNeed::ReadOnly,
+                    | TaskSubcommand::Export(_) => RuntimeNeed::Report,
                     TaskSubcommand::Publication(command)
                         if matches!(
                             command.command,
@@ -533,7 +533,7 @@ impl Commands {
                                 | TaskPublicationSubcommand::Inspect(_)
                         ) =>
                     {
-                        RuntimeNeed::ReadOnly
+                        RuntimeNeed::Report
                     }
                     // Every task verb here keeps cwd (or `--workspace`) as its
                     // binding: only a read addressed by a globally unique ID can
@@ -588,7 +588,7 @@ impl Commands {
                     AuditSubcommand::List(_)
                     | AuditSubcommand::Show(_)
                     | AuditSubcommand::Export(_)
-                    | AuditSubcommand::Stats(_) => RuntimeNeed::ReadOnly,
+                    | AuditSubcommand::Stats(_) => RuntimeNeed::Report,
                 };
                 // `audit` emits no command-level audit row (it would audit
                 // reads of the audit log); `app::audit::exec` authorizes
@@ -629,7 +629,7 @@ impl Commands {
             Commands::Log(command) => {
                 use crate::command::log::LogSubcommand;
                 let (subcommand, runtime_need) = match &command.command {
-                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::ReadOnly),
+                    LogSubcommand::Tail(_) => ("tail", RuntimeNeed::Report),
                 };
                 CommandOperation::new(
                     runtime_need,
@@ -731,7 +731,7 @@ impl Commands {
                 let mut meta = admin_meta("job", Some(subcommand), Some(target_type), target_id);
                 meta.job_run_id = job_run_id.map(String::from);
                 let runtime_need = match &command.command {
-                    JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::ReadOnly,
+                    JobSubcommand::List(_) | JobSubcommand::Show(_) => RuntimeNeed::Report,
                     JobSubcommand::Run(_) | JobSubcommand::Replay(_) | JobSubcommand::Resume(_) => {
                         RuntimeNeed::Required
                     }

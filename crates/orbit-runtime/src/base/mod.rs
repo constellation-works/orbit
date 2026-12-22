@@ -90,6 +90,7 @@ pub struct Base {
     /// Warning text when this runtime was opened via a retired workspace name
     /// that forwarded to the workspace's current name.
     pub(crate) workspace_forward_warning: Option<String>,
+    pub(crate) pending_migration_warning: Option<String>,
     /// Data the registry-owning composition layer already loaded while opening
     /// this runtime. Opaque here: the runtime does not inspect it and does not
     /// load config to refill it. Composition downcasts its own snapshot.

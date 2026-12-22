@@ -72,6 +72,24 @@ impl Opening {
         super::runtime::prepare(env, &roots, binding, StateAccess::ReadOnly, None)
     }
 
+    /// [`Self::initialize_read_only`] for a report: a pending layout,
+    /// task-registry or host-store migration stays pending, the open is
+    /// write-free, and the core carries the warning that names it.
+    pub fn initialize_report(
+        env: &Env,
+        roots: OrbitRuntimeRoots,
+        binding: Option<WorkspaceRuntimeBinding>,
+    ) -> Result<Self, OrbitError> {
+        let pending = super::runtime::pending_migration(&roots);
+        let access = if pending.is_some() {
+            StateAccess::WriteFree
+        } else {
+            StateAccess::ReadOnly
+        };
+        let opening = super::runtime::prepare(env, &roots, binding, access, None)?;
+        Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
+    }
+
     pub fn initialize_observational(
         env: &Env,
         roots: OrbitRuntimeRoots,
