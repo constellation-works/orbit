@@ -1005,6 +1005,25 @@ fn a_stopped_landings_attention_command_opens_the_next_attempt_until_it_goes_sta
         },
     )
     .unwrap();
+    // The retry path refuses while attempt 2's job run is not recorded terminal.
+    // The worker's observer records that once its substitute exits, so wait on
+    // the same unreconciled read the retry makes instead of racing it.
+    let job_run_id = attempts[0]
+        .job_run_id
+        .clone()
+        .expect("attempt 2 carries its landing job run");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !orbit_core::app::run::show_job_run_observed(runtime.stored(), &job_run_id)
+        .unwrap()
+        .state
+        .is_terminal()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "attempt 2's job run {job_run_id} never recorded a terminal state"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let before = landing::landing_attempts(runtime.stored()).unwrap();
     let error = run(filled("retry-2")).expect_err("a stale command is refused");
     assert!(error.to_string().contains("stale"), "{error}");
