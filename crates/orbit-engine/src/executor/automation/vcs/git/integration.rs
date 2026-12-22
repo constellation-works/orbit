@@ -88,7 +88,12 @@ impl<'a> Integration<'a> {
         message: &str,
         target: &str,
     ) -> Result<GitOutcome, OrbitError> {
-        self.run(path, IntegrationStep::MergeRemote { message, target })
+        let (name, email) = orbit_committer_identity(&self.commit_emails)?;
+        self.run_as(
+            path,
+            IntegrationStep::MergeRemote { message, target },
+            Some((&name, &email)),
+        )
     }
 
     pub(in crate::executor::automation::vcs) fn abort_merge(
