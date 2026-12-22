@@ -3884,7 +3884,7 @@
       },
       {
         "name": "hold",
-        "description": "Hold; {} releases.",
+        "description": "Hold; {} releases/removes no-drain.",
         "param_type": "object",
         "required": false
       },
@@ -4068,7 +4068,7 @@
       },
       {
         "name": "request_id",
-        "description": "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update.",
+        "description": "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
         "param_type": "string",
         "required": false
       },

@@ -521,7 +521,11 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 flag_with_delimiter("tag", &[], None),
                 "Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS",
             ),
-            mcp_only("hold", ParamType::Object, "Hold; {} releases."),
+            mcp_only(
+                "hold",
+                ParamType::Object,
+                "Hold; {} releases/removes no-drain.",
+            ),
             HOLD_REASON_FLAG,
             HOLD_UNTIL_FLAG,
             cli_only(
@@ -698,7 +702,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Retry-safe guarded update ('verdict','complete','comment','status'); omit for ordinary update.",
+                "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
             ),
             mcp_only("expected_revision", ParamType::String, "Revision."),
             // The schema-extension table replaces the advertised shape.
