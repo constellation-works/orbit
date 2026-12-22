@@ -2,12 +2,16 @@
 //! names what the owner recorded and the supported next step. It never tells
 //! the operator to stop a run that already handed off, and it changes nothing.
 
+use orbit_types::workflow::OwedCriterion;
+
 use super::*;
 
 crate::scenario_table!(
     close_refusal,
     closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof,
     closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it,
+    closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it,
+    closing_a_merged_handoff_offers_its_route_only_once_the_measurement_is_met,
     closing_a_handoff_merged_at_an_unproven_head_never_offers_to_accept_the_shortfall,
     closing_discards_a_merge_read_for_a_claim_or_handoff_that_changed,
     closing_under_each_claim_state_says_only_what_the_owner_recorded
@@ -249,6 +253,139 @@ fn closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_complete
 
         assert_eq!(fx.settle_one(task).pr_number, 4971, "{case}");
         fx.assert_done(task, &case);
+    }
+}
+
+/// Record an operator's post-deploy result for criterion 1, as the refusal
+/// says to: a task comment on the owner.
+fn record_measurement(fx: &Fixture, task: &str, outcome: &str) -> Result<(), OrbitError> {
+    task::update_task_as_human(
+        &fx.runtime,
+        task,
+        task::TaskUpdateParams {
+            comment: Some(format!(
+                "post-deploy: {outcome} 1\nmeasured on the deployed build"
+            )),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .map(|_| ())
+}
+
+fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it() {
+    for (number, authority, shortfall) in [
+        (4980, Authority::Stopped, true),
+        (4981, Authority::Stopped, false),
+        (4982, Authority::Revoked, false),
+    ] {
+        let case = format!("{authority:?}, shortfall {shortfall}, measurement owed");
+        let fx = Fixture::with_config(LANDS_ON_BASE);
+        *fx.handoff_owed_criteria.borrow_mut() = vec![owed_measurement()];
+        if shortfall {
+            *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
+        }
+        let handoff = fx.handed_off(number, authority);
+        let task = handoff.task.as_str();
+        merge_outside(&fx, &handoff, authority, number);
+
+        let message = refused(&fx, task, Done, &case);
+        has_all(
+            &message,
+            &[
+                &format!("#{number} merged into {LANDING} as "),
+                "a post-deploy measurement is still needed for criterion 1",
+                &format!(
+                    "orbit task recover-claim {} --phase handed_off --status review",
+                    handoff.claim_id
+                ),
+                "`post-deploy: met 1`",
+            ],
+            &case,
+        );
+        has_none(
+            &message,
+            &["--status done", "accept the shortfall", "settle-merged"],
+            &case,
+        );
+        has_none(&message, &STOP_ADVICE, &case);
+        // Why the message orders the recovery first.
+        let early = record_measurement(&fx, task, "met").expect_err(&case);
+        has_all(&early.to_string(), &["active execution claim"], &case);
+
+        recover_claim_as_operator(
+            &fx.runtime,
+            &handoff.claim_id,
+            "handed_off",
+            Review,
+            "operator",
+            "measure the deployed build",
+            ("operator-recover", "close-refusal-measure"),
+        )
+        .expect("the named recovery succeeds");
+        record_measurement(&fx, task, "met").expect("the released task takes the record");
+        close(&fx, task, Done, true).expect(&case);
+        fx.assert_status(task, Done, &case);
+    }
+}
+
+/// A replacement handoff that owes nothing keeps an earlier delivery's record,
+/// so its claim can be open on a task whose measurement is already recorded.
+fn closing_a_merged_handoff_offers_its_route_only_once_the_measurement_is_met() {
+    for (number, shortfall, outcome) in [
+        (4983, true, "failed"),
+        (4984, true, "met"),
+        (4985, false, "met"),
+    ] {
+        let case = format!("shortfall {shortfall}, measurement {outcome}");
+        let fx = Fixture::with_config(LANDS_ON_BASE);
+        *fx.measured_before_claim.borrow_mut() = Some((owed_measurement(), outcome));
+        if shortfall {
+            *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
+        }
+        let handoff = fx.handed_off(number, Authority::Stopped);
+        let task = handoff.task.as_str();
+        merge_outside(&fx, &handoff, Authority::Stopped, number);
+
+        let message = refused(&fx, task, Done, &case);
+        review_handed_off(&fx, &handoff, &case);
+        if outcome == "failed" {
+            has_all(&message, &["still needed for criterion 1"], &case);
+            has_none(&message, &["--status done", "settle-merged"], &case);
+        } else if shortfall {
+            has_all(&message, &["--status done", "accept the shortfall"], &case);
+            has_none(&message, &["post-deploy"], &case);
+            recover_claim_as_operator(
+                &fx.runtime,
+                &handoff.claim_id,
+                "handed_off",
+                Done,
+                "operator",
+                "accepted after measurement",
+                ("operator-recover", "close-refusal-measured"),
+            )
+            .expect("the named recovery succeeds");
+            fx.assert_status(task, Done, &case);
+        } else {
+            has_all(
+                &message,
+                &[&format!("orbit task settle-merged {task}")],
+                &case,
+            );
+            has_none(&message, &["post-deploy"], &case);
+            assert_eq!(fx.settle_one(task).pr_number, number, "{case}");
+            fx.assert_done(task, &case);
+        }
+    }
+}
+
+fn owed_measurement() -> OwedCriterion {
+    OwedCriterion {
+        criterion: 1,
+        host: "hm_owner".into(),
+        command: "measure the deployed build".into(),
+        target: "p95 <= 150 ms".into(),
+        candidate_evidence: String::new(),
     }
 }
 

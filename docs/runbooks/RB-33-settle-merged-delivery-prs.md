@@ -369,6 +369,7 @@ Closing a task (**Mark done**, **Archive** or **Reject**) never settles or cance
 
 | Recorded state | Next step |
 | --- | --- |
+| The follower handed off, its pull request merged, and a post-deploy measurement is owed | Measure it. The open claim refuses the record, so first recover the claim with `--status review`, then record `post-deploy: met <N>` with its evidence as a task comment, then close the task. It does not offer **Done** recovery while the measurement is owed. |
 | The follower handed off, its pull request merged, and a criterion is unmet or partial | Recover the claim. It names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
 | The merged pull request is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. It does not offer to accept a shortfall. |
 | The follower handed off, its pull request merged, and nothing is owed | Run `orbit task settle-merged <task-id>`. |

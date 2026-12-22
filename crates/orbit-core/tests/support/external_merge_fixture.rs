@@ -27,12 +27,14 @@ use orbit_store::contract::{
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition, TaskHandoff,
 };
-use orbit_types::workflow::{ReviewTiming, UnmetCriterion};
+use orbit_types::workflow::{
+    OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed, ReviewTiming, UnmetCriterion,
+};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -50,6 +52,10 @@ pub(crate) const COMPLETION_POLICY: &str = "workspace-config:workflow.distribute
 
 /// The branch a claimed handoff lands on, unlike the workspace base branch.
 pub(crate) const LANDING: &str = "release-landing";
+
+/// The follower's machine ID, shaped as a real one: the owner writes its
+/// handoff records under it, and only a machine ID reads back as automation.
+const FOLLOWER_ID: &str = "hm_follower";
 
 /// How far a claimed handoff's completion authority got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -559,6 +565,13 @@ pub(crate) struct Fixture {
     /// The `unmet_criteria` every handoff this fixture builds carries, which
     /// the owner records as the task's report when it accepts the handoff.
     pub(crate) handoff_unmet_criteria: std::cell::RefCell<Option<Vec<UnmetCriterion>>>,
+    /// The `owed_criteria` every handoff this fixture builds carries, which
+    /// the owner records as owed after deploy when it accepts the handoff.
+    pub(crate) handoff_owed_criteria: std::cell::RefCell<Vec<OwedCriterion>>,
+    /// An earlier delivery's owed criterion and the operator's `met` or
+    /// `failed` result for it, recorded on the next claimed task before its
+    /// claim binds: a bound claim refuses both writes.
+    pub(crate) measured_before_claim: std::cell::RefCell<Option<(OwedCriterion, &'static str)>>,
 }
 
 impl Fixture {
@@ -616,6 +629,8 @@ impl Fixture {
             base,
             report_before_claim: std::cell::RefCell::new(None),
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
+            handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
+            measured_before_claim: std::cell::RefCell::new(None),
         }
     }
 
@@ -721,6 +736,9 @@ impl Fixture {
         if let Some(note) = self.report_before_claim.borrow_mut().take() {
             self.report_unmet_criteria(&task, &note);
         }
+        if let Some((owed, outcome)) = self.measured_before_claim.borrow_mut().take() {
+            self.record_earlier_measurement(&task, owed, outcome);
+        }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
             mode: mode.into(),
@@ -746,8 +764,8 @@ impl Fixture {
         request.review_gate = true;
         let repo = self._root.path().join("repo");
         let location = ExecutionLocation {
-            machine_id: "follower".into(),
-            machine_name: None,
+            machine_id: FOLLOWER_ID.into(),
+            machine_name: Some("follower".into()),
         };
         let identity = if mode == "local" {
             AdmissionIdentity::trusted_local(location)
@@ -778,13 +796,13 @@ impl Fixture {
             .unwrap_or_else(|| panic!("task not admitted: {receipt:?}"));
         assert_eq!(claim.task_id, task);
         let run = ClaimRun {
-            machine_id: "follower".into(),
+            machine_id: FOLLOWER_ID.into(),
             run_id: format!("leaf-{number}"),
         };
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
-            "follower".into(),
+            FOLLOWER_ID.into(),
             None,
         );
         task::mutate_execution_claim(
@@ -800,7 +818,7 @@ impl Fixture {
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
-            "follower".into(),
+            FOLLOWER_ID.into(),
             Some(run),
         );
         (task, claim.claim_id, worker)
@@ -880,7 +898,7 @@ impl Fixture {
             workspace_id: self.runtime.base().workspace_id().unwrap(),
             task_id: task.into(),
             claim_id: claim_id.into(),
-            machine_id: "follower".into(),
+            machine_id: FOLLOWER_ID.into(),
             run_id: format!("leaf-{number}"),
             candidate: HandoffCandidate {
                 repository: "owner/repository".into(),
@@ -899,7 +917,7 @@ impl Fixture {
             execution_summary: summary.into(),
             validation: vec![],
             footprint_widening: vec![],
-            owed_criteria: vec![],
+            owed_criteria: self.handoff_owed_criteria.borrow().clone(),
             unmet_criteria: self.handoff_unmet_criteria.borrow().clone(),
             regression_from: vec![],
             visual: None,
@@ -1200,6 +1218,40 @@ impl Fixture {
         )
         .unwrap();
         console["claims"][0]["handoff"]["authority"].clone()
+    }
+
+    /// An earlier delivery's `post_deploy_owed` entry on `task`, then the
+    /// operator's `outcome` for it.
+    fn record_earlier_measurement(&self, task: &str, owed: OwedCriterion, outcome: &str) {
+        let criterion = owed.criterion;
+        let record = PostDeployOwed {
+            run_id: "jrun-earlier".into(),
+            criteria: vec![owed],
+        };
+        let entry = TaskHistoryEntry::new(Utc::now(), "system", POST_DEPLOY_OWED_EVENT)
+            .with_note(Some(serde_json::to_string(&record).unwrap()))
+            .with_decision(Some(TaskDecision::PostDeployOwed(record)));
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![entry],
+                    ..Default::default()
+                },
+            )
+            .expect("record the earlier owed criterion");
+        task::update_task_as_human(
+            &self.runtime,
+            task,
+            task::TaskUpdateParams {
+                comment: Some(format!(
+                    "post-deploy: {outcome} {criterion}\nmeasured on the deployed build"
+                )),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .expect("record the earlier measurement");
     }
 }
 
