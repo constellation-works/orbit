@@ -3,6 +3,7 @@
 //! check required, every check on the head is required. A head with no checks
 //! still lands. These cases drive `pr_complete` through the substitute forge.
 
+use super::accepted_landing::accepted_landing;
 use super::*;
 
 const PROTECTION_WITHOUT_CHECKS: &str = r#"{
@@ -920,6 +921,133 @@ fn unpinned_ungated_completion_does_not_arm_auto_merge_on_blocked_head() {
                 !calls.iter().any(|call| call.starts_with("pr merge")),
                 "unpinned ungated pr_complete must not merge past unreported classic check: {calls:?}"
             );
+        },
+    );
+}
+
+/// A required `evidence` job of the Actions app's workflow 7, in workflow run
+/// `run_id`.
+fn evidence(run_id: u64, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": "evidence",
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "isRequired": true,
+        "checkSuite": {
+            "app": {"databaseId": ACTIONS},
+            "workflowRun": {
+                "databaseId": run_id,
+                "workflow": {"databaseId": 7, "name": "Test evidence"},
+            },
+        },
+    })
+}
+
+/// `check` as a run of another workflow.
+fn from_workflow(mut check: Value, workflow: u64) -> Value {
+    check["checkSuite"]["workflowRun"]["workflow"]["databaseId"] = json!(workflow);
+    check
+}
+
+/// `check` as one GitHub does not flag required for the pull request.
+fn named_by_policy(mut check: Value) -> Value {
+    check["isRequired"] = json!(false);
+    check
+}
+
+/// A failed required check refuses on both routes whatever another run says.
+/// The refusal explains a separate pass, and otherwise reads as before.
+#[test]
+fn a_failed_required_check_refuses_and_names_a_separate_pass() {
+    isolated(
+        "configured_gate::a_failed_required_check_refuses_and_names_a_separate_pass",
+        |sandbox| {
+            let explained = [
+                "required check 'evidence' failed in workflow run 501",
+                "workflow run 502 passed it on the same head",
+                "cannot tell which pull request and base that run tested",
+                "push a new commit",
+            ];
+            let failed = || evidence(501, "FAILURE");
+            for (case, runs, explains) in [
+                (
+                    "a separate run passed",
+                    vec![failed(), evidence(502, "SUCCESS")],
+                    true,
+                ),
+                (
+                    "only branch policy names the check",
+                    vec![
+                        named_by_policy(failed()),
+                        named_by_policy(evidence(502, "SUCCESS")),
+                    ],
+                    true,
+                ),
+                (
+                    "the pass is reported first",
+                    vec![evidence(502, "SUCCESS"), failed()],
+                    true,
+                ),
+                ("no other run", vec![failed()], false),
+                (
+                    "a job of the same run passed",
+                    vec![failed(), evidence(501, "SUCCESS")],
+                    false,
+                ),
+                (
+                    "the separate run was skipped",
+                    vec![failed(), evidence(502, "SKIPPED")],
+                    false,
+                ),
+                (
+                    "another workflow passed",
+                    vec![failed(), from_workflow(evidence(502, "SUCCESS"), 8)],
+                    false,
+                ),
+            ] {
+                for route in ["pr_complete", "handoff_land"] {
+                    let case = format!("{case} through {route}");
+                    in_fresh_row(sandbox, |row| {
+                        let (fx, host) = opened(row);
+                        plant(&fx, &[rollup(&runs)], None, Some(&classic(&["evidence"])));
+                        let error = with_completion_clock(|| {
+                            if route == "pr_complete" {
+                                return finish(&fx, &host, 60);
+                            }
+                            let mut owner = accepted_landing(&fx, host);
+                            owner.context.owed_hosted_checks.clear();
+                            execute_deterministic_action(
+                                &owner,
+                                route,
+                                &json!({}),
+                                &json!({
+                                    "handoff_id": "accepted-fixture",
+                                    "run_id": RUN_ID,
+                                    "max_wait_seconds": 60,
+                                }),
+                                false,
+                                &HashMap::new(),
+                                None,
+                            )
+                        })
+                        .expect_err(&case)
+                        .to_string();
+                        assert!(fx.merge_requests().is_empty(), "{case}: {error}");
+                        assert!(
+                            error.contains("required check 'evidence' failed"),
+                            "{case}: {error}"
+                        );
+                        for part in explained {
+                            assert_eq!(
+                                error.contains(part),
+                                explains,
+                                "{case}: {part:?} in {error}"
+                            );
+                        }
+                    });
+                }
+            }
         },
     );
 }

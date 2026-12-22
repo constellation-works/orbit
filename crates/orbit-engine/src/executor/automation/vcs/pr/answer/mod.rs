@@ -15,7 +15,7 @@ pub use model::{
 };
 pub(in crate::executor::automation::vcs) use model::{
     MergeCapabilities, PullRequestSummary, RequiredChecks, RequiredChecksQuota,
-    ReviewedMergeOutcome,
+    ReviewedMergeOutcome, SeparatePass,
 };
 pub(crate) use model::{ReviewDecision, StatusCheck};
 pub(in crate::executor::automation::vcs::pr) use read::poll_token;

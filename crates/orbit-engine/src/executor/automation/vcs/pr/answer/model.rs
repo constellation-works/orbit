@@ -531,6 +531,9 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// Every context on the head in this same observation, required or not,
     /// with its source app. Landing judges branch policy against these.
     pub(in crate::executor::automation::vcs) contexts: Vec<StatusCheck>,
+    /// The workflow run behind each of `contexts`, in the same order. It names
+    /// runs in a refusal and never decides one.
+    context_runs: Vec<Option<u64>>,
     /// [ORB-16185] Required check runs no workflow produced, with the check
     /// run and app identities this same head-bound observation reported.
     pub(in crate::executor::automation::vcs) check_runs: Vec<RequiredCheckRun>,
@@ -578,6 +581,7 @@ impl RequiredChecks {
                 reported_base: reported(pull_request.get("baseRefName")),
                 checks: Vec::new(),
                 contexts: Vec::new(),
+                context_runs: Vec::new(),
                 check_runs: Vec::new(),
                 // A head with no checks at all reports a null rollup; its
                 // base is still the one the merge must confirm.
@@ -593,6 +597,7 @@ impl RequiredChecks {
         let mut required = Vec::new();
         let mut checks = Vec::new();
         let mut every = Vec::new();
+        let mut context_runs = Vec::new();
         let mut check_runs = Vec::new();
         for node in contexts["nodes"]
             .as_array()
@@ -607,6 +612,10 @@ impl RequiredChecks {
             let mut check = StatusCheck::parse(node);
             check.workflow_name = workflow.clone();
             every.push(check.clone());
+            context_runs.push(
+                node.pointer("/checkSuite/workflowRun/databaseId")
+                    .and_then(Value::as_u64),
+            );
             match node.get("isRequired").and_then(Value::as_bool) {
                 Some(true) => {
                     checks.push(check);
@@ -636,6 +645,7 @@ impl RequiredChecks {
             reported_base: reported(pull_request.get("baseRefName")),
             checks,
             contexts: every,
+            context_runs,
             check_runs,
             base_failures: base_failures(pull_request),
             base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
@@ -680,6 +690,38 @@ impl RequiredChecks {
                         .peekable();
                     proving.peek().is_some() && proving.all(passed)
                 })
+            })
+    }
+
+    /// A failed run and a separate passed run of one check among the contexts
+    /// `selected` accepts. Both have the same name, app and workflow, and
+    /// belong to different workflow runs. Of several passes, the newest run.
+    pub(in crate::executor::automation::vcs) fn separate_pass(
+        &self,
+        selected: impl Fn(&StatusCheck) -> bool,
+    ) -> Option<SeparatePass> {
+        let runs: Vec<_> = self
+            .contexts
+            .iter()
+            .zip(&self.context_runs)
+            .filter_map(|(check, run)| Some((check, (*run)?)))
+            .filter(|(check, _)| check.check_identity.is_some() && selected(check))
+            .collect();
+        runs.iter()
+            .filter(|(check, _)| check.state == Some(CheckState::Failed))
+            .find_map(|(failure, failed)| {
+                runs.iter()
+                    .filter(|(check, run)| {
+                        run != failed
+                            && check.owed_state == Some(CheckState::Passed)
+                            && check.name == failure.name
+                            && check.check_identity == failure.check_identity
+                    })
+                    .map(|(_, passed)| SeparatePass {
+                        failed: *failed,
+                        passed: *passed,
+                    })
+                    .max_by_key(|pass| pass.passed)
             })
     }
 
@@ -743,6 +785,13 @@ impl RequiredChecks {
                     && (workflow.is_none() || required_workflow.as_deref() == workflow)
             })
     }
+}
+
+/// The workflow runs of a failed check and of a separate pass of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct SeparatePass {
+    pub(in crate::executor::automation::vcs) failed: u64,
+    pub(in crate::executor::automation::vcs) passed: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

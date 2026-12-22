@@ -20,15 +20,47 @@ use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::PrMergeState;
 use crate::executor::automation::vcs::pr::answer::{
-    CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
+    CheckState, PullRequestStatus, RequiredChecks, SeparatePass, StatusCheck,
 };
 use crate::executor::automation::vcs::pr::read_view;
+
+/// Why a check that failed on this head blocks it.
+struct Failure {
+    /// Whether every failed run ended cancelled.
+    cancelled: bool,
+    separate_pass: Option<SeparatePass>,
+}
+
+impl Failure {
+    fn describe(&self) -> String {
+        let ended = if self.cancelled {
+            "was cancelled"
+        } else {
+            "failed"
+        };
+        describe_failure(ended, self.separate_pass)
+    }
+}
 
 /// Sentence naming that `base` requires no status checks.
 pub(super) fn base_requires_none(base: &str) -> String {
     match base.trim() {
         "" => "the base branch requires no status checks".to_string(),
         base => format!("the base branch '{base}' requires no status checks"),
+    }
+}
+
+/// How a check `ended` on this head. A separate pass is named, since GitHub
+/// may then show the check green, but it clears nothing: GitHub does not
+/// report which pull request and base a past run tested.
+pub(super) fn describe_failure(ended: &str, separate_pass: Option<SeparatePass>) -> String {
+    match separate_pass {
+        None => ended.to_string(),
+        Some(SeparatePass { failed, passed }) => format!(
+            "{ended} in workflow run {failed} (workflow run {passed} passed it on the same \
+             head, but Orbit cannot tell which pull request and base that run tested, so the \
+             failure stands; push a new commit to run the check again)"
+        ),
     }
 }
 
@@ -180,7 +212,7 @@ fn judge_configured(
     observed: &RequiredChecks,
     unreported: &mut UnreportedChecks,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
-    let mut failed: BTreeMap<String, bool> = BTreeMap::new();
+    let mut failed: BTreeMap<String, Failure> = BTreeMap::new();
     let mut unproven = Vec::new();
     let mut pending = Vec::new();
     for gate in gates {
@@ -201,8 +233,11 @@ fn judge_configured(
             let cancelled = failures.iter().all(|check| check.ended_cancelled());
             failed
                 .entry(name)
-                .and_modify(|all_cancelled| *all_cancelled &= cancelled)
-                .or_insert(cancelled);
+                .and_modify(|failure| failure.cancelled &= cancelled)
+                .or_insert_with(|| Failure {
+                    cancelled,
+                    separate_pass: observed.separate_pass(|check| check.proves(gate)),
+                });
         } else if matched.is_empty()
             || matched
                 .iter()
@@ -217,12 +252,7 @@ fn judge_configured(
         unreported.refuse_configured_policy();
         let reason = failed
             .into_iter()
-            .map(|(name, cancelled)| {
-                format!(
-                    "required check '{name}' {}",
-                    if cancelled { "was cancelled" } else { "failed" }
-                )
-            })
+            .map(|(name, failure)| format!("required check '{name}' {}", failure.describe()))
             .chain(unproven.into_iter().map(|name| {
                 format!("required check '{name}' has no successful run on the current head")
             }))
@@ -244,7 +274,7 @@ fn judge_every_reported(
     base: &str,
     unreported: &mut UnreportedChecks,
 ) -> Result<PrMergeState, CheckWaitRefusal> {
-    let mut failed: BTreeMap<String, bool> = BTreeMap::new();
+    let mut failed: BTreeMap<String, Failure> = BTreeMap::new();
     let mut unproven = Vec::new();
     let mut pending = Vec::new();
     for check in &observed.contexts {
@@ -253,10 +283,14 @@ fn judge_every_reported(
             None => return Err("required-check evidence is unreadable".into()),
             Some(CheckState::Failed) => {
                 let cancelled = check.ended_cancelled();
+                let separate_pass = observed.separate_pass(|other| other.display_name() == name);
                 failed
                     .entry(name)
-                    .and_modify(|all_cancelled| *all_cancelled &= cancelled)
-                    .or_insert(cancelled);
+                    .and_modify(|failure| failure.cancelled &= cancelled)
+                    .or_insert(Failure {
+                        cancelled,
+                        separate_pass,
+                    });
             }
             Some(CheckState::Pending) => pending.push(name),
             Some(CheckState::Passed) if !passed(check, observed) => unproven.push(name),
@@ -267,12 +301,7 @@ fn judge_every_reported(
         unreported.refuse_configured_policy();
         let clauses = failed
             .into_iter()
-            .map(|(name, cancelled)| {
-                format!(
-                    "'{name}' {}",
-                    if cancelled { "was cancelled" } else { "failed" }
-                )
-            })
+            .map(|(name, failure)| format!("'{name}' {}", failure.describe()))
             .chain(
                 unproven
                     .into_iter()
